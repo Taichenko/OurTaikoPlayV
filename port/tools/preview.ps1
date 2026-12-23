@@ -1,4 +1,4 @@
-param([string]$Out='C:/Temp/otpv-verify',[string]$Songs='', [string]$Assets='C:/Temp/otpv-assets')
+param([string]$Out="$PSScriptRoot/../../build/verify",[string]$Songs='', [string]$Assets="$PSScriptRoot/../../build/assets")
 $ErrorActionPreference='Stop'
 $port=(Resolve-Path "$PSScriptRoot/..").Path
 $src="$port/app/src"

@@ -2,7 +2,7 @@
 """Bake OurTaikoPlay's 3D Don (Resources/Chara/cos/0.glb + animations.glb + face sheet) for the
 Vita port.
 
-Outputs (to --out, normally C:/Temp/otpv-assets/skin/don):
+Outputs (to --out, default <repo>/build/assets/skin/don):
   body.png, facehip.png  - the two recolourable sheets with the 1P default colours applied
                             (Chara3D.SetDonColors: body=color1 (104,191,192), face=color2
                             (249,71,40), rim=color3 (249,240,225))
@@ -28,7 +28,9 @@ import sys
 import numpy as np
 from PIL import Image
 
-SRC = r"C:\Temp\otp-upstream\Assets\OurTaiko\Resources\Chara"
+from otpv_paths import ASSETS, GAME
+
+SRC = os.path.join(GAME, "Resources", "Chara")
 FRAME_RATE = 60.0
 
 # upstream DonAnim ids -> glb animation names
@@ -203,7 +205,7 @@ def recolor(img, body, face, rim):
 
 
 def main():
-    out_dir = sys.argv[1] if len(sys.argv) > 1 else r"C:\Temp\otpv-assets\skin\don"
+    out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ASSETS, "skin", "don")
     ensure_dir(out_dir)
     mjs, mbin = load_glb(os.path.join(SRC, "cos", "0.glb"))
     ajs, abin = load_glb(os.path.join(SRC, "animations.glb"))

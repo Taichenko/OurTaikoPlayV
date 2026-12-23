@@ -8,8 +8,10 @@ Output: port/app/src/play_clips.h
 import os
 import re
 
-CLIPS = r"C:\Temp\otp-upstream\Assets\OurTaiko\Generated\Clips"
-OUT = r"D:\OurTaikoPlayV\port\app\src\play_clips.h"
+from otpv_paths import APP_SRC, GAME
+
+CLIPS = os.path.join(GAME, "Generated", "Clips")
+OUT = os.path.join(APP_SRC, "play_clips.h")
 
 WANT = [
     ("otpv_play_rank_alpha", "PlayScoreRank", "ScoreRank", "m_Alpha"),

@@ -8,7 +8,7 @@ extern "C" {
 #endif
 
 // Points the loader at the skin's "Graphics" folder (e.g. "app0:/data/skin" on the Vita or
-// "C:/Temp/OTPlayNijiiroSkin/Graphics" on the host).
+// "ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics" on the host).
 void skin_set_root(const char* root);
 const char* skin_root(void);
 

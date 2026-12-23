@@ -1,7 +1,7 @@
 {
  "found": {
   "01fcc26081bc941cea7d275c2390add9": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s164.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s164.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -10,7 +10,7 @@
    ]
   },
   "031f4eee162004552a2159f0d9a077c1": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s355.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s355.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -18,28 +18,28 @@
    ]
   },
   "05f8f3cb3a38a444ca186b128866589b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s95.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s95.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "083b5a4332552437089d8d8b1cb401dd": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s53.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s53.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "0c956a49b9c574848b5f357fde4bd458": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s45.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s45.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "12ebc6a31af5b410190d5116d00a6f96": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s359.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s359.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -47,14 +47,14 @@
    ]
   },
   "138db3d6494a643fd921299640429d4e": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s91.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s91.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "1675c5678736f4beda0c4b5226797a53": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s158.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s158.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -63,21 +63,21 @@
    ]
   },
   "19136506a24964ca6b0cde502de0a0bd": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s19.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s19.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "1afbe4b165afa4fa8b000ff6438f23f6": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s27.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s27.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "1f75fda7b9c1d41b2a05805ecf2d0baa": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s343.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s343.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -85,40 +85,40 @@
    ]
   },
   "207516f1f1efb4914890f79dcede715c": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s205.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s205.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "2182d91d8462a49e884639657659999c": {
-   "path": "D:\\OurTaikoPlayV\\ref\\OurTaikoPlay\\Assets\\OurTaiko\\Generated\\UI Additive.mat",
+   "path": "Assets/OurTaiko/Generated/UI Additive.mat",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "21f41f2952b0444d78d2dc43938ed699": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s89.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s89.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "23ea65db4f0d0447b88924a6c4502d59": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s193.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s193.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "24c70a0dfbc7f4298a4247ad3fc6b037": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s224.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s224.png",
    "clips": [
     "EndingFullCombo"
    ]
   },
   "25bab881c10cb4e3195df3a3589fccab": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s166.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s166.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -126,21 +126,21 @@
    ]
   },
   "266c5f139b4c6414d878abe534461586": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s85.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s85.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "2be68adaea77f4113abaa3de39c2b7b7": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s11.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s11.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "31676a198aa7148c2a47a3aa371bc973": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s357.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s357.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -148,47 +148,47 @@
    ]
   },
   "3a10586fe658f40a7aa321069e541081": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s371.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s371.png",
    "clips": [
     "EndingFail"
    ]
   },
   "3c26dd9b5d52543769e658a6a1e88ad0": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s99.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s99.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "3f03e3a8fd9214180807460d46fd2454": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s121.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s121.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "40f50338711ac451f9c9ad41297aa58b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s13.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s13.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "43c5a333e37c147ce929046e7bba3e80": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s73.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s73.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "441f4eb41242b4e55909ec0a956f7820": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s39.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s39.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "504606982c8514126a4a900d08bc7908": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s341.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s341.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -196,7 +196,7 @@
    ]
   },
   "52b0dcbc5df654dfbb8ad1b701355d01": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s170.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s170.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -204,61 +204,61 @@
    ]
   },
   "583333aea32b84216a70452833966c0b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s63.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s63.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "591f9b818453c422088f370e08532a65": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s25.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s25.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "5ca84a76668544501b36b0fa93b697f4": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s87.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s87.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "601ecb8b1b91645f7addc6a8fe668001": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s189.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s189.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "62c7fdc493a9e487ebc4a73443a36726": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s243.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s243.png",
    "clips": [
     "EndingFullCombo"
    ]
   },
   "683f7c0ed0e81424ababe73fc5c4a975": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s83.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s83.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "68b1eface45f148f39ab671f2c58f4bc": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s268.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s268.png",
    "clips": [
     "EndingFail"
    ]
   },
   "6c1f6caf1e0f746868db8853517533cb": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s199.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s199.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "6ce690f33d93d4aa3b27435e6a6f8c3b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s168.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s168.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -266,20 +266,20 @@
    ]
   },
   "734e8430607184f469e6f7175148443e": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s71.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s71.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "7512165c3afcd48649529880f607fafd": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s369.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s369.png",
    "clips": [
     "EndingFail"
    ]
   },
   "762dcab9c37f644729ccc7cae9fd95f8": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s160.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s160.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -288,47 +288,47 @@
    ]
   },
   "7643306484ee24a57a28cac5a61aa59c": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s59.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s59.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "7752353bef116446a90654e06ce42f0c": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s93.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s93.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "790291c9ba9284eb9a52ea87423f832b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s51.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s51.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "7e6a979ed7ef742e6a767b3a45e683f2": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s130.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s130.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "7e6c13a46b6794d58a90427121222eea": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s262.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s262.png",
    "clips": [
     "EndingFail"
    ]
   },
   "7f4e96c9bbcc3478a952b64aa807c777": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s41.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s41.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "7fdc071ba3c3748df8286c4d4e12eb1a": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s176.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s176.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -336,13 +336,13 @@
    ]
   },
   "8117d9b854618427f85a53c430451aa1": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s140.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s140.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "81e0cf5ff3fad4dd4add051fe996d461": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s345.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s345.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -350,100 +350,100 @@
    ]
   },
   "840f671c4b8864e5799ba6cc4a680bfa": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s9.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s9.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "882ddfcb6030e4cc6a69dba411f29220": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s149.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s149.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "88b055aabfc3d4d2c86e329d9af2fb59": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s47.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s47.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "8d524cb43acb245099277dff13be161f": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s69.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s69.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "8ec9ce256ba7c44a0adff7480f7d5afa": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s17.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s17.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "8fc40ae126acc429faad393ed86b35ed": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s57.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s57.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "900dfaaa99395426c99996b3bdcb23c4": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s97.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s97.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "90567624dc8744abe9b3e7f475b88bf4": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s31.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s31.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "91ce7d1697b7d4a96a51805dccecf715": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s79.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s79.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "9340f7ef593cc4b2396b5326ec2202e3": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s213.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s213.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "9489ecefecf3e48828b61fe5948e421b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s211.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s211.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "94db0c152e2df40f8b2df4dcb22e9859": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s207.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s207.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "96434a76d43364b56bddea751dfed66d": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s264.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s264.png",
    "clips": [
     "EndingFail"
    ]
   },
   "966f0f2ce8a54439c96e00eed8491c62": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s234.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s234.png",
    "clips": [
     "EndingFullCombo"
    ]
   },
   "990f707d46d6140eeba28bb24b7053cc": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s174.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s174.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -451,61 +451,61 @@
    ]
   },
   "996ec68cf96d34da793dc87c16197f3b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s67.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s67.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "9c056c9600c514eb8a141c9c60692c2a": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s197.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s197.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "9c3457e529ecf4e1e9dd8adb96331c74": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s5.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s5.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "9fb9fd237db5f4880b718bc66d99ad82": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s55.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s55.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "9fff399c2f3254edc82854dcf7581e18": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s29.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s29.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "a12588d6a32244e618781c03b6f51363": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s187.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s187.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "a353708e0d42843fe9a08fd28b634b25": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s191.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s191.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "a3a7bee725c2646e892de041010fbe11": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s217.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s217.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "a4aa18393c1e44edf91959ce4deac7c7": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s184.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s184.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -513,34 +513,34 @@
    ]
   },
   "a6163378ab66b4c5fa42ea7b930cb814": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s21.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s21.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "a77f3c83b989840ea8f86944a7f32480": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s203.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s203.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "a80f3eef0d70e47dcb3f0cc8286209f9": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s75.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s75.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "acfb612c4fa9e48b8b9fea0eee0d8e3a": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s365.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s365.png",
    "clips": [
     "EndingFail"
    ]
   },
   "b149d64680c14434cad19cd899f31acc": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s351.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s351.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -548,21 +548,21 @@
    ]
   },
   "b23954c678a35432393ae20847ebdef2": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s23.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s23.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "b84e3b054e15247e6a4d423de501df1f": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s201.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s201.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "b9c0ecd5b961d4fbabc3f36d21a833fd": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s180.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s180.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -570,54 +570,54 @@
    ]
   },
   "bb516fdcf738c47e6832a99e1b0a9ccd": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s15.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s15.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "bb98532412c1c4a78a80f803e701fa34": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s81.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s81.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "bc07db48de3764d72ba3e978dac2bccb": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s420.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s420.png",
    "clips": [
     "EndingClear"
    ]
   },
   "c13890b14a4f148dbbeb4b0eb470c340": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s35.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s35.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "c59a52baca28548968cebb36ee1f995d": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s209.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s209.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "ccc0faa4274ab45a9988a8b2c6273a1d": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s3.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s3.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "ce90617e56e4f4021a9e7ffb82d059b9": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s266.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s266.png",
    "clips": [
     "EndingFail"
    ]
   },
   "cf54dd8832687424a9a809079853bd5b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s349.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s349.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -625,14 +625,14 @@
    ]
   },
   "d3010edb409b84014bec36d95988145b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s61.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s61.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "d59b86a007c05415b92d968cb892fce2": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s353.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s353.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -640,69 +640,69 @@
    ]
   },
   "d612d309720d744da9e3edf42e3eea48": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s1.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s1.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "d7fcb11c41328490da248f142e3e76f9": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s77.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s77.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "d803edbbf8c624ea192cda017ce4eea9": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s49.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s49.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "da32f96aa23ea4718b47fb997d0c12f8": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s219.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s219.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "daf7370add7a14048b611a36d41205f6": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s65.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s65.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "def05907ee54f4f4f85914e2846628af": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s182.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s182.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "df794cdbe7146461a946e8a064913572": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s37.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s37.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "e266bf6ca8c00483797d48ac46cb5e8c": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s195.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s195.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "e426282a0985441e0b7da6bec1e2b2e6": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s43.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s43.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "e507eef2f35cf433697a512880e1e977": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s172.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s172.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -710,26 +710,26 @@
    ]
   },
   "e7db1f8686beb4f52bfe291aa4fc6971": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s221.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s221.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "e81b3a4c3e839498dac944c0378cc30b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s373.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s373.png",
    "clips": [
     "EndingFail"
    ]
   },
   "ef7aa7c5d75c9418a93e65a6ae5a8ad2": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s367.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s367.png",
    "clips": [
     "EndingFail"
    ]
   },
   "f3f1ba79ac582404a9358e4b928c303b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s162.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s162.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -738,19 +738,19 @@
    ]
   },
   "f619771af369f471ab3efd37cf886210": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fail_s270.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fail_s270.png",
    "clips": [
     "EndingFail"
    ]
   },
   "f77b191942c9244ceb960e97c0c8235a": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\donderful_s215.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/donderful_s215.png",
    "clips": [
     "EndingDonderful"
    ]
   },
   "f800c331d632d4a3d9fa87aca95091a6": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s347.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s347.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -758,14 +758,14 @@
    ]
   },
   "f8c382284a2844f9ebcb50bc03606a0b": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s33.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s33.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "fcf449c92c3154b988404d840463101a": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s339.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s339.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",
@@ -773,14 +773,14 @@
    ]
   },
   "fddd5dcb68845443aaf3d90f795fc2e4": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\fullcombo_s7.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/fullcombo_s7.png",
    "clips": [
     "EndingDonderful",
     "EndingFullCombo"
    ]
   },
   "ff575618f876442bfb463c4badf654c1": {
-   "path": "C:\\Temp\\OTPlayNijiiroSkin\\Graphics\\game\\ending\\clear_s178.png",
+   "path": "Assets/OurTaiko/DefaultSkin/Graphics/game/ending/clear_s178.png",
    "clips": [
     "EndingClear",
     "EndingDonderful",

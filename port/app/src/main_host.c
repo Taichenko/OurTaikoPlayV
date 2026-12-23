@@ -27,11 +27,11 @@ static void save_frame(const OtpvGame* g, const char* path) {
 
 int main(int argc, char** argv) {
   const char* out_dir = (argc > 1) ? argv[1] : ".";
-  const char* skin_dir = (argc > 2) ? argv[2] : "C:/Temp/OTPlayNijiiroSkin/Graphics";
-  const char* font_dir = (argc > 3) ? argv[3] : "C:/Temp/otpv-fonts";
+  const char* skin_dir = (argc > 2) ? argv[2] : "ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics";
+  const char* font_dir = (argc > 3) ? argv[3] : "build/assets/fonts";
   skin_set_root(skin_dir);
   don3d_set_root(skin_dir);
-  stage_set_root(argc > 4 ? argv[4] : "D:/OurTaikoPlayV/ref/OurTaikoPlay/Assets/OurTaiko/Resources/Stage");
+  stage_set_root(argc > 4 ? argv[4] : "ref/OurTaikoPlay/Assets/OurTaiko/Resources/Stage");
   char fpath[600];
   snprintf(fpath, sizeof fpath, "%s/ui.ttf", font_dir);
   gfx_font_load(GFX_FONT_UI, fpath);

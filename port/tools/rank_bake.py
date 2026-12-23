@@ -11,8 +11,10 @@ Output: port/app/src/rank_clips.h
 import re
 import os
 
-ANIM = r"C:\Temp\otp-upstream\Assets\OurTaiko\Animations"
-OUT = r"D:\OurTaikoPlayV\port\app\src\rank_clips.h"
+from otpv_paths import APP_SRC, GAME
+
+ANIM = os.path.join(GAME, "Animations")
+OUT = os.path.join(APP_SRC, "rank_clips.h")
 TABLES = [("rank_result.txt", "rank"), ("rank_result_kiwami.txt", "kiwami")]
 
 

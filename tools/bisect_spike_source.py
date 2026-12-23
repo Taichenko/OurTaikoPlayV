@@ -4,17 +4,18 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-V = Path(os.environ["USERPROFILE"]) / "vitasdk"
+ROOT = Path(__file__).resolve().parents[1]
+V = Path(os.environ.get("VITASDK") or Path.home() / "vitasdk")
 B = V / "bin"
-CORE = Path(r"D:\OurTaikoPlayV\port\rust\target\armv7-sony-vita-newlibeabihf\release\libourtaiko_core.a")
-INC_RUST = Path(r"D:\OurTaikoPlayV\port\rust\include")
-SRC = Path(r"D:\OurTaikoPlayV\port\spike\main.c")
+CORE = ROOT / "port" / "rust" / "target" / "armv7-sony-vita-newlibeabihf" / "release" / "libourtaiko_core.a"
+INC_RUST = ROOT / "port" / "rust" / "include"
+SRC = ROOT / "port" / "spike" / "main.c"
 env = os.environ.copy()
 env["PATH"] = str(B) + os.pathsep + env["PATH"]
 env["VITASDK"] = str(V)
 
-CC = str(B / "arm-vita-eabi-gcc.exe")
-VEC = str(B / "vita-elf-create.exe")
+CC = str(B / "arm-vita-eabi-gcc")
+VEC = str(B / "vita-elf-create")
 CFLAGS = ["-Wl,-q", "-O3", "-DNDEBUG", "-O2", "-ffp-contract=off", "-Wall", "-Wextra"]
 LIBS = [
     "-Wl,--start-group", str(CORE), "-Wl,--end-group",
@@ -92,7 +93,7 @@ def build(work, tag, text):
     print(f"{tag:22} elf={elf.stat().st_size:9} vec={r2.returncode:11} {'OK' if ok else 'CRASH'}")
 
 
-with tempfile.TemporaryDirectory(dir=r"D:\OurTaikoPlayV\build", prefix="otsrc-") as td:
+with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="otsrc-") as td:
     w = Path(td)
     for tag, text in VARIANTS.items():
         build(w, tag, text)

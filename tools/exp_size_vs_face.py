@@ -3,10 +3,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-V = Path(os.environ["USERPROFILE"]) / "vitasdk"
+ROOT = Path(__file__).resolve().parents[1]
+V = Path(os.environ.get("VITASDK") or Path.home() / "vitasdk")
 B = V / "bin"
-CORE = Path(r"D:\OurTaikoPlayV\port\rust\target\armv7-sony-vita-newlibeabihf\release\libourtaiko_core.a")
-INC = Path(r"D:\OurTaikoPlayV\port\rust\include")
+CORE = ROOT / "port" / "rust" / "target" / "armv7-sony-vita-newlibeabihf" / "release" / "libourtaiko_core.a"
+INC = ROOT / "port" / "rust" / "include"
 env = os.environ.copy()
 env["PATH"] = str(B) + os.pathsep + env["PATH"]
 env["VITASDK"] = str(V)
@@ -69,7 +70,7 @@ def build(work, tag, names, extra):
     elf = work / f"{tag}.elf"
     velf = work / f"{tag}.velf"
     r = subprocess.run([
-        str(B / "arm-vita-eabi-gcc.exe"), "-Wl,-q", "-O2", "-I", str(INC), str(src),
+        str(B / "arm-vita-eabi-gcc"), "-Wl,-q", "-O2", "-I", str(INC), str(src),
         "-Wl,--start-group", str(CORE), "-Wl,--end-group", "-Wl,--gc-sections",
         "-lSceLibKernel_stub", "-lpthread", "-lc", "-lm", "-o", str(elf),
     ], capture_output=True, text=True, env=env, cwd=work)
@@ -77,13 +78,13 @@ def build(work, tag, names, extra):
         print(f"{tag:18} LINK FAIL")
         print("   ", "\n    ".join((r.stderr or "").strip().splitlines()[-6:]))
         return
-    r2 = subprocess.run([str(B / "vita-elf-create.exe"), str(elf), str(velf)],
+    r2 = subprocess.run([str(B / "vita-elf-create"), str(elf), str(velf)],
                         capture_output=True, text=True, env=env, cwd=work)
     ok = r2.returncode == 0 and velf.exists()
     print(f"{tag:18} elf={elf.stat().st_size:9} vec={r2.returncode:11} {'OK' if ok else 'CRASH'}")
 
 
-with tempfile.TemporaryDirectory(dir=r"D:\OurTaikoPlayV\build") as td:
+with tempfile.TemporaryDirectory(dir=ROOT / "build") as td:
     work = Path(td)
     for tag, (names, extra) in CASES.items():
         build(work, tag, names, extra)

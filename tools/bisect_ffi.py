@@ -4,11 +4,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-VITASDK = Path(os.environ.get("USERPROFILE", r"C:\Users\m1610")) / "vitasdk"
+ROOT = Path(__file__).resolve().parents[1]
+VITASDK = Path(os.environ.get("VITASDK") or Path.home() / "vitasdk")
 BIN = VITASDK / "bin"
 
-CORE = Path(r"D:\OurTaikoPlayV\port\rust\target\armv7-sony-vita-newlibeabihf\release\libourtaiko_core.a")
-INC = Path(r"D:\OurTaikoPlayV\port\rust\include")
+CORE = ROOT / "port" / "rust" / "target" / "armv7-sony-vita-newlibeabihf" / "release" / "libourtaiko_core.a"
+INC = ROOT / "port" / "rust" / "include"
 
 env = os.environ.copy()
 env["PATH"] = str(BIN) + os.pathsep + env["PATH"]
@@ -42,7 +43,7 @@ def run_case(name: str, body: str, work: Path):
     elf = work / f"{name}.elf"
     velf = work / f"{name}.velf"
     link = [
-        str(BIN / "arm-vita-eabi-gcc.exe"),
+        str(BIN / "arm-vita-eabi-gcc"),
         "-Wl,-q", "-O2",
         "-I", str(INC),
         str(main),
@@ -55,7 +56,7 @@ def run_case(name: str, body: str, work: Path):
     if r.returncode != 0:
         print(f"{name:16} LINK FAIL rc={r.returncode}  {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else ''}")
         return None
-    r2 = subprocess.run([str(BIN / "vita-elf-create.exe"), str(elf), str(velf)],
+    r2 = subprocess.run([str(BIN / "vita-elf-create"), str(elf), str(velf)],
                         capture_output=True, text=True, env=env, cwd=work)
     ok = r2.returncode == 0 and velf.exists()
     size = elf.stat().st_size
@@ -63,7 +64,7 @@ def run_case(name: str, body: str, work: Path):
     return ok
 
 
-with tempfile.TemporaryDirectory(prefix="otbisect-", dir=r"D:\OurTaikoPlayV\build") as td:
+with tempfile.TemporaryDirectory(prefix="otbisect-", dir=ROOT / "build") as td:
     work = Path(td)
     for name, body in CASES.items():
         try:

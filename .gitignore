@@ -1,5 +1,6 @@
 # ---- build outputs / packaged artifacts ----
 /dist/
+/build/
 *.vpk
 *.self
 *.velf

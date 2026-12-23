@@ -2,8 +2,10 @@
 """Scan all .meta files under ref/OurTaikoPlay and resolve sprite GUIDs used by Ending*.anim."""
 import os, re, sys, json
 
-ROOTS = [r"D:\OurTaikoPlayV\ref\OurTaikoPlay", r"C:\Temp\OTPlayNijiiroSkin"]
-CLIPS = r"D:\OurTaikoPlayV\ref\OurTaikoPlay\Assets\OurTaiko\Generated\Clips"
+from otpv_paths import GAME, TOOLS, UPSTREAM
+
+ROOTS = [UPSTREAM]  # the skin is its DefaultSkin submodule
+CLIPS = os.path.join(GAME, "Generated", "Clips")
 
 # 1) collect GUIDs referenced by the four ending clips
 guid_re = re.compile(r"guid: ([0-9a-f]{32})")
@@ -34,7 +36,7 @@ for ROOT in ROOTS:
             continue
         m = meta_re.search(head)
         if m:
-            guid_map[m.group(1).decode()] = path[:-5]  # strip .meta
+            guid_map[m.group(1).decode()] = os.path.relpath(path[:-5], UPSTREAM).replace(os.sep, "/")  # strip .meta
         count += 1
 print(f"meta files scanned: {count}, guids: {len(guid_map)}", flush=True)
 
@@ -47,7 +49,7 @@ for g, clips in sorted(needed.items()):
     else:
         missing.append((g, sorted(set(clips))))
 
-with open(r"D:\OurTaikoPlayV\port\tools\ending_guid_map.json", "w", encoding="utf-8") as f:
+with open(os.path.join(TOOLS, "ending_guid_map.json"), "w", encoding="utf-8") as f:
     json.dump({"found": out, "missing": missing}, f, indent=1, ensure_ascii=False)
 
 print(f"found: {len(out)}  missing: {len(missing)}", flush=True)

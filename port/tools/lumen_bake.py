@@ -15,8 +15,10 @@ Output: port/app/src/result_clips.h
 import os
 import re
 
-ANIM = r"D:\OurTaikoPlayV\ref\OurTaikoPlay\Assets\OurTaiko\Animations"
-OUT = r"D:\OurTaikoPlayV\port\app\src\result_clips.h"
+from otpv_paths import APP_SRC, GAME
+
+ANIM = os.path.join(GAME, "Animations")
+OUT = os.path.join(APP_SRC, "result_clips.h")
 
 # (clip file, track, field) -> C symbol
 WANTS = [

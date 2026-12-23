@@ -5,18 +5,23 @@ cmake_minimum_required(VERSION 3.16)
 #  - Resources/Stage .otanim animations (rendered by src/otanim.c)
 #  - Fonts: ResourceHanRoundedCN-Heavy (UI) and 澶ф睙鎴峰嫎浜祦 (titles, converted OTF鈫扵TF)
 #
-# Prepare the staged assets first (also downsizes textures 1:1 with the Vita's 0.5 scale):
-#   python port/tools/optimize_assets.py --skin <skin/Graphics> ^
-#        --stage <OurTaikoPlay/Assets/OurTaiko/Resources/Stage> --fonts <ui.ttf,title.ttf> ^
-#        --out C:/Temp/otpv-assets
+# macOS: port/scripts/build-mac.sh runs everything below. By hand, from the repo root
+# (textures are also downsized 1:1 with the Vita's 0.5 scale):
+#   python port/tools/make_fonts.py --out build/fonts
+#   python port/tools/optimize_assets.py --skin <skin/Graphics> \
+#        --stage <OurTaikoPlay/Assets/OurTaiko/Resources/Stage> --fonts build/fonts --out build/assets
+#   python port/tools/don_bake.py
+#   cmake -S port/app -B build/vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-inline-functions
+#   cmake --build build/vita
 #
-#   cmake -S port/app -B C:/Temp/otpv-vita -G Ninja -DCMAKE_BUILD_TYPE=Release ^
-#         -DCMAKE_TOOLCHAIN_FILE="$env:VITASDK/share/vita.toolchain.cmake" ^
-#         -DOTPV_SKIN_DIR=C:/Temp/otpv-assets/skin ^
-#         -DOTPV_STAGE_DIR=C:/Temp/otpv-assets/stage ^
-#         -DOTPV_FONT_DIR=C:/Temp/otpv-assets/fonts ^
-#         -DOTPV_SOUND_DIR=C:/Temp/OTPlayNijiiroSkin/Sounds
-#   cmake --build C:/Temp/otpv-vita
+# Staged assets kept elsewhere: pass -DOTPV_SKIN_DIR / -DOTPV_STAGE_DIR / -DOTPV_FONT_DIR / -DOTPV_SOUND_DIR.
+
+if(NOT DEFINED ENV{VITASDK})
+  message(FATAL_ERROR "Set the VITASDK environment variable to the VitaSDK folder")
+endif()
+if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+  set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain file")
+endif()
 
 project(OurTaikoPlayV C CXX)
 
@@ -30,10 +35,11 @@ set(VITA_TITLEID  "OTPV00002")
 set(VITA_APPNAME  "OurTaikoPlayV")
 set(VITA_VERSION  "00.40")
 
-set(OTPV_SKIN_DIR  "C:/Temp/otpv-assets/skin"  CACHE PATH "Staged OTPlayNijiiroSkin Graphics folder")
-set(OTPV_STAGE_DIR "C:/Temp/otpv-assets/stage" CACHE PATH "Staged .otanim folder (header/scene/footer/dancers)")
-set(OTPV_FONT_DIR  "C:/Temp/otpv-assets/fonts" CACHE PATH "ui.ttf and title.ttf")
-set(OTPV_SOUND_DIR "C:/Temp/OTPlayNijiiroSkin/Sounds" CACHE PATH "OTPlayNijiiroSkin Sounds folder")
+get_filename_component(OTPV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(OTPV_SKIN_DIR  "${OTPV_ROOT}/build/assets/skin"  CACHE PATH "Staged OTPlayNijiiroSkin Graphics folder")
+set(OTPV_STAGE_DIR "${OTPV_ROOT}/build/assets/stage" CACHE PATH "Staged .otanim folder (header/scene/footer/dancers)")
+set(OTPV_FONT_DIR  "${OTPV_ROOT}/build/assets/fonts" CACHE PATH "ui.ttf and title.ttf")
+set(OTPV_SOUND_DIR "${OTPV_ROOT}/ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Sounds" CACHE PATH "OTPlayNijiiroSkin Sounds folder")
 
 if(NOT EXISTS "${OTPV_SKIN_DIR}/game/lane/drum.png")
   message(FATAL_ERROR "Staged skin not found at OTPV_SKIN_DIR=${OTPV_SKIN_DIR}")

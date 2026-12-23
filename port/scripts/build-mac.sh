@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Build OurTaikoPlayV.vpk on macOS. Everything is written under build/ (git-ignored).
+#
+#   port/scripts/build-mac.sh            prepare assets if they are missing, then build
+#   port/scripts/build-mac.sh --assets   prepare the assets again first
+#
+# Needs VitaSDK ($VITASDK, default ~/vitasdk) with:
+#   vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2
+# and OurTaikoPlay with its submodules and LFS files ($OTPV_UPSTREAM, default ref/OurTaikoPlay).
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+build=$root/build
+export VITASDK=${VITASDK:-$HOME/vitasdk}
+export OTPV_UPSTREAM=${OTPV_UPSTREAM:-$root/ref/OurTaikoPlay}
+export OTPV_ASSETS=$build/assets
+game=$OTPV_UPSTREAM/Assets/OurTaiko
+skin=$game/DefaultSkin
+
+die() { printf 'build-mac: %s\n' "$*" >&2; exit 1; }
+
+[[ -x $VITASDK/bin/arm-vita-eabi-gcc ]] || die "no VitaSDK at $VITASDK"
+[[ -f $VITASDK/arm-vita-eabi/lib/libvita2d.a ]] || die "libvita2d is missing; see the vdpm line in this script"
+[[ -f $skin/Graphics/game/lane/drum.png ]] || die "no skin at $skin; run: git submodule update --init"
+if head -c 64 "$skin/Graphics/game/lane/drum.png" | grep -q git-lfs; then
+  die "the skin holds Git LFS pointers; run 'git lfs pull' in $skin"
+fi
+
+python=$build/venv/bin/python
+[[ -x $python ]] || python3 -m venv "$build/venv"
+"$python" -c 'import PIL, numpy, fontTools, cmake, ninja' 2>/dev/null ||
+  "$python" -m pip install -q cmake ninja pillow numpy fonttools
+export PATH=$VITASDK/bin:$build/venv/bin:$PATH
+
+if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/skin/don/don3d.bin ]]; then
+  "$python" "$root/port/tools/make_fonts.py" --out "$build/fonts"
+  "$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" \
+    --stage "$game/Resources/Stage" --fonts "$build/fonts" --out "$OTPV_ASSETS"
+  "$python" "$root/port/tools/don_bake.py"
+fi
+
+# VitaSDK's vita_create_vpk splits its file list on spaces, so a checkout such as
+# "~/Application Support/..." is built through a symlink whose path has none.
+tree=$root
+if [[ $root == *' '* ]]; then
+  tree=/tmp/otpv-$(id -u)-$(printf '%s' "$root" | shasum | cut -c1-12)
+  ln -sfn "$root" "$tree"
+  [[ $(cd "$tree" && pwd -P) == "$root" ]] || die "$tree does not lead to $root"
+fi
+
+cmake -S "$tree/port/app" -B "$tree/build/vita" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS=-fno-inline-functions -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
+cmake --build "$tree/build/vita"
+printf 'built %s\n' "$build/vita/OurTaikoPlayV.vpk"

@@ -31,29 +31,50 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`make_fonts.py`（字体转换）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
 
-## 构建（Windows + VitaSDK）
+## 构建
 
-前置：VitaSDK（`$env:VITASDK`）、CMake、Python 3 + Pillow、上游工程（皮肤 / 音效 / 舞台动画 / GLB）。
+前置：VitaSDK（`VITASDK` 环境变量）、CMake、Ninja、Python 3 + Pillow / NumPy / fontTools，以及上游工程
+（含皮肤子模块与 LFS 文件，默认放在 `ref/OurTaikoPlay`）：
+
+```bash
+git clone --recurse-submodules https://github.com/OurTaiko/OurTaikoPlay.git ref/OurTaikoPlay
+git -C ref/OurTaikoPlay lfs pull
+git -C ref/OurTaikoPlay submodule foreach --recursive "git lfs pull"
+vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2
+```
+
+素材和构建产物都写到 `build/`（已被 git 忽略）。上游或素材放在别处时，设置环境变量
+`OTPV_UPSTREAM` / `OTPV_ASSETS`，并给 CMake 传 `-DOTPV_SKIN_DIR` 等参数。
+
+### macOS
+
+```bash
+port/scripts/build-mac.sh            # 首次会自动准备素材；加 --assets 可强制重做
+```
+
+产物是 `build/vita/OurTaikoPlayV.vpk`。VitaSDK 默认取 `~/vitasdk`，Python 依赖与 CMake 装在 `build/venv`。
+
+### Windows
 
 ```powershell
-# 1. staging 皮肤、.otanim 舞台素材、字体（输出目录自定义）
-python port/tools/optimize_assets.py --skin <OTPlayNijiiroSkin/Graphics> `
-    --stage <OurTaikoPlay/Assets/OurTaiko/Resources/Stage> `
-    --fonts <ui.ttf,title.ttf> --out C:/Temp/otpv-assets
+# 1. 字体，以及皮肤、.otanim 舞台素材的 staging
+python port/tools/make_fonts.py
+python port/tools/optimize_assets.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics `
+    --stage ref/OurTaikoPlay/Assets/OurTaiko/Resources/Stage --fonts build/fonts --out build/assets
 
-# 2. 烘 3D Don（输出到 <staging>/skin/don；重跑 optimize_assets 后仍需再跑一次）
-python port/tools/don_bake.py C:/Temp/otpv-assets/skin/don
+# 2. 烘 3D Don（重跑 optimize_assets 后仍需再跑一次）
+python port/tools/don_bake.py
 
-# 3. 配置并构建 VPK
+# 3. 配置并构建 VPK（仓库路径不要带空格，VitaSDK 的打包宏会按空格切开）
 $env:PATH = "<cmake bin>;$env:VITASDK\bin;$env:PATH"
-cmake -S port/app -B C:/Temp/otpv-vita -DCMAKE_C_FLAGS=-fno-inline-functions
-cmake --build C:/Temp/otpv-vita
-# 产物：C:/Temp/otpv-vita/OurTaikoPlayV.vpk（安装到 ux0:app/OTPV00002）
+cmake -S port/app -B build/vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-inline-functions
+cmake --build build/vita
+# 产物：build/vita/OurTaikoPlayV.vpk（安装到 ux0:app/OTPV00002）
 ```
 
 主机回归（不依赖 Vita）：`powershell -ExecutionPolicy Bypass -File port/tools/preview.ps1 -Out <输出目录> -Songs <Songs 目录>`，

@@ -3,18 +3,19 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-V = Path(os.environ["USERPROFILE"]) / "vitasdk"
+ROOT = Path(__file__).resolve().parents[1]
+V = Path(os.environ.get("VITASDK") or Path.home() / "vitasdk")
 B = V / "bin"
-CORE = Path(r"D:\OurTaikoPlayV\port\rust\target\armv7-sony-vita-newlibeabihf\release\libourtaiko_core.a")
-INC_RUST = Path(r"D:\OurTaikoPlayV\port\rust\include")
-MAIN_SRC = Path(r"D:\OurTaikoPlayV\port\spike\main.c")
+CORE = ROOT / "port" / "rust" / "target" / "armv7-sony-vita-newlibeabihf" / "release" / "libourtaiko_core.a"
+INC_RUST = ROOT / "port" / "rust" / "include"
+MAIN_SRC = ROOT / "port" / "spike" / "main.c"
 env = os.environ.copy()
 env["PATH"] = str(B) + os.pathsep + env["PATH"]
 env["VITASDK"] = str(V)
 
-CC = str(B / "arm-vita-eabi-gcc.exe")
-AR = str(B / "arm-vita-eabi-ar.exe")
-VEC = str(B / "vita-elf-create.exe")
+CC = str(B / "arm-vita-eabi-gcc")
+AR = str(B / "arm-vita-eabi-ar")
+VEC = str(B / "vita-elf-create")
 
 CFLAGS = ["-Wl,-q", "-O3", "-DNDEBUG", "-O2", "-ffp-contract=off", "-Wall", "-Wextra"]
 
@@ -35,7 +36,7 @@ def run(cmd, cwd):
     return r
 
 
-with tempfile.TemporaryDirectory(dir=r"D:\OurTaikoPlayV\build", prefix="otrepro-") as td:
+with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="otrepro-") as td:
     w = Path(td)
 
     def build(tag, src: Path):

@@ -5,8 +5,8 @@ into a C header for the Vita port (26-layer逐层动画回放).
 Sources (authoritative, per docs/pc28):
   ref/OurTaikoPlay/Assets/OurTaiko/Generated/Ending.prefab        (26 Layer Image nodes)
   ref/OurTaikoPlay/Assets/OurTaiko/Generated/Clips/Ending*.anim   (keyframes)
-  C:/Temp/OTPlayNijiiroSkin/Graphics/game/ending/*.png            (original sprites)
-  port/tools/ending_guid_map.json                                  (GUID -> asset path)
+  ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics/game/ending/*.png  (original sprites)
+  port/tools/ending_guid_map.json                                  (GUID -> path in OurTaikoPlay)
 
 Outputs:
   port/app/src/ending_clips.h     generated C data + sampler declarations
@@ -27,11 +27,13 @@ import os
 import re
 import struct
 
-REF = r"D:\OurTaikoPlayV\ref\OurTaikoPlay\Assets\OurTaiko\Generated"
+from otpv_paths import APP_SRC, GAME, TOOLS
+
+REF = os.path.join(GAME, "Generated")
 CLIPS_DIR = os.path.join(REF, "Clips")
-GUID_MAP = r"D:\OurTaikoPlayV\port\tools\ending_guid_map.json"
-OUT_HEADER = r"D:\OurTaikoPlayV\port\app\src\ending_clips.h"
-OUT_MANIFEST = r"D:\OurTaikoPlayV\port\tools\ending_manifest.txt"
+GUID_MAP = os.path.join(TOOLS, "ending_guid_map.json")
+OUT_HEADER = os.path.join(APP_SRC, "ending_clips.h")
+OUT_MANIFEST = os.path.join(TOOLS, "ending_manifest.txt")
 
 CLIP_ORDER = ["EndingFail", "EndingClear", "EndingFullCombo", "EndingDonderful"]
 IMAGE_SCRIPT_GUID = "fe87c0e1cc204ed48ad3b37840f39efc"  # UnityEngine.UI Image

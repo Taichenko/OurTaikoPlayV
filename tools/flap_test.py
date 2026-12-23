@@ -3,20 +3,21 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-V = Path(os.environ["USERPROFILE"]) / "vitasdk"
+ROOT = Path(__file__).resolve().parents[1]
+V = Path(os.environ.get("VITASDK") or Path.home() / "vitasdk")
 B = V / "bin"
-CORE = Path(r"D:\OurTaikoPlayV\port\rust\target\armv7-sony-vita-newlibeabihf\release\libourtaiko_core.a")
-INC = Path(r"D:\OurTaikoPlayV\port\rust\include")
+CORE = ROOT / "port" / "rust" / "target" / "armv7-sony-vita-newlibeabihf" / "release" / "libourtaiko_core.a"
+INC = ROOT / "port" / "rust" / "include"
 env = os.environ.copy()
 env["PATH"] = str(B) + os.pathsep + env["PATH"]
 env["VITASDK"] = str(V)
 
 # 1) Re-run vita-elf-create on the original failing spike ELF several times.
-spike = Path(r"D:\OurTaikoPlayV\build\spike\ourtaiko_spike")
+spike = ROOT / "build" / "spike" / "ourtaiko_spike"
 print("== original spike ELF ==")
 for i in range(3):
-    out = Path(r"D:\OurTaikoPlayV\build\spike") / f"retry{i}.velf"
-    r = subprocess.run([str(B / "vita-elf-create.exe"), str(spike), str(out)],
+    out = ROOT / "build" / "spike" / f"retry{i}.velf"
+    r = subprocess.run([str(B / "vita-elf-create"), str(spike), str(out)],
                        capture_output=True, text=True, env=env)
     print(f"  run {i}: rc={r.returncode} velf={out.exists()}")
 
@@ -33,19 +34,19 @@ BODY = '{ (void)ot_version(); } { (void)ot_travel_default(); } { (void)ot_note_h
        '{ (void)ot_gogo_at(0, 0.0, 0); } { (void)ot_face_at(0, 0.0); }'
 print("== cum22 rebuilt in fresh dirs ==")
 for i in range(5):
-    with tempfile.TemporaryDirectory(dir=r"D:\OurTaikoPlayV\build", prefix="otflap-") as td:
+    with tempfile.TemporaryDirectory(dir=ROOT / "build", prefix="otflap-") as td:
         w = Path(td)
         src = w / f"c{i}.c"
         src.write_text('#include "ourtaiko_core.h"\nint main(void){ ' + BODY + ' return 0; }\n')
         elf = w / f"c{i}.elf"
         r = subprocess.run([
-            str(B / "arm-vita-eabi-gcc.exe"), "-Wl,-q", "-O2", "-I", str(INC), str(src),
+            str(B / "arm-vita-eabi-gcc"), "-Wl,-q", "-O2", "-I", str(INC), str(src),
             "-Wl,--start-group", str(CORE), "-Wl,--end-group", "-Wl,--gc-sections",
             "-lSceLibKernel_stub", "-lpthread", "-lc", "-lm", "-o", str(elf),
         ], capture_output=True, text=True, env=env, cwd=w)
         if r.returncode != 0:
             print(f"  run {i}: LINK FAIL")
             continue
-        r2 = subprocess.run([str(B / "vita-elf-create.exe"), str(elf), str(w / f"c{i}.velf")],
+        r2 = subprocess.run([str(B / "vita-elf-create"), str(elf), str(w / f"c{i}.velf")],
                             capture_output=True, text=True, env=env, cwd=w)
         print(f"  run {i}: elf={elf.stat().st_size} vec={r2.returncode}")
