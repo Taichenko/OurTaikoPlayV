@@ -46,7 +46,7 @@ static double g_song_offset_ms = 0.0;
 // The chart's clock runs for LEAD_IN_MS before the audio starts (OurTaikoPlay player.rs LEAD_IN).
 // Positive TJA OFFSET moves the chart earlier relative to the audio, so it is added to the clock,
 // not to the pre-roll.
-#define SONG_LEAD_MS 2200
+#define SONG_LEAD_MS 2582
 static volatile int g_song_started = 0;
 static volatile float g_song_fade = 1.0f;
 static int g_has_bgm = 0;

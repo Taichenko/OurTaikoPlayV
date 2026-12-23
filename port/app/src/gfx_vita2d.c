@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vita2d.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_OUTLINE_H
 
 // Internal libvita2d GXP shaders and active fragment program slots (verified via arm-vita-eabi-nm).
 extern const SceGxmProgram color_v_gxp_start;
@@ -180,6 +183,13 @@ typedef struct Freed {
 } Freed;
 static Freed* g_freed;
 static unsigned g_frame;
+static vita2d_texture* g_linear_screen;
+static int g_linear_state;  // 0 not tried, 1 ready, -1 failed
+static int g_linear;        // drawing into it
+static int g_linear_kept;
+// The buffer on the display, and the ones there before. vita2d turns three of them round and tells only
+// the one last swapped to: a frame is drawn into the one from two swaps earlier.
+static void* g_shown[3];
 static int g_drawing;
 
 static void free_older_than(unsigned age) {
@@ -212,6 +222,9 @@ static int free_now(void) {
 void gfx_vita_fini(void) {
   free_now();
   model_fini();
+  if (g_linear_screen) vita2d_free_texture(g_linear_screen);
+  g_linear_screen = NULL;
+  gfx_glyph_done();
   fini_blend_programs();
   for (int i = 0; i < GFX_FONT_FACES; ++i) {
     if (g_fonts[i]) { vita2d_free_font(g_fonts[i]); g_fonts[i] = NULL; }
@@ -227,6 +240,9 @@ void gfx_vita_begin(void) {
   ++g_frame;
   free_older_than(FREE_AFTER);
   refresh_fonts();
+  g_shown[2] = g_shown[1];
+  g_shown[1] = g_shown[0];
+  g_shown[0] = vita2d_get_current_fb();
   vita2d_start_drawing();
   g_drawing = 1;
   vita2d_clear_screen();
@@ -238,6 +254,71 @@ void gfx_vita_end(void) {
   g_drawing = 0;
   vita2d_common_dialog_update();  // the keyboard, when it is up
   vita2d_swap_buffers();
+}
+
+// ---------------------------------------------------------------- linear light
+// The GPU does the conversions itself: a texture in gamma mode is read as light, a surface in gamma
+// mode stores light as the values the display wants, and in between the blending is of light.
+static int linear_create(void) {
+  g_linear_screen = vita2d_create_empty_texture_rendertarget(OTPV_SCREEN_W, OTPV_SCREEN_H, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8);
+  if (!g_linear_screen) return 0;
+  // Blending leaves alphas under 1 in it; it is shown as opaque all the same.
+  sceGxmTextureSetFormat(&g_linear_screen->gxm_tex, SCE_GXM_TEXTURE_FORMAT_X8U8U8U8_1BGR);
+  if (sceGxmColorSurfaceSetGammaMode(&g_linear_screen->gxm_sfc, SCE_GXM_COLOR_SURFACE_GAMMA_BGR) < 0) return 0;
+  // Half of white over black: 188 as light, 128 where the surface's mode went unheeded. Vita3K shows
+  // the CPU nothing of what its GPU drew.
+  vita2d_start_drawing_advanced(g_linear_screen, 0);
+  vita2d_draw_rectangle(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGB(0, 0, 0));
+  vita2d_draw_rectangle(0, 0, 64, 64, OTPV_RGBA(255, 255, 255, 128));
+  vita2d_end_drawing();
+  vita2d_wait_rendering_done();
+  const uint8_t* at = (const uint8_t*)vita2d_texture_get_datap(g_linear_screen);
+  const int half = at[8 * vita2d_texture_get_stride(g_linear_screen) + 8 * 4];
+  sceClibPrintf("OTPV_LINEAR half=%d\n", half);
+  return half < 118 || half > 138;
+}
+
+int gfx_linear_ready(void) {
+  if (!g_linear_state) {
+    g_linear_state = linear_create() ? 1 : -1;
+    if (g_linear_state < 0 && g_linear_screen) {
+      vita2d_wait_rendering_done();
+      vita2d_free_texture(g_linear_screen);
+      g_linear_screen = NULL;
+    }
+    sceClibPrintf("OTPV_LINEAR ready=%d\n", g_linear_state);
+  }
+  return g_linear_state > 0;
+}
+
+void gfx_linear_begin(int keep) {
+  if (g_linear_state <= 0 || !g_drawing || g_linear || !g_shown[2]) return;
+  vita2d_end_drawing();
+  vita2d_start_drawing_advanced(g_linear_screen, 0);
+  g_linear = 1;
+  g_linear_kept = keep;
+  if (!keep) {
+    vita2d_draw_rectangle(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGB(0, 0, 0));
+    return;
+  }
+  // The frame so far, read out of the display buffer.
+  static vita2d_texture shown;
+  sceGxmTextureInitLinear(&shown.gxm_tex, g_shown[2], SCE_GXM_TEXTURE_FORMAT_X8U8U8U8_1BGR, OTPV_SCREEN_W, OTPV_SCREEN_H, 0);
+  sceGxmTextureSetGammaMode(&shown.gxm_tex, SCE_GXM_TEXTURE_GAMMA_BGR);
+  vita2d_draw_texture(&shown, 0, 0);
+}
+
+void gfx_linear_end(void) {
+  if (!g_linear) return;
+  g_linear = 0;
+  vita2d_end_drawing();
+  vita2d_start_drawing_advanced(NULL, 0);  // the frame goes on; vita2d's pool is not rewound
+  if (g_linear_kept) {
+    vita2d_draw_texture(g_linear_screen, 0, 0);
+    return;
+  }
+  vita2d_draw_rectangle(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGB(0, 0, 0));
+  vita2d_draw_texture_part(g_linear_screen, 0, 2, 0, 2, OTPV_SCREEN_W, OTPV_SCREEN_H - 4);
 }
 
 static uint32_t lerp_color(uint32_t a, uint32_t b, float t) {
@@ -465,6 +546,52 @@ void gfx_text_center_shadow(float cx, float y, uint32_t color, uint32_t shadow, 
   gfx_text_shadow(cx - w * 0.5f, y, color, shadow, scale, utf8);
 }
 
+// ---------------------------------------------------------------- single characters
+static FT_Library g_ft;
+static FT_Face g_ft_faces[GFX_FONT_FACES];
+
+static FT_GlyphSlot load_glyph(uint32_t c, float px) {
+  if (!g_ft && FT_Init_FreeType(&g_ft)) { g_ft = NULL; return NULL; }
+  FT_Face* face = &g_ft_faces[g_cur_face];
+  if (!*face && FT_New_Face(g_ft, g_atlas[g_cur_face].path, 0, face)) { *face = NULL; return NULL; }
+  if (FT_Set_Char_Size(*face, 0, (FT_F26Dot6)(px * 64.0f + 0.5f), 72, 72) ||
+      FT_Load_Char(*face, c, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)) return NULL;
+  return (*face)->glyph;
+}
+
+float gfx_glyph_advance(uint32_t c, float px) {
+  const FT_GlyphSlot slot = load_glyph(c, px);
+  return slot ? (float)slot->linearHoriAdvance / 65536.0f : 0;
+}
+
+int gfx_glyph(uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
+  memset(out, 0, sizeof *out);
+  FT_GlyphSlot slot = load_glyph(c, px);
+  if (!slot) return 0;
+  out->advance = (float)slot->linearHoriAdvance / 65536.0f;
+  FT_Outline_Translate(&slot->outline, (FT_Pos)(fx * 64.0f + 0.5f), -(FT_Pos)(fy * 64.0f + 0.5f));
+  if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) return 0;
+  const FT_Bitmap* b = &slot->bitmap;
+  if (!b->width || !b->rows) return 1;
+  out->cover = (uint8_t*)malloc((size_t)b->width * b->rows);
+  if (!out->cover) return 0;
+  out->w = (int)b->width;
+  out->h = (int)b->rows;
+  out->left = slot->bitmap_left;
+  out->top = -slot->bitmap_top;
+  for (int y = 0; y < out->h; ++y) memcpy(out->cover + y * out->w, b->buffer + y * b->pitch, (size_t)out->w);
+  return 1;
+}
+
+void gfx_glyph_done(void) {
+  for (int i = 0; i < GFX_FONT_FACES; ++i) {
+    if (g_ft_faces[i]) FT_Done_Face(g_ft_faces[i]);
+    g_ft_faces[i] = NULL;
+  }
+  if (g_ft) FT_Done_FreeType(g_ft);
+  g_ft = NULL;
+}
+
 // ---------------------------------------------------------------- textures
 GfxTexture* gfx_texture_load(const char* path) {
   if (!path || !*path) return NULL;
@@ -527,6 +654,24 @@ GfxTexture* gfx_picture_load(const char* path) {
   return g;
 }
 
+GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
+  vita2d_texture* t = vita2d_create_empty_texture((unsigned)w, (unsigned)h);
+  if (!t && free_now()) t = vita2d_create_empty_texture((unsigned)w, (unsigned)h);
+  if (!t) return NULL;
+  GfxTexture* g = (GfxTexture*)malloc(sizeof(GfxTexture));
+  if (!g) { vita2d_free_texture(t); return NULL; }
+  char* to = (char*)vita2d_texture_get_datap(t);
+  for (int y = 0; y < h; ++y) memcpy(to + (size_t)y * vita2d_texture_get_stride(t), px + y * w, (size_t)w * 4);
+  g->tex = t;
+  g->w = w;
+  g->h = h;
+  return g;
+}
+
+void gfx_texture_smooth(GfxTexture* tex) {
+  if (tex && tex->tex) vita2d_texture_set_filters(tex->tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+}
+
 void gfx_texture_free(GfxTexture* tex) {
   if (!tex) return;
   if (tex->tex) free_later(tex->tex);
@@ -539,6 +684,13 @@ int gfx_texture_height(const GfxTexture* tex) { return tex ? tex->h : 0; }
 void gfx_texture_draw_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh,
                          float dx, float dy, float dw, float dh, uint32_t tint) {
   if (!tex || !tex->tex || sw == 0.0f || sh <= 0.0f || dw <= 0.0f || dh <= 0.0f) return;
+  if (g_linear) {
+    vita2d_texture_set_filters(tex->tex, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    sceGxmTextureSetGammaMode(&tex->tex->gxm_tex, SCE_GXM_TEXTURE_GAMMA_BGR);
+    vita2d_draw_texture_tint_part_scale(tex->tex, dx, dy, sx, sy, sw, sh, dw / sw, dh / sh, tint);
+    sceGxmTextureSetGammaMode(&tex->tex->gxm_tex, SCE_GXM_TEXTURE_GAMMA_NONE);
+    return;
+  }
   // vita2d's part_scale takes a scale, not a size; negative sw mirrors horizontally.
   if (sw < 0.0f) {
     vita2d_draw_texture_tint_part_scale(tex->tex, dx + dw, dy, sx + sw, sy, -sw, sh,

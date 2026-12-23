@@ -1,0 +1,27 @@
+// The song loading curtain (SongTransition.cs): closes over song select, stays on frame 55 of
+// loading_song while the song loads, and opens over the play screen.
+#ifndef OTPV_CURTAIN_H
+#define OTPV_CURTAIN_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define CURTAIN_SEC 0.532f  // SceneSeconds, either way
+
+// The song it shows. Loads its pictures and writes its texts, one thing a call; 0 once all is there.
+int curtain_load(const char* title, const char* subtitle);
+// The line under the title: how an online song's files come along, or in red why they do not.
+void curtain_status(const char* text, int error);
+const char* curtain_status_text(void);
+// SongTransition.ShowTime: draws the closing or the opening half `t` seconds in.
+void curtain_draw(float t, int opening);
+// Whether that hides all of the screen behind it.
+int curtain_covers(float t, int opening);
+void curtain_free(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // OTPV_CURTAIN_H

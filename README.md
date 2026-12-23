@@ -32,7 +32,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`make_fonts.py`（字体转换）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
@@ -69,7 +69,8 @@ python port/tools/make_fonts.py
 python port/tools/optimize_assets.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics `
     --stage ref/OurTaikoPlay/Assets/OurTaiko/Resources/Stage --fonts build/fonts --out build/assets
 
-# 2. 烘 3D Don（重跑 optimize_assets 后仍需再跑一次）
+# 2. 加载过场的图、3D Don（重跑 optimize_assets 后仍需再跑一次）
+python port/tools/curtain_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics --out build/assets
 python port/tools/don_bake.py
 
 # 3. 配置并构建 VPK（仓库路径不要带空格，VitaSDK 的打包宏会按空格切开）

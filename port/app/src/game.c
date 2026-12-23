@@ -1,4 +1,5 @@
 #include "game.h"
+#include "curtain.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -50,7 +51,8 @@ static void play_windows(const OtpvGame* g, double* good, double* ok, double* ba
   }
 }
 
-#define LEAD_IN_MS -2200.0
+// PlayScene.Start: two seconds, counted from when the curtain has opened (50 + 532 ms).
+#define LEAD_IN_MS -2582.0
 #define END_HOLD_SEC 2.0
 
 // Localized labels: Vita system PVF font renders CJK cleanly; host preview uses ASCII.
@@ -1073,7 +1075,6 @@ static void change_option_value(OtpvGame* g, int direction) {
 // ---------------------------------------------------------------- song select
 #define COURSE_FADE_DELAY_MS 400.0
 #define COURSE_FADE_MS 483.0
-#define CURTAIN_SEC 0.532f  // SceneSwitcher's rainbow curtain, either way
 #define VIEW_FADE_SEC 0.15f  // SongJacketView, ScoreTableView
 #define OPTION_SLIDE_SEC 0.33333f
 
@@ -1172,6 +1173,7 @@ static void arrive(OtpvGame* g) {
     skin_evict("rating/");
     skin_evict("game/");
     stage_shutdown();
+    curtain_free();
     g->paused = 0;
     enter_select(g, g->sel_song);
   }
@@ -1420,6 +1422,7 @@ static float move_towards(float v, float to, float step) {
 }
 
 static void animate_select(OtpvGame* g, float dt_sec);
+static const char* visible_subtitle(const char* s);
 
 static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   g->sel_ms += dt_sec * 1000.0;
@@ -1441,12 +1444,17 @@ static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
     select_input(g, pressed);
   }
   if (g->screen != OTPV_SCREEN_SELECT) return;
+  // The curtain is made ready while the start voice speaks, so that nothing stops it on its way.
+  if (g->select_phase == 3) {
+    const OtpvSongEntry* song = &g->songs[g->sel_song];
+    const int more = curtain_load(song->title, visible_subtitle(song->subtitle));
+    while (more && !g->voice_playing && curtain_load(song->title, visible_subtitle(song->subtitle))) {}
+  }
   if (g->select_phase == 3 && !g->voice_playing) {
     g->screen = OTPV_SCREEN_LOADING;
     g->loading_timer = 0.0f;
     g->loading_step = 0;
     g->loading_error = -1;
-    g->loading_status[0] = 0;
     g->loading_files = g->songs[g->sel_song].server != 0;
     if (g->loading_files) online_prepare(&g->songs[g->sel_song]);
     return;
@@ -1791,7 +1799,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     g->intro_curtain_t += dt_sec;
     if (g->intro_curtain_t >= CURTAIN_SEC) {
       g->intro_curtain = 0;
-      skin_evict("global/rainbow_transition/");
+      curtain_free();
     }
   }
 
@@ -1840,8 +1848,8 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   // ---------------------------------------------------------------- Song Loading Curtain
   if (g->screen == OTPV_SCREEN_LOADING) {
     g->loading_timer += dt_sec;
-    // The curtain closes over song select (532 ms), SongLoadingScene parks it for minimumSeconds = 2
-    // and 50 ms go by, then it opens (frames 60..109) over the play scene.
+    // The curtain closes over song select, SongLoadingScene keeps it shut for minimumSeconds = 2, the
+    // play scene gets 50 ms more, then it opens over that.
     if (g->loading_timer < CURTAIN_SEC) {
       g->sel_ms += dt_sec * 1000.0;
       animate_select(g, dt_sec);
@@ -1857,7 +1865,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       if (pressed & OTPV_BTN_CROSS) online_cancel_prepare();
       OnlinePrepare files;
       online_prepare_state(&files);
-      snprintf(g->loading_status, sizeof g->loading_status, "%s", files.status);
+      curtain_status(files.status, files.state < 0);
       if (files.state < 0) g->loading_error = 0;
       if (files.state <= 0) return;
       OtpvSongEntry* song = &g->songs[g->sel_song];
@@ -1865,16 +1873,16 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       snprintf(song->ogg_path, sizeof song->ogg_path, "%s", files.ogg_path);
       song->offset_sec = files.offset_sec;
       g->loading_files = 0;
-      g->loading_status[0] = 0;
+      curtain_status("", 0);
     }
-    if (!loading && g->loading_timer >= CURTAIN_SEC + 2.0f + COVER_WAIT_SEC) {
+    if (!loading && g->loading_timer >= CURTAIN_SEC + 2.0f) {
       start_song(g);
       if (g->screen == OTPV_SCREEN_PLAY) {
         g->intro_curtain = 1;
-        g->intro_curtain_t = 0.0f;
+        g->intro_curtain_t = -COVER_WAIT_SEC;  // still shut, while the play screen is drawn for the first time
       } else {
         g->loading_error = 0;
-        snprintf(g->loading_status, sizeof g->loading_status, "无法加载谱面");
+        curtain_status("无法加载谱面", 1);
       }
     }
     return;
@@ -2808,9 +2816,12 @@ static void draw_select_background(const OtpvGame* g) {
              background_strip(i ? g->wheel.genre : g->wheel.previous_genre));
     GfxTexture* strip = skin_get(path);
     if (!strip) continue;
-    const float unit = (float)gfx_texture_height(strip) / 1080.0f;
-    gfx_texture_draw_uv(strip, move * unit, 0, 1920.0f * unit, 1080.0f * unit, 0, 2, 960, 540,
-                        white_a(i ? change : 1.0f));
+    // The strip is 2880 long and moves by up to 1920: a second one follows it (backgroundTiles).
+    const float w = (float)gfx_texture_width(strip), h = (float)gfx_texture_height(strip);
+    const float from = move * h / 1080.0f, first = fminf(w - from, 1920.0f * h / 1080.0f);
+    const float x = first * 540.0f / h;
+    gfx_texture_draw_uv(strip, from, 0, first, h, 0, 2, x, 540, white_a(i ? change : 1.0f));
+    if (x < 960) gfx_texture_draw_uv(strip, 0, 0, (960 - x) * h / 540.0f, h, x, 2, 960 - x, 540, white_a(i ? change : 1.0f));
   }
 }
 
@@ -3498,7 +3509,6 @@ static void chart_judge_shift(const OtpvLoadedChart* c, double now_ms,
   *out_y = (double)(long long)(result_y * 1.5);
 }
 
-static void draw_song_transition(const OtpvGame* g, float f, float info, int second);
 
 // PauseMenuView.cs: left drawer over the HUD column (498 wide), dark shades above and below the
 // unshaded lane band (240..588), header with title/song, Play section and 4 action rows.
@@ -3710,6 +3720,11 @@ static void draw_branch_lane(const OtpvGame* g, float lane_top, uint32_t backgro
 }
 
 static void render_play(const OtpvGame* g) {
+  // Behind the shut curtain only once, for the pictures it has yet to load.
+  if (g->intro_curtain && g->intro_curtain_t > -COVER_WAIT_SEC && curtain_covers(g->intro_curtain_t, 1)) {
+    curtain_draw(g->intro_curtain_t, 1);
+    return;
+  }
   // Stage: OurTaikoPlay's own .otanim backdrop (header band crossfades to the clear clip).
   gfx_grad_v(0, 0, 960, 544, OTPV_RGB(146, 66, 58), OTPV_RGB(84, 32, 40), 18);
   // StageView.Show: Gauge = GaugePoints / (MaximumPoints * ClearThreshold) = Points / ClearPoints;
@@ -4279,12 +4294,7 @@ static void render_play(const OtpvGame* g) {
   player_tag(g,0,448,1);
 
   // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
-  if (g->intro_curtain) {
-    const float t = g->intro_curtain_t;
-    const float f = 60.0f + (109.0f - 60.0f) * (t / 0.532f);
-    const float info = fmaxf(0.0f, fminf(1.0f, 1.0f - t / 0.133f));
-    draw_song_transition(g, f, info, 1);
-  }
+  if (g->intro_curtain) curtain_draw(g->intro_curtain_t, 1);
 
   if (g->ending_active) draw_ending(g);
 
@@ -4311,114 +4321,10 @@ static float st_poly(float f, const float* keys, int count) {
   return keys[(count - 1) * 2 + 1];
 }
 
-static void draw_song_transition(const OtpvGame* g, float f, float info, int second) {
-  (void)g;
-  const char* base = "global/rainbow_transition/";
-  char path[96];
-  const int full = (f >= 35.0f && f <= 78.0f);
-  if (full) {
-    snprintf(path, sizeof path, "%srainbow_bg.png", base);
-    dtex_r(path, 0.0f, 0.0f, 1920.0f, 1080.0f);
-  } else {
-    // CurtainLeft (#47@0) and CurtainRight (#49@1), 960*scale x 1080 centred at tx,540.
-    for (int side = 0; side < 2; ++side) {
-      float tx, sx;
-      if (f <= 5.0f) { tx = side ? 2160.0f : -240.0f; sx = 0.5f; }
-      else if (f < 34.0f) {
-        const float u = (f - 5.0f) / 29.0f;
-        tx = side ? 2160.0f - 720.0f * u : -240.0f + 720.0f * u;
-        sx = 0.5f + 0.5f * u;
-      } else if (f <= 79.0f) { tx = side ? 1440.0f : 480.0f; sx = 1.0f; }
-      else {
-        const float u = fminf(1.0f, (f - 79.0f) / 30.0f);
-        tx = side ? 1440.0f + 720.0f * u : 480.0f - 720.0f * u;
-        sx = 1.0f - 0.5f * u;
-      }
-      const float w = 960.0f * sx;
-      snprintf(path, sizeof path, "%srainbow_bg_top.png", base);
-      dtex_r(path, tx - w * 0.5f, 0.0f, w, 1080.0f);
-    }
-  }
-
-  // Additive RainbowGlow along the bottom (#55@3 alpha), at Glow (960,-824) 1920x512.
-  static const float glow_k[] = {35, 0.0f, 36, 0.0156f, 54, 0.2852f, 55, 0.3008f,
-                                 60, 0.3008f, 61, 0.2656f, 68, 0.0352f, 69, 0.0f};
-  const float ga = st_poly(f, glow_k, 8);
-  if (ga > 0.002f) {
-    gfx_set_blend(GFX_BLEND_ADD);
-    dtex_uv("global/rainbow_transition/rainbow_bg_bottom.png", 0.0f, 144.0f, 800.0f, 256.0f,
-            0.0f, 568.0f, 1920.0f, 512.0f, OTPV_RGBA(255, 255, 255, (uint32_t)(ga * 255.0f)));
-    gfx_set_blend(GFX_BLEND_ALPHA);
-  }
-
-  // Eleven RainbowStar sprites (#3@4 alpha), 128*scale at the scene's screen placements.
-  static const float star_k[] = {45, 0.0f, 55, 1.0f, 60, 1.0f, 69, 0.0f};
-  const float sa = st_poly(f, star_k, 4);
-  if (sa > 0.002f) {
-    static const float stars[11][3] = {
-        {209.75f, 542.55f, 0.59998f}, {92.35f, 283.00f, 0.47829f},
-        {154.20f, 330.75f, 0.26784f}, {292.35f, 246.35f, 0.44998f},
-        {1259.00f, 201.85f, 0.78998f}, {1845.70f, 228.45f, 0.37422f},
-        {1791.70f, 268.40f, 0.24998f}, {1388.50f, 664.80f, 0.44713f},
-        {1821.20f, 423.20f, 0.56000f}, {1472.00f, 607.70f, 0.25038f},
-        {552.60f, 628.95f, 0.74998f}};
-    for (int i = 0; i < 11; ++i) {
-      const float side = 128.0f * stars[i][2];
-      dtex_uv("global/rainbow_transition/rainbow_bg_bottom.png", 0.0f, 416.0f, 64.0f, 64.0f,
-              stars[i][0] - side * 0.5f, stars[i][1] - side * 0.5f, side, side,
-              OTPV_RGBA(255, 255, 255, (uint32_t)(sa * 255.0f)));
-    }
-  }
-
-  // Don / Katsu (loading_song tracks), 560x560 around (tx,ty); katsu mirrors x around 960.
-  const float dx = lumen_sample(&otpv_load_don_tx, f, 0), dy = lumen_sample(&otpv_load_don_ty, f, 0);
-  const float da = lumen_sample(&otpv_load_don_a, f, 0);
-  if (da > 0.002f) {
-    const uint32_t tint = OTPV_RGBA(255, 255, 255, (uint32_t)(da * 255.0f));
-    dtex_uv("global/rainbow_transition/chara_left.png", 0.0f, 0.0f, 280.0f, 280.0f,
-            dx - 280.0f, dy - 280.0f, 560.0f, 560.0f, tint);
-    dtex_uv("global/rainbow_transition/chara_right.png", 0.0f, 0.0f, 280.0f, 280.0f,
-            (1920.0f - dx) - 280.0f, dy - 280.0f, 560.0f, 560.0f, tint);
-  }
-
-  // Title band: RainbowBand 1600x256, centred (960,400), alpha = info.
-  const float bw = 1600.0f * (second ? 1.5f - 0.5f * info : 0.25f + 0.75f * info);
-  const float bh = 256.0f * (second ? 0.1f + 0.9f * info : 1.0f);
-  if (info > 0.002f) {
-    dtex_uv("global/rainbow_transition/rainbow_bg_bottom.png", 0.0f, 0.0f, 800.0f, 128.0f,
-            960.0f - bw * 0.5f, 400.0f - bh * 0.5f, bw, bh,
-            OTPV_RGBA(255, 255, 255, (uint32_t)(info * 255.0f)));
-    // Hint strip (chara_center.png) at Hint (960,-824) 1920x512, alpha = info.
-    dtex_uv("global/rainbow_transition/chara_center.png", 0.0f, 0.0f, 960.0f, 256.0f,
-            0.0f, 568.0f, 1920.0f, 512.0f, OTPV_RGBA(255, 255, 255, (uint32_t)(info * 255.0f)));
-  }
-
-  // Title / subtitle (Title 960,-382 1920x102.4; Subtitle 960,-462 1920x64).
-  if (g->song_count > 0) {
-    const OtpvSongEntry* s = &g->songs[g->sel_song];
-    const uint32_t ta = (uint32_t)(info * 255.0f);
-    sel_text_fit(960.0f, 382.0f, 64.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1,
-                 s->title);
-    sel_text_fit(960.0f, 462.0f, 40.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1,
-                 visible_subtitle(s->subtitle));
-    // SongTransition.status: how the files come along, or in red why they do not
-    if (!second)
-      sel_text_fit(960, 524, 34, 1600, with_alpha(g->loading_error >= 0 ? OTPV_RGB(255, 89, 89) : WHITE, info), 1,
-                   g->loading_status);
-  }
-}
-
 static void render_loading(const OtpvGame* g) {
-  // The closing half runs over the song-select screen (frames 5..55); frame 55 is parked while loading.
-  const float t = g->loading_timer;
-  if (t < CURTAIN_SEC || g->loading_error >= 0) render_select(g);
-  float f = 55.0f;
-  float info = 1.0f;
-  if (t < CURTAIN_SEC) {
-    f = 5.0f + (55.0f - 5.0f) * (t / CURTAIN_SEC);
-    info = fmaxf(0.0f, fminf(1.0f, (t - 0.266f) / 0.266f));
-  }
-  draw_song_transition(g, f, info, 0);
+  // The closing half runs over song select; frame 55 stays while the song loads.
+  if (!curtain_covers(g->loading_timer, 0)) render_select(g);
+  curtain_draw(g->loading_timer, 0);
 }
 
 static float lumen_pop(const OtpvLumen* c, float land_ms, float now_ms) {
@@ -4943,6 +4849,7 @@ static void render_result(const OtpvGame* g) {
 }
 
 void game_prepare(const OtpvGame* g) {
+  if (g->screen == OTPV_SCREEN_SELECT && g->select_phase == 3) gfx_linear_ready();  // for the curtain
   if (g->don_scene != OTPV_DON_NONE) don3d_prepare();
 }
 

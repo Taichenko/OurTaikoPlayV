@@ -219,7 +219,6 @@ typedef struct {
   int loading_step;      // how many of the play screen's pictures are in, -1 once all are
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
-  char loading_status[192];
   float intro_curtain_t; // SongTransition opening half over the play scene
   int intro_curtain;
   int ending_active;     // EndingView clip over the stopped play screen

@@ -16,7 +16,7 @@
 static FILE* g_script;
 static char g_dir[128], g_shot[64];
 static char g_act[16], g_args[200];
-static int g_wait, g_have;
+static int g_wait, g_have, g_still;
 static struct { int left, frames; float x, y, dx, dy; } g_drag;
 
 // How long the Cortex-A9 takes for the same loops is known from its cycle counts, so what they take
@@ -80,6 +80,8 @@ static uint32_t buttons(const char* names) {
   return out;
 }
 
+int bench_still(void) { return g_still > 0 && g_still--; }
+
 uint32_t bench_input(OtpvGame* g, uint32_t* held) {
   if (g_drag.left) {
     g_drag.x += g_drag.dx;
@@ -117,6 +119,10 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     g_drag.dy = (y2 - y) / (float)frames;
   } else if (!strcmp(g_act, "shot")) {
     snprintf(g_shot, sizeof g_shot, "%.60s", g_args);
+    sceClibPrintf("OTPV_BENCH at sel_ms=%d closing_us=%d opening_us=%d %s\n", (int)g->sel_ms, (int)(g->loading_timer * 1e6f),
+                  g->intro_curtain ? (int)(g->intro_curtain_t * 1e6f) : -1, g_shot);
+  } else if (!strcmp(g_act, "still")) {
+    g_still = atoi(g_args);
   } else if (!strcmp(g_act, "note")) {
     sceClibPrintf("OTPV_BENCH %s\n", g_args);
   } else if (!strcmp(g_act, "quit")) {

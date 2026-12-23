@@ -29,7 +29,7 @@ SKIN_DIRS = [
     "game/branch", "game/kusudama", "game/judge_counter",
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
-    "global/course_guide", "global/rainbow_transition", "ui/material_symbols",
+    "global/course_guide", "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
     "rating", "multi",
 ]
 # Of multi/ (the online rooms' art) only what ChartRatingPrompt is drawn with.
@@ -65,7 +65,6 @@ HALF_PNG_PREFIXES = [
     "game/gogo_time/explosion/",
     "game/kusudama/",
     "game/rank_result_anim/",
-    "global/rainbow_transition/",
     "result/background/bg_cloud",
     "result/bottom/",
     "result/crown/crown_",

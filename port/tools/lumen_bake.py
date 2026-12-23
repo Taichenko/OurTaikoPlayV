@@ -15,7 +15,7 @@ The source (ResultBoard.cs) samples these with `frame = first + (ms - cue) * 0.0
   folder_board / song_board / cursor_glow / song_board_ura / credit_side   song select
 
   entry_bg / credit_row / credit_fade / mode_board         Entry
-  loading_song                                             the loading curtain's Dons
+  loading_song                                             the loading curtain
 
 Output: port/app/src/result_clips.h, select_clips.h, menu_clips.h
 """
@@ -143,6 +143,15 @@ MENU_WANTS = [
     ("loading_song.txt", "don", "tx", "LOAD_DON_TX"),
     ("loading_song.txt", "don", "ty", "LOAD_DON_TY"),
     ("loading_song.txt", "don", "a", "LOAD_DON_A"),
+    ("loading_song.txt", "katsu", "tx", "LOAD_KATSU_TX"),
+    ("loading_song.txt", "katsu", "ty", "LOAD_KATSU_TY"),
+    ("loading_song.txt", "katsu", "a", "LOAD_KATSU_A"),
+    ("loading_song.txt", "#47@0", "tx", "LOAD_LEFT_TX"),
+    ("loading_song.txt", "#47@0", "sx", "LOAD_LEFT_SX"),
+    ("loading_song.txt", "#49@1", "tx", "LOAD_RIGHT_TX"),
+    ("loading_song.txt", "#49@1", "sx", "LOAD_RIGHT_SX"),
+    ("loading_song.txt", "#55@3", "a", "LOAD_GLOW_A"),
+    ("loading_song.txt", "#3@4", "a", "LOAD_STARS_A"),
 ]
 MENU_LABELS = [("credit_row.txt", "CREDIT_CHOOSE", "choose"),
                ("mode_board.txt", "MODE_ON", "select_on"),

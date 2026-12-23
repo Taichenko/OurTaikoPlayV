@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $port=(Resolve-Path "$PSScriptRoot/..").Path
 $src="$port/app/src"
 New-Item -ItemType Directory -Force $Out | Out-Null
-$objects=foreach($name in 'game','main_host','gfx_soft','skin','stage','otanim','don3d','branch','wheel','lumen','result_seq','ui_font','panel','search','settings','prompts','login','qr') {
+$objects=foreach($name in 'game','main_host','gfx_soft','skin','stage','otanim','don3d','branch','wheel','lumen','result_seq','ui_font','panel','curtain','search','settings','prompts','login','qr') {
   $obj="$Out/$name.o"
   gcc -O2 "-I$src" -c "$src/$name.c" -o $obj
   if ($LASTEXITCODE) {throw "gcc: $name"}

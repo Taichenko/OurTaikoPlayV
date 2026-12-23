@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "../src/curtain.h"
 #include "../src/game.h"
 #include "../src/json.h"
 #include "../src/net.h"
@@ -361,8 +362,8 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(game.screen == OTPV_SCREEN_LOADING);
-  CHECK(wait_until([] { press(0); return game.loading_error >= 0; }) && !strcmp(game.loading_status, "无法解码音频"));
-  if (failures) printf("song=%s status=%s\n", game.songs[game.sel_song].online_id, game.loading_status);
+  CHECK(wait_until([] { press(0); return game.loading_error >= 0; }) && !strcmp(curtain_status_text(), "无法解码音频"));
+  if (failures) printf("song=%s status=%s\n", game.songs[game.sel_song].online_id, curtain_status_text());
   for (int i = 0; i < 400 && game.screen != OTPV_SCREEN_SELECT; ++i) press(0);
   settle();
   CHECK(game.screen == OTPV_SCREEN_SELECT);

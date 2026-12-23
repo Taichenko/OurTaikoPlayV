@@ -79,6 +79,31 @@ void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float
 // uv = texture coordinates in texels (0..width, 0..height, v down); nverts is a multiple of 3.
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts,
                            uint32_t tint);
+// Reads the texture bilinearly from now on, for a picture that stretches or stops between pixels.
+void gfx_texture_smooth(GfxTexture* tex);
+// A texture of `w` x `h` colours, row by row.
+GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h);
+
+// One character of the current font, `px` pixels to the em, its origin (fx, fy) into a pixel.
+typedef struct {
+  uint8_t* cover;  // w x h, 0..255, malloc'd; NULL for a blank
+  int left, top;   // of the first of them from the origin's pixel, down
+  int w, h;
+  float advance;
+} GfxGlyph;
+int gfx_glyph(uint32_t c, float px, float fx, float fy, GfxGlyph* out);
+float gfx_glyph_advance(uint32_t c, float px);
+void gfx_glyph_done(void);  // lets go of what the calls keep open
+
+// ---- linear light (the song curtain) ----
+// Upstream is a project in Unity's Linear colour space: what is see-through there mixes as light, not
+// as the values stored. From begin to end, textures (white tint, any alpha) are drawn that way and
+// bilinearly into a screen of their own, which end puts in place of what was drawn before. That starts
+// as what was drawn before (`keep`), or as black, which then stays above and below the 960x540 picture.
+int gfx_linear_ready(void);  // makes that screen, between frames; 0: begin and end do nothing
+void gfx_linear_begin(int keep);
+void gfx_linear_end(void);
+
 // Solid-colour triangles (the 3D Don's outline pass), one colour for the whole batch.
 void gfx_solid_tris(const float* xy, int nverts, uint32_t color);
 

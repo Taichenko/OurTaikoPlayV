@@ -409,6 +409,27 @@ void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8) {
   }
 }
 
+int gfx_glyph(uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
+  memset(out, 0, sizeof *out);
+  HostFont* f = &g_hfonts[g_hcur_face];
+  if (!f->ready) return 0;
+  const float s = stbtt_ScaleForMappingEmToPixels(&f->info, px);
+  int advance = 0, bearing = 0;
+  stbtt_GetCodepointHMetrics(&f->info, (int)c, &advance, &bearing);
+  out->advance = (float)advance * s;
+  out->cover = stbtt_GetCodepointBitmapSubpixel(&f->info, s, s, fx, fy, (int)c, &out->w, &out->h, &out->left, &out->top);
+  return 1;
+}
+
+float gfx_glyph_advance(uint32_t c, float px) {
+  HostFont* f = &g_hfonts[g_hcur_face];
+  int advance = 0, bearing = 0;
+  if (f->ready) stbtt_GetCodepointHMetrics(&f->info, (int)c, &advance, &bearing);
+  return f->ready ? (float)advance * stbtt_ScaleForMappingEmToPixels(&f->info, px) : 0;
+}
+
+void gfx_glyph_done(void) {}
+
 void gfx_text_ring(float x, float y, float r, uint32_t color, float scale, const char* utf8) {
   for (int i = 0; i < 8; ++i) {
     const float a = i * 0.78539816f;
@@ -534,7 +555,82 @@ struct GfxTexture {
   uint32_t* px;
   int w;
   int h;
+  int smooth;
 };
+
+void gfx_texture_smooth(GfxTexture* tex) { if (tex) tex->smooth = 1; }
+
+GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
+  GfxTexture* t = (GfxTexture*)calloc(1, sizeof *t);
+  if (!t) return NULL;
+  t->px = (uint32_t*)malloc((size_t)w * (size_t)h * 4);
+  if (!t->px) { free(t); return NULL; }
+  memcpy(t->px, px, (size_t)w * (size_t)h * 4);
+  t->w = w;
+  t->h = h;
+  return t;
+}
+
+// ---- linear light: as the console's GPU does it, 8 bits of light a channel in between ----
+static uint8_t g_light[OTPV_SCREEN_W * OTPV_SCREEN_H][3];
+static int g_linear, g_linear_kept;
+
+static float light_of(float v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); }
+static float value_of(float v) { return v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f; }
+
+int gfx_linear_ready(void) { return 1; }
+
+void gfx_linear_begin(int keep) {
+  g_linear = 1;
+  g_linear_kept = keep;
+  for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)
+    for (int k = 0; k < 3; ++k)
+      g_light[i][k] = keep ? (uint8_t)(light_of((float)(g_fb[i] >> (8 * k) & 0xFF) / 255.0f) * 255.0f + 0.5f) : 0;
+}
+
+void gfx_linear_end(void) {
+  g_linear = 0;
+  for (int y = 0; y < OTPV_SCREEN_H; ++y)
+    for (int x = 0; x < OTPV_SCREEN_W; ++x) {
+      uint32_t c[3] = {0, 0, 0};
+      for (int k = 0; (g_linear_kept || (y >= 2 && y < OTPV_SCREEN_H - 2)) && k < 3; ++k)
+        c[k] = (uint32_t)(value_of((float)g_light[y * OTPV_SCREEN_W + x][k] / 255.0f) * 255.0f + 0.5f);
+      g_fb[y * OTPV_SCREEN_W + x] = OTPV_RGB(c[0], c[1], c[2]);
+    }
+}
+
+// Bilinear, clamped: into g_light, or over the values of g_fb.
+static void draw_uv_smooth(const GfxTexture* t, float sx, float sy, float sw, float sh, float dx, float dy, float dw,
+                           float dh, float alpha) {
+  static float light[256];
+  if (light[255] == 0) for (int i = 0; i < 256; ++i) light[i] = light_of((float)i / 255.0f);
+  for (int y = (int)fmaxf(0, ceilf(dy - 0.5f)); y < OTPV_SCREEN_H && (float)y + 0.5f < dy + dh; ++y)
+    for (int x = (int)fmaxf(0, ceilf(dx - 0.5f)); x < OTPV_SCREEN_W && (float)x + 0.5f < dx + dw; ++x) {
+      const float u = sx + ((float)x + 0.5f - dx) / dw * sw - 0.5f, v = sy + ((float)y + 0.5f - dy) / dh * sh - 0.5f;
+      const int iu = (int)floorf(u), iv = (int)floorf(v);
+      const float fu = u - (float)iu, fv = v - (float)iv;
+      float c[4] = {0, 0, 0, 0};
+      for (int k = 0; k < 4; ++k) {
+        int tx = iu + (k & 1), ty = iv + (k >> 1);
+        tx = tx < 0 ? 0 : tx >= t->w ? t->w - 1 : tx;
+        ty = ty < 0 ? 0 : ty >= t->h ? t->h - 1 : ty;
+        const uint32_t p = t->px[ty * t->w + tx];
+        const float share = (k & 1 ? fu : 1 - fu) * (k >> 1 ? fv : 1 - fv);
+        for (int i = 0; i < 3; ++i) c[i] += share * (g_linear ? light[p >> (8 * i) & 0xFF] : (float)(p >> (8 * i) & 0xFF) / 255.0f);
+        c[3] += share * (float)(p >> 24) / 255.0f;
+      }
+      const float a = c[3] * alpha, keep = g_blend == GFX_BLEND_ADD ? 1.0f : 1.0f - a;
+      uint32_t* fb = &g_fb[y * OTPV_SCREEN_W + x];
+      uint32_t o[3];
+      for (int i = 0; i < 3; ++i) {
+        uint8_t* l = &g_light[y * OTPV_SCREEN_W + x][i];
+        const float under = (float)(g_linear ? *l : *fb >> (8 * i) & 0xFF);
+        o[i] = (uint32_t)fminf(255.0f, c[i] * a * 255.0f + under * keep + 0.5f);
+        if (g_linear) *l = (uint8_t)o[i];
+      }
+      if (!g_linear) *fb = OTPV_RGB(o[0], o[1], o[2]);
+    }
+}
 
 GfxTexture* gfx_texture_load(const char* path) {
   if (!path || !*path) return NULL;
@@ -544,7 +640,7 @@ GfxTexture* gfx_texture_load(const char* path) {
   unsigned char* data = stbi_load_from_file(file, &w, &h, &ch, 4);
   fclose(file);
   if (!data) return NULL;
-  GfxTexture* t = (GfxTexture*)malloc(sizeof(GfxTexture));
+  GfxTexture* t = (GfxTexture*)calloc(1, sizeof(GfxTexture));
   uint32_t* px = (uint32_t*)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
   if (!t || !px) { free(t); free(px); stbi_image_free(data); return NULL; }
   // stb gives RGBA byte order; our framebuffer stores 0xAABBGGRR.
@@ -589,7 +685,7 @@ GfxTexture* gfx_texture_load_mem(const void* data, int size) {
   int w = 0, h = 0, ch = 0;
   unsigned char* raw = stbi_load_from_memory((const unsigned char*)data, size, &w, &h, &ch, 4);
   if (!raw) return NULL;
-  GfxTexture* t = (GfxTexture*)malloc(sizeof(GfxTexture));
+  GfxTexture* t = (GfxTexture*)calloc(1, sizeof(GfxTexture));
   uint32_t* px = (uint32_t*)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
   if (!t || !px) { free(t); free(px); stbi_image_free(raw); return NULL; }
   for (int i = 0; i < w * h; ++i)
@@ -605,6 +701,10 @@ int gfx_texture_height(const GfxTexture* tex) { return tex ? tex->h : 0; }
 void gfx_texture_draw_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh,
                          float dx, float dy, float dw, float dh, uint32_t tint) {
   if (!tex || sw == 0.0f || sh <= 0.0f || dw <= 0.0f || dh <= 0.0f) return;
+  if (g_linear || tex->smooth) {
+    draw_uv_smooth(tex, sx, sy, sw, sh, dx, dy, dw, dh, (float)(tint >> 24) / 255.0f);
+    return;
+  }
   const int x0 = (int)floorf(dx + 0.5f), y0 = (int)floorf(dy + 0.5f);
   const int x1 = (int)floorf(dx + dw + 0.5f), y1 = (int)floorf(dy + dh + 0.5f);
   const float tr = (float)(tint & 0xFF) / 255.0f;

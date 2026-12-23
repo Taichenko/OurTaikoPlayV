@@ -229,6 +229,7 @@ int main(void) {
     }
     if (dt < 0.0f) dt = 0.0166667f;
     if (dt > 0.05f) dt = 0.05f;
+    if (bench_still()) dt = 0;
 
     // While the keyboard is up its buttons and touches are not the game's.
     const char* typed;

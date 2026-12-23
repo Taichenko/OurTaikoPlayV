@@ -68,6 +68,7 @@ add_executable(${PROJECT_NAME}
   src/ui_font.c
   src/lumen.c
   src/panel.c
+  src/curtain.c
   src/search.c
   src/settings.c
   src/prompts.c
@@ -85,6 +86,7 @@ add_executable(${PROJECT_NAME}
 
 target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src
+  $ENV{VITASDK}/arm-vita-eabi/include/freetype2
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja
 )
 

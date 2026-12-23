@@ -290,6 +290,12 @@ int main(int argc, char** argv) {
   }
   run(5);
   shot("select_diff.png");
+  {
+    const double now = game.sel_ms;
+    game.sel_ms = (double)(long)(now / 15000) * 15000 + 14000;  // the background's strip has run out and starts anew
+    shot("select_late.png");
+    game.sel_ms = now;
+  }
   if (game.diff_focus == 3) {
     for (int k = 0; k < 10; ++k) press(OTPV_BTN_RIGHT);
     if (game.diff_ura_at >= 0) {
