@@ -19,6 +19,7 @@ static int noop_action(void* user, OtpvActionType act, const char* ogg, double o
 }
 
 static void save_frame(const OtpvGame* g, const char* path) {
+  if (g->screen == OTPV_SCREEN_PLAY) don3d_prepare();
   gfx_soft_clear(OTPV_RGB(18, 22, 42));
   game_render(g);
   if (gfx_soft_save_png(path)) printf("wrote %s\n", path);

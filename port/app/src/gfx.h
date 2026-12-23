@@ -75,6 +75,32 @@ void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* 
 // Solid-colour triangles (the 3D Don's outline pass), one colour for the whole batch.
 void gfx_solid_tris(const float* xy, int nverts, uint32_t color);
 
+// ---- model target (the 3D Don) ----
+// DonView.cs: the model is drawn under a depth test into a target of its own, two target pixels a
+// screen pixel (Supersample 2) with 4 samples each (Msaa 4), and shown through DonComposite.shader.
+// A 640-unit area at 0.5 screen px a unit is a 640 px target.
+#define GFX_MODEL_SIZE 640
+typedef struct {
+  float x, y;  // target pixels
+  float z;     // 0 (near) .. 1 (far)
+  float u, v;  // 0..1 is the whole sheet
+} GfxModelVertex;
+// 1 when the target exists (it is made at the first call); 0: draw the model some other way.
+int gfx_model_ready(void);
+// begin .. end draw outside gfx_vita_begin/end: they are GPU scenes of their own.
+void gfx_model_begin(void);
+// Bilinear. A sheet with power-of-two sides repeats, as the source's do; another one clamps.
+void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
+                        const uint16_t* idx, int nidx);
+void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
+                     uint32_t color);
+// Ends the model and makes the composite, one texel a screen pixel: the footprint average, and the
+// black rim out of 16 taps `thickness` target pixels out. (fx, fy) is where in its first screen
+// pixel the area begins (0..1).
+void gfx_model_end(float thickness, float fx, float fy);
+// Shows the composite with its first texel at screen (x, y), premultiplied, faded by alpha.
+void gfx_model_show(int x, int y, float alpha);
+
 #ifdef __cplusplus
 }
 #endif

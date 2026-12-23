@@ -4,6 +4,16 @@
 当前快照：`dist/OurTaikoPlayV.vpk`，55,380,836 字节，SHA-256 `1289448F3859B351DBD9AD127070F9FF3FA2864D090900E2993CA4B989B168AD`
 （已部署到 Vita3K `ux0/app/OTPV00002`，eboot 与包内一致；Vita3K 需完全重启后生效）
 
+## 第十五轮：3D Don 逐像素深度与 DonComposite（2026-12-23 01:2x，见 pc28/README.md 同名小节）
+
+- [x] Don 画进自己的 640×640 目标（深度测试、4 采样、背面剔除），再按 DonComposite.shader 合成
+- [x] 描边改为 DonModel.shader 的背面外壳：线宽 3.75 设计单位（原来 1.875）、颜色 (63,63,63)（原来 13）
+- [x] 身体贴图 REPEAT + 线性空间过滤（鼓身浅色带）；Miss / 满槽 tint 按线性空间烘焙
+- [x] 气球停手 400 ms 的 BALLOON_NOBEAT 从未播放、再敲不回 LOOP：已修
+- [ ] 真机 / Vita3K 验证新的 GXM 离屏目标：看日志 `OTPV_MODEL target=1` 与 `OTPV_PERF ... don_us=`
+- [ ] MSAA resolve、脸部贴图过滤、最终混合仍在 sRGB 值上做（上游是线性空间），边缘略有色差
+- [ ] 456 良基线谱面不在 Mac 上；需在原机复跑一次
+
 ## 第十四轮补：3D Don 外表修正（2026-12-23 07:2x，见 pc28/README.md 07:2x 小节）
 
 - [x] 脸平面按 `DonPart.FitFacePlane` 放大 4/3（脸宽 0.1824 m），眼睛/嘴大小对上参考
@@ -17,10 +27,11 @@
 
 - [x] don_bake.py：cos/0.glb + 19 段演奏动作（60 fps 蒙皮矩阵 uint16 量化）+ 1P 调色贴图 + 脸表 → skin/don（don3d.bin 1.10 MB）
 - [x] don3d.c：Chara3D 动作状态机（BPM/拍同步、一次性回 prev、脸来自 EXTRA 关节）、CPU 蒙皮、固定正交投影
-- [x] DonLaneDriver：GOGO/满槽/过线/Miss 连击/连击 Combo/气球/大玉 + Miss tint 0.65；持气球改到 (615,180) 并盖到 lane 上
+- [x] DonLaneDriver：GOGO/满槽/过线/Miss 连击/连击 Combo/气球/大玉 + 线性空间的 Miss / 满槽 tint；持气球改到 (615,180) 并盖到 lane 上
 - [x] 渲染：全局深度排序 + 同贴图合并批次；轮廓 pass（法线外扩 1.875·COLOR_0.g，实心黑）；gfx_texture_draw_tris / gfx_solid_tris
 - [x] 接入演奏页（替换 2D pc_don）、main_vita/main_host 根目录、CMake、VPK 含 skin/don 四个文件
-- [ ] 无 z-buffer/MSAA、16-tap composite 边缘；入口/选曲/结算的 Don 未接
+- [x] 逐像素深度、2× 超采样 + 4×MSAA、16-tap composite 边缘（第十五轮，主机已验证；真机未测）
+- [ ] 入口/选曲/结算的 Don 未接
 - [ ] FullCombo 结尾、金色满槽 tint（源里 amount 0）、真机 OTPV_PERF 性能未测
 
 ## 第十二轮：演奏界面再审计（2026-12-23 05:3x，见 pc28/README.md 05:3x 小节）

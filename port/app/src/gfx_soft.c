@@ -743,3 +743,164 @@ void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
     draw_tri_col(xy[2 * i], xy[2 * i + 1], xy[2 * i + 2], xy[2 * i + 3], xy[2 * i + 4],
                  xy[2 * i + 5], color);
 }
+
+// ---------------------------------------------------------------- model target (3D Don)
+// The same passes as gfx_vita2d.c: depth-tested triangles with 4 samples a pixel, resolved, then
+// DonComposite.shader at one texel a screen pixel.
+#define MODEL_COMP (GFX_MODEL_SIZE / 2 + 8)
+static uint32_t g_mcol[GFX_MODEL_SIZE * GFX_MODEL_SIZE][4];
+static float g_mz[GFX_MODEL_SIZE * GFX_MODEL_SIZE][4];
+static uint32_t g_mres[GFX_MODEL_SIZE * GFX_MODEL_SIZE];
+static uint32_t g_mcomp[MODEL_COMP * MODEL_COMP];
+
+int gfx_model_ready(void) { return 1; }
+
+void gfx_model_begin(void) {
+  memset(g_mcol, 0, sizeof g_mcol);
+  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i)
+    for (int k = 0; k < 4; ++k) g_mz[i][k] = 1.0f;
+}
+
+// Bilinear; (x, y) in texels. Outside the sheet it repeats or clamps.
+static void sample_linear(const uint32_t* px, int w, int h, int repeat, float x, float y, float out[4]) {
+  x -= 0.5f; y -= 0.5f;
+  const int ix = (int)floorf(x), iy = (int)floorf(y);
+  const float fx = x - (float)ix, fy = y - (float)iy;
+  for (int c = 0; c < 4; ++c) out[c] = 0.0f;
+  for (int j = 0; j < 2; ++j) {
+    for (int i = 0; i < 2; ++i) {
+      int tx = ix + i, ty = iy + j;
+      if (repeat) {
+        tx &= w - 1;
+        ty &= h - 1;
+      }
+      tx = tx < 0 ? 0 : tx >= w ? w - 1 : tx;
+      ty = ty < 0 ? 0 : ty >= h ? h - 1 : ty;
+      const float k = (i ? fx : 1.0f - fx) * (j ? fy : 1.0f - fy);
+      const uint32_t p = px[ty * w + tx];
+      for (int c = 0; c < 4; ++c) out[c] += k * (float)((p >> (8 * c)) & 0xFF);
+    }
+  }
+}
+
+static uint32_t pack4(const float c[4]) {
+  uint32_t o = 0;
+  for (int i = 0; i < 4; ++i) {
+    int v = (int)(c[i] + 0.5f);
+    v = v < 0 ? 0 : v > 255 ? 255 : v;
+    o |= (uint32_t)v << (8 * i);
+  }
+  return o;
+}
+
+static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxModelVertex* b,
+                      const GfxModelVertex* c, uint32_t color) {
+  static const float k_sx[4] = {0.375f, 0.875f, 0.125f, 0.625f};
+  static const float k_sy[4] = {0.125f, 0.375f, 0.625f, 0.875f};
+  const double den = (double)(b->x - a->x) * (c->y - a->y) - (double)(c->x - a->x) * (b->y - a->y);
+  if (den == 0.0) return;
+  int x0 = (int)floorf(fminf(a->x, fminf(b->x, c->x)));
+  int x1 = (int)ceilf(fmaxf(a->x, fmaxf(b->x, c->x)));
+  int y0 = (int)floorf(fminf(a->y, fminf(b->y, c->y)));
+  int y1 = (int)ceilf(fmaxf(a->y, fmaxf(b->y, c->y)));
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > GFX_MODEL_SIZE) x1 = GFX_MODEL_SIZE;
+  if (y1 > GFX_MODEL_SIZE) y1 = GFX_MODEL_SIZE;
+  for (int y = y0; y < y1; ++y) {
+    for (int x = x0; x < x1; ++x) {
+      const int at = y * GFX_MODEL_SIZE + x;
+      float src[4];
+      int shaded = 0;
+      for (int k = 0; k < 4; ++k) {
+        const double px = x + k_sx[k], py = y + k_sy[k];
+        const double wb = ((px - a->x) * (c->y - a->y) - (c->x - a->x) * (py - a->y)) / den;
+        const double wc = ((b->x - a->x) * (py - a->y) - (px - a->x) * (b->y - a->y)) / den;
+        if (wb < 0.0 || wc < 0.0 || wb + wc > 1.0) continue;
+        const float z = (float)(a->z + wb * (b->z - a->z) + wc * (c->z - a->z));
+        if (z > g_mz[at][k]) continue;
+        if (!shaded) {
+          shaded = 1;
+          if (tex) {
+            const double cx = x + 0.5, cy = y + 0.5;
+            const double tb = ((cx - a->x) * (c->y - a->y) - (c->x - a->x) * (cy - a->y)) / den;
+            const double tc = ((b->x - a->x) * (cy - a->y) - (cx - a->x) * (b->y - a->y)) / den;
+            sample_linear(tex->px, tex->w, tex->h, !(tex->w & (tex->w - 1)) && !(tex->h & (tex->h - 1)),
+                          (float)(a->u + tb * (b->u - a->u) + tc * (c->u - a->u)) * (float)tex->w,
+                          (float)(a->v + tb * (b->v - a->v) + tc * (c->v - a->v)) * (float)tex->h, src);
+          } else {
+            for (int i = 0; i < 4; ++i) src[i] = (float)((color >> (8 * i)) & 0xFF);
+          }
+        }
+        g_mz[at][k] = z;
+        // DonModel.shader: SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
+        const float sa = src[3] / 255.0f;
+        const uint32_t d = g_mcol[at][k];
+        float o[4];
+        for (int i = 0; i < 3; ++i)
+          o[i] = src[i] * sa + (float)((d >> (8 * i)) & 0xFF) * (1.0f - sa);
+        o[3] = src[3] + (float)(d >> 24) * (1.0f - sa);
+        g_mcol[at][k] = pack4(o);
+      }
+    }
+  }
+}
+
+void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
+                        const uint16_t* idx, int nidx) {
+  (void)nverts;
+  if (!tex) return;
+  for (int i = 0; i + 2 < nidx; i += 3) model_tri(tex, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], 0);
+}
+
+void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
+                     uint32_t color) {
+  (void)nverts;
+  for (int i = 0; i + 2 < nidx; i += 3)
+    model_tri(NULL, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], color);
+}
+
+void gfx_model_end(float thickness, float fx, float fy) {
+  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i) {
+    float sum[4] = {0, 0, 0, 0};
+    for (int k = 0; k < 4; ++k)
+      for (int c = 0; c < 4; ++c) sum[c] += 0.25f * (float)((g_mcol[i][k] >> (8 * c)) & 0xFF);
+    g_mres[i] = pack4(sum);
+  }
+  for (int y = 0; y < MODEL_COMP; ++y) {
+    for (int x = 0; x < MODEL_COMP; ++x) {
+      const float tx = ((float)x + 0.5f - fx) * 2.0f, ty = ((float)y + 0.5f - fy) * 2.0f;
+      float out[4] = {0, 0, 0, 0}, s[4];
+      for (int k = 0; k < 4; ++k) {
+        sample_linear(g_mres, GFX_MODEL_SIZE, GFX_MODEL_SIZE, 0, tx + ((k & 1) ? 0.5f : -0.5f),
+                      ty + ((k & 2) ? 0.5f : -0.5f), s);
+        for (int c = 0; c < 4; ++c) out[c] += 0.25f * s[c];
+      }
+      for (int k = 0; k < 16; ++k) {
+        const float ang = 6.28318530718f * ((float)k + 0.5f) / 16.0f;
+        sample_linear(g_mres, GFX_MODEL_SIZE, GFX_MODEL_SIZE, 0, tx + cosf(ang) * thickness,
+                      ty + sinf(ang) * thickness, s);
+        if (s[3] > out[3]) out[3] = s[3];
+      }
+      g_mcomp[y * MODEL_COMP + x] = pack4(out);
+    }
+  }
+}
+
+void gfx_model_show(int x, int y, float alpha) {
+  for (int j = 0; j < MODEL_COMP; ++j) {
+    for (int i = 0; i < MODEL_COMP; ++i) {
+      const int px = x + i, py = y + j;
+      const uint32_t s = g_mcomp[j * MODEL_COMP + i];
+      if (px < 0 || py < 0 || px >= OTPV_SCREEN_W || py >= OTPV_SCREEN_H || !(s >> 24)) continue;
+      if (g_clip_on && (px < g_cx0 || py < g_cy0 || px >= g_cx1 || py >= g_cy1)) continue;
+      uint32_t* d = &g_fb[py * OTPV_SCREEN_W + px];
+      const float inv = 1.0f - (float)(s >> 24) / 255.0f * alpha;
+      float o[4];
+      for (int c = 0; c < 4; ++c)
+        o[c] = (float)((s >> (8 * c)) & 0xFF) * alpha + (float)((*d >> (8 * c)) & 0xFF) * inv;
+      o[3] = 255.0f;
+      *d = pack4(o);
+    }
+  }
+}

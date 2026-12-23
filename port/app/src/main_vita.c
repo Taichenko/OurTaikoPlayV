@@ -123,6 +123,7 @@ int main(void) {
   uint64_t prev_us = sceKernelGetProcessTimeWide();
   uint64_t perf_t0 = prev_us;
   int perf_frames = 0;
+  uint64_t don_us = 0;  // CPU time of don3d_prepare: skinning and submitting the 3D Don
 
   for (;;) {
     SceCtrlData pad;
@@ -145,8 +146,9 @@ int main(void) {
       sceKernelGetFreeMemorySize(&mem);
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       const int fps10 = (int)((double)perf_frames * 10.0 / secs);
-      sceClibPrintf("OTPV_PERF fps10=%d screen=%d free_user=%d\n", fps10, (int)g_game.screen,
-                    mem.size_user);
+      sceClibPrintf("OTPV_PERF fps10=%d screen=%d free_user=%d don_us=%d\n", fps10,
+                    (int)g_game.screen, mem.size_user, (int)(don_us / (uint64_t)perf_frames));
+      don_us = 0;
       perf_t0 = now_us;
       perf_frames = 0;
     }
@@ -179,6 +181,11 @@ int main(void) {
       audio_song_set_fade(sf);
     }
 
+    if (g_game.screen == OTPV_SCREEN_PLAY) {
+      const uint64_t t = sceKernelGetProcessTimeWide();
+      don3d_prepare();
+      don_us += sceKernelGetProcessTimeWide() - t;
+    }
     gfx_vita_begin();
     game_render(&g_game);
     gfx_vita_end();

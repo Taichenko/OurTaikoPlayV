@@ -820,3 +820,48 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 
 仍存差异：没有 2× 超采样 / MSAA / composite 16-tap 边缘，轮廓 pass 用顶点法线外扩近似（比参考
 略细、有锯齿）；细分让 CPU 绘制三角形数变为约 3 倍，需用真机 `OTPV_PERF` 复核帧率。
+
+---
+
+## 3D Don：逐像素深度、超采样与 DonComposite（2026-12-23 01:2x，macOS）
+
+本轮在 Mac 上做（`port/scripts/build-mac.sh`）。没有 Vita3K / 真机，所以 **GXM 路径只编译过，没有
+运行过**；下面的画面与数值都来自主机渲染器，它按同样的步骤实现。
+
+### 审计：与 `docs/pc22/play10.png` 的差异及上游依据
+| 区域 | 原来 | 上游 |
+|---|---|---|
+| 手臂、鼓边、脚的内部黑线 | 没有（只有剪影外圈） | `DonModel.shader` Outline pass：背面沿法线外推并受深度测试；`Chara3D.cs` `Draw()` 先画模型再画线 |
+| 线宽 | 1.875 设计单位 | `DonView.cs` `Draw()`：`2.5 * drawScale * 1080 * ppu / 720` 是**目标像素**，目标是屏幕的 2 倍，折合 3.75 设计单位 |
+| 线的颜色 | (13,13,13) | `half4(0.05,…)`，工程是线性空间（`ProjectSettings.asset` `m_ActiveColorSpace: 1`），屏幕上是 (63,63,63)；参考截图的 Don 区域里正好有 2,542 个 (63,63,63) 像素 |
+| 外圈 | 没有 | `DonComposite.shader`：16 个采样点、`1.5 * drawScale * ppu` 目标像素，纯黑 |
+| 鼓身的浅色带 | 没有 | 身体贴图 REPEAT：V 7.66 行处与第 0 行混合（`DonModels.cs` `wrapMode = Repeat`） |
+| Miss 连击的暗色 | 贴图 × 0.65 | 线性空间 × 0.65 |
+| 满槽 tint | 当作无效果 | `rgb * (1 - amount) + _TintColor * a`：amount 为 0 时仍加上 (125,110,5)。上一节「等于无效果」的结论是错的 |
+
+### 改动
+- `gfx.h` 新增 `gfx_model_*`。Vita：640×640、4×MSAA（存储时 resolve）、D16 深度的离屏场景；合成用
+  vita2d 自带的着色器加混合方式完成，不需要自编 GXP：4 次 0.25 相加（footprint 平均），16 次
+  `BLEND_FUNC_MAX` 只写 alpha（黑边），再以 One / OneMinusSrcAlpha 显示。主机 `gfx_soft.c` 同步实现。
+- `don3d.c`：`don3d_prepare()` 在主场景之前画离屏目标，动作帧 / 脸 / tint 没变就不重画（同 `DonView`
+  的 Dirty）。正面剔除；线按插值法线 z > 0.3 裁掉（着色器逐像素 discard，正交投影下等价）。
+- `don_bake.py`：身体贴图按线性空间预先纵向过滤 8 倍；另烘 `*_streak.png`、`*_full.png`。`don3d.bin` 不变。
+- 画家算法保留为后备：离屏目标创建失败时使用，那时没有内部黑线。
+- 顺带修正 `DonLaneDriver.UpdateBalloon`：原代码在持气球时调用 `react()`，被它自己的条件挡住，
+  `BALLOON_NOBEAT` 从未播放；停手后再敲也不会回到 `BALLOON_LOOP`。
+- `OTPV_PERF` 增加 `don_us`（每帧 `don3d_prepare` 的 CPU 微秒）。
+
+### 验证
+- 新增 `port/app/tests/don_test.c`：逐帧画 19 个动作共 945 帧。用它在参考截图里找姿势，新旧渲染器都定位到
+  Sabi 第 64 帧；在同一批 10,932 个像素上与缩到 960×540 的参考比较：平均绝对差 **16.08 → 3.72**，差值超过 40
+  的像素 **1,664 → 405**（剩下的集中在剪影边缘，那里参考混的是游戏背景，测试用的是纯色）。
+- 三角形：每帧平均 2,639、最多 2,673（945 帧实数），原来是 2,568 个描边三角形加 4.7k–8.1k 个 painter 三角形。
+- AUTO 回归（456 良的基准谱面不在这台 Mac 上，用两份替代基线，均与改动前相同）：内置 TEST PULSE
+  `score=1000900 good=131 ok=0 bad=0 rolls=53 max_combo=131`；上游 `Tests/Shared/Songs~`
+  `score=1000230 good=77 ok=0 bad=0 rolls=0 max_combo=77`；两次都 `Result -> wheel OK`。
+- VPK：`build/vita/OurTaikoPlayV.vpk` **52,223,263 字节，SHA-256 `7a88fe2701e03daca2c0a4609c1cecaacf855f10eb103337da382f2506e87201`**，663 条目，`unzip -t` 全过。未部署 Vita3K，未做 eboot 对比。
+
+### 仍存差异
+- MSAA resolve、脸部贴图过滤和最终混合在 sRGB 值上进行，上游在线性空间；边缘像素略有色差。
+- 上游贴图带 mipmap（Trilinear），这里没有。
+- 真机帧率、显存与 GXM 路径本身未验证。

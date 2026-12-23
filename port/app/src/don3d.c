@@ -28,8 +28,12 @@
 #define DON_HOME_Y 29.0f
 #define DON_BALLOON_X 615.0f
 #define DON_BALLOON_Y 180.0f
-// YataiDON outline: 2.5 px per 720 lines -> 1.875 design px at 1080 lines (ppu 0.5).
-#define DON_OUTLINE_PX 1.875f
+// DonView.Draw: outline = 2.5 * 1080 * ppu / 720 target px and thickness = 1.5 * ppu, with one
+// target pixel a unit here (0.5 screen px * Supersample 2).
+#define DON_OUTLINE 3.75f
+#define DON_RIM 1.5f
+// Chara3D.Begin (_DonOutline.y): the line leaves out what is turned toward the camera beyond this.
+#define DON_OUTLINE_FACING 0.3f
 #define DON_MAX_VERTS 2048
 #define DON_MAX_IDX 8192
 #define DON_MAX_JOINTS 64
@@ -78,7 +82,7 @@ static int g_joints = 0, g_nmot = 0, g_nprim = 0, g_total_verts = 0;
 static DonMotion g_mot[32];
 static int g_slot[128];
 static DonPrim g_prim[8];
-static GfxTexture* g_tex[3];
+static GfxTexture* g_tex[3][3];  // [tint][kind]
 static int g_face_count = 12;
 
 // motion state (Chara3D)
@@ -87,18 +91,22 @@ static int g_looping = 1, g_holding = 0, g_frame = 0;
 static double g_last_ms = 0.0, g_bpm = 120.0, g_beat = 0.0;
 static int g_beat_adv = 0;
 static int g_face = 0;
-static float g_tint = 1.0f;
+// Chara3D.SetTint (DonLaneDriver.Update): none, black at 0.35 for a miss streak, or the full
+// gauge's (125,110,5) at 0, which DonComposite.shader adds. The sheets are baked with each
+// (don_bake.py) since the shader works in linear light.
+enum { DON_TINT_NONE, DON_TINT_STREAK, DON_TINT_FULL };
+static int g_tint = DON_TINT_NONE;
 
 // driver state (DonLaneDriver)
 static int g_gogo = 0, g_full = 0, g_clear = 0, g_tint_streak = 0, g_tint_rainbow = 0;
-static int g_balloon = 0, g_kusu = 0;
+static int g_balloon = 0, g_balloon_idle = 0, g_kusu = 0;
 static double g_balloon_last = -1e9;
 static int g_balloon_visible = 0;
 static float g_spot_x = DON_HOME_X, g_spot_y = DON_HOME_Y;
 
 // pose cache
 static float s_vx[DON_MAX_VERTS], s_vy[DON_MAX_VERTS], s_vz[DON_MAX_VERTS];
-static float s_nx[DON_MAX_VERTS], s_ny[DON_MAX_VERTS];
+static float s_nz[DON_MAX_VERTS];                       // view-space normal z, + toward the camera
 static float s_ox[DON_MAX_VERTS], s_oy[DON_MAX_VERTS];  // outline push in design px
 static float s_vu[DON_MAX_VERTS], s_vv[DON_MAX_VERTS];
 static int s_pose_anim = -1, s_pose_frame = -1, s_pose_face = -1;
@@ -109,6 +117,11 @@ static DonV s_dyn[DON_MAX_DYN];
 static int s_dyn_n = 0, s_tri_n = 0;
 static float s_draw_xy[DON_MAX_DRAW_VERTS * 2];
 static float s_draw_uv[DON_MAX_DRAW_VERTS * 2];
+// what the model target holds (don3d_prepare)
+static int s_shown_ready = 0, s_shown_anim, s_shown_frame, s_shown_face, s_shown_tint;
+static float s_shown_fx, s_shown_fy;
+static GfxModelVertex s_mv[DON_MAX_IDX * 2];
+static uint16_t s_mi[DON_MAX_IDX * 2];
 
 static uint32_t rd32(const unsigned char* p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -278,7 +291,7 @@ void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_ful
     if (g_tint_streak && !streak_now) react(restart_anim());
     g_tint_streak = streak_now;
     g_tint_rainbow = gauge_full;
-    g_tint = streak_now ? 0.65f : 1.0f;
+    g_tint = streak_now ? DON_TINT_STREAK : gauge_full ? DON_TINT_FULL : DON_TINT_NONE;
   }
   if (gauge_clear != g_clear) {
     g_clear = gauge_clear;
@@ -293,7 +306,10 @@ void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_ful
     react(restart_anim());
     react(DON_ANIM_BALLOON_FAILURE);
   }
-  if (g_balloon && now_ms - g_balloon_last > 400.0) react(DON_ANIM_BALLOON_NOBEAT);
+  if (g_balloon && !g_balloon_idle && now_ms - g_balloon_last > 400.0) {
+    g_balloon_idle = 1;
+    don3d_set_anim(DON_ANIM_BALLOON_NOBEAT);
+  }
   if (g_kusu && !kusu_active) {
     g_kusu = 0;
     react(restart_anim());
@@ -311,8 +327,9 @@ void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_ful
 void don3d_balloon_hit(double now_ms, int hits, int total, int popped) {
   if (!g_loaded) return;
   if (hits <= 0) return;
-  if (!g_balloon) {
+  if (!g_balloon || g_balloon_idle) {
     g_balloon = 1;
+    g_balloon_idle = 0;
     don3d_set_anim(DON_ANIM_BALLOON_LOOP);
   }
   g_balloon_last = now_ms;
@@ -345,8 +362,6 @@ int don3d_holding_balloon(void) {
          g_cur == DON_ANIM_BALLOON_FAILURE;
 }
 
-void don3d_set_tint(float mul) { g_tint = mul; }
-
 void don3d_reset(void) {
   g_cur = g_requested = g_prev = DON_ANIM_NORMAL;
   g_looping = 1;
@@ -355,15 +370,16 @@ void don3d_reset(void) {
   g_last_ms = 0.0;
   g_gogo = g_full = g_clear = 0;
   g_tint_streak = g_tint_rainbow = 0;
-  g_balloon = 0;
+  g_balloon = g_balloon_idle = 0;
   g_kusu = 0;
   g_balloon_visible = 0;
   g_balloon_last = -1e9;
   g_spot_x = DON_HOME_X;
   g_spot_y = DON_HOME_Y;
-  g_tint = 1.0f;
+  g_tint = DON_TINT_NONE;
   g_face = 0;
   s_pose_anim = -1;
+  s_shown_ready = 0;
 }
 
 static void build_rot(void) {
@@ -469,16 +485,19 @@ static int load_all(void) {
     return 0;
   }
   g_total_verts = base;
-  static const char* const tex_names[3] = {"body.png", "facehip.png", "face.png"};
-  for (int i = 0; i < 3; ++i) {
-    snprintf(path, sizeof path, "%s/don/%s", g_root, tex_names[i]);
-    g_tex[i] = gfx_texture_load(path);
-    if (!g_tex[i]) {
-      fprintf(stderr, "don3d: missing texture %s\n", path);
-      return 0;
+  static const char* const tex_names[3] = {"body", "facehip", "face"};
+  static const char* const tint_names[3] = {"", "_streak", "_full"};
+  for (int t = 0; t < 3; ++t) {
+    for (int i = 0; i < 3; ++i) {
+      snprintf(path, sizeof path, "%s/don/%s%s.png", g_root, tex_names[i], tint_names[t]);
+      g_tex[t][i] = gfx_texture_load(path);
+      if (!g_tex[t][i]) {
+        fprintf(stderr, "don3d: missing texture %s\n", path);
+        return 0;
+      }
     }
   }
-  const int fh = gfx_texture_height(g_tex[2]);
+  const int fh = gfx_texture_height(g_tex[0][2]);
   g_face_count = fh > 0 ? (fh / DON_FACE_CELL) : 12;
   if (g_face_count < 1) g_face_count = 1;
   if (!s_rot_ready) build_rot();
@@ -499,10 +518,13 @@ int don3d_ready(void) {
 }
 
 void don3d_shutdown(void) {
-  for (int i = 0; i < 3; ++i) {
-    if (g_tex[i]) gfx_texture_free(g_tex[i]);
-    g_tex[i] = NULL;
+  for (int t = 0; t < 3; ++t) {
+    for (int i = 0; i < 3; ++i) {
+      if (g_tex[t][i]) gfx_texture_free(g_tex[t][i]);
+      g_tex[t][i] = NULL;
+    }
   }
+  s_shown_ready = 0;
   free(g_bin);
   g_bin = NULL;
   g_loaded = 0;
@@ -558,22 +580,16 @@ static void compute_pose(void) {
       s_vx[gi] = wx;
       s_vy[gi] = wy;
       s_vz[gi] = wz;
+      // DonModel.shader OutlineVertex: the view-space normal, and the push along its xy (the
+      // view's y is up and so is clip space's, so on this y-down area it is the normal's own).
       const float nl = sqrtf(wnx * wnx + wny * wny + wnz * wnz);
-      if (nl > 1e-6f) {
-        s_nx[gi] = wnx / nl;
-        s_ny[gi] = wny / nl;
-      } else {
-        s_nx[gi] = 0.0f;
-        s_ny[gi] = 0.0f;
-      }
-      // The outline pass pushes vertices in screen space along their projected normals; the
-      // area's y axis is the world's +y (our projection), so the projected normal is (nx, ny).
-      const float nl2 = sqrtf(s_nx[gi] * s_nx[gi] + s_ny[gi] * s_ny[gi]);
+      s_nz[gi] = nl > 0.0f ? -wnz / nl : 0.0f;
+      const float nl2 = sqrtf(wnx * wnx + wny * wny);
       float ox = 0.0f, oy = 0.0f;
-      if (nl2 > 1e-4f) {
-        const float len = DON_OUTLINE_PX * v->thick;
-        ox = s_nx[gi] / nl2 * len;
-        oy = s_ny[gi] / nl2 * len;
+      if (nl > 0.0f && nl2 / nl > 1e-6f) {
+        const float len = DON_OUTLINE * v->thick;
+        ox = wnx / nl2 * len;
+        oy = wny / nl2 * len;
       }
       s_ox[gi] = ox;
       s_oy[gi] = oy;
@@ -650,15 +666,109 @@ static void don_emit_tri(int prim, float bias, int a, int b, int c, int level) {
   t->prim = (unsigned char)prim;
 }
 
-void don3d_draw(void) {
-  if (!don3d_ready()) return;
-  if (s_pose_anim != g_cur || s_pose_frame != g_frame || s_pose_face != g_face ||
-      s_pose_frame < 0)
+// DonModel.shader draws the line at 0.05 in linear light: (63,63,63) on screen; then the tints.
+static uint32_t outline_color(void) {
+  static const uint32_t k[3] = {OTPV_RGB(63, 63, 63), OTPV_RGB(51, 51, 51), OTPV_RGB(138, 125, 64)};
+  return k[g_tint];
+}
+
+static void to_model(GfxModelVertex* o, float x, float y, float z) {
+  o->x = x;
+  o->y = y;
+  o->z = (z - 400.0f) / (2.0f * DON_SIZE) + 0.5f;  // ModelMatrix stands the Don at z 400
+  o->u = o->v = 0.0f;
+}
+
+// Chara3D.Draw: the model's front faces (glTF winding), the face plate after the opaque parts, all
+// under the depth test.
+static void draw_model_faces(void) {
+  for (int stage = 0; stage < 2; ++stage) {
+    for (int pi = 0; pi < g_nprim; ++pi) {
+      const DonPrim* p = &g_prim[pi];
+      if ((p->kind == 2) != (stage == 1)) continue;
+      // Chara3D.ApplyFace: the face plate shows one cell of the sheet; the others repeat theirs.
+      const float mv = p->kind == 2 ? 1.0f / (float)g_face_count : 1.0f;
+      const float dv = p->kind == 2 ? (float)g_face * mv : 0.0f;
+      for (int i = 0; i < p->vcount; ++i) {
+        const int gi = p->base + i;
+        to_model(&s_mv[i], s_vx[gi], s_vy[gi], s_vz[gi]);
+        s_mv[i].u = s_vu[gi];
+        s_mv[i].v = s_vv[gi] * mv + dv;
+      }
+      int n = 0;
+      for (int t = 0; t + 2 < p->icount; t += 3) {
+        const GfxModelVertex* a = &s_mv[p->idx[t]];
+        const GfxModelVertex* b = &s_mv[p->idx[t + 1]];
+        const GfxModelVertex* c = &s_mv[p->idx[t + 2]];
+        if ((b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y) >= 0.0f) continue;
+        for (int k = 0; k < 3; ++k) s_mi[n++] = p->idx[t + k];
+      }
+      gfx_model_textured(g_tex[g_tint][p->kind], s_mv, p->vcount, s_mi, n);
+    }
+  }
+}
+
+// The black line (pass 1): the back faces pushed out, less the part whose interpolated normal is
+// turned toward the camera. The shader discards that per pixel; the normal is linear over a
+// triangle under this orthographic camera, so cutting the triangle at the same value is the same.
+static void draw_model_outline(void) {
+  int nv = 0, ni = 0;
+  const int max_v = (int)(sizeof s_mv / sizeof s_mv[0]), max_i = (int)(sizeof s_mi / sizeof s_mi[0]);
+  for (int pi = 0; pi < g_nprim; ++pi) {
+    const DonPrim* p = &g_prim[pi];
+    if (p->kind == 2) continue;
+    for (int t = 0; t + 2 < p->icount; t += 3) {
+      GfxModelVertex in[3], out[4];
+      float f[3];
+      for (int k = 0; k < 3; ++k) {
+        const int gi = p->base + p->idx[t + k];
+        to_model(&in[k], s_vx[gi] + s_ox[gi], s_vy[gi] + s_oy[gi], s_vz[gi]);
+        f[k] = s_nz[gi] - DON_OUTLINE_FACING;
+      }
+      if ((in[1].x - in[0].x) * (in[2].y - in[0].y) - (in[2].x - in[0].x) * (in[1].y - in[0].y) <= 0.0f)
+        continue;
+      int n = 0;
+      for (int k = 0; k < 3; ++k) {
+        const int j = (k + 1) % 3;
+        if (f[k] <= 0.0f) out[n++] = in[k];
+        if ((f[k] <= 0.0f) != (f[j] <= 0.0f)) {
+          const float w = f[k] / (f[k] - f[j]);
+          out[n] = in[k];
+          out[n].x += (in[j].x - in[k].x) * w;
+          out[n].y += (in[j].y - in[k].y) * w;
+          out[n].z += (in[j].z - in[k].z) * w;
+          ++n;
+        }
+      }
+      if (n < 3 || nv + n > max_v || ni + 3 * (n - 2) > max_i) continue;
+      for (int k = 0; k < n; ++k) s_mv[nv + k] = out[k];
+      for (int k = 2; k < n; ++k) {
+        s_mi[ni++] = (uint16_t)nv;
+        s_mi[ni++] = (uint16_t)(nv + k - 1);
+        s_mi[ni++] = (uint16_t)(nv + k);
+      }
+      nv += n;
+    }
+  }
+  gfx_model_solid(s_mv, nv, s_mi, ni, outline_color());
+}
+
+static void area_origin(float* x, float* y) {
+  *x = (g_spot_x - DON_ANCHOR_X) * 0.5f;
+  *y = (DON_LANE_TOP + g_spot_y - DON_ANCHOR_Y) * 0.5f + 2.0f;
+}
+
+static void refresh_pose(void) {
+  if (s_pose_anim != g_cur || s_pose_frame != g_frame || s_pose_face != g_face || s_pose_frame < 0)
     compute_pose();
+}
+
+// Without a model target (gfx_model_ready): straight onto the screen in painter's order. No lines
+// inside the silhouette, and hard edges.
+static void draw_painter(void) {
+  refresh_pose();
   const float x0 = g_spot_x - DON_ANCHOR_X;
   const float y0 = DON_LANE_TOP + g_spot_y - DON_ANCHOR_Y;
-  const uint32_t tval = (uint32_t)(fminf(1.0f, fmaxf(0.0f, g_tint)) * 255.0f + 0.5f);
-  const uint32_t tint = OTPV_RGBA(tval, tval, tval, 255);
 
   // Outline: every non-face triangle pushed along its projected normal, solid black. Drawn
   // first; the textured passes cover the interior (the face plane has no outline).
@@ -676,7 +786,7 @@ void don3d_draw(void) {
         ++n;
       }
     }
-    if (n > 0) gfx_solid_tris(s_draw_xy, n, OTPV_RGB(13, 13, 13));
+    if (n > 0) gfx_solid_tris(s_draw_xy, n, outline_color());
   }
 
   // Main pass: all primitives in one far-to-near list (Chara3D draws them under one depth
@@ -707,7 +817,7 @@ void don3d_draw(void) {
   while (i < s_tri_n) {
     const int pi = s_tris[i].prim;
     const DonPrim* p = &g_prim[pi];
-    const GfxTexture* tex = g_tex[p->kind == 0 ? 0 : p->kind == 1 ? 1 : 2];
+    const GfxTexture* tex = g_tex[g_tint][p->kind];
     if (!tex) { ++i; continue; }
     const float tw = (float)gfx_texture_width(tex), th = (float)gfx_texture_height(tex);
     gfx_set_blend(GFX_BLEND_ALPHA);
@@ -733,6 +843,51 @@ void don3d_draw(void) {
       }
       ++i;
     }
-    if (n > 0) gfx_texture_draw_tris(tex, s_draw_xy, s_draw_uv, n, tint);
+    if (n > 0) gfx_texture_draw_tris(tex, s_draw_xy, s_draw_uv, n, OTPV_RGB(255, 255, 255));
   }
+}
+
+void don3d_prepare(void) {
+  if (!don3d_ready() || !gfx_model_ready()) return;
+  float x, y;
+  area_origin(&x, &y);
+  const float fx = x - floorf(x), fy = y - floorf(y);
+  // DonView.Draw: rendered again only when something it shows changed.
+  if (s_shown_ready && s_shown_anim == g_cur && s_shown_frame == g_frame && s_shown_face == g_face &&
+      s_shown_tint == g_tint && s_shown_fx == fx && s_shown_fy == fy)
+    return;
+  refresh_pose();
+  gfx_model_begin();
+  draw_model_faces();
+  draw_model_outline();
+  gfx_model_end(DON_RIM, fx, fy);
+  s_shown_ready = 1;
+  s_shown_anim = g_cur;
+  s_shown_frame = g_frame;
+  s_shown_face = g_face;
+  s_shown_tint = g_tint;
+  s_shown_fx = fx;
+  s_shown_fy = fy;
+}
+
+void don3d_pose(int anim_id, int frame) {
+  if (!don3d_ready() || slot_of(anim_id) < 0) return;
+  g_cur = g_requested = anim_id;
+  g_frame = frame;
+  apply_frame_face();
+}
+
+int don3d_frames(int anim_id) {
+  return don3d_ready() && slot_of(anim_id) >= 0 ? g_mot[slot_of(anim_id)].frames : 0;
+}
+
+void don3d_draw(void) {
+  if (!don3d_ready()) return;
+  if (gfx_model_ready()) {
+    float x, y;
+    area_origin(&x, &y);
+    if (s_shown_ready) gfx_model_show((int)floorf(x), (int)floorf(y), 1.0f);
+    return;
+  }
+  draw_painter();
 }

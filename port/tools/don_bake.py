@@ -7,6 +7,8 @@ Outputs (to --out, default <repo>/build/assets/skin/don):
                             (Chara3D.SetDonColors: body=color1 (104,191,192), face=color2
                             (249,71,40), rim=color3 (249,240,225))
   face.png               - Resources/Chara/face/face_000000.png (12 faces, 128x128 cells)
+  *_streak.png           - the three sheets with the miss streak's tint (black, 0.35)
+  *_full.png             - the three sheets with the full gauge's tint ((125,110,5) added)
   don3d.bin              - model + the 19 play motions as per-frame skin matrices
 
 Binary layout (little endian):
@@ -201,7 +203,43 @@ def recolor(img, body, face, rim):
         out[:, :, 0][m] = col[0]
         out[:, :, 1][m] = col[1]
         out[:, :, 2][m] = col[2]
-    return Image.fromarray(out.astype(np.uint8), "RGBA")
+    return Image.fromarray(out.astype(np.uint8))
+
+
+def linear(c):
+    c = np.asarray(c, dtype=np.float64) / 255.0
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def srgb(v):
+    v = np.clip(v, 0.0, 1.0)
+    v = np.where(v <= 0.0031308, v * 12.92, 1.055 * v ** (1 / 2.4) - 0.055)
+    return np.floor(v * 255.0 + 0.5).astype(np.uint8)
+
+
+def tint(img, color, amount):
+    """DonComposite.shader's rgb * (1 - _TintAmount) + _TintColor on a sheet.
+
+    The project renders in linear light (ProjectSettings m_ActiveColorSpace 1), where the Vita
+    blends sRGB values as they are, so the tints of DonLaneDriver.Update are baked."""
+    a = np.array(img.convert("RGBA"))
+    a[:, :, :3] = srgb(linear(a[:, :, :3]) * (1.0 - amount) + linear(color))
+    return Image.fromarray(a)
+
+
+def filter_rows(img, times):
+    """The sheet with `times` as many rows, each the source's bilinear, repeating sample there in
+    linear light. The body's 8 rows are read between two of them (its light band is the last row
+    running into the first), which the Vita's filter would mix as sRGB values."""
+    a = np.array(img.convert("RGBA"))
+    h = a.shape[0]
+    y = (np.arange(h * times) + 0.5) / times - 0.5
+    lo = np.floor(y).astype(int)
+    f = (y - lo)[:, None, None]
+    rgb = linear(a[:, :, :3])
+    out = a[lo % h].copy()
+    out[:, :, :3] = srgb(rgb[lo % h] * (1.0 - f) + rgb[(lo + 1) % h] * f)
+    return Image.fromarray(out)
 
 
 def main():
@@ -264,10 +302,14 @@ def main():
     BODY = (104, 191, 192)
     FACE = (249, 71, 40)
     RIM = (249, 240, 225)
-    recolor(image_of(0), BODY, FACE, RIM).save(os.path.join(out_dir, "body.png"))
+    filter_rows(recolor(image_of(0), BODY, FACE, RIM), 8).save(os.path.join(out_dir, "body.png"))
     recolor(image_of(1), BODY, FACE, RIM).save(os.path.join(out_dir, "facehip.png"))
     face_sheet = Image.open(os.path.join(SRC, "face", "face_000000.png"))
     face_sheet.save(os.path.join(out_dir, "face.png"))
+    for name in ("body", "facehip", "face"):
+        sheet = Image.open(os.path.join(out_dir, name + ".png")).convert("RGBA")
+        tint(sheet, (0, 0, 0), 0.35).save(os.path.join(out_dir, name + "_streak.png"))
+        tint(sheet, (125, 110, 5), 0.0).save(os.path.join(out_dir, name + "_full.png"))
     face_count = max(1, face_sheet.height // 128)
     print("textures: body", image_of(0).size, "facehip", image_of(1).size,
           "face", face_sheet.size, "faces", face_count)

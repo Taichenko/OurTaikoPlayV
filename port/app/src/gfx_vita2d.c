@@ -2,7 +2,10 @@
 
 #include <math.h>
 #include <psp2/gxm.h>
+#include <psp2/kernel/clib.h>
+#include <psp2/kernel/sysmem.h>
 #include <stdlib.h>
+#include <string.h>
 #include <vita2d.h>
 
 // Internal libvita2d GXP shaders and active fragment program slots (verified via arm-vita-eabi-nm).
@@ -14,6 +17,13 @@ extern const SceGxmProgram texture_tint_f_gxp_start;
 extern SceGxmFragmentProgram* _vita2d_colorFragmentProgram;
 extern SceGxmFragmentProgram* _vita2d_textureFragmentProgram;
 extern SceGxmFragmentProgram* _vita2d_textureTintFragmentProgram;
+extern SceGxmVertexProgram* _vita2d_colorVertexProgram;
+extern SceGxmVertexProgram* _vita2d_textureVertexProgram;
+extern const SceGxmProgramParameter* _vita2d_colorWvpParam;
+extern const SceGxmProgramParameter* _vita2d_textureWvpParam;
+extern const SceGxmProgramParameter* _vita2d_textureTintColorParam;
+extern void matrix_init_orthographic(float* m, float left, float right, float bottom, float top,
+                                     float near, float far);
 
 static SceGxmShaderPatcherId g_pid_color_f, g_pid_tex_f, g_pid_textint_f;
 static int g_blend_ready = 0;
@@ -26,6 +36,8 @@ struct GfxTexture {
   int w;
   int h;
 };
+
+static void model_fini(void);
 
 static vita2d_pvf* g_pvf = NULL;
 static vita2d_font* g_fonts[GFX_FONT_FACES] = {NULL, NULL};
@@ -118,6 +130,7 @@ void gfx_vita_init(void) {
 }
 
 void gfx_vita_fini(void) {
+  model_fini();
   fini_blend_programs();
   for (int i = 0; i < GFX_FONT_FACES; ++i) {
     if (g_fonts[i]) { vita2d_free_font(g_fonts[i]); g_fonts[i] = NULL; }
@@ -402,4 +415,331 @@ GfxTexture* gfx_texture_load_mem(const void* png_data, int png_size) {
   g->w = (int)vita2d_texture_get_width(t);
   g->h = (int)vita2d_texture_get_height(t);
   return g;
+}
+
+// ---------------------------------------------------------------- model target (3D Don)
+// DonView.cs / DonModel.shader / DonComposite.shader on GXM. vita2d has no shader for the
+// composite, but its passes are plain blends of vita2d's own programs:
+//   model      depth-tested triangles into a 640x640 target, 4 samples a pixel, resolved on store
+//   footprint  four taps a quarter screen pixel out, each at 0.25, added
+//   rim        sixteen taps `thickness` texels out, alpha only, kept by MAX
+//   show       One / OneMinusSrcAlpha
+// Geometry lives in a ring of its own: vita2d_start_drawing rewinds vita2d's pool every frame.
+#define MODEL_COMP (GFX_MODEL_SIZE / 2 + 8)
+#define MODEL_RING 4
+#define MODEL_RING_BYTES (384 * 1024)
+
+enum { MP_CLEAR_MS, MP_SOLID_MS, MP_TEX_MS, MP_CLEAR, MP_ADD, MP_MAX, MP_SHOW, MP_COUNT };
+
+typedef struct {
+  SceUID uid;
+  void* base;
+} GpuMem;
+
+static int g_model_state = 0;  // 0 not tried, 1 ready, -1 failed
+static GpuMem g_m_target, g_m_depth, g_m_comp, g_m_ring;
+static SceGxmTexture g_m_target_tex, g_m_comp_tex;
+static SceGxmColorSurface g_m_target_sfc, g_m_comp_sfc;
+static SceGxmDepthStencilSurface g_m_depth_sfc, g_m_comp_depth_sfc;
+static SceGxmRenderTarget *g_m_target_rt = NULL, *g_m_comp_rt = NULL;
+static SceGxmFragmentProgram* g_m_fp[MP_COUNT];
+static int g_ring_at = 0;
+static unsigned int g_ring_used = 0;
+
+static int gpu_mem_alloc(GpuMem* m, SceKernelMemBlockType type, unsigned int size) {
+  const unsigned int align = type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 256 * 1024 : 4096;
+  size = (size + align - 1) & ~(align - 1);
+  m->uid = sceKernelAllocMemBlock("otpv_model", type, size, NULL);
+  if (m->uid < 0) { m->uid = 0; return 0; }
+  if (sceKernelGetMemBlockBase(m->uid, &m->base) < 0 ||
+      sceGxmMapMemory(m->base, size, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE) < 0) {
+    sceKernelFreeMemBlock(m->uid);
+    m->uid = 0;
+    m->base = NULL;
+    return 0;
+  }
+  return 1;
+}
+
+static void gpu_mem_free(GpuMem* m) {
+  if (!m->uid) return;
+  sceGxmUnmapMemory(m->base);
+  sceKernelFreeMemBlock(m->uid);
+  m->uid = 0;
+  m->base = NULL;
+}
+
+static int model_target(int size, SceGxmMultisampleMode ms, const GpuMem* mem, SceGxmTexture* tex,
+                        SceGxmColorSurface* sfc, SceGxmRenderTarget** rt) {
+  if (sceGxmTextureInitLinear(tex, mem->base, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, size, size, 0) < 0)
+    return 0;
+  sceGxmTextureSetMinFilter(tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  sceGxmTextureSetMagFilter(tex, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  sceGxmTextureSetUAddrMode(tex, SCE_GXM_TEXTURE_ADDR_CLAMP);
+  sceGxmTextureSetVAddrMode(tex, SCE_GXM_TEXTURE_ADDR_CLAMP);
+  if (sceGxmColorSurfaceInit(sfc, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
+                             ms == SCE_GXM_MULTISAMPLE_NONE ? SCE_GXM_COLOR_SURFACE_SCALE_NONE
+                                                            : SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE,
+                             SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, size, size, size, mem->base) < 0)
+    return 0;
+  SceGxmRenderTargetParams params = {0};
+  params.width = (uint16_t)size;
+  params.height = (uint16_t)size;
+  params.scenesPerFrame = 1;
+  params.multisampleMode = (uint16_t)ms;
+  params.driverMemBlock = -1;
+  return sceGxmCreateRenderTarget(&params, rt) >= 0;
+}
+
+static int model_create(void) {
+  SceGxmShaderPatcher* patcher = vita2d_get_shader_patcher();
+  if (!g_blend_ready || !patcher) return 0;
+  const unsigned int px = GFX_MODEL_SIZE * GFX_MODEL_SIZE;
+  if (!gpu_mem_alloc(&g_m_target, SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, px * 4) ||
+      !gpu_mem_alloc(&g_m_depth, SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, px * 4 * 2) ||
+      !gpu_mem_alloc(&g_m_comp, SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, MODEL_COMP * MODEL_COMP * 4) ||
+      !gpu_mem_alloc(&g_m_ring, SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, MODEL_RING * MODEL_RING_BYTES))
+    return 0;
+  if (!model_target(GFX_MODEL_SIZE, SCE_GXM_MULTISAMPLE_4X, &g_m_target, &g_m_target_tex,
+                    &g_m_target_sfc, &g_m_target_rt) ||
+      !model_target(MODEL_COMP, SCE_GXM_MULTISAMPLE_NONE, &g_m_comp, &g_m_comp_tex, &g_m_comp_sfc,
+                    &g_m_comp_rt))
+    return 0;
+  // Four samples a pixel are 2x2 of them: the stride counts samples (640 is a multiple of 32).
+  if (sceGxmDepthStencilSurfaceInit(&g_m_depth_sfc, SCE_GXM_DEPTH_STENCIL_FORMAT_D16,
+                                    SCE_GXM_DEPTH_STENCIL_SURFACE_TILED, GFX_MODEL_SIZE * 2,
+                                    g_m_depth.base, NULL) < 0 ||
+      sceGxmDepthStencilSurfaceInitDisabled(&g_m_comp_depth_sfc) < 0)
+    return 0;
+
+  static const SceGxmBlendInfo k_model = {
+      SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_ADD, SCE_GXM_BLEND_FUNC_ADD,
+      SCE_GXM_BLEND_FACTOR_SRC_ALPHA, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+      SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA};
+  static const SceGxmBlendInfo k_sum = {
+      SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_ADD, SCE_GXM_BLEND_FUNC_ADD,
+      SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE,
+      SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE};
+  static const SceGxmBlendInfo k_max = {
+      SCE_GXM_COLOR_MASK_A, SCE_GXM_BLEND_FUNC_MAX, SCE_GXM_BLEND_FUNC_MAX,
+      SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE,
+      SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE};
+  static const SceGxmBlendInfo k_premul = {
+      SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_ADD, SCE_GXM_BLEND_FUNC_ADD,
+      SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
+      SCE_GXM_BLEND_FACTOR_ONE, SCE_GXM_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA};
+  const struct {
+    SceGxmShaderPatcherId id;
+    SceGxmMultisampleMode ms;
+    const SceGxmBlendInfo* blend;
+    const SceGxmProgram* vertex;
+  } k[MP_COUNT] = {
+      [MP_CLEAR_MS] = {g_pid_color_f, SCE_GXM_MULTISAMPLE_4X, NULL, &color_v_gxp_start},
+      [MP_SOLID_MS] = {g_pid_color_f, SCE_GXM_MULTISAMPLE_4X, &k_model, &color_v_gxp_start},
+      [MP_TEX_MS] = {g_pid_tex_f, SCE_GXM_MULTISAMPLE_4X, &k_model, &texture_v_gxp_start},
+      [MP_CLEAR] = {g_pid_color_f, SCE_GXM_MULTISAMPLE_NONE, NULL, &color_v_gxp_start},
+      [MP_ADD] = {g_pid_textint_f, SCE_GXM_MULTISAMPLE_NONE, &k_sum, &texture_v_gxp_start},
+      [MP_MAX] = {g_pid_tex_f, SCE_GXM_MULTISAMPLE_NONE, &k_max, &texture_v_gxp_start},
+      [MP_SHOW] = {g_pid_textint_f, SCE_GXM_MULTISAMPLE_NONE, &k_premul, &texture_v_gxp_start},
+  };
+  for (int i = 0; i < MP_COUNT; ++i)
+    if (sceGxmShaderPatcherCreateFragmentProgram(patcher, k[i].id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
+                                                 k[i].ms, k[i].blend, k[i].vertex, &g_m_fp[i]) < 0)
+      return 0;
+  return 1;
+}
+
+// Called with the GPU idle (vita2d_wait_rendering_done) or before the target was ever drawn.
+static void model_release(void) {
+  SceGxmShaderPatcher* patcher = vita2d_get_shader_patcher();
+  for (int i = 0; i < MP_COUNT; ++i) {
+    if (g_m_fp[i]) sceGxmShaderPatcherReleaseFragmentProgram(patcher, g_m_fp[i]);
+    g_m_fp[i] = NULL;
+  }
+  if (g_m_target_rt) sceGxmDestroyRenderTarget(g_m_target_rt);
+  if (g_m_comp_rt) sceGxmDestroyRenderTarget(g_m_comp_rt);
+  g_m_target_rt = g_m_comp_rt = NULL;
+  gpu_mem_free(&g_m_target);
+  gpu_mem_free(&g_m_depth);
+  gpu_mem_free(&g_m_comp);
+  gpu_mem_free(&g_m_ring);
+}
+
+static void model_fini(void) {
+  if (g_model_state == 1) {
+    vita2d_wait_rendering_done();
+    model_release();
+  }
+  g_model_state = 0;
+}
+
+int gfx_model_ready(void) {
+  if (!g_model_state) {
+    g_model_state = model_create() ? 1 : -1;
+    if (g_model_state < 0) model_release();
+    sceClibPrintf("OTPV_MODEL target=%d\n", g_model_state);
+  }
+  return g_model_state > 0;
+}
+
+static void* ring_alloc(unsigned int size) {
+  const unsigned int at = (g_ring_used + 15u) & ~15u;
+  if (at + size > MODEL_RING_BYTES) return NULL;
+  g_ring_used = at + size;
+  return (char*)g_m_ring.base + g_ring_at * MODEL_RING_BYTES + at;
+}
+
+// Sets up a draw of `program`: its vertex program, the projection of a size x size target (y down,
+// z 1 near .. 0 far, as vita2d's) and, for a tinted program, the colour multiplier.
+static void model_program(int program, float width, float height, float mul) {
+  SceGxmContext* ctx = vita2d_get_context();
+  const int textured = program != MP_CLEAR_MS && program != MP_SOLID_MS && program != MP_CLEAR;
+  float wvp[16];
+  void* buf = NULL;
+  matrix_init_orthographic(wvp, 0.0f, width, height, 0.0f, 0.0f, 1.0f);
+  sceGxmSetVertexProgram(ctx, textured ? _vita2d_textureVertexProgram : _vita2d_colorVertexProgram);
+  sceGxmSetFragmentProgram(ctx, g_m_fp[program]);
+  if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0)
+    sceGxmSetUniformDataF(buf, textured ? _vita2d_textureWvpParam : _vita2d_colorWvpParam, 0, 16, wvp);
+  if (program == MP_ADD || program == MP_SHOW) {
+    const float tint[4] = {mul, mul, mul, mul};
+    if (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) >= 0)
+      sceGxmSetUniformDataF(buf, _vita2d_textureTintColorParam, 0, 4, tint);
+  }
+}
+
+static void model_clear(int program, float size) {
+  vita2d_color_vertex* v = (vita2d_color_vertex*)ring_alloc(4 * sizeof *v);
+  if (!v) return;
+  for (int i = 0; i < 4; ++i) {
+    v[i].x = (i & 1) ? size : 0.0f;
+    v[i].y = (i & 2) ? size : 0.0f;
+    v[i].z = 0.0f;  // as far as the depth's background: everything drawn later is in front
+    v[i].color = 0;
+  }
+  model_program(program, size, size, 1.0f);
+  sceGxmSetVertexStream(vita2d_get_context(), 0, v);
+  sceGxmDraw(vita2d_get_context(), SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16,
+             vita2d_get_linear_indices(), 4);
+}
+
+void gfx_model_begin(void) {
+  if (g_model_state != 1) return;
+  SceGxmContext* ctx = vita2d_get_context();
+  g_ring_at = (g_ring_at + 1) % MODEL_RING;
+  g_ring_used = 0;
+  sceGxmBeginScene(ctx, 0, g_m_target_rt, NULL, NULL, NULL, &g_m_target_sfc, &g_m_depth_sfc);
+  sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
+  sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_ENABLED);
+  model_clear(MP_CLEAR_MS, (float)GFX_MODEL_SIZE);
+}
+
+static float model_z(float z) { return 1.0f - (0.02f + 0.96f * z); }
+
+static uint16_t* ring_indices(const uint16_t* idx, int nidx) {
+  uint16_t* out = (uint16_t*)ring_alloc((unsigned int)nidx * sizeof(uint16_t));
+  if (out) memcpy(out, idx, (size_t)nidx * sizeof(uint16_t));
+  return out;
+}
+
+void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
+                        const uint16_t* idx, int nidx) {
+  if (g_model_state != 1 || !tex || !tex->tex || nverts <= 0 || nidx < 3) return;
+  SceGxmContext* ctx = vita2d_get_context();
+  vita2d_texture_vertex* out = (vita2d_texture_vertex*)ring_alloc((unsigned int)nverts * sizeof *out);
+  const uint16_t* ix = ring_indices(idx, nidx);
+  if (!out || !ix) return;
+  for (int i = 0; i < nverts; ++i) {
+    out[i].x = v[i].x;
+    out[i].y = v[i].y;
+    out[i].z = model_z(v[i].z);
+    out[i].u = v[i].u;
+    out[i].v = v[i].v;
+  }
+  SceGxmTexture t = tex->tex->gxm_tex;
+  const int pot = !(tex->w & (tex->w - 1)) && !(tex->h & (tex->h - 1));
+  sceGxmTextureSetMinFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  sceGxmTextureSetMagFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR);
+  sceGxmTextureSetUAddrMode(&t, pot ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP);
+  sceGxmTextureSetVAddrMode(&t, pot ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP);
+  model_program(MP_TEX_MS, (float)GFX_MODEL_SIZE, (float)GFX_MODEL_SIZE, 1.0f);
+  sceGxmSetFragmentTexture(ctx, 0, &t);
+  sceGxmSetVertexStream(ctx, 0, out);
+  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ix, (unsigned int)nidx);
+}
+
+void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
+                     uint32_t color) {
+  if (g_model_state != 1 || nverts <= 0 || nidx < 3) return;
+  SceGxmContext* ctx = vita2d_get_context();
+  vita2d_color_vertex* out = (vita2d_color_vertex*)ring_alloc((unsigned int)nverts * sizeof *out);
+  const uint16_t* ix = ring_indices(idx, nidx);
+  if (!out || !ix) return;
+  for (int i = 0; i < nverts; ++i) {
+    out[i].x = v[i].x;
+    out[i].y = v[i].y;
+    out[i].z = model_z(v[i].z);
+    out[i].color = color;
+  }
+  model_program(MP_SOLID_MS, (float)GFX_MODEL_SIZE, (float)GFX_MODEL_SIZE, 1.0f);
+  sceGxmSetVertexStream(ctx, 0, out);
+  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ix, (unsigned int)nidx);
+}
+
+// The composite's whole area, reading the target (dx, dy) target pixels away.
+static void model_tap(float dx, float dy, float fx, float fy) {
+  vita2d_texture_vertex* v = (vita2d_texture_vertex*)ring_alloc(4 * sizeof *v);
+  if (!v) return;
+  for (int i = 0; i < 4; ++i) {
+    v[i].x = (i & 1) ? (float)MODEL_COMP : 0.0f;
+    v[i].y = (i & 2) ? (float)MODEL_COMP : 0.0f;
+    v[i].z = 0.5f;
+    v[i].u = ((v[i].x - fx) * 2.0f + dx) / (float)GFX_MODEL_SIZE;
+    v[i].v = ((v[i].y - fy) * 2.0f + dy) / (float)GFX_MODEL_SIZE;
+  }
+  sceGxmSetVertexStream(vita2d_get_context(), 0, v);
+  sceGxmDraw(vita2d_get_context(), SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16,
+             vita2d_get_linear_indices(), 4);
+}
+
+void gfx_model_end(float thickness, float fx, float fy) {
+  if (g_model_state != 1) return;
+  SceGxmContext* ctx = vita2d_get_context();
+  sceGxmEndScene(ctx, NULL, NULL);
+
+  const float size = (float)MODEL_COMP;
+  sceGxmBeginScene(ctx, 0, g_m_comp_rt, NULL, NULL, NULL, &g_m_comp_sfc, &g_m_comp_depth_sfc);
+  sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);
+  model_clear(MP_CLEAR, size);
+  model_program(MP_ADD, size, size, 0.25f);
+  sceGxmSetFragmentTexture(ctx, 0, &g_m_target_tex);
+  for (int k = 0; k < 4; ++k)
+    model_tap((k & 1) ? 0.5f : -0.5f, (k & 2) ? 0.5f : -0.5f, fx, fy);
+  model_program(MP_MAX, size, size, 1.0f);
+  sceGxmSetFragmentTexture(ctx, 0, &g_m_target_tex);
+  for (int k = 0; k < 16; ++k) {
+    const float a = 6.28318530718f * ((float)k + 0.5f) / 16.0f;
+    model_tap(cosf(a) * thickness, sinf(a) * thickness, fx, fy);
+  }
+  sceGxmEndScene(ctx, NULL, NULL);
+  sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);  // vita2d leaves GXM's default
+}
+
+void gfx_model_show(int x, int y, float alpha) {
+  if (g_model_state != 1 || alpha <= 0.0f) return;
+  vita2d_texture_vertex* v = (vita2d_texture_vertex*)vita2d_pool_memalign(4 * sizeof *v, sizeof *v);
+  if (!v) return;
+  for (int i = 0; i < 4; ++i) {
+    v[i].u = (i & 1) ? 1.0f : 0.0f;
+    v[i].v = (i & 2) ? 1.0f : 0.0f;
+    v[i].x = (float)x + v[i].u * (float)MODEL_COMP;
+    v[i].y = (float)y + v[i].v * (float)MODEL_COMP;
+    v[i].z = 0.5f;
+  }
+  SceGxmContext* ctx = vita2d_get_context();
+  model_program(MP_SHOW, (float)OTPV_SCREEN_W, (float)OTPV_SCREEN_H, alpha > 1.0f ? 1.0f : alpha);
+  sceGxmSetFragmentTexture(ctx, 0, &g_m_comp_tex);
+  sceGxmSetVertexStream(ctx, 0, v);
+  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16,
+             vita2d_get_linear_indices(), 4);
 }

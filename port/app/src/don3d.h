@@ -4,7 +4,7 @@
 // OurTaikoPlay's 3D Don (Chara3D / DonLaneDriver) for the play screen. The model, its 19 play
 // motions (60 fps skin matrices) and the recoloured 1P sheets are baked by
 // port/tools/don_bake.py into <skin root>/don/ (don3d.bin + body.png / facehip.png / face.png).
-// Rendering is CPU skinning + painter-sorted textured triangles through the gfx backends.
+// It is skinned on the CPU and drawn under a depth test into the gfx backends' model target.
 
 #include <stdint.h>
 
@@ -59,10 +59,15 @@ void don3d_kusu_hit(double now_ms, int broken);
 // The Don stands over the lane (balloon spot) while it holds a balloon, its counter is out or
 // it is showing the balloon result motion.
 int don3d_holding_balloon(void);
-// Brightness multiplier for the miss-streak tint (1 = none, 0.65 = the 0.35 black tint).
-void don3d_set_tint(float mul);
+// Draws the Don into the model target when its picture changed. Call once a frame before
+// gfx_vita_begin (the target is a GPU scene of its own), after the game's update.
+void don3d_prepare(void);
 
-// Draws the Don in its 640x640 DonView area in the 1920x1080 design space (the lane top is at
+// For tests: holds a frame of a motion, and how many it has (0: not baked).
+void don3d_pose(int anim_id, int frame);
+int don3d_frames(int anim_id);
+
+// Shows the Don in its 640x640 DonView area in the 1920x1080 design space (the lane top is at
 // design y 276; the Don stands at the area's (320, 512)).
 void don3d_draw(void);
 
