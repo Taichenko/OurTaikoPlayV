@@ -1,0 +1,822 @@
+# 旋转舞台部件、流派文件夹、分支/大球与手动判定直方图实机验证 · 2026-12-22
+
+在 [pc27](../pc27/README.md) 完成真实 `SRC_ALPHA, ONE` 加色混合、彩虹加载过场、`OptionPanel` 修正、结算判定详情页与关键帧细节动画后，本轮继续补齐以下 4 项核心缺口并完成宿主与 Vita3K Vulkan 实机手动击打验证：
+
+## 1. `.otanim` 任意旋转/斜切四边形与 `clear` 头部动画
+
+- 审计发现 `header/common_0.otanim` 中每 120 帧有 **720 / 7800（9.2%）** 次绘制被 `otanim.c` 的 `is_upright()` 静默丢弃（包括波浪间跳跃旋转的金鱼）。
+- 在 `port/app/src/gfx.h`、`gfx_soft.c`、`gfx_vita2d.c` 新增 `gfx_texture_draw_quad()`（宿主走重心坐标双三角光栅化，Vita 走硬件 `vita2d_draw_array_textured` `TRIANGLE_FAN`）。
+- `otanim.c` 移除丢弃逻辑，直绘全部旋转/斜切部件；同时保持 `p->blend` 混合模式。
+- `stage.h` / `stage.c` 新增 `stage_draw_ex(..., is_clear)`，演奏过及格线时原地切换 `header/common_0.otanim` 的 `"clear"` 剪辑（不增加额外常驻显存）。
+
+## 2. 流派文件夹浏览、随机选曲与 200 ms 背景交叉淡入
+
+- 选曲轮盘按 `L` / `R` / `△` 在「全部歌曲」（默认黄主题，兼容 `pc22` 对照基准）与「流派文件夹」间切换（右上角 `L / R · 流派文件夹 / 全部歌曲` 胶囊）。
+- 文件夹视图接入 `song_select/box/bar_genre/{1..10}.png`、`folder_graphic/{1..10}.png`、`box_chara/{0..9}.png`（保持源 1:1 比例不拉伸）、`bar_random.png`（随机选曲）、`bar_genre_back.png`（返回）及 `song_count_balloon.png` 曲目计数气泡。
+- 切换流派时按上游 `GenreFadeMs = 200` 交叉淡入 `song_select/box/background/%d.png`。
+- 截图：宿主 [select_folders](select_folders.png) / Vita3K [v_folders](v_folders.png)。
+
+## 3. 谱面分支标记（`game/branch`）与巨型大球（`game/kusudama`）
+
+- `port/tools/optimize_assets.py` 增补 `game/branch`（40 KB）与 `game/kusudama`（0.5× 预缩约 1.1 MB）并已 staging。
+- `songlib.h` / `songlib.cpp` 将 `tja.hpp` 已解析的 `has_branch` 透传至 `OtpvLoadedChart`。
+- 演奏轨道在含 `#BRANCHSTART` 谱面上显示 `game/branch/master_bg.png` 与 `game/branch/master.png`（当前 `tja.cpp` 固定走 `#M` 路线）。
+- 接入 `game/kusudama/{kusudama/0..4,renda,counter}.png` 大球下落、击打膨胀、计数弹跳与 5 帧开启淡出动画（参数对齐 `ref/OuRustTaiko/src/effects.rs` `ball` 模块）。
+
+## 4. 验证记录
+
+- **宿主（`fairy stage`）**：`./port/tools/preview.ps1 -Out C:/Temp/otp28/host -Songs C:/Temp/otp-reference01/Songs`，AUTO 456 良 / 0 可 / 0 不可 / 87 连打 / 1007340 分，`Result -> wheel OK`；[play](play.png) 已确认旋转金鱼回归，[select](select.png) / [select_folders](select_folders.png) / [result](result.png) / [result_detail](result_detail.png) 正常。
+  - `compare22` RGB MAE：`credit 6.53`、`select 31.57`、`select_diff 12.44`、`play 35.62`、`result 17.17`。
+- **VPK 构建与完整性**：`cmake -S port/app -B C:/Temp/otpv-vita -DCMAKE_C_FLAGS=-fno-inline-functions && cmake --build C:/Temp/otpv-vita` 零警告零错误；`dist/OurTaikoPlayV.vpk` `51,428,681` 字节，545 条目 CRC 全部通过，SHA-256 `50B71135D196976EF89196AA3A24E116E140F79E47D27BD087FEA7064370E6A1`；Vita3K 解包 545/545 字节一致。
+- **Vita3K Vulkan 手动击打与文件夹实跑**：
+  - [v_folders](v_folders.png)：`L/R` 进入流派文件夹、粉色背景交叉淡入与 `动漫` `box_chara` 正常。
+  - [v_play_manual](v_play_manual.png)：`Input Calibration` 实机手动击打显示 `+56ms` 红字、`8920` 橙色加分、加色 `outer_ok.png`、`common_1` 柔和灯笼光晕及 `header/common_0` 旋转金鱼。
+  - [v_result_manual](v_result_manual.png) / [v_result_detail_manual](v_result_detail_manual.png)：历史最高分 `490740 ↑`，本次手动击打 1 良 / 6 可 / 49 不可，判定详情页实机绘制彩色直方图（`平均偏移 +37.7 ms`、`标准差 9.4 ms`、`绝对平均 37.7 ms`、`偏晚 7`）及均值白线。
+  - `OTPV_PERF` 38 组采样稳态 `fps10=584~595`、`free_user=118489088`（约 113 MiB 空闲）。
+- **1:1 背景滚动回归**：
+  - `host_select` `phase=4 y=318 err=3.9e-7`、`host_diff` `phase=8 y=318 err=4.7e-7`
+  - `v_select` `phase=228 y=318 err=1.6e-7`、`v_scroll` `phase=294 y=318 err=1.2e-7`（间隔 1.040 s，横移 `66 px`）
+
+## 余项（仍待后续推进）
+
+- **大型场景与模式**：`game/ending/*`（166 张原图共 `64.66 MB` 未打包，需按关键帧/尺寸裁剪策略再接）、搜索/排序对话框、段位道场（`Dan`）、对战/故事/双人模式、在线账号与排行榜、完整 90 帧里魔王翻面动画（`ura_change`）。
+- **玩法与细节**：分支动态切换（目前 `tja.cpp` 固定读取 `#M` 路线，仅静态显示 `master` 标识，未实时切 `#N`/`#E`/`#M` 与 `level_up/down`）；`TimingPage` 音频/判定偏移一键校准保存；`entry_bg.txt` / `rank_result*.txt` 完整逐帧回放器；`game/kusudama` 尚缺含 type-9 大球谱面的 Vita3K 实机截帧验证；部分日文图集汉化；3D 咚酱模型与表情状态机。
+- **真机测试**：PS Vita 1000 实体机测试自定义 `SceGxmFragmentProgram`、任意旋转 `vita2d_draw_array_textured`、长时间滚动显存峰值、帧率与打击延迟。
+---
+
+## 追加修复（2026-12-22 06:3x，SongTransition 过场按 loading_song.txt 重做、黄条掠过等）
+
+### 难度确认后的过场（SongTransition.cs / loading_song.txt）
+- 关闭段：frames 5..55，532 ms，**在难度选择画面上**播放（先 render_select 再叠过渡）。
+- 停驻：frame 55（SongLoadingScene.minimumSeconds=2 秒内保持标题/角色/星星/光带）。
+- 打开段：进入 PLAY 后以 frames 60..109 覆盖演奏画面播放约 532 ms，然后释放 `global/rainbow_transition/` 贴图。
+- 素材与层级按 SceneSwitcher.prefab：
+  - CurtainLeft/Right 用 `rainbow_bg_top.png`（960×scale×1080，中心 tx 轨道）；
+  - full 用 `rainbow_bg.png`（frames 35..78）；
+  - Glow 用 `rainbow_bg_bottom.png` 的 RainbowGlow 子图 (staged 0,144,800,256) 加色混合，alpha 按 #55@3；
+  - Band 用 RainbowBand 子图 (0,0,800,128)，中心 (960,400)，宽 1600*(0.25+0.75*info)→1600，高 256；
+  - 11 个 RainbowStar 子图 (0,416,64,64)，按源码 11 个坐标与 scale；
+  - Don/Katsu 用 chara_left/right（staged 280×280 源，画 560×560），按 loading_song `don/katsu` 轨道；
+  - Hint 用 chara_center.png（staged 960×256 源，画 1920×512）；
+  - Title/Subtitle 位于 (960,382)/(960,462)，alpha = info。
+- 修复 staged 半分辨率贴图仍按原尺寸取 UV 导致 Band/Stars/角色错位的问题。
+
+### 黄条（5/6 连打）结束后掠过
+- 对照 `NoteLaneRenderer.cs:411` `scrollsOn = note.IsDrumroll ...`：
+  渲染循环对 `OTPV_NOTE_ROLL/BIG_ROLL` 在 `state==4` 后仍继续绘制，直到头部/尾部完全离开轨道；
+  moji 循环同步处理。普通音符与气球仍按原逻辑移除。
+
+### 其他（本轮一并）
+- GOGO fireworks：`gogo_timer` 初始 -1，首个 GOGOSTART 才从 0 开始，结束后继续计时让烟花播完；
+- AUTO 游玩不写入最高分（`finish_song` 仅在 `!auto_play` 时发 SAVE_SCORE）；
+- 原版音效接入：don/ka（咚/咔/大/菜单）、balloon_pop、entry/select_mode、ura_switch、cancel、voice_start_song_1p、combo 50/100..1000_1p；
+- 小动画：Entry street_lit/glow/twinkle、轮盘 glow 呼吸、音符表情 Alternate/Angry、combo/score TextStretch；
+- TJA：跨行 token 流解析（只有逗号结束小节）、空小节保留、`#BPMCHANGE` 在小节内逐 slot 生效；
+  `幽霊楽団 PG-mix` 541 音符、95.6s、AUTO 98.7s 到 Result，540 良/0 可/0 不/1001800 分/clear=1。
+
+VPK：51429493 B，SHA-256 `20E1F56ED03395D28C465571650BCCF45A28059C4627A278814189542979ABE4`；已部署到 Vita3K。
+---
+
+## 追加修复（2026-12-22 06:5x，结束动画/过场与结算节奏按原版重做）
+
+- **谱面结束后的 EndingView 动画 + 过场**
+  - 结束点改为 `SongEnd.Of`：最后一个音符/连打尾 + 2.0 秒。
+  - 失败/通关结束动画 3.0 秒；Full Combo / Donderful 5.4166665 秒（与 `EndingFail/Clear/FullCombo/Donderful.anim` 的 `m_StopTime` 一致）。
+  - 期间停止判定/输入，演奏画面继续播放，音乐自然进行；结束后切入 Result，Result 自身再从黑场淡入。
+  - 用原版 `game/ending` 素材补了各冠种结束标题弹出（fail_s365 / clear_s411 / fullcombo_s234 / donderful_s140）与 Full Combo/Donderful 彩纸；结束时发出 game/fail、clear、full_combo、donderful_combo 原版音效。
+  - 说明：当前是原版 Ending 素材的关键层演出，`Ending.prefab` 26 层逐层动画仍未完全还原（余项）。
+- **结算揭示节奏按 ResultSequence.cs**
+  - FadeIn 100 ms + 316.67 ms；
+  - WaitGauge 100f（833.33 ms），之后每格 7f（58.33 ms）填充魂槽；
+  - WaitScore 100f，随后 5 行判定每 50f（416.67 ms）落下一行；
+  - 第 5 行后 100f（833.33 ms）才显示总分；
+  - 分数后 500f（4.1667 秒）显示评级，有评级再 2 秒后显示皇冠，通关再 150f（1.25 秒）显示 Message；
+  - 去掉旧的 0.45 秒总分快速滚动和“开局全部判定显示”。
+- 验证：宿主 preview 通过；`ending_test` 确认 3 秒/5.42 秒结束动画后进入 Result，13 秒结果页完整显示分数/评级/皇冠/Message；`幽霊楽団 PG-mix` AUTO 仍正常到 Result。
+
+VPK：51694273 B，SHA-256 `716513C94483C2BF1C4B2863E1B0270D0202C24F1CD9CD1AEB24D1F94D61E9E0`；已部署到 Vita3K。
+
+---
+
+## 追加修复（2026-12-22 16:4x，Ending 26 层逐层动画完整还原）
+
+### Ending.prefab 26 层动画烘焙回放（取代关键层近似）
+- 新增 port/tools/ending_bake.py：解析 
+ef/OurTaikoPlay/Assets/OurTaiko/Generated/Ending.prefab（26 个 Layer Image 节点、子节点顺序=绘制顺序、根锚点 (0.6296875, 0.58522725) → 设计坐标中心 (1209, 447.95)）与 Clips/Ending{Fail,Clear,FullCombo,Donderful}.anim 的 m_EulerCurves / m_FloatCurves / m_EditorCurves / m_PPtrCurves，生成 port/app/src/ending_clips.h（4  clips × 26 层 × 13 通道 = 每 clip 338 条关键帧曲线，int16 量化：时间 1/240 s、位置/尺寸 1/8 px、alpha/pivot 1/1000、缩放 1/256、旋转 1/8°）。
+- 精灵 GUID 经 port/tools/ending_guid_scan.py + ending_guid_map.json 解析到 C:/Temp/OTPlayNijiiroSkin/Graphics/game/ending/*.png（111 张被引用，源文件共 53.55 MB）；UI Additive.mat（guid 2182d91d…）→ GFX_BLEND_ADD，其余 → alpha 混合。
+- game.c 新 draw_ending：按 EndingView.cs/ClipSampler.cs 语义逐帧采样——m_Enabled/m_Sprite/m_Material 阶跃，其余线性插值、首尾键常量外插（m_PreInfinity/m_PostInfinity=2）；每层按 sizeDelta×localScale 矩形、anchoredPosition 定位、pivot 偏移、localEulerAngles.z 绕 pivot 旋转，经 gfx_texture_draw_quad 任意旋转四边形绘制（宿主重心坐标光栅化 / Vita 硬件 TRIANGLE_FAN）。
+- 素材 staging：optimize_assets.py 改为按 ending_manifest.txt 打包 111 张 ending 帧并 0.5× 预缩（Vita 0.5 缩放渲染下 1:1 像素），staging 后 ending 目录约 1.5 MB。
+- 时长仍按原版 m_StopTime：失败/通关 3.0 s，Full Combo/Donderful 5.4166665 s；结束音效沿用已接的 game/fail、clear、full_combo、donderful_combo。
+
+### 验证（2026-12-22 16:3x–16:4x）
+- 宿主 preview.ps1 -Out C:/Temp/otp-verify29 -Songs C:/Temp/otp-reference01/Songs：AUTO 456 良 / 0 可 / 0 不可 / 87 连打 / 1007340 分（与 pc28 基线一致），Result -> wheel OK；新增 ending_f1.png（t=1.0 s）/ ending_f2.png（t=2.2 s）抓帧，通关结束动画逐层实际绘制（相对演奏帧约 27 万像素变化，覆盖全屏舞台/舞者/文字层），无 skin: missing 日志。
+- VPK：重跑 cmake 配置后构建零错误；dist/OurTaikoPlayV.vpk 52,738,436 字节，657 条目 CRC 全部通过（testzip 无坏块），646 个包内文件与构建 staging 逐字节一致；SHA-256 1A8A4E691AA19D1F6954AB8B78BE0F5BC3AB7288A001E520F96FEAF0F59FD95E。
+- 已解包 robocopy 部署到 C:/Users/m1610/AppData/Roaming/Vita3K/Vita3K/ux0/app/OTPV00002：eboot.bin 1,034,666 字节与包内一致，data/skin/game/ending 112/112 文件到位。Vita3K 需完全重启后加载新包。
+- 待手动：Vita3K 实机回归 SongTransition / 黄条掠过 / GOGO 首现 / AUTO 不记分 / Ending 时长 / Result 时间线（宿主侧已全部通过）；Full Combo/Donderful 结束动画与 PC 原版并排对比。
+---
+
+## 追加修复（2026-12-22 17:0x，过线卡顿 / 音符表情 / 鼓指示器 / Ending 根位置）
+
+实机反馈四项，全部按 OurTaikoPlay 源码定位修复：
+
+### 1. 过及格线大卡顿（stage.c）
+- 根因：`stage_draw_ex` 在魂槽过线当帧同步 `otanim_load(header/common_0, "clear")` 解析剪辑+解码贴图；魂槽在阈值附近波动时还会反复重载。
+- 原版 `StageBandView.cs`：normal 层与 clear 覆盖剪辑自 `Use()` 起常驻同一文件，`Cleared` 只做 0.25 s（`fade`）线性交叉淡入，clear 剪辑从自身起点播放（`ClearSeconds`），完全 opaque 后 normal 层隐藏；`SoulGauge.IsClear` 不做锁存。
+- 修复：header 的 normal/clear 两个剪辑在首次绘制（歌曲开始、开场幕布后）各加载一次常驻；`stage_draw_ex` 改收 `clear_alpha`（0..1），game.c 每帧按 dt/0.25 向目标斜坡；clear 剪辑时间轴改为 `seconds - clear_t0`（上升沿重置），与原版一致。过线不再有任何文件加载。
+
+### 2. 音符序列帧动画（NoteExpression.cs / NoteLaneRenderer.cs）
+- 根因①：表情切换用 `song_ms*cur_bpm` 瞬时拍且无分段起始拍；原版 `NoteExpression.Frame` 在 combo 首次精确落到 10/50/100 时捕获阈值音符拍（向上取整，`PlaySession.cs:695-697`，combo 重建会重新捕获），10 combo 每 2 拍、50/100 每 4 拍开合嘴，100 combo 开脸为 angry；拍为谱面连续十六分时钟（`ScrollClockTimeline.At16`/4），BPM 变化不失相。
+- 根因②：`HeadSprite` 中 Closed 与 Rest 一样用基础贴图；移植版错把大音符 Closed 画成 Alternate。
+- 修复：新增 `expr_open_start/fast_start/angry_start`（NaN=未达到）与 `note_expression_capture`；render_play 按原版 Frame 逻辑取表情（拍=clock16/4）；`face_sprite`：Rest/Closed→base，Open→Alternate，Angry→Angry（缺则 Alternate）。
+
+### 3. 左边鼓指示器不跳动（NoteLane.prefab / LaneViews.cs / DrumFlash.anim / DrumPad.cs）
+- 根因：移植版给轨道左侧 `game/lane/drum.png` 加了 DrumSqueeze 中心缩放（AUTO 每个音符都触发→持续跳动）。原版 NoteLane 的 `Drum`（276x304 @(262, LaneTop-18)，pivot 左上）是静态装饰；`DrumSqueeze.anim` 属于底部触摸 DrumPad（本移植无触摸鼓）；命中反馈只有 `LaneViews.drumFlashes` 四张覆盖图（drum_don/drum_kat 左右镜像）各播 `DrumFlash.anim`（m_Enabled 1@0→0@0.12，即启用 0.12 s 后关）。
+- 修复：主鼓恒静（276x304 静态）；flash 计时改 0.12 s 线性衰减、全 opacity 显示；AUTO 闪烁改为原版 `nextAutoRight` 双手交替（不再是音符索引奇偶）。
+
+### 4. Ending 动画根位置（Ending 在 NoteLane.prefab 的真实父级）
+- 根因：烘焙时把 Ending 根锚点 (0.6296875, 0.58522725) 按全屏 1920x1080 画布换算（得 448）；实际 Ending 实例父级是 `LaneForeground`（fileID 8797724709606764172，NoteLane 内 stretch，NoteLane 根 anchor(0,1) pos(0,-276) size 1920x264），即 1920x264 轨道带（design y 276..540）。正确中心 = (1209, 276+(1-0.58522725)*264) = **(1209, 385.5)**，旧值偏低 62.5 design px（屏上 31 px）。
+- 修复：`ending_bake.py` 按父级链换算，重新烘焙 `ending_clips.h`（OTPV_END_ROOT_Y 385.5）。
+
+### 关于「结算贴图有问题」
+- 核查：result/* 贴图与上一版逐字节一致（67/67），song_select/entry/global/ui 亦 0 变化；`finish_song` 已 `skin_evict("game/")`（含 ending 贴图）后再进 Result。源码层面未发现结算贴图缺陷；若实机仍异常，请给结算页截图进一步定位（怀疑与 Ending 层渲染的实机四边形路径相关，待观察）。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify30`：AUTO 456 良 / 0 可 / 0 不可 / 87 连打 / 1007340 分（基线一致），`Result -> wheel OK`；ending_f1/f2、result*.png 全部产出，无 missing 日志。
+- VPK：`dist/OurTaikoPlayV.vpk` 52,738,487 字节，657 条目 CRC 全通过，SHA-256 `D141955E9B4293B38F904925F2C19E742C3B6ADC0F6A542564EEA31163696746`；已解包部署 `ux0/app/OTPV00002`，eboot.bin 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-22 17:5x，选曲分区文件夹改用曲库真实目录）
+
+实机反馈「选歌界面的分区贴图位置错误」。根因：移植版 `draw_folder_wheel` 用硬编码 10 个流派名
+（流行音乐/动漫/VOCALOID/综艺/古典/游戏音乐/儿童/南梦宫原创/随机选曲/返回），而原版
+`SongSelectScene.Boards.cs BindFolder` 的行来自曲库实际文件夹（`Manager.Folders[board.Folder]`
+的 `folder.Title` / `folder.SongCount` / `board.Balloon`），数量随曲库变化；计数气泡
+（song_count_balloon）挂在各自文件夹行下方，而非固定坐标。
+
+- `game_init` 扫描后按出现顺序收集唯一 genre（≤12），记录每文件夹曲目数与 Nijiiro 调色板索引
+  （`genre_names/genre_counts/genre_skin/genre_count`）。
+- `genre_song_count` 改按 genre 字符串计数；新增 `folder_bg_idx/folder_skin_of`（调色板→bar/背景皮）。
+- 文件夹轮盘：总行数 = genre_count + 2（随机选曲、返回）；`genre_filter` 语义改为文件夹索引；
+  选曲轮盘过滤、背景交叉淡入、返回/随机行全部按新语义。
+- `draw_folder_wheel`：行名 = 曲库 genre 名；子标题 = 共 N 首曲目；计数气泡挂在选中行正下方
+  （`y + h/2 + 6`），不再固定 (528,251)。
+
+### 其余四项实机反馈的源码核对结论（本轮无代码改动）
+- **击打火花图层位置**：判定脸 `hit_effect_*`（216x216）居中判定圈（HitFace.prefab 216x216、
+  JudgeCircle (510,-2) lane-local → design (510,278)）；外环 outer_* 336 四格加色；
+  飞行弧 NoteArcPath 起点 (618,386)/终点 (1834,246)/pivot (1269.22,415.14)/r≈719.14 与移植常量逐一对应；
+  魂槽徽章爆发 game/gauge/hit_effect 中心 (1834,246)（GaugeHitEffectLayout (1834,-30) lane-local），
+  落点音符 (1738+96, -126+96) 同心；GaugeHitEffectView 注明爆发画在飞行音符之上——移植绘制顺序
+  （魂槽→飞行→爆发+落点）已符合。位置/顺序均与源码一致。
+- **结束动画**：Ending 根 (1209,385.5)（LaneForeground 轨道带）已于上一轮修正；层序= prefab 子节点序、
+  时长= m_StopTime、音效/语音通道已接。本轮未发现新的源码偏差。
+- **卷帘过场**：draw_song_transition 逐元素对照 SongTransition.cs Show() 与
+  Animations/loading_song.txt：#47@0/#49@1 tx/sx 关键帧（5/34/79/109）、#3@4 星 alpha（45/55/60/69）、
+  #55@3 glow alpha、full=35..78、band 1600*(0.25+0.75*info)/(1.5-0.5*info)、title (960,382)/
+  subtitle (960,462)、SceneSwitcher.prefab 各 Image 的 sprite 指派（rainbow_bg_top/bg/bottom、
+  chara_left/right/center）全部一致。
+- **结算闪烁**：result/* 贴图与代码未变（逐字节核对）；结算页无每帧交替贴图的逻辑缺陷
+  （cheer 2.5Hz、gleam 10fps、shine 均为设计动画）。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify31`：6 首曲库（单文件夹 01.fairy stage）文件夹轮盘 3 行
+  （文件夹/随机选曲/返回）正常，AUTO 456 良 / 1007340 分基线一致，`Result -> wheel OK`。
+- VPK：`dist/OurTaikoPlayV.vpk` 52,738,779 字节，657 条目 CRC 全通过，
+  SHA-256 `702A342692E4086337BB73265ECAC5245ED9EAF36A750337671A3BF4C215E6B4`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-22 18:0x，结算页 ResultBoard 时间线动画）
+
+按 `ResultBoard.cs` / `ResultSequence.cs` / `Animations/*.txt`（Lumen 时间线）补结算揭示动画：
+
+- 新增 `port/tools/lumen_bake.py`：解析 result_digit_judge / result_digit_score / best_score /
+  crown_mc / crown_loop / result_msg 六个时间线，生成 `port/app/src/result_clips.h`
+  （线性关键帧表，`frame = first + ms*0.06` 的 60 fps 容器时钟采样，与 `ResultBoard.Pop` 一致）。
+- **判定行/总分落定弹跳**：`result_digit_judge.txt #147@0 sx`（1.3→1）与 `result_digit_score.txt
+  #225@0 sx` 按各行/总分落定时刻缩放数字（居中）。
+- **High Score**：`ResultBoard.Bind/DrawHighScore`——仅在可记录的提升（ScoreDifference>0）时于
+  ScoreLandMs 落下，显示**差值**而非新最佳；`best_score.txt #196@0` 的 ty 做下落/回弹/过冲/停稳、
+  a 做整组淡入。移植版此前恒显示且显示最佳值，已改（`res_high_diff`，AUTO 不记录故不显示）。
+- **皇冠**：`crown_mc.txt` 时间线——crown 轨道 3× 缩放带淡入弹出、`crown_effect` 鬼影 13..42 帧
+  扩张淡出、`crown_loop` 的 #65@1/#67@1/#69@1 窗口在剪辑末尾选 gleam 格做加色扫光；替换旧的
+  静态 shine_* + 时间取模 gleam。
+- **Message**：`result_msg.txt #277@0`——半尺寸→1.2 过冲（66.7 ms）→150 ms 停稳，图与文字同缩放/淡入。
+- 未补（仓库内无精灵映射依据）：皇冠 burstA/B（#38@0/#38@1）与 stars（#50@4）的贴图、
+  结算语音（highScoreVoice 等）——曲线已烘焙，待素材/音频通道确认后接。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify32`：AUTO 456 良 / 1007340 分基线一致；新增
+  `result_crown.png`（t≈10.2 s 皇冠弹出）/ `result_message.png`（t≈17.5 s Message 弹出）抓帧，
+  相对 result.png 分别 166k / 140k 像素变化，确认动画实际绘制。
+- VPK：`dist/OurTaikoPlayV.vpk` 52,740,637 字节，657 条目 CRC 全通过，
+  SHA-256 `B2B75E65E0A1B8D0A7420AA047AB7B13ECC2251732D4B013E37A99579C4BC85A`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-22 18:3x，分区文件夹开合动画按 folder_board 时间线）
+
+实机反馈「分区系统还存在问题」。根因：移植版的文件夹轮盘用自创的 `expand` 距离公式做行高/角色/
+文字动画，而原版 `SongSelectScene.Boards.cs` + `Animations/folder_board.txt`
+（common_song_select_main_genre_board.nulm #73，60 fps，labels off=1 / select_on=5 / on=20 /
+select_off=30 / genre_deceide=45）是时间驱动的开合：
+
+- `instance_board_center` sy 0.2168→1（帧 8..13）：文件夹板从细条纵向展开到整板；
+- `instance_character_l` tx -340→-450 且 a 0→1（帧 9..13）：两侧咚酱滑入并淡入，关时滑出淡出；
+- `text_kanban_title_genre` ty 0→-94（帧 8..13）：标题随展开上移；
+- `text_kanban_intro_genre` a 0→1（帧 13..18）：intro/曲目行淡入；
+- `cursor_center` sy 0.2167→1、a 0→1（帧 8..13）：光标光晕弹入。
+
+实现：`lumen_bake.py` 增补 folder_board 五条轨道 + 标签（`otpv_fb_*`）；`draw_folder_wheel` 改为
+选中行按 `folder_sel_at`（选择变化时刻）采样开合时间线——行高 = 352×sy、bar_genre/folder_graphic
+按 sy 切换、box_chara 按 tx/a 滑入（左右镜像 ±tx、高 480）、标题按 ty 上移、intro 与计数气泡按
+intro a 淡入、光晕按 cursor sy/a × 呼吸曲线；非选中行恒闭（sy=0.2168）。滚轮换行/进出文件夹视图
+重置 `folder_sel_at` 重播开合。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify33`：AUTO 456 良 / 1007340 分基线一致；
+  select_folders 相对上一版 212k 像素变化（新动画生效），select（轮盘）与 select_diff
+  相对上一版 0 像素变化（无回归）。
+- VPK：`dist/OurTaikoPlayV.vpk` 52,740,822 字节，657 条目 CRC 全通过，
+  SHA-256 `5AD7FF851BFAE33DC5A1995201CB5132748A047FF1FC8B96D332A431B1D01D0F`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。
+
+### 难度选择界面（待定位）
+本会话模型不支持图像输入，无法直接查看实机截图；且 SongSelect 主场景不在仓库内（难度卡/uraswitch/
+光标的基坐标只在场景预制体里），移植版布局常量来自早期 PC 截图反推。截图左侧的红色圆徽 + 粉色飘带
+对应移植版 `diff_tower_shadow/%d.png @(-140,68) 680x680`（运行时源码无此元素引用，属移植版自加）。
+需要指出具体错误元素（或提供 PC 原版同屏对照）后才能按源码精确修正。---
+
+## 追加修复（2026-12-22 18:4x，难度界面背景色按原版 genre id 索引）
+
+用户指认「难度背景颜色不对」。根因：移植版把背景条/文件夹板/歌行 genre 条经 Nijiiro 调色板
+remap（`genre_bg_idx`/`folder_skin_idx`）索引，而原版 `SongSelectScene.cs` 直接以 genre id 索引
+（`genreBackgrounds[currentGenre]`、`folderBoards[board.Genre]`），且背景跟随**聚焦项**的 genre：
+文件夹视图=光标行，普通轮盘=聚焦歌曲的 genre（`ChangeGenre(Manager.FocusedItem.Genre)`，
+GenreFadeMs=200 交叉淡入）。
+
+- 新增 `song_folder_of()`：歌曲→genre 文件夹索引（扫描序=管理器 genre id）。
+- `folder_bg_idx`/`folder_skin_of` 改为直接返回文件夹索引（背景 %10、板/条 %12），删除调色板 remap。
+- SELECT 每帧按聚焦项设置背景：文件夹视图用 `folder_sel`，否则用聚焦歌曲的文件夹索引；
+  轮盘移动/文件夹确认/随机选曲/进出视图自动继承，200 ms 淡入与原版一致。
+- 歌行 genre 条（`bar_genre/%d`）改按歌曲文件夹索引。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify34`：单文件夹测试库背景仍为 strip 0（与上一版
+  select_diff 0 像素差，无回归）；多 genre 曲库下背景/板/条将随聚焦 genre 变化。
+  AUTO 456 良 / 1007340 分基线一致，`Result -> wheel OK`。
+- VPK：`dist/OurTaikoPlayV.vpk` 52,740,888 字节，657 条目 CRC 全通过，
+  SHA-256 `4EDAB54931735F64C63EDD06E8DE48122BB05A8AD83B209F1418D5620BC29293`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-23 02:4x，按上游 GitHub 源码逐项同步）
+
+上游：`https://github.com/OurTaiko/OurTaikoPlay` main 已拉到 `05c0c88`（本机 `ref/OurTaikoPlay`
+停在 `a80637e`，文件级对比 192 个文件有差异、新增 23 个文件）。按用户报的「击打火花位置 / 结束动画 /
+结算闪烁 / 难度背景」逐项核对上游新提交并移植：
+
+### 1. 击打特效与判定动画（上游 `a7a5480 feat(play): refine hit effects, judgment animation and GoGo Time`）
+- **HitFace.anim**：上游改为 alpha 1 → 0 线性 0.2833 s 后关闭；移植版旧实现是 0.5→1→0.5（0.35 s 长）。
+  已改为 `t < 0.2833` 时 `a = 1 - t/0.2833`。
+- **HitRingView.cs**：大音符时外环缩放 0.4 → 1（0..0.05 s，绕判定点）；并新增两段放射闪光
+  `outer_effect_good.png / outer_effect_ok.png`：第一段 0..0.1167 s（缩放 .575→1，alpha 线性衰减），
+  第二段仅 良 0.1..0.3 s（.247→.856，alpha 三角波 1-|t-0.2|/0.1）；由 HitRingView.Play 触发。
+  移植版此前完全没画这组 outer_effect 贴图，是「击打火花位置/图层」观感偏差的主因之一。
+- **JudgmentFade.anim**：alpha 1 保持到 0.1667 s，再线性到 0（0.25 s 结束）；移植版旧实现是从 0 开始
+  线性淡出到 0.25 s。已按新曲线。
+- **NoteArcPath.cs**：上游把飞行弧从旧版「pivot (1269.22,415.14) 圆扫 r≈719」改成 **30 帧三次贝塞尔**
+  （起点 618,110，终点 1834,-30，控制柄相对端点 196.8/-474.8/300.4/-419.3）。移植版 `draw_flights`
+  仍是旧圆扫，已按新公式逐字移植（含 P2 分支常量未用，1P 专用）。
+- **GogoEntry.anim**：Fire 缩放改为 1.351→3.474（0..0.03334）→ 保持 →1.351（0.3334）；alpha
+  0.699→0.82→0.699（移植版旧实现是 3.474→1.351、固定 alpha 178）。已按时间线改。
+
+### 2. 结算皇冠与评级（上游 `49f200d fix(result): match the reference's score rank rays and crown (#243)`）
+- **ResultScene.ShineFrame**：crown_loop 的扫光帧由 gleam 换成该皇冠自己的 `crown/shine_clear/fc/dfc.png`
+  三格扫光（0/1/2 帧 × 320 px），无专属时回退 gleam。移植版此前：静态 shine 常亮 + 时间取模 gleam
+  → 结算「贴图闪烁」来源；现改为按 crown_loop 窗口（#65/#67/#69）取 shine 对应格，且 alpha 210 固定。
+- **ResultSequence.RankDurationMs**：上游由 2000 ms 改为 `77.5 * (1000/60) = 1291.6667 ms`（评级停留
+  时长=评级 clip 的 77.5 帧 @60fps）；移植版 `RANK_DUR = 2.0f` 已改 1.2916667f，皇冠/Message 时序随之对齐。
+- **rank_result.txt / rank_result_kiwami.txt**：上游删掉了尾随字段并微调了若干关键帧（同一提交的
+  评级射线动画），移植版目前仍是旧版近似 sin 射线（本轮未逐帧重写，已记待办）。
+
+### 3. 未同步/待办（同一对比中发现）
+- `SongSelectScene` 上游新增 ControlGuide/CourseGuide、分页改为 tab、scoreTable 插到 panel 后等
+  属功能项，未在本次「回归修复」范围。
+- `ResultSequence` 之后的 `RankDurationMs` 已同步；`ResultScene` 的 overlay 移除、自由游玩移除等
+  属功能删减，未同步。
+- `NoteArcPath` 的 judge shift 偏移（`Position(progress,startDx,startDy)`）已具备公式但移植版
+  `draw_flights` 未跟踪 JPOSSCROLL 位移（TJA 深水区 #JPOSSCROLL 时需一并处理）。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify36`：AUTO 456 良 / 1007340 分基线一致，`Result -> wheel OK`。
+- VPK：`dist/OurTaikoPlayV.vpk` 52,741,901 字节，657 条目 CRC 全通过，
+  SHA-256 `7E06FA84AC08BAA2CCC7F5434BAB390E748B47E95C16585C094CF9C8E1539846`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 演奏界面源码审计（2026-12-23 03:0x，对照上游 05c0c88）
+
+以 `C:\Temp\otp-upstream`（github.com/OurTaiko/OurTaikoPlay main，HEAD 05c0c88）为基准，
+逐元素核对移植版 `game.c` 演奏界面。结论分三类：
+
+### A. 核对一致（无需改动）
+| 元素 | 上游依据 | 移植版 | 结论 |
+|---|---|---|---|
+| 轨道几何 | NoteLaneRenderer「lane x=498/y=276, judge x=618, note 192」 | LANE_LEFT_D=498 / LANE_TOP_D=276 / JUDGE 618,386 / NOTE=192 | 一致 |
+| 判定脸位置 | HitFace 实例 (510,-2) pivot(0,1) 216² → 中心 (618,386) | judge_x-108 / judge_y-108 | 一致 |
+| 外环位置 | HitRing 实例 (450,58) 336²，Awake 重定 pivot 后中心 (618,386) | judge_x-168 / judge_y-168 | 一致 |
+| 滚动公式 | 测试 `speed = Bpm/240*ScrollX*MeasureWidth`，MeasureWidth=1440 | d16/16*1440（BM/HB）、bpm/240000*1440（NM） | 一致 |
+| 音符表情 | NoteExpression.Frame（10/50/100 分段起始拍） | 已于 17:0x 轮同步 | 一致 |
+| moji 下落 | MojiDrop = 209-14+24-96 = 123 | judge_y+123 | 一致 |
+| 气球脸偏移 | BalloonFace = 12/128 | NOTE*12/128 | 一致 |
+| 连打尾宽 | RollTailAspect = sprite.w/h（80/192、120/192） | 原生贴图宽 | 一致 |
+| 小节线透明度 | 普通线 white α0.35 | α89/255≈0.349 | 一致 |
+| 飞行弧落点 | GaugeHitEffectLayout (1834,-30) lane-local | (1834,246) design | 一致 |
+| 判定窗口(Hard/Oni/Edit) | Good 25.025 / Ok 75.075 / Bad 108.4417 ms | GOOD_MS/OK_MS/BAD_MS | 一致 |
+
+### B. 本轮修复的缺陷
+1. **Easy/Normal 判定窗口过窄**（`PlaySession.JudgeWindows.Standard`）：上游 Easy/Normal 用
+   Good 41.7083 / Ok 108.4417 / Bad 125.125 ms，移植版此前所有难度都用 Oni 窗口。
+   新增 `play_windows()` 按 course_id 选择窗口，手动击打判定与超时 Miss 两处均改用。
+   （AUTO 恒 0 偏移→恒良，Oni 基线 1007340 分不变。）
+2. **连打条身少 1.5px 搭接**（`NoteLaneRenderer` drumroll_width_offset = size.y/128）：
+   条身宽度由 `tail_x-x` 改为 `tail_x-x + NOTE/128`，与上游 span+overlap 一致。
+
+### C. 发现的缺陷（需 parser/深水区支持，记入 TODO，未在本轮半实现）
+1. **分支起始小节线**：上游 `bar.IsBranchStart` 画 6px 金色 (1,0.8,0.2,0.8)，普通 3px 白。
+   移植版 `OtpvBar` 无分支标志、所有小节线统一 3px 白。需 tja.cpp 透传 #BRANCHSTART 位置
+   （属 #BRANCHSTART 动态路线深水区）。
+2. **魂槽增量公式**：上游 `SoulGauge`/`SoulGaugeRules.ForChart(course,level)` 按各路线音符数
+   与 GaugeRate/DamageRate 计算、float 截断 4 位、每次判定 round 5 位；移植版用固定
+   `10000/(n*0.72)`、可=0.5×良、不可=0.85×良 的近似（早期为「78–82% 准确率过线」调的）。
+   属玩法平衡近似，改动会影响过线手感与既有基线，暂保留并记录。
+3. **连打 moji 条**：上游沿连打画 moji_drumroll_mid 长条 + 尾部文字（随 SCROLL 转向）；
+   移植版只在头部画单格 moji。属演奏表现细节。
+4. **AdLib/Mine/Kadon 音符**：上游不画 AdLib、Mine 误击扣分、Kadon 紫 Note16；移植版 parser
+   尚未支持（TJA 深水区 TODO）。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify37`：AUTO 456 良 / 0 可 / 0 不可 / 87 连打 /
+  1007340 分（Oni 基线一致），`Result -> wheel OK`，无 missing 日志。
+- VPK：`dist/OurTaikoPlayV.vpk` 52,742,169 字节，657 条目 CRC 全通过，
+  SHA-256 `1E75F41E13615A971B7677D12EEFB26D930FC4AA1892D8AEF23D4D6272C728B3`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-23 03:4x，Ending 采样器跳键 + 过线后下半场景 clear）
+
+实机反馈两项，均已按上游源码定位：
+
+### 1. 演奏结束动画严重错误
+- **根因（致命）**：`game.c` 的 `otpv_ending_sample()` 与 `lumen_sample()` 在扁平关键帧
+  `keys[]` 上做 `i += 2`（按「一对」递增）却又按 `keys[2*i]` 取值，实际每帧跳过一半关键帧
+  → 位置/尺寸/旋转/透明度全部在两个不连续的关键帧间乱跳，26 层 Ending 动画「严重表现错误」。
+  改为 `i += 1`。同一 bug 此前也影响结算动画（皇冠/Message 弹跳）——一并修正。
+- **非上游的额外淡出**：`draw_ending` 曾给所有层乘 `(dur-t)/0.40` 全局淡出并在最后 0.35 s
+  盖全屏黑幕；上游 `EndingView/ClipSampler` 只按剪辑自身关键帧播（结束瞬间切 Result，由
+  ResultScene 自己 100 ms + 316.67 ms 从黑场淡入）。已删除这两段，层 alpha 完全由剪辑数据驱动。
+- Ending 资源（Ending.prefab + 4 个 Ending*.anim）经哈希确认与上游 `05c0c88` 完全一致，
+  烘焙数据无需重做，仅采样器修复即可。
+- 自测：修复后 `ending_f1/f2` 相对上一版分别 243k / 274k 像素变化（此前跳键）；4 个 clip
+  的逐层采样跳变分析显示大幅跳变只出现在原版关键帧本身规定的切贴图/换位处。
+
+### 2. 过及格线后下半部分背景不变
+- **根因**：上游 `StageView.Show` 在 `shown.IsClear` 时设 `scene.Cleared = first.Clear`，
+  `StageBandView` 用 `clear/common_0.otanim` 的 `clear` 剪辑（`Choice.Clear = common_0`）
+  以同一 0.25 s 淡入替换 `scene/common_0` 的 `normal`；移植版 `stage.c` 只对 header 做了
+  clear 交叉淡入，场景层完全没接 clear 文件。
+- 修复（`stage.c`）：
+  - 新增预加载 `clear/common_0` 的 `clear` 剪辑（`OTANIM_FILES` 增加 `clear/common_0`，
+    已重新 staging、重跑 cmake 配置）；
+  - 场景 normal 在 `clear_alpha >= 1` 时隐藏，clear 叠加层按 `clear_alpha` 淡入，
+    时间轴取 `seconds - clear_t0`（场景 common_0 无 `syncClear`，clear 剪辑从自身起点播）；
+  - 顺带修正 header：`catalog.json` 中 `header/common_0` 是 `syncClear:true`，其 clear 叠加
+    层应与 normal 同相位（采样 `Seconds`），不再从过线时刻重置（上一轮实现偏差）。
+- 场景 clear 素材 `clear/common_0.otanim` 为 1920 帧 @60fps 循环（约 32 s），其余阶段
+  （header/scene/footer/dancers）不变。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify38 -Songs C:/Temp/otp-reference01/Songs`：
+  AUTO 456 良 / 0 可 / 0 不可 / 87 连打 / 1007340 分（基线一致），`Result -> wheel OK`，
+  无 missing/otanim failed 日志；staging 出现 `stage/clear/common_0.otanim`。
+- VPK：`dist/OurTaikoPlayV.vpk` 54,619,432 字节，658 条目 CRC 全通过，
+  SHA-256 `6C7680AC5D1B98CB2BC36774B3C0C20CD1A679D71A936221BEB68339A7053671`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加说明（2026-12-23 03:5x，Ending 确在演奏界面 + 音乐淡出）
+
+用户指出「演奏结束的动画是在演奏界面进行，不是在结算界面」——核对上游
+`PlayScene.Finish/UpdateEnding`（`Runtime/Play/PlayScene.cs:606-651`）确认：
+
+- 谱面结束（SongEnd.Of = 最后音符/连打尾 + 2 s）时仍在 **Play 场景**：`Finish()` 停输入与计分、
+  `EndingView.Begin` 开始 26 层 Ending 剪辑、`UpdateEnding()` 每帧继续
+  `UpdatePlayVisuals(time)`（舞台/舞者/魂槽/命中特效都按歌曲时钟继续演出）并把
+  `ending.ShowTime(min(elapsed, endingDuration))` 叠在演奏画面上；`elapsed >= endingDuration`
+  后才 `switcher.ShowResult(...)` 切到 Result。音乐在 Ending 期间按 `SongEnd.Fade` 线性淡出到 0。
+- 移植版流程一致（已实测确认）：`game_update` 在 `OTPV_SCREEN_PLAY` 时进入 `ending_active`
+  分支（`game.c:1038`），`render_play` 末尾 `if (g->ending_active) draw_ending(g)`（`game.c:3131`），
+  只有 `ending_t >= ending_duration` 后 `finish_song()` 才把 `screen` 设为 `OTPV_SCREEN_RESULT`；
+  `render_result` 中没有任何 Ending.prefab 图层。宿主 preview 日志（`main_host.c` 新增打印）
+  实测：`ending frame: screen=2 (PLAY=2) t=1.02 dur=5.417`，随后才 `final_screen=3`（Result）。
+- 本轮补上上游 Ending 期间的音乐淡出：`audio_song_set_fade()`（`audio.h/audio_vita.c`，混音时乘
+  音量系数），`main_vita.c` 每帧按 `1 - ending_t/ending_duration` 设置、`audio_song_load/stop`
+  恢复 1.0（对应 `SongEnd.Fade`）。此前移植版 Ending 期间音乐保持全音量、直到切 Result 才
+  `STOP_SONG`，与上游不符。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify39 -Songs C:/Temp/otp-reference01/Songs`：
+  `ending frame: screen=2 (PLAY=2) t=1.02 dur=5.417`，AUTO 456 良 / 1007340 分基线一致，
+  `Result -> wheel OK`。
+- VPK：`dist/OurTaikoPlayV.vpk` 54,619,722 字节，658 条目 CRC 全通过，
+  SHA-256 `1684FC5EBCB635974388C100D22A0CAD9CC09D50C0B04E1F15FF435631B9A982`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-23 04:0x，未吹完的气球永久停留 / 气球的逐项对齐）
+
+用户实机截图指出：气球没吹完会一直留在判定点、计数气泡也不消失，并质疑是否与原版表现相同。
+对照上游 `PlaySession.Advance`、`BalloonCounterView.ShowTime`、`KusudamaView.ShowTime` 后确认：
+**不一样，是真 bug**。
+
+### 上游行为（C:\Temp\otp-upstream）
+- `PlaySession.Advance`（长音符分支）：`if (time > note.EndTime && !resolved[i]) { resolved[i] = true; }`
+  —— 任何长音符（连打/气球/大玉）过了尾时间即视为结束，未完成的不会永远存在。
+- `BalloonCounterView.ShowTime`：`if ((!IsPopped && time > endTime) || (IsPopped && elapsed >= PopFadeSeconds)) ResetDisplay();`
+  —— 未爆的气球一过尾时间立刻消失；只有**已爆**的气球会按 166 ms（PopFadeSeconds）淡出。
+- `NoteLaneRenderer.Render`：气球节点 `alive = ... && !Resolved`，尾部过后不再绘制；
+  计数出现后 `moji` 隐藏（`alive &= balloonCounter.NoteIndex != index`）。
+- `KusudamaView.ShowTime`：已爆按 PoppedMs 淡出；未爆在 `StillRolling` 为假（尾时间过后）立即隐藏。
+- 球体膨胀帧：`step = min(5, hits * 6 / total)`，`InflationFrames = {0,2,3,4,5,6}`；
+  `IsPopped = total > 0 && hits >= total`（BALLOON 0 永不爆）。
+- 命中只走 `balloonCounter.RecordHit`，不写入连打计数 `drumrollCounter`（PlayerLane 里两者分开）。
+
+### 移植版根因与修复（game.c / game.h）
+1. **长音符超时只设了 note state**：`song_ms > end_ms + 30` 时 `n->state = 4`，但没清
+   `is_balloon_active` / `active_balloon_rem`，叠加层画在
+   `if (is_balloon_active || balloon_pop_timer > 0)` 上 → 永久停留。改为：
+   长音符在 `song_ms > end_ms`（对齐上游 `time > EndTime`，不再 +30 ms）即 resolved；
+   若是气球且没有其它气球仍处于 [time_ms, end_ms] 且 pending，清 `is_balloon_active`/
+   `active_balloon_rem`/`active_balloon_total`；大玉未爆同样在尾时间清理
+   `kusudama_active`/`kusudama_rem`。
+2. **气球计数复用了连打计数器**：命中气球时写 `roll_counter`/`roll_counter_timer`，
+   既让膨胀帧算错（`tot = roll_counter + rem` 恒得中间帧），又会在气球消失后残留连打气泡。
+   新增 `active_balloon_total` 与 `balloon_timer`（独立于连打），命中只写气球状态；
+   膨胀帧改为 `min(5, hits*6/total)`；数字拉伸用 `balloon_timer`；爆掉时显示剩余 0
+   并按 `balloon_pop_timer / 0.166` 淡出（对齐 PopFadeSeconds）。
+3. **BALLOON 0 不应爆**：爆裂条件改为 `balloon_hits > 0 && roll_hits >= balloon_hits`
+   （上游 `IsPopped = total > 0 && ...`）。
+4. **长音符可击窗口**：连打/气球/大玉命中窗口收紧为 `time_ms <= song_ms <= end_ms`
+   （上游 `HittableLong` 即如此，原为 ±10 ms 余量）。
+
+### 验证
+- 新增宿主逻辑测试 `C:\Temp\otp-balloon\test_balloon.c`（含 `game.c`，TJA 气球 5 次、尾 2000 ms，
+  1000 ms 时击打 1 次）：输出
+  `hit at 1000ms: active=1 rem=4 state=0` → `song_ms=3000 active=0 rem=0 state=4 pop=0.000
+  pre_ok=1 post_ok=1`，exit 0：尾时间前保持显示、过后立刻清除。
+- 宿主 preview `C:/Temp/otp-verify41`：AUTO 456 良 / 1007340 分基线一致，`Result -> wheel OK`。
+- VPK：`dist/OurTaikoPlayV.vpk` 54,620,031 字节，658 条目 CRC 全通过，
+  SHA-256 `0D1B8FE2BB46B96EDF7FAEB0C1D342F7F7A91095E2B1DF430D6F773826168B81`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-23 04:2x，按源码消除“猜”的部分：计分/魂槽/评级/评级动画/舞者/按钮光晕）
+
+用户反馈「还原保真度不够，很多地方更像是猜的」。本轮把移植版里明显是近似/反推的部分逐项换回
+OurTaikoPlay（上游 `C:\Temp\otp-upstream` 05c0c88 + `ref\TJAParser` 源码）的原始公式与数据：
+
+### 1. 真打计分（TJAParser `ShinuchiScoring.cs`）
+- 旧：`base_good = floor((1e6 - balloon_total*100)/(10N))*10`，可 = 良/2 取整十，无连打预算。
+- 新（逐项源码移植）：c = Easy 6 / Normal 7.5 / Hard 10 / Oni·Edit 15；
+  `reserve(t)=ceil(9*floor(c*t)/8)`；H = 全连打时长预算；气球/大玉 B = Σ min(BalloonHits, reserve(dur))；
+  A = 100*(B+H)；良 = max(10, 10*ceil((1e6-A)/(10N)))（N=0 时 1,000,000）；可 = 良/2 取整十；
+  kiwami 线 = max(1e6, N*良 + A)。新增 `base_ok_score`、`kiwami_threshold`。
+
+### 2. 魂槽增量（`SoulGaugeRules.cs` + `SoulGauge.cs`）
+- 旧：`10000/(N*0.72)`，可 0.5×，不可 0.85×（早期猜的“78–82% 准确率过线”）。
+- 新：按星级取 GaugeRate（0–7 星 70.7%，8 星 70%，9+ 75%）与 DamageRate（0–7/8 星 0.625，9+ 2.0）；
+  `maxCombo = N*GaugeRate/100`，`rank=10000/maxCombo`，`finite=rank/100`；每路线
+  increments = trunc4(finite * {1, 0.5, -DamageRate})（0 音符路线用 ×3）；每次判定
+  `percent = round(percent + inc, 5, ToEven)`，钳 0..100，`Points = round(percent*100, 3)`。
+  `apply_judge` 的良/可/不可三处均改走 `gauge_apply()`。
+
+### 3. 评级（`ScoreRankUtil.cs`）
+- 旧 `compute_rank(score, max_score)`：按百分比整数除法。
+- 新：`score_rank_from_kiwami(score, kiwami)`——≥ kiwami 为 7（极），否则与 50/60/70/80/90/95% 精确
+  比较（`score*100 >= line*pct`，不取整）；替换 finish_song 与 Ending 触发两处。
+
+### 4. 结算评级入场（`ScoreRankAnimation.cs` + `rank_result(.kiwami).txt`）
+- 旧：自创 sin 射线 + 静态评级图标 (77,397) 208×208。
+- 新：新增 `port/tools/rank_bake.py`，把两份帧表（120 帧：shape id、tx、ty、sx、sy、rot、alpha、
+  blend 8=加色；shapes={w,h,ox,oy}）烘成 `port/app/src/rank_clips.h`；结果页 `draw_rank_anim()`
+  按 `ScoreRankAnimation.Sample` 执行：根 (181.1,500.7)（场景 `ScoreRank` 实例坐标），
+  `frame = min(119, floor(seconds*60))`，层 pivot=(ox/w, 1-oy/h)、sizeDelta=(w,h)、
+  anchoredPosition=(tx,-ty)（极 +17,-5）、scale=(sx,sy)、rotation=-rot、alpha、blend；
+  评级形（74..86）映射到当前评级图标 s74..s86，36/46 用 s36/s46。Result 场景里
+  `ScoreRankView.image` 在 animationView 存在时禁用，故静态图标移除。
+- 验证：result_crown/result_message 相对上一版 8.7k 像素变化（位于评级区 x38-203 y164-303 屏幕）。
+
+### 5. 舞台舞者（`DancerTroupe.cs` / `DancerTroupeView.cs`）
+- 旧：`active = 3 + (gauge>0.5) + (gauge>0.95)`，帧 = pad + fmod(t*rate, count-2pad)；
+  gauge 传的是 gauge/10000，不是相对过线值。
+- 新：完整移植 DancerTroupe 状态机——共享 playhead（每拍 +40 帧，BPM 驱动）、舞段起点 80、
+  收尾 720、进出各 0.5 s 且落在 Phrase(80) 边界；`CountFor(gauge, clear)` =
+  clear ? 5 : max(3, min(5, floor(2*gauge+3)))；开场舞者从 Dance-InFrames 开始跳入；
+  出场在下一 phrase 后 0.5 s 内完成。`stage_draw_ex` 现接收相对过线的 gauge
+  （`GaugePoints/ClearPoints`，对齐 `StageView.Show`）与 `is_clear`；歌曲重开/时间回退重建剧团。
+  `scene` 只加载 `scene/common_0`（上游 catalog 没有 common_1）。
+
+### 6. 难度面板按钮光标（`CourseSelect.Enso` 场景）
+- 旧：自己画的 152×152 金色圆角矩形 + sin 呼吸。场景真实组件为 ButtonCursor (440,-462)
+  168×168，sprite `song_select/yellow_box/s_crown_clear.png`，随光标在 Back(440)/Option(572) 间
+  移动、无呼吸动画。已改为直接画该原版 sprite（168×168，中心 (x,462)）。
+
+### 7. BALLOON 计数默认值（TJAParser `TjaParser.cs:670`）
+- TJAParser 对 `#BALLOON` 列表耗尽后的默认是 5，而显式 `0` 保留 0（永不爆）。移植版
+  `tja.cpp` 缺省为 0、`songlib.cpp` 又把 0 强转 5。现改为 tja.cpp 缺省 5、songlib 原样透传，
+  使 `BALLOON 0` 与上游一致。
+
+### 验证
+- 新宿主测试 `C:\Temp\otp-score\test_score.c`（8 个 Oni 音符、LEVEL 1）：输出
+  `N=8 good=125000 ok=62500 kiwami=1000000 inc_good=17.6803 inc_ok=8.8401 inc_bad=-11.0502`，
+  1 良后 `gauge=1768.030 score=125000`，1 可 2652.040，1 不可 1547.020，
+  `rank(0.95×kiwami)=6 rank(kiwami)=7 rank(0.5×kiwami)=1` → `SCORE/GAUGE/RANK OK`（与公式手算一致）。
+- `test_balloon.c` 重跑：尾时间后 active=0 state=4，exit 0。
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify43`：AUTO 456 良 / 0 可 / 0 不可 / 87 连打 /
+  **1002780 分**（旧 1007340 来自近似公式；新值含连打算术预算：良 2180、预算 = 95 连打预算 ×100），
+  `Result -> wheel OK`。
+- VPK：`dist/OurTaikoPlayV.vpk` 54,647,771 字节，658 条目 CRC 全通过，
+  SHA-256 `BAB70A66A2E412D616D6069DD07FAAC42F2A229146F926906DFEB807E85FCCAE`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。
+
+### 仍存在、尚未按源码替换的近似（下一批处理）
+- 选曲轮盘/光标移动：用指数收敛 `settle()` 代替上游 `MoveMs=120` 的 CubicOut / OpenHold 250 /
+  OpenGrow 233 / CourseEnterMoveMs 800 / CourseExitMoveMs 500；难度面板整体淡入
+  `CourseFadeDelayMs=400, CourseFadeMs=483` 未做；里魔王翻面 `UraChangeMs=1500 / UraSwapMs=450` 未做。
+- 结算页魂槽美术 `draw_result_soul_gauge` 的比例、TimingPage 直方图为简化实现；Don-chan 弹跳
+  （12px sin）为自创。
+- 演奏页部分 HUD/气球/连打计数位置为早期常量，部分未逐一核对 prefab。
+- Stage 的 crowd（`crowd/common_0` full/release）与 renda 未接入；随机舞台 preset 未做。
+- TJA 深水区（#BRANCHSTART 动态路线、#SECTION、#LANE_ALPHA、Mine C、AdLib F、Kadon G……）仍是
+  parser 层空项，影响演奏/结算/魂槽的正确性（如分支路线音符数本应分别计）。---
+
+## 追加修复（2026-12-23 04:4x，Ending 抽搐根因：曲线 key 数越界读取 + 阶梯插值；补齐 crowd）
+
+用户反馈演奏结束动画仍和之前一样抽搐。复查发现上一轮只修了采样器的步进（`i += 2`→`i += 1`），
+但真正致命的是 **ending_bake.py 写出的曲线长度与去重后数组长度不一致**：
+
+### 1. Ending 抽搐的根因（越界读取）
+- `ending_bake.py` 在生成 `OtpvEndCurve.n` 时用的是**去重前**的 key 数量
+  （`len(clips_data[ci]["curves"][...])`），而 `otpv_end_k_*` 数组里是**去重后**的 pair，
+  且相邻重复 key 的去重非常普遍：1352 条曲线中 **832 条** 的 `n` 大于实际数组长度。
+- 采样器用 `n` 做上界检查 `if (tq >= c.keys[last])`，而 `last=(n-1)*2` 越过了数组末尾，
+  读到的是**相邻静态数组**的字节（别的曲线的时间/数值）→ 时间与数值随机跳变 → 逐帧抽搐。
+- 修复：bake 记录去重后的 pair 数 `curve_n[cid]` 并写入 `OtpvEndCurve.n`。重新烘焙后
+  `1352 条曲线 n 与实际 pair 数 0 处不一致`（脚本已校验）。
+
+### 2. Ending 曲线是阶梯插值（Unity 源数据如此）
+- 四个 Ending*.anim 的所有 float/editor/euler 曲线，`inSlope/outSlope` 全部含 `Infinity`
+  （tangentMode 103/0），Unity 的求值就是**常量插值（阶梯）**：上一个 key 的值一直保持到下一个 key。
+- 移植版此前对所有非 sprite/enabled 通道做线性插值，和原版行为不一致；现在烘焙输出把
+  **全部 13 个通道标记为 step**（`step_channels = 全通道`），采样器按 key 保持值，和 Unity 一致。
+
+### 3. 顺带补齐演奏界面：crowd（满魂槽人群）
+- `StageView.Show` 中 `crowd.Cleared = GaugeFull`（SoulGauge 满 10000）；`StageBandView` 的
+  release 分支：`crowdBeats` 在状态变化时清零，否则按 BPM 拍数累积，满槽时播 `full` 剪辑，
+  离开满槽在 release 剪辑时长内播 `release` 后隐藏。
+- [stage.c](<D:/OurTaikoPlayV/port/app/src/stage.c>) 新增 `crowd/common_0` 的 `full`/`release`
+  预加载与上述状态机；`optimize_assets.py` 的 `OTANIM_FILES` 增加 `crowd/common_0` 并重新 staging；
+  `game.c` 传入 `is_full = gauge >= 10000`。
+
+### 验证
+- 烘焙自检：1352 条曲线 n 与数组 pair 数 **0 处不匹配**，step 标记全为 1。
+- 宿主 `otp-verify45`：AUTO 456 良 / 0 可 / 0 不可 / 87 连打 / 1002780 分（上一轮精确 Shinuchi
+  计分后的值不变），`Result -> wheel OK`，无 otanim missing 日志。
+- `ending_f1/f2` 相对修复前（verify43）分别 21,586 / 123,897 像素变化（key 数越界修正生效）。
+- VPK：`dist/OurTaikoPlayV.vpk` 54,664,913 字节，659 条目 CRC 全通过，
+  SHA-256 `ACCAB0E9A053E68E0F3465E458E3E68567ED220797E0016593688170F0BA50DF`；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 追加修复（2026-12-23 05:1x，演奏界面：满魂 crowd、贴图循环、缺失的细节动画）
+
+只改演奏界面，按上游源码（`C:\Temp\otp-upstream` @ `05c0c88`）逐项对照。
+
+### 1. 满魂槽 crowd（mob）看不见：源数据坐标是「视图中心」基准
+- `Resources/Stage/crowd/common_0.otanim` 的 INFO 视图框是 (0,0,1920,540)，但 full/release
+  的点坐标全为负（设计坐标 x −994..−360）；按 `Otanim.Sample`（View 中心 960,270）计算，整个
+  crowd 都落在视图左外侧，任何帧都不在画面里（宿主单测：原样绘制 0 像素）。
+  这是导出工具把 `fever_anim` 的「视图中心基准」坐标直接写进了 0,0 视图框。
+- `stage.c` 的 crowd 改为围绕下带中心绘制（视图中心基准）：`otanim_draw(clip, beats,
+  480, 137, 960, 270, 1)`（屏幕像素；等价于把 view 当成 −960,−270..960,270）。
+  单测 full/release 每帧 1.3k–1.5k 非黑像素；游戏内满槽帧与「非满槽基线」在屏幕 y272..542
+  下带差 3,376 像素（crowd 区域）。crowd 仍按 StageBandView：状态变化清拍数、满槽播 full、
+  离满槽播 release 至时长；满槽时 `game.c` 传 `is_full = gauge >= 10000`。
+
+### 2. 魂槽（`SoulGaugeView.cs`、`SoulGaugeArt.asset`、`LaneHud.prefab`、`CellFade.anim`）
+- 去掉旧的「直接画满 + 同图加色叠加」近似；实现 `ShowTime` 的 pending 规则：
+  `length = floor(points/200)`，`pending = length > floor(previousPoints/200) && elapsed < 0.45`，
+  `solid = length - pending`；被 pending 的 cell 不画实心，改画 CellFade 贴图：
+  `1p_bar_fade.png`（红）/`bar_clear_transition_fade.png`（过线格）/`bar_clear_fade.png`（金），
+  位置按 prefab（738+(length−1)·21，y 27/60），alpha = elapsed/0.45（CellFade.anim 0→1 线性）。
+  过线 cap 的显示条件改为 `IsClear && !(pending && length == clearCell)`。
+- 彩虹：完全按 `SoulRainbow<Easy/Normal/Hard>.anim`——0.6 s 入场 + 0.6 s 循环（总 1.2 s，
+  满槽后从 0 起算，之后 `0.6 + (t−0.6) % 0.6`）。RainbowA 当前帧、alpha = clamp(t/0.45)；
+  RainbowB 下一帧（(k+1)%8），入场 alpha = (u² + k·u)/6（第 k 个 75 ms 窗口，k=0..5），
+  循环段 alpha = u（每 75 ms 线性 0→1 的锯齿）；帧 = floor(t/0.075) 的 0..7。
+- 魂 overlay：alpha 0.5（128）；仍按 SoulOverlay.anim 帧 0,1,4,5 显示。
+- 位置/尺寸均按 prefab：RainbowA/B (731, lane_top−67) 1057×78；CellFade y 27/60；
+  红/金/clear 贴图用 `SoulGaugeArt` 的实际 sprite（1p_bar_fade、bar_clear_fade、
+  bar_clear_transition_fade）。
+
+### 3. 贴图/时间循环错误
+- **DrumrollCounter**：旧 timer 0.65 s（猜）→ 按 `DrumrollCounterView.cs` 用 clip 长度
+  **2.698 s**（最后一次命中起算）；alpha 1 到 2.532 s，再 166 ms 线性到 0；数字 stretch 仍用
+  TextStretch（从最后命中起算），数字在 2.698 s 后消失。
+- **HitRing 大音符**：旧代码对大音符套用小音符的 cel 时刻（0.0545/0.0727/0.0909）且 0.2 s 截止。
+  按 `HitRingGoodBig/OkBig.anim`：cel 0/0.04/0.06/0.08，alpha 1 到 0.15 → 0.25，时长 0.25 s；
+  `HitRingGood/Ok`：cel 0/0.0545/0.0727/0.0909，alpha 1 到 0.1667 → 0.2，时长 0.2 s。大音符
+  缩放 0.4→1（0.05 s）仍按 `HitRingView`；两条 ray 的尺寸/alpha 与 `HitRingView.ShowTime` 一致。
+- **GaugeHitEffect（落点爆闪）**：按 `GaugeHitEffect.anim` 的阶梯色（Infinity 切线）：t<0.1167
+  (253,249,0)，<0.1547 (255,161,55)，其后 (230,41,55)（旧值是手填的近似色）；尺寸 185.6→348
+  仍为线性（原曲线斜率即割线），alpha 1 到 0.3 → 0.383；落点 id 仍用 0/0.0333/0.0667 的 3 cel。
+- **ComboGlimmer**：行 y 位移按 anim：0.2334 s 内 0→14 px 上升、0.25 s 回到 0，行间错开 1/6 s
+  （旧代码 60 px/s 持续上升不回落）。alpha 曲线（Row0：1 到 0.086 → 0 到 0.25）保持不变。
+- **GOGO**：火的位置改为 prefab 固定坐标 (626, lane_top+109)（旧代码跟随 judge 并偏 2 px）；
+  6 个爆炸位置改为 prefab 的 152/480/800/1120/1440/1768、中心 y 729/726（旧值整体偏 12–15 px）。
+
+### 4. 新增缺失组件：演奏 HUD 的评级徽章（PlayScoreRankView）
+- 旧版演奏 HUD 完全没有这个组件（源码 `NoteLane.prefab/ScoreCounter/PlayScoreRank`，
+  (152,118) 208×208，`ScoreRankView` + `ScoreRankAnimation` + `PlayScoreRankView`）。
+- 新增 `port/tools/play_bake.py`，从 `PlayScoreRank.anim` 烘出曲线到 `port/app/src/play_clips.h`
+  （162 个 60 fps key：m_Alpha、m_AnchoredPosition.y）。
+- `game.c`：维护 `play_rank`（`ScoreRankUtil.FromScore(score, kiwami)`，只在变化时记时刻），
+  绘制 2.6833 s 内的徽章：`s{72+2·rank}.png` 208×208，中心 (152, lane_top−118)，随 anim 上漂
+  0..54.7 px、alpha 起落，图标位置补偿 `ScoreRankAnimation` 末帧的 +5 px；rank 0 不画。
+
+### 验证
+- 新宿主渲染测试 `C:\Temp\otp-verify46\test_playhud.c`（含 game.c，AUTO 打 `otp-reference01` 的
+  第一首到 78 s）：`cell fade at 5167ms`、`rank badge at 57334ms rank=1 since 251ms`、
+  `roll counter at 58134ms count=1 timer=2.698`、`full gauge at 78167ms gauge=10000` 全部抓到并
+  输出 `hud_cellfade/rank/roll/full/full_nocrowd.png`，exit 0。
+- crowd 单测（otanim 直接画）：原视图映射 0 非黑像素；中心映射每帧 1.3k–1.5k。
+  `hud_full` vs `hud_full_nocrowd`（仅 gauge 9999 差异）下带差 3,376 px。
+- `preview.ps1 -Out C:/Temp/otp-verify47`：AUTO 456 良 / 0 可 / 0 不可 / 87 连打 / 1002780 分，
+  `Result -> wheel OK`；`test_score` 与 `test_balloon` 重跑均通过。
+- VPK：`dist/OurTaikoPlayV.vpk` **54,666,801 字节，SHA-256
+  `5095B2ACBCE267BA1ABE726320B5D1ACFA7EDA690ED01BCBF9931675865D65FC`**，659 条目 CRC 全过；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。
+
+### 仍未覆盖（下一批演奏界面）
+- `OtanimView.Sample` 的**子帧缓动**（相邻帧同一 part 的 x/y/颜色线性插值）未实现：当前
+  `otanim_draw` 仍取整数帧，stage/dancer 在 60 fps 下看起来比原版顿。
+- `PlayScoreRank` 徽章只在 rank 变化时出现 2.68 s；`#SCENEPRESET`/分支路线等未支持项未动。
+- HUD 仍有少量早期近似：连打气泡与气球的互斥、TimingFeedback 样式、`NoteLane` 的
+  `PlayerIcon`/`ModifierBadges` 等细节未逐 prefab 核对。---
+
+## 追加修复（2026-12-23 05:3x，演奏界面再审计：renda、大音符烟花、TimingFeedback、mod 徽章、ScoreAddition 池）
+
+用户反馈「缺失的细节动画远不止这些」。把 `NoteLane.prefab` / `LaneHud.prefab` 上所有
+`ClipSampler`/`AnimatedFloat`/视图脚本逐一对过移植版后，又补了 5 块并修了 2 处：
+
+### 1. StageRendaView：连打命中甩出的角色（原来完全没画）
+- `renda/common_0.otanim` 有 6 个一次性 clip（hit_0..hit_5，60 fps，1.72–2.23 s），每次
+  连打命中随机播一个，整幅 1920×1080 铺在演奏区、随机偏移在 catalog `hitSpread`
+  `[[375,15]]` 内，可同时多个、新的在上；播完即止。
+- `stage.c` 新增 `stage_renda_hit()` + 24 槽活动表，`stage_draw_ex` 在 scene 之后、dancers
+  之前绘制（上游 StageView 的顺序：scene → header → renda → dancers → footer → crowd）。
+  `game.c` 在连打命中（人打与 AUTO）处调用；`optimize_assets.py` 已加入
+  `renda/common_0`（VPK 含 `stage/renda/common_0.otanim`）。
+- 验证：`test_renda.c` 命中后 0.05 s 相对无命中帧差 73,888 像素（覆盖 x0-959 y2-508）。
+
+### 2. NoteArcView 的烟花尾迹（大音符命中，原版每 3 帧一朵）
+- `NoteArcView.Spawn(big)` 记录 trail；`ShowTrails` 在 60 fps 语义下：trail 活
+  5+8*3+13=42 帧；j=0..8 时在 flight 帧 5+3j 出现一朵，位置 =
+  `NoteArcPath.Position((2.58+3.085*j)/30)`，精灵为 `game/hit_effect/firework.png` 的 13 帧
+  （256×256，4×4 切片，帧 0 在 PNG 顶行）。本轮在 `draw_flights` 里按此实现；trail 起始
+  由大音符（kind 3/4）命中时记录（16 槽）。小音符只飞不冒花。
+
+### 3. TimingFeedbackView
+- `.45 s` 显示、最后 `.12 s` 才淡出：alpha = clamp(judge_timer/0.12, 0, 1)。
+- 颜色：<0 `(55,155,255)`、>0 `(255,75,65)`、=0 **白色**（旧代码 0 也按红色）。
+- 格式：符号保留原始符号（-0 仍为 "-"），绝对值四舍五入（AwayFromZero）后 "ms"。
+
+### 4. ModifierBadgeView（原来只有一个 auto 图标，位置也不对）
+- prefab 网格 `(170,77)`、44 px 方格、3 列；顺序 auto → speed → doron → abekobe →
+  kimagure/detarame。speed 仅在 >1.0 时显示，取 `SpeedBadgeValues`
+  = {11..20,25,30,35,40} 中最近的较低档（x1.1..x4 共 14 张 `mod_speed_*`）；其余用
+  `mod_doron/mod_abekobe/mod_kimagure/mod_detarame`，auto 用 `mod_auto.png`（40×40，其余 39×38）。
+
+### 5. ScoreCounterView / ScoreAdditionView
+- 每次加分（连打/气球 +100、判定加分）各自启动一行 ScoreAddition；最多 16 行并行，每行按
+  自己的开始时间跑 0.4467 s（旧的单行会被下一次加分覆盖）。
+- 数字用 `score_number.png` 叠 prefab 的橙色 `m_Color (0.996, 0.4, 0)`
+  = (254,102,0)（旧值 (255,170,40) 是估的）。
+- 连打/气球 +100 也重开 ScoreCounter 的 TextStretch，计时统一 0.45 s（旧的是 0.35，起相不对）。
+
+### 核对后确认已正确的（未改）
+- `Judgment` 的纵向拉伸即 TextStretch（JudgmentFade.anim 的 m_ScaleCurves·y 与
+  TextStretch 一致：1.025→1.15→0.95→1.0），当前实现保留。
+- ComboView 的 minimum=10 / silverFrom=50 / goldFrom=100 / pitch=52 与 prefab 一致。
+- `ComboAnnounce`、`BalloonCounter`、`DrumrollCounter`、`Kusudama`、`SoulGauge` 的 clip 归属
+  已在本轮/or 前轮对齐。
+
+### 仍未覆盖的演奏界面（下一次继续）
+- `BranchLaneView` + `BranchChange.anim`（分支路线标签/背景/升级降级动画）：需要 #BRANCHSTART
+  的真实路线判定，当前解析器固定 M 路线，只画了静态 master 底色。
+- `#LANE_ALPHA`（按小节改变通道背景透明度）未解析、未画。
+- `ChartBackdropView`（#BGIMAGE / 影片背景）未支持。
+- `DonLaneDriver` 的 3D Don 动作（Nijiiro 的 3D 角色；本皮肤只有 2D，判定为无角色）。
+- `Otanim` 的 part RGB 着色未实现（默认 set 全是白色，不影响当前素材）。
+- 若干 HUD 曲线仍用分段线性 `anim_curve`，未逐条按 Unity Hermite 切线求值
+  （GogoEntry 的 Fire 缩放等零切线曲线会略有差异）。
+
+### 验证
+- 宿主 `preview.ps1 -Out C:/Temp/otp-verify49`：AUTO 456 良 / 0 可 / 0 不可 / 87 连打 /
+  1002780 分，`Result -> wheel OK`。
+- `test_playhud` 用新 stage/game 重跑：full/roll/pending/rank/spark 全部抓到（exit 0）；
+  `test_renda` 通过（见上）。
+- VPK：`dist/OurTaikoPlayV.vpk` **54,694,061 字节，SHA-256
+  `2C582557B694350E10347DC578AAF77F63462E140AC208535E6762E7DD5239ED`**，660 条目 CRC 全过；
+  已部署 `ux0/app/OTPV00002`，eboot 与包内一致。Vita3K 需完全重启。---
+
+## 3D Don（2026-12-23 06:3x）：bake + 皮肤渲染 + DonLaneDriver 状态
+
+按 `Assets/OurTaiko/Resources/Chara` 的原素材把演奏页的 3D Don（Chara3D / DonLaneDriver）接进来了，
+替换原来画的 2D `pc_don.png`。
+
+### 资产（离线 bake：`port/tools/don_bake.py`）
+- 输入：`cos/0.glb`（1849 顶点 / 2596 三角形 / 40 关节 / 3 材质：身体、脸盘底、脸平面）、
+  `animations.glb`（只用演奏需要的 19 段动作）、`face/face_000000.png`（12 张脸）。
+- 输出到 `<skin root>/don/`：`don3d.bin`（1,100,609 B）、`body.png`、`facehip.png`、`face.png`。
+- 调色按 `Chara3D.SetDonColors`（red→color1、green→color2、blue→color3；1P 默认
+  color1=(104,191,192)、color2=(249,71,40)、color3=(249,240,225)）。
+- 动作：在 **animations.glb 自己的骨架**里采样（通道索引属于那个文件的 46 个节点；40 关节与模型
+  同序同名）。每帧 60 fps 求 `skin = globalPose * inverseBind`（模型自己的 inverseBind），
+  取 3×4 矩阵按 运动/关节/分量 量化成 uint16（配 min/step 反量化表）；
+  每帧还存 EXTRA 关节 x 轴 ×100 取整得到的脸索引（255 = 该动作不改脸）。
+- 19 段动作总 946 帧（动作矩阵 908 KB）。
+
+### 运行时（`port/app/src/don3d.c/.h`）
+- 移植 `Chara3D`：SetAnim（循环/一次性、prev 返回）、SetBeat/beatAdvanced、Update（
+  b < 52 的动作按 BPM 拍同步：Normal×4 拍、NormLoop×2、Sabi×8、BalloonLoop÷2；Kusu 等
+  `(frames-1)*1000/60` 慢放；一次性到末帧回 prev）、逐帧脸、CPU 蒙皮（1849 顶点 ×4 权重）、
+  固定正交相机（RotX 181.25°、RotY 23°、Scale720×1.5=975 单位/米、Don 在 640×640 区域的
+  (320,512)）。
+- 移植 `DonLaneDriver.Update/OnJudged`：GOGO（Sabi/SabiStart 及退出）、满槽 FullGage、
+  过线 NormUp/NormDown、Miss/Miss6 + 连续 6 可不可的 0.65 暗色 tint、每 10 连击 Combo、
+  气球（BalloonLoop/NoBeat/Success/Failure、持球时移到 (615,180) 并改到 lane 之上绘制）、
+  大玉（Kusu1PIn/Loop/Failure）。FullCombo（结尾全连）还没有在结束流程里触发。
+- 渲染：`don3d_draw` 把三个 primitive 的三角形按视深排序（painter），同贴图连续段合并成一次
+  `gfx_texture_draw_tris`；再加一遍“背面/轮廓” pass：所有非脸平面三角形沿屏幕投影法线外扩
+  `1.875 * COLOR_0.g` 设计像素，用 `gfx_solid_tris` 填 (13,13,13)——对应 DonModel.shader
+  的 Outline pass（不实现 2× 超采样 RT 与 composite 的 16-tap 边缘）。
+- 贴图寻址：脸平面 `v' = (v + face)/12`（128×1536 的 12 张脸）；其余保持 glTF v + REPEAT
+  （facehip 的 V 在 −1..0）。
+- 新 gfx 接口：`gfx_texture_draw_tris`（Vita：`vita2d_draw_array_textured(TRIANGLES)` 一次提交；
+  host：复用软件 `draw_tri_tex`）与 `gfx_solid_tris`（Vita：`vita2d_draw_array(TRIANGLES)`）。
+- 接入：`start_song` 里 `don3d_reset()`；`apply_judge` 更新 `miss_streak` 并调用 Combo / Miss；
+  `handle_drum_hit` 的气球/大玉分支调用 `don3d_balloon_hit` / `don3d_kusu_hit`；`game_update`
+  的演奏段调 `don3d_drive(...)`；`render_play` 用 `don3d_draw()`（默认在 header 后、lane 前；
+  持球时在 lane 前景后、HUD 前）。`main_vita.c` / `main_host.c` 设置 `don3d_set_root`
+  （`app0:/data/skin` / staged skin），关机时 `don3d_shutdown`。CMake 增加 `src/don3d.c`。
+
+### 验证
+- 主机 `test_don`（只画 Don）与 `preview.ps1 -Out C:/Temp/otp-verify51`：Don 以 teal 鼓身、
+  cream 脸盘环、红脸、cream 脚出现在左上方并以 GOGO 的 Sabi 动作举手；`songs=6 final_screen=3
+  score=1002780 good=456 ok=0 bad=0 rolls=87 max_combo=456`，`Result -> wheel OK`。
+- VPK：`dist/OurTaikoPlayV.vpk` **55,380,449 字节，SHA-256
+  `306403FF13BEFF079EB5EB10A103B4144EDC0F25933C290DA885CE88B59F34E7`**，664 条目 CRC 全过
+  （含 `data/skin/don/{don3d.bin,body.png,facehip.png,face.png}`）；已部署 `ux0/app/OTPV00002`，
+  eboot 与包内一致。
+
+### 待办 / 已知差异
+- 没有 z-buffer/MSAA，用 painter 排序 + mesh 法线外扩近似描边（内部遮挡不完全等同源渲染）；
+  16-tap composite 边缘与 2× 超采样没做。
+- 金色满槽 tint 在源里 `SetTint(..., amount 0)` 等于无效果，未额外实现。
+- 只接了演奏页；入口/选曲/结算的 Don（DonEntrance/DonStill/结果动作）未接。
+- 连续 miss 的暗色只作用于 3D Don，顶部的 2D HUD 不受影响。
+- 真机性能未测：新增 CPU 蒙皮（1849 顶点）+ 2596 三角形两遍绘制（每帧约 5.2k 三角形，按贴图合并
+  批次）。按估算 1–2.5 ms/帧；请用 `OTPV_PERF` 看真机 fps10。---
+
+## 3D Don 外表修正（2026-12-23 07:2x）
+
+对照 PC 参考画面（`C:/Temp/otp-reference01/OurTaikoPlay_Data/play10.png`）发现 3D Don 的
+脸盘外圈多了一圈粗黑边、眼睛嘴偏小，按上游源码修正：
+
+1. **脸平面缩放**：`DonPart.FitFacePlane(normalizeFace:false)`（`DonModels.cs:197`）把
+   face 材质（`face2_FACIAL...`）的顶点按包围盒中心放大到
+   `FacePlaneSize(0.137) × FacePlateScale(4/3)`。`don_bake.py` 烘 `kind==2` 时按同公式缩放
+   位置（bake 后脸平面宽 0.1824 m），眼睛/嘴大小与参考一致。
+2. **画家排序精度**：没有 z-buffer，原先按整个三角形的平均深度排序，鼓面/脸盘壳（`DonFACEHIP`
+   是贴在鼓面前方、几乎同深的壳）和鼓内壁互相盖错——粗黑边就是鼓内壁盖在脸盘上。
+   现在 `don3d.c` 把投影面积 > 40 设计 px²（2D 叉积 > 80）的三角形最多细分 3 层，再按局部
+   平均深度从远到近画（实测一个常见帧 8,086 个 painter 三角形 / 13,278 个动态顶点），
+   并给脸盘/脸平面各加 -0.045/-0.065 米等效的深度偏移，把它们画到鼓口内壁前面（源里由
+   ZTest 决定）。
+3. 脸部贴图按动作的 EXTRA 关节脸号取 `face.png` 的 cell（Normal 动作第 0..39 帧是 4 号脸，
+   其余帧 0/7 号），这与上游 `Chara3D.ApplyAnimFace` 相同；之前测试只固定 0 号脸，所以
+   看起来表情不对。
+
+验证：主机用 Python 的逐像素 z-buffer 参考渲染（`C:/Temp/otp-verify50/don_zbuf.py`，按
+`Chara3D`/`DonModel.shader` 的投影/贴图/透明度/脸盘缩放逐像素深度测试）逐帧对比，细分后的
+C 渲染（`C:/Temp/otp-verify52/play.png`）与 z-buffer 参考在鼓身/脸盘/表情上一致；`preview`
+AUTO 仍为 456 良/0 可/0 不可/87 连打/1,002,780 分，`Result -> wheel OK`。
+
+VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
+`1289448F3859B351DBD9AD127070F9FF3FA2864D090900E2993CA4B989B168AD`**，664 条目 CRC 全过；
+已部署 `ux0/app/OTPV00002`（eboot / don3d.bin 与包内一致）。
+
+仍存差异：没有 2× 超采样 / MSAA / composite 16-tap 边缘，轮廓 pass 用顶点法线外扩近似（比参考
+略细、有锯齿）；细分让 CPU 绘制三角形数变为约 3 倍，需用真机 `OTPV_PERF` 复核帧率。

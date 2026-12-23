@@ -1,0 +1,74 @@
+# OurTaikoPlayV
+
+把 PC 版 [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（Unity / C#）移植到 **PS Vita 1000**
+的原生重写工程：用 C / C++ 重写平台层与渲染器，直接复用原版的 TJA 谱面解析、素材（皮肤图片、
+`.otanim` 舞台动画、GLB 模型）和规则数据，在 VitaSDK（GCC 15.2）下构建 `OurTaikoPlayV.vpk`。
+
+> 上游工程是只读参考，不随本仓库分发（见 `.gitignore` 里的 `/ref/`）。上游为 GPL-3.0，本移植同样
+> 以 GPL-3.0 发布（见 `LICENSE`）；所有素材、谱面、角色与画面版权归原项目及其作者所有。
+
+## 已实现
+
+- **完整流程**：Entry → 歌曲选择 → 演奏（Loading 幕布、暂停菜单）→ 结算（评级、真打/达人、
+  ScoreRank 入场、结算演出）。
+- **演奏**：TJA 解析（`port/src/tja`，C++17 无平台依赖）、音符 / 连打 / 气球 / 大玉 / 分支谱面、
+  灵魂槽与 Shinuchi 计分、判定、连击、分数、早/晚显示、Modifier 徽章、Drumroll 计数、
+  SoulGauge 的 CellFade / Rainbow / GaugeHitEffect / GOGO 火等效果。
+- **3D Don**：`cos/0.glb` 的 1849 顶点蒙皮 + 19 段演奏动作（`don_bake.py` 烘成 60 fps 蒙皮矩阵），
+  实现 `Chara3D` 的动作状态机与 `DonLaneDriver` 的 GOGO / 满槽 / 过线 / Miss / 连击 /
+  气球 / 大玉 反应；CPU 蒙皮 + 画家算法三角形（缺 z-buffer，用自适应细分近似深度测试）。
+- **舞台与 HUD**：`.otanim`（`otanim.c`）子帧插值、Header / Scene / Clear / Footer / Crowd /
+  Renda / Dancers 等阶段动画；演奏页各视图基本按上游 prefab / 动画曲线逐项复刻。
+- **输入 / 音频**：Vita 按键与触摸、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
+
+详细逐轮保真记录（含上游源码依据、对比截图、测试结果与 VPK 快照）见
+[`docs/pc28/README.md`](docs/pc28/README.md)，当前任务清单见
+[`docs/TODO_CURRENT.md`](docs/TODO_CURRENT.md)。
+
+## 目录
+
+| 路径 | 内容 |
+|---|---|
+| `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
+| `port/src/tja` | TJA 谱面解析核心（C++17） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
+| `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
+| `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
+
+## 构建（Windows + VitaSDK）
+
+前置：VitaSDK（`$env:VITASDK`）、CMake、Python 3 + Pillow、上游工程（皮肤 / 音效 / 舞台动画 / GLB）。
+
+```powershell
+# 1. staging 皮肤、.otanim 舞台素材、字体（输出目录自定义）
+python port/tools/optimize_assets.py --skin <OTPlayNijiiroSkin/Graphics> `
+    --stage <OurTaikoPlay/Assets/OurTaiko/Resources/Stage> `
+    --fonts <ui.ttf,title.ttf> --out C:/Temp/otpv-assets
+
+# 2. 烘 3D Don（输出到 <staging>/skin/don；重跑 optimize_assets 后仍需再跑一次）
+python port/tools/don_bake.py C:/Temp/otpv-assets/skin/don
+
+# 3. 配置并构建 VPK
+$env:PATH = "<cmake bin>;$env:VITASDK\bin;$env:PATH"
+cmake -S port/app -B C:/Temp/otpv-vita -DCMAKE_C_FLAGS=-fno-inline-functions
+cmake --build C:/Temp/otpv-vita
+# 产物：C:/Temp/otpv-vita/OurTaikoPlayV.vpk（安装到 ux0:app/OTPV00002）
+```
+
+主机回归（不依赖 Vita）：`powershell -ExecutionPolicy Bypass -File port/tools/preview.ps1 -Out <输出目录> -Songs <Songs 目录>`，
+会把 Entry / Select / Play / Ending / Result 截成 960×544 PNG，并跑 AUTO 全曲校验
+（当前基准：`good=456 ok=0 bad=0 rolls=87 max_combo=456 score=1002780`，`Result -> wheel OK`）。
+
+## 已知限制
+
+- 无 z-buffer / MSAA：3D Don 用三角形细分 + 深度偏移的画家算法近似（轮廓 pass 用顶点法线外扩），
+  与源渲染在遮挡细节、边缘抗锯齿上有差异。
+- 只接了演奏页的 3D Don；入口 / 选曲 / 结算的 Don 未接；FullCombo 结尾动作、金色满槽 tint 未做。
+- 真机性能以 `OTPV_PERF fps10=…` 日志为准（CPU 蒙皮 + 约 4.7k–8.1k painter 三角形/帧）。
+
+## 致谢
+
+- [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（GPL-3.0）：原始游戏、解析器、素材与设计。
+- [TJAParser](https://github.com/MajdataPlay/TJAParser) / MajdataPlay、YataiDON 等原项目作者。
+- VitaSDK、vita2d、stb、vorbis 等开源依赖。

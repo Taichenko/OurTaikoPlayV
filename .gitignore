@@ -1,0 +1,22 @@
+# ---- build outputs / packaged artifacts ----
+/dist/
+*.vpk
+*.self
+*.velf
+*.suprx
+*.o
+*.obj
+*.pdb
+__pycache__/
+*.pyc
+
+# ---- upstream reference checkout (separate project, see README) ----
+/ref/
+
+# ---- editors / OS ----
+.vs/
+.vscode/
+.idea/
+*.user
+Thumbs.db
+Desktop.ini

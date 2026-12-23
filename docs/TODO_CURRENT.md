@@ -1,0 +1,222 @@
+# OurTaikoPlayV 当前待办清单
+
+更新时间：2026-12-23 07:30（Asia/Shanghai）
+当前快照：`dist/OurTaikoPlayV.vpk`，55,380,836 字节，SHA-256 `1289448F3859B351DBD9AD127070F9FF3FA2864D090900E2993CA4B989B168AD`
+（已部署到 Vita3K `ux0/app/OTPV00002`，eboot 与包内一致；Vita3K 需完全重启后生效）
+
+## 第十四轮补：3D Don 外表修正（2026-12-23 07:2x，见 pc28/README.md 07:2x 小节）
+
+- [x] 脸平面按 `DonPart.FitFacePlane` 放大 4/3（脸宽 0.1824 m），眼睛/嘴大小对上参考
+- [x] 脸号按动作 EXTRA 轨迹的 cell 取（Normal 帧 0..39 为 4 号脸），不再固定 0 号。
+- [x] 修复粗黑边：面积 >40 设计 px² 的三角形细分至 3 层后再按深度画（8086 tris/帧），
+      脸盘/脸平面加深度偏移代替 z-buffer（Python 逐像素 z-buffer 参考渲染比对一致）
+- [ ] 轮廓 pass 仍偏细/有锯齿（无 MSAA、无 composite 16-tap）
+- [ ] 细分后 CPU 绘制量约 3 倍，需真机 OTPV_PERF 复核
+
+## 第十四轮：3D Don 接入（2026-12-23 06:3x，见 pc28/README.md 06:3x 小节）
+
+- [x] don_bake.py：cos/0.glb + 19 段演奏动作（60 fps 蒙皮矩阵 uint16 量化）+ 1P 调色贴图 + 脸表 → skin/don（don3d.bin 1.10 MB）
+- [x] don3d.c：Chara3D 动作状态机（BPM/拍同步、一次性回 prev、脸来自 EXTRA 关节）、CPU 蒙皮、固定正交投影
+- [x] DonLaneDriver：GOGO/满槽/过线/Miss 连击/连击 Combo/气球/大玉 + Miss tint 0.65；持气球改到 (615,180) 并盖到 lane 上
+- [x] 渲染：全局深度排序 + 同贴图合并批次；轮廓 pass（法线外扩 1.875·COLOR_0.g，实心黑）；gfx_texture_draw_tris / gfx_solid_tris
+- [x] 接入演奏页（替换 2D pc_don）、main_vita/main_host 根目录、CMake、VPK 含 skin/don 四个文件
+- [ ] 无 z-buffer/MSAA、16-tap composite 边缘；入口/选曲/结算的 Don 未接
+- [ ] FullCombo 结尾、金色满槽 tint（源里 amount 0）、真机 OTPV_PERF 性能未测
+
+## 第十二轮：演奏界面再审计（2026-12-23 05:3x，见 pc28/README.md 05:3x 小节）
+
+- [x] StageRendaView：连打命中随机播 renda/common_0 的 hit_0..5（±375/±15 偏移，整屏，最多 24 个并发）；staging 加 renda/common_0
+- [x] NoteArcView 大音符烟花尾迹：42 帧 trail、9 个位置、firework.png 13 帧
+- [x] TimingFeedback：.45s 显示、末 .12s 淡出；offset 0 白色；保留符号 + AwayFromZero
+- [x] ModifierBadgeView：网格 (170,77) 44px×3 列；auto/speed(>1.0)/doron/abekobe/kimigure/detarame
+- [x] ScoreAddition 池（16 行并行）、橙色 (254,102,0)、连打/气球 +100 也重开 TextStretch(0.45)
+- [x] 核对 Judgment 拉伸=TextStretch 正确；ComboView 阈值/间距与 prefab 一致
+- [ ] BranchLaneView + BranchChange（需分支路线判定）
+- [ ] #LANE_ALPHA、ChartBackdropView(#BGIMAGE/影片) 未支持
+- [ ] 3D Don（DonLaneDriver）不在 2D 皮肤；Otanim part RGB 未实现；少量曲线用线性而非 Hermite
+
+## 第十一轮：演奏界面保真（2026-12-23 05:1x，见 pc28/README.md 05:1x 小节）
+
+- [x] crowd 不可见根因：otanim 坐标为视图中心基准，改为围绕下带中心绘制（满槽 gauge>=10000）
+- [x] 魂槽 pending CellFade（1p_bar_fade/bar_clear_fade/bar_clear_transition_fade，450 ms，solid 隐藏新格）
+- [x] 彩虹按 SoulRainbow*.anim 精确 A/B 帧与 alpha（0.6 s 入场 + 0.6 s 循环、75 ms/帧）
+- [x] DrumrollCounter 生命周期 2.698 s、alpha 2.532→2.698；爆气球计数显示 0
+- [x] HitRing 大音符 cel 0/.04/.06/.08、alpha .15→.25、时长 .25 s
+- [x] GaugeHitEffect 阶梯色 (253,249,0)/(255,161,55)/(230,41,55)
+- [x] ComboGlimmer y 上升 0..14 px/0.2334 s、0.25 s 回落、行错开 1/6 s
+- [x] GOGO 火与 6 个爆炸位置改为 prefab 数值
+- [x] 新增演奏 HUD 评级徽章 PlayScoreRank（play_bake.py → play_clips.h，2.6833 s 漂移淡出）
+- [x] otanim 子帧缓动（Otanim.Sample 的 toward 插值：角点 + alpha；verify48 header 区 7,724 px 变化）
+- [ ] otanim 的 RGB part 着色未实现（只用了 alpha）
+- [ ] 演奏 HUD 其它近似项逐 prefab 核对（NoteLane PlayerIcon/ModifierBadges、连打&气球互斥等）
+
+## 第十轮：Ending 抽搐根因（越界读取）+ crowd（2026-12-23 04:4x，见 pc28/README.md 04:4x 小节）
+
+- [x] ending_bake 曲线 n 改为去重后数量（832/1352 条此前越界读相邻数组 → 抽搐）；烘焙自检 0 不匹配
+- [x] Ending 全通道按原版 Infinity 切线做 step 采样（源数据为常量插值）
+- [x] 演奏界面补 crowd/common_0 full/release（满槽按拍数播放、离满槽播 release）
+- [ ] 演奏界面继续核对：HUD 逐 prefab、renda 连打角色、GOGO/烟花、气球/连打计数位置等
+
+## 第九轮：按源码消除“猜”的公式与数据（2026-12-23 04:2x，见 pc28/README.md 04:2x 小节）
+
+- [x] 真打计分 ShinuchiScoring（连打预算 reserve、气球/大玉 min(hits,reserve)、良/可/kiwami 精确）
+- [x] 魂槽增量 SoulGaugeRules + SoulGauge（星级 70.7/70/75，伤害 0.625/2.0，截断/舍入）
+- [x] 评级 ScoreRankUtil（kiwami 线 + 50..95% 精确比较）
+- [x] 结算评级入场：rank_result(.kiwami).txt → rank_clips.h，ScoreRankAnimation 逐帧（根 181.1,500.7）
+- [x] 舞台舞者 DancerTroupe 状态机精确移植；gauge 相对过线值；is_clear 传入
+- [x] 难度面板按钮光标改用场景原图 s_crown_clear.png 168×168（去掉自创呼吸圆角矩形）
+- [x] BALLOON 缺省 5、显式 0 保留（tja.cpp/songlib.cpp）
+- [ ] 选曲轮盘/光标 CubicOut 动画、CourseFade 400/483ms、UraChange 1500/450ms
+- [ ] 结算魂槽美术比例、TimingPage 直方图、Don 弹跳；演奏 HUD 逐 prefab 核对
+- [ ] Stage crowd/renda；TJA 分支路线计数影响魂槽/计分
+
+## 第八轮：未吹完气球永久停留修复（2026-12-23 04:0x，见 pc28/README.md 04:0x 小节）
+
+- [x] 长音符在 `song_ms > end_ms` 即 resolved（对齐 PlaySession `time > EndTime`），未吹完气球过尾即清除
+- [x] 气球命中不再复用连打计数器：新增 active_balloon_total / balloon_timer，膨胀帧 = min(5, hits*6/total)
+- [x] BALLOON 0 不爆（`balloon_hits > 0`）；爆裂后 166 ms 淡出（PopFadeSeconds）；大玉未爆到尾同样清除
+- [x] 长音符命中窗口收紧为 [time_ms, end_ms]（HittableLong）
+- [x] 逻辑测试（test_balloon.c）通过：hit@1000ms rem=4 → end 2000ms 后 active=0 state=4
+
+## 第七轮：Ending 位置确认 + 音乐淡出（2026-12-23 03:5x，见 pc28/README.md 03:5x 小节）
+
+- [x] 确认 Ending 26 层动画在演奏界面（screen=PLAY）播放：`render_play` → `draw_ending`，
+      `ending_t >= ending_duration` 后才 `finish_song` 切 Result；宿主日志 screen=2 实证
+- [x] 补上 SongEnd.Fade：Ending 期间音乐线性淡出（audio_song_set_fade，main_vita 每帧更新）
+
+## 第六轮：Ending 采样器 + 过线下半场景（2026-12-23 03:4x，详见 pc28/README.md 03:4x 小节）
+
+- [x] `otpv_ending_sample` / `lumen_sample` 跳键 bug（`i += 2` → `i += 1`），Ending/结算动画恢复正确
+- [x] 删除 Ending 非上游全局淡出与黑幕；层 alpha 完全由剪辑关键帧驱动
+- [x] 过线后下半场景：新增 `clear/common_0` clear 剪辑预加载与 0.25s 交叉淡入（StageBandView）
+- [x] header clear 叠加层按 `syncClear:true` 与 normal 同相位（采样 Seconds）
+- [x] 素材 staging 增加 `clear/common_0.otanim` 并重跑 cmake 配置
+
+## 第五轮：演奏界面源码审计（2026-12-23 03:0x，详见 pc28/README.md 审计小节）
+
+- [x] Easy/Normal 判定窗口：按上游 JudgeWindows.Standard 改宽（41.708/108.442/125.125 ms）
+- [x] 连打条身 +1.5px 搭接（drumroll_width_offset = size.y/128）
+- [x] 核对一致：轨道/判定脸/外环几何、滚动 1440、moji 下落 123、气球偏移、尾宽、小节线 α、飞行落点
+- [ ] 分支起始小节线 6px 金色（需 tja.cpp 透传 #BRANCHSTART，属深水区）
+- [ ] 魂槽增量改用 SoulGaugeRules.ForChart（当前为 0.72/0.85 近似，涉玩法平衡）
+- [ ] 连打 moji 长条 + 尾部文字（moji_drumroll_mid）
+
+## 第四轮：按上游源码同步（2026-12-23 02:4x，详见 pc28/README.md 02:4x 小节）
+
+- [x] 击打特效/判定（上游 a7a5480）：HitFace 0.2833s 线性淡出、HitRingView 大音符外环 .4→1 + 两段
+      outer_effect_good/ok 放射闪光、JudgmentFade 前 0.1667s 保持 1、GogoEntry 火焰缩放/alpha 时间线
+- [x] NoteArcPath（上游 a7a5480）：飞行音符由旧 pivot 圆扫改为 30 帧三次贝塞尔 (618,110)→(1834,-30)
+- [x] 结算皇冠（上游 49f200d）：crown_loop 扫光改用 crown/shine_clear|fc|dfc 专属三格，替换 gleam
+- [x] ResultSequence RankDurationMs：2000ms → 77.5*1000/60 = 1291.6667ms
+- [ ] rank_result.txt / kiwami 评级射线逐帧重写（目前仍是旧近似 sin 射线）
+- [ ] NoteArcPath 的 judge shift（JPOSSCROLL 位移）与上游 Position(progress,startDx,startDy) 对接
+
+## 第三轮实机反馈（2026-12-22 18:3x/18:4x，见 pc28/README.md 18:3x、18:4x 小节）
+
+- [x] 分区文件夹开合动画：folder_board.txt 时间线（板 sy 展开/角色滑入/标题上移/intro 淡入/光标弹入）
+- [x] 难度背景颜色：背景/文件夹板/歌行 genre 条改按原版 genre id 索引，背景跟随聚焦项 genre
+      （SongSelectScene.cs ChangeGenre，200 ms 交叉淡入）
+- [ ] 难度界面其余元素（左侧 diff_tower_shadow 红徽+粉飘带等）：如仍与原版不符待继续定位
+
+## 第二轮实机反馈处理（2026-12-22 17:5x，详见 pc28/README.md 17:5x 小节）
+
+- [x] 选歌分区文件夹：改用曲库真实 genre 目录（SongSelectScene.Boards.cs BindFolder），计数气泡挂选中行下方
+- [ ] 击打火花图层位置：源码核对（HitFace/JudgeCircle/NoteArcPath/GaugeHitEffectLayout）位置与图层顺序均一致；待实机全屏截图校准
+- [ ] 结束动画：根位置已修（1209,385.5）；待重启 Vita3K 复测
+- [ ] 结算闪烁：result 贴图/代码未变、无每帧交替逻辑缺陷；待全屏截图定位
+- [ ] 卷帘过场：逐元素对照 SongTransition.cs + loading_song.txt 一致；待重启复测
+
+## 本轮实机反馈修复（2026-12-22 17:0x，详见 pc28/README.md 追加小节）
+
+- [x] 过及格线大卡顿：header normal/clear 双剪辑常驻 + 0.25s 交叉淡入（StageBandView.cs），过线零加载
+- [x] 音符序列帧：NoteExpression.Frame 分段起始拍（10/50/100 捕获阈值拍）+ clock16 连续拍 + Closed→base 贴图
+- [x] 左鼓指示器：主鼓静态（DrumSqueeze 属底部触摸 DrumPad）；drumFlashes 0.12s DrumFlash.anim；AUTO 双手交替
+- [x] Ending 根位置：父级为 LaneForeground（1920x264 轨道带），中心 (1209, 385.5)（旧 448 偏低 62.5px）
+- [ ] 「结算贴图有问题」：result/* 贴图逐字节未变、源码未见缺陷；待实机重启回归后观察，如仍异常需结算页截图定位
+
+## P0：先回归确认最近改动
+
+- [ ] Vita3K 完整回归：难度确认 → SongTransition 关闭/停驻/打开（宿主 preview 已通过：loading.png）
+- [ ] Vita3K 回归：5/6 连打结束后黄条继续掠过（宿主代码路径已验证）
+- [ ] Vita3K 回归：GOGO 彩纸在首次 GOGOSTART 前不出现（宿主 20.5s gogo=1 正常）
+- [ ] Vita3K 回归：AUTO 演奏不写入最高分（宿主 finish_song 仅 !auto_play 发 SAVE_SCORE）
+- [ ] Vita3K 回归：Ending 动画 3.0s / 5.4167s 后进入 Result（宿主 ending_f1/f2 抓帧 + 时长常量）
+- [ ] Vita3K 回归：Result 按 ResultSequence 时间线逐行、总分、评级、皇冠、Message 显示（宿主 result*.png）
+- [ ] 检查最新语音/音效路径在 Vita 上是否全部命中，无“皮肤贴图缺失”日志（宿主 preview 无 missing 日志）
+
+## P0：还原度最高的剩余缺口
+
+- [x] 完整还原 `Ending.prefab` 的 26 层 Ending 动画（2026-12-22 16:4x）
+  - `port/tools/ending_bake.py` 烘焙 4 clips × 26 层 × 13 通道关键帧 → `port/app/src/ending_clips.h`（int16 量化）
+  - `game.c` draw_ending 逐层采样：enabled/sprite/material 阶跃，位置/尺寸/pivot/缩放/旋转/alpha 线性插值，UI Additive → 加色混合，任意旋转四边形绘制
+  - 111 张原版 ending 帧 0.5× 预缩打包（ending_manifest.txt）；宿主 AUTO 通关结束动画实际绘制（docs/pc28/ending_f1.png / ending_f2.png）
+  - 待办：Full Combo / Donderful 结束动画与 PC 原版并排对比微调
+- [x] Result 页剩余细节（2026-12-22 18:0x，见 pc28/README.md 18:0x 小节）
+  - 皇冠弹出/鬼影/扫光：crown_mc + crown_loop 时间线（lumen_bake.py → result_clips.h）
+  - High Score 下落/回弹：best_score.txt #196@0 ty/a，仅可记录提升时显示差值
+  - 判定行/总分落定弹跳、Message 弹出曲线：result_digit_* / result_msg 时间线
+  - 待补：皇冠 burstA/B、stars 贴图映射；Game/Crown/High Score 语音接入
+- [ ] `entry_bg.txt` 与 `rank_result*.txt` 完整逐帧回放，不再只靠关键帧近似
+
+## P1：TJA 解析与玩法
+
+- [ ] `#BRANCHSTART` 动态路线
+  - `#N/#E/#M` 实时切换
+  - `#SECTION`、`#LEVELHOLD`、`#BRANCHEND`
+  - 分支条件判定、`branch/level_up` / `level_down` 演出
+- [ ] `#LANE_ALPHA` 轨道透明度时间线
+- [ ] Mine 音符 `C`：解析、绘制、误击扣分
+- [ ] AdLib 音符 `F`：隐藏奖励音符语义
+- [ ] Kadon 音符 `G`：Note16 紫色外观与特殊规则
+- [ ] `#LYRIC` 歌词显示
+- [ ] `#SUDDEN` 对 BarLine 等对象的完整覆盖
+- [ ] 练习模式完整设置：measure / speed / route / 练习段落循环
+- [ ] 剩余 TJA 边界行为与 More 谱面样本验证
+
+## P1：选曲与模式
+
+- [ ] 搜索、排序对话框
+- [ ] 段位道场（Dan）全流程
+- [ ] 对战、故事、双人模式
+- [ ] 完整 90 帧里魔王翻面 `ura_change`
+- [ ] 2P 光标、2P 邀请云/加入流程
+- [ ] 选曲页剩余逐帧动画（crown/box_chara/展开等）
+- [ ] 曲库扫描优化：200 首上限、启动同步扫描、海量曲库性能
+
+## P1：演奏表现与素材
+
+- [ ] 原版菜单 BGM / 选曲 BGM / 预览音乐 / Result BGM
+- [ ] 完整 Neiro 0–20 打击音色切换
+- [ ] 剩余 voice 语音与结果页语音
+- [ ] 缺失的小动画：`CellFade`、`GaugeHitEffect` 完整三阶段等
+- [ ] 部分日文图集汉化（difficulty.png、max_combo_ja.png 等）
+- [ ] 3D 咚酱模型与表情状态机（当前为 2D 静态图）
+- [ ] 随机舞台 / 多 stage preset（当前固定 common_1/common_0）
+- [ ] `game/ending/*` 其余帧素材按需打包与裁剪
+
+## P2：在线与平台能力
+
+- [ ] 在线账号登录
+- [ ] 曲库下载 / 在线谱面加载
+- [ ] 排行榜、成绩上传与最高分同步
+- [ ] 幽灵回放 / 录像
+- [ ] 在线谱面的错误与断线恢复
+
+## P2：主机端发布前验证
+
+- [ ] PS Vita 1000 实体机验证自定义 `SceGxmFragmentProgram`
+- [ ] 真机任意旋转/斜切 `vita2d_draw_array_textured`
+- [ ] 长时间滚动显存峰值与纹理缓存逐出验证
+- [ ] 真机帧率稳定性（目标 60fps）
+- [ ] 真机打击延迟、音频延迟与判定偏移测试
+- [ ] 存储卡/FTP 安装、启动、读盘性能测试
+- [ ] 长时间运行稳定性与崩溃恢复
+
+## 模型 API 相关（当前已可用）
+
+- [x] 移除 Qwen4-35B-A3B 的 AiHubMix 中转配置
+- [x] 接入阿里云官方工作空间 OpenAI 兼容端点
+- [x] 凭据保存为 `DASHSCOPE_API_KEY`
+- [x] `qwen4-35b-a3b` 实际请求验证通过
+- [ ] 如需要，把默认模型从 `deepseek-account/deepseek-flash` 切换为 `alibaba-qwen/qwen4-35b-a3b`
+- [ ] 决定后续计费：按量计费 / 入门型节省计划 / Token Plan 个人版

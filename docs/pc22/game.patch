@@ -1,0 +1,293 @@
+--- a/port/app/src/game.c
++++ b/port/app/src/game.c
+@@ -528,6 +528,7 @@
+     g->end_timer += dt_sec;
+     if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START)) {
+       skin_evict("result/");
++      skin_evict("game/");  // result rank and soul icon
+       g->screen = OTPV_SCREEN_SELECT;
+       g->select_phase = 1;
+       emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
+@@ -789,9 +790,32 @@
+ 
+ // ---------------------------------------------------------------- Entry
+ static void sel_tex(const char* rel, float x, float y, float w, float h, uint32_t tint);
++static void sel_text_c(float,float,float,uint32_t,int,int,const char*);
++static void sel_text_fit(float,float,float,float,uint32_t,int,int,const char*);
++static const char* visible_subtitle(const char* s) {
++  return s && ((s[0]=='-' && s[1]=='-') || (s[0]=='+' && s[1]=='+')) ? s+2 : s;
++}
++static void player_tag(float x, float y) {
++  gfx_round_rect(DSX(x),DSY(y),161,37,18,OTPV_RGB(0,0,0));
++  gfx_round_rect(DSX(x+6),DSY(y+6),155,31,15,WHITE);
++  gfx_circle(DSX(x+37),DSY(y+37),15,OTPV_RGB(185,52,26));
++  sel_text_c(x+37,y+37,25,WHITE,1,GFX_FONT_UI,"1P");
++  sel_text_c(x+186,y+37,34,WHITE,1,GFX_FONT_TITLE,"Don-chan");
++}
++static void drum_hint(int active) {
++  gfx_round_rect(-22,21,168,125,18,WHITE);
++  if (active) {
++    dtex_r("select_nijiiro/pc_drum.png",52,67,230,191);
++    gfx_round_rect(38,118,92,23,11,OTPV_RGB(0,0,0));
++    gfx_round_rect(40,120,88,19,9,WHITE);
++    sel_text_c(168,253,28,OTPV_RGB(0,0,0),0,GFX_FONT_UI,"确定");
++  }
++  else dtex_r("select_nijiiro/pc_drum_idle.png",86,68,162,188);
++}
+ static void render_entry(const OtpvGame* g) {
+   dtex_r("entry/background/bg.png", 0, 0, 1920, 1080);
+   if (!g->entry_joined) {
++    drum_hint(1);
+     // Entry.unity Credit: left-aligned Label, centred Message, both at 56px.
+     gfx_set_font(GFX_FONT_TITLE);
+     for (int i=0; i<2; ++i) {
+@@ -801,6 +825,7 @@
+       const char* prompt = "敲击太鼓开始！";
+       float sc = 56.f/36;
+       gfx_text(DSX(517),DSY(y-28),OTPV_RGB(0,0,0),sc,label);
++      gfx_text(DSX(519),DSY(y-28),OTPV_RGB(0,0,0),sc,label);
+       float x = DSX(1150)-gfx_text_width(sc,prompt)*.5f;
+       for (int j=0; j<8; ++j) {
+         float a = j*.78539816f;
+@@ -857,10 +882,11 @@
+   const float y = DSY(cy) - size * 0.25f;
+   if (outline) {
+     const uint32_t black = OTPV_RGB(0, 0, 0);
+-    gfx_text(x - 1.0f, y, black, sc, s);
+-    gfx_text(x + 1.0f, y, black, sc, s);
+-    gfx_text(x, y - 1.0f, black, sc, s);
+-    gfx_text(x, y + 1.0f, black, sc, s);
++    float r = size >= 45 ? 2.5f : size >= 28 ? 1.7f : 1.f;
++    for (int i=0; i<8; ++i) {
++      float a = i*.78539816f;
++      gfx_text(x+r*cosf(a),y+r*sinf(a),black,sc,s);
++    }
+   }
+   gfx_text(x, y, col, sc, s);
+   gfx_set_font(GFX_FONT_UI);
+@@ -921,23 +947,21 @@
+           card ? 200 : 184, card ? 360 : 96, tint);
+   if (!c) return;
+   int lv = c->level > 10 ? 11 : c->level < 1 ? 1 : (int)(c->level + .5);
+-  const char* names[] = {"かんたん", "ふつう", "むずかしい", "おに", "裏おに"};
+-  sel_text_fit(card ? x : x-42, card ? 632 : 637, card ? 32 : 18,
++  const char* names[] = {"简单", "普通", "困难", "魔王", "里魔王"};
++  sel_text_fit(card ? x : x-42, card ? 638 : 650, card ? 34 : 18,
+                card ? 174 : 84, WHITE, 1, GFX_FONT_TITLE, names[c->course_id]);
+   if (card) {
+     int crown = c->best_crown;
+     if (crown < 0 || crown > 3) crown = 0;
+     sel_uv(SEL "diff_crown.png", crown*.25f,0,(crown+1)*.25f,1,x-80,420,40,40,WHITE);
+-    sel_uv(SEL "diff_star.png",0,0,1.f/12,1,x-48,663,56,40,WHITE);
+-    sel_uv(SEL "diff_star.png",lv/12.f,0,(lv+1)/12.f,1,x-8,663,56,40,WHITE);
+-    sel_tex(SEL "level_bar.png",x-86,707,172,24,WHITE);
++    sel_uv(SEL "diff_star.png",0,0,1.f/12,1,x-48,656,56,40,WHITE);
++    sel_uv(SEL "diff_star.png",lv/12.f,0,(lv+1)/12.f,1,x-8,656,56,40,WHITE);
++    sel_tex(SEL "level_bar.png",x-86,691,172,24,WHITE);
+     for (int j=0; j<lv && j<10; ++j)
+-      sel_uv(SEL "diff_star.png",0,0,1.f/12,1,x-82+j*16,712,18,14,WHITE);
++      sel_uv(SEL "diff_star.png",0,0,1.f/12,1,x-82+j*16,696,18,14,WHITE);
+   } else {
+-    int cell = c->course_id*11 + lv-1;
+-    if (cell > 53) cell = 53;
+-    int u = cell%10, v = cell/10;
+-    sel_uv(SEL "levels.png",u*.1f,v/6.f,(u+1)*.1f,(v+1)/6.f,x+19,591,48,48,WHITE);
++    sel_uv(SEL "diff_star.png",0,0,1.f/12,1,x+2,595,44,40,WHITE);
++    sel_uv(SEL "diff_star.png",lv/12.f,0,(lv+1)/12.f,1,x+37,595,44,40,WHITE);
+   }
+ }
+ 
+@@ -949,15 +973,26 @@
+   int id = c->course_id;
+   if (id < 0 || id > 4) return;
+   char path[80];
+-  snprintf(path,sizeof path,SEL "backdrop%d.png",s->genre_color_idx%10);
+-  sel_tex(path,0,-4,1920,1088,WHITE);
++  // Local library uses the yellow folder theme, irrespective of TJA genre.
++  sel_tex(SEL "backdrop0.png",0,-4,1920,1088,WHITE);
+   int card = g->select_phase == 2;
++  if (!card) drum_hint(0);
++  dtex_r(SEL "pc_don.png",87,685,278,229);
++  player_tag(57,919);
+   if (card) {
++    gfx_round_rect(177,33,606,381,18,OTPV_RGB(0,0,0));
++    gfx_round_rect(181,37,598,373,14,WHITE);
++    gfx_round_rect(183,39,594,369,13,OTPV_RGB(254,230,0));
++    gfx_round_rect(195,51,570,108,6,OTPV_RGB(255,244,140));
++    sel_tex(SEL "back.png",376,402,128,128,WHITE);
++    sel_tex(SEL "option.png",508,402,128,128,WHITE);
++    gfx_round_rect(389,474,182,46,6,WHITE);
++    sel_text_c(960,990,28,OTPV_RGB(0,0,0),0,GFX_FONT_UI,"左右 选择    ○ 确定");
+     float x = 745 + (course_slot(g) + g->cursor_offset)*215;
+-    sel_text_fit(960,178,66,1450,WHITE,1,GFX_FONT_TITLE,s->title);
+-    sel_text_fit(960,242,32,1450,WHITE,1,GFX_FONT_UI,s->subtitle);
++    sel_text_fit(960,178,54,1090,WHITE,1,GFX_FONT_TITLE,s->title);
++    sel_text_fit(960,242,36,1090,WHITE,1,GFX_FONT_UI,visible_subtitle(s->subtitle));
+     sel_tex(SEL "cursor.png",x-124,379,248,408,WHITE);
+-    sel_tex(SEL "balloon.png",x-62,278,124,124,WHITE);
++    sel_tex(SEL "balloon.png",x-62,306,124,124,WHITE);
+   } else {
+     // Paint the most expanded board last so neighbours cannot clip its glow.
+     int front = -(int)roundf(g->wheel_offset);
+@@ -973,10 +1008,10 @@
+       if (y < -90 || y > 1170) continue;
+       float h = 164 + 188*expand;
+       if (expand > .5f) sel_tex(SEL "glow.png",448,y-h/2-24,1024,h+48,WHITE);
+-      int row = it->genre_color_idx%13;
+-      sel_uv(SEL "bars.png",0,row/13.f,1,(row+1)/13.f,480,y-h/2,960,h,WHITE);
+-      sel_text_fit(960,y-70*expand,44+12*expand,780,WHITE,1,GFX_FONT_TITLE,it->title);
+-      if (expand > .65f) sel_text_fit(960,y-12,30,780,WHITE,1,GFX_FONT_UI,it->subtitle);
++      float cx = 960 + fmaxf(-160,fminf(160,d*40));
++      sel_uv(SEL "bars.png",0,0,1,1.f/13,cx-480,y-h/2,960,h,WHITE);
++      sel_text_fit(cx,y-66*expand,44+6*expand,780,WHITE,1,GFX_FONT_TITLE,it->title);
++      if (expand > .65f) sel_text_fit(cx,y-24,30,780,WHITE,1,GFX_FONT_UI,visible_subtitle(it->subtitle));
+     }
+   }
+   if (!g->wheel_offset) {
+@@ -990,15 +1025,30 @@
+     for (int i=0; i<4; ++i) course_badge(slot_course(s,g->sel_course,i),i,card);
+   int u = id%3, v = id/3;
+   sel_uv(SEL "tally.png",u/3.f,v*188.f/430,(u+1)/3.f,(v*188+186)/430.f,26,317,318,186,WHITE);
+-  snprintf(path,sizeof path,"%d / %d",g->sel_song+1,g->song_count);
+-  sel_text_c(185,470,28,WHITE,1,GFX_FONT_UI,path);
+-  snprintf(path,sizeof path,"BPM %.0f",s->bpm);
+-  sel_text_c(185,416,34,WHITE,1,GFX_FONT_UI,path);
+-  sel_nineslice(SEL "score_panel.png",24,585,310,300,24,64,64);
+-  sel_text_c(179,635,36,WHITE,1,GFX_FONT_UI,"自己ベスト");
+-  snprintf(path,sizeof path,"%d",c->best_score);
+-  sel_text_c(179,730,48,WHITE,1,GFX_FONT_UI,path);
+-  if (g->auto_play) sel_tex(SEL "mod_auto.png",159,800,40,40,WHITE);
++  int tally[10]={0};
++  for (int j=0;j<g->song_count;++j) {
++    const OtpvSongEntry* it=&g->songs[j];
++    for (int k=0;k<it->num_courses;++k) {
++      const OtpvCourseInfo* ci=&it->courses[k];
++      if (ci->course_id!=id) continue;
++      if (ci->best_rank>0 && ci->best_rank<=7) ++tally[7-ci->best_rank];
++      if (ci->best_crown>0 && ci->best_crown<=3) ++tally[6+ci->best_crown];
++    }
++  }
++  for (int j=0;j<10;++j) {
++    int col=j ? (j-1)%3 : 2, row=j ? (j-1)/3+1 : 0;
++    float x=40+94*col, y=325+42*row;
++    sel_uv(SEL "tally.png",j*50.f/960,390.f/430,(j+1)*50.f/960,1,x,y,44,38,WHITE);
++    snprintf(path,sizeof path,"%d",tally[j]);
++    sel_text_fit(x+66,y+20,22,46,WHITE,1,GFX_FONT_UI,path);
++  }
++  if (c->best_score>0) {
++    sel_nineslice(SEL "score_panel.png",24,522,310,146,24,64,64);
++    sel_text_c(179,558,32,WHITE,1,GFX_FONT_UI,"个人最佳");
++    snprintf(path,sizeof path,"%d",c->best_score);
++    sel_text_c(179,618,44,WHITE,1,GFX_FONT_UI,path);
++  }
++  if (g->auto_play) sel_tex(SEL "mod_auto.png",270,933,40,40,WHITE);
+ }
+ 
+ // ---------------------------------------------------------------- Play
+@@ -1109,10 +1159,19 @@
+   // Song title / subtitle top-right
+   if (g->song_count > 0) {
+     const OtpvSongEntry* s = &g->songs[g->sel_song];
+-    gfx_set_font(GFX_FONT_TITLE);
+-    dtext(1878, 40, OTPV_RGB(255, 255, 255), OTPV_RGB(40, 14, 12), 57, 2, s->title);
++    const char* lines[]={s->title,visible_subtitle(s->subtitle)};
++    for(int j=0;j<2;++j) {
++      float size=j?36:57;
++      int face=j?GFX_FONT_UI:GFX_FONT_TITLE;
++      gfx_set_font(face);
++      float w=fminf(1170,gfx_text_width(size/36,lines[j])*2);
++      sel_text_fit(1878-w/2,j?125:66,size,1170,WHITE,1,face,lines[j]);
++    }
+     gfx_set_font(GFX_FONT_UI);
+-    if (s->subtitle[0]) dtext(1878, 106, OTPV_RGB(255, 244, 220), OTPV_RGB(40, 14, 12), 33, 2, s->subtitle);
++    dtex_r(SEL "pc_don.png",115,64,266,219);
++    gfx_circle(30,20,18,OTPV_RGB(0,0,0));
++    gfx_circle(30,20,16,WHITE);
++    for(int k=0;k<2;++k) gfx_rect(24+k*8,13,4,14,OTPV_RGB(0,0,0));
+   }
+ 
+   // Lane strip
+@@ -1365,6 +1424,7 @@
+   // Soul gauge
+   draw_soul_gauge(g, LANE_TOP_D);
+   draw_flights(g);
++  player_tag(0,448);
+ 
+   // Pause overlay
+   if (g->paused) {
+@@ -1405,21 +1465,50 @@
+     gfx_texture_draw(bg, DSX(0.0f), DSY(0.0f), DSW(960.0f), DSH(1080.0f), WHITE);
+     gfx_texture_draw(bg, DSX(960.0f), DSY(0.0f), DSW(960.0f), DSH(1080.0f), WHITE);
+   }
++  if (clear) {
++    dtex_r("result/background/bg_cloud_clear_0.png",568,210,600,136);
++    dtex_r("result/background/bg_cloud_clear_6.png",650,354,616,232);
++    dtex_r("result/background/bg_cloud_clear_7.png",1540,140,600,240);
++  }
+   dtex_r(clear ? "result/background/bg_fuji_clear.png" : "result/background/bg_fuji.png",
+          583.0f, 280.0f, 1336.0f, 800.0f);
+   dtex_r("result/background/bg_header.png", 0.0f, 0.0f, 1920.0f, 176.0f);
+-  if (clear) dtex_r("result/background/footer_1p.png", 76.0f, 176.0f, 1796.0f, 896.0f);
++  if (clear) {
++    dtex_r("result/background/footer_1p.png",76,176,1796,896);
++    dtex_r("result/background/bg_cloud_clear_2.png",405,598,840,336);
++    dtex_r("result/background/bg_cloud_clear_1.png",1040,827,960,224);
++    dtex_r("result/background/bg_cloud_clear_5.png",1330,632,856,208);
++  }
+ 
+   if (g->song_count > 0) {
+     const OtpvSongEntry* s = &g->songs[g->sel_song];
+-    gfx_set_font(GFX_FONT_TITLE);
+-    dtext(960.0f, 34.0f, OTPV_RGB(72, 42, 12), OTPV_RGB(255, 240, 190), 52.0f, 1, s->title);
+-    gfx_set_font(GFX_FONT_UI);
+-  }
+-
+-  // Don base (chara_0) behind the panel, then the board.
+-  dtex_r("result/bottom/chara_0/0.png", 59.0f, 606.0f, 845.0f, 355.0f);
+-  dtex_r("result/score/overlay/0.png", 40.0f, 180.0f, 903.0f, 847.0f);
++    sel_text_fit(960,86,58,1400,WHITE,1,GFX_FONT_TITLE,s->title);
++  }
++
++  dtex_r("result/score/overlay/0.png",40,180,903,847);
++  dtex_r("result/bottom/chara_0/0.png",59,606,845,355);
++  dtex_r(SEL "pc_don.png",119,715,241,195);
++  player_tag(40,942);
++  // Result gauge: fifty cells, with the final ten reserved for clear.
++  gfx_rect(44,122,362,18,OTPV_RGB(0,0,0));
++  for (int j=0;j<50;++j) {
++    uint32_t color = j<40 ? OTPV_RGB(255,84,40) : OTPV_RGB(255,221,54);
++    if (g->gauge>=10000) {
++      float a=j*.12f;
++      color=OTPV_RGB((int)(180+74*cosf(a)),(int)(180+74*cosf(a-2)),(int)(180+74*cosf(a-4)));
++    } else if ((j+1)*200>g->gauge) color=OTPV_RGB(70,25,19);
++    gfx_rect(45+j*7.2f,124,6.5f,14,color);
++  }
++  dtex_r(clear?"result/gauge/clear_ja.png":"result/gauge/clear_dark_ja.png",648,211,80,28);
++  dtex_r(clear?"game/gauge/tamashii.png":"game/gauge/tamashii_dark.png",808,161,116,116);
++  if (g->res_rank>=1 && g->res_rank<=7) {
++    char rank[64];
++    snprintf(rank,sizeof rank,"game/rank_result_anim/s%d.png",72+2*g->res_rank);
++    dtex_r(rank,94,422,182,176);
++  }
++  gfx_round_rect(386,503,188,26,8,OTPV_RGB(0,0,0));
++  gfx_round_rect(388,505,184,22,6,OTPV_RGB(165,110,38));
++  sel_text_c(960,1028,32,WHITE,1,GFX_FONT_TITLE,"返回选曲");
+ 
+   // Difficulty badge (ResultDifficulty0..4 = 320x96 cells in difficulty.png 1600x96).
+   {
+@@ -1513,12 +1602,12 @@
+     const char* msg;
+     if (g->res_crown == 3) { mi = 3; msg = "DONDERFUL COMBO"; }
+     else if (g->res_crown == 2) { mi = 2; msg = "FULL COMBO"; }
+-    else if (g->res_crown == 1) { mi = 2; msg = "CLEAR!"; }
+-    else { mi = 0; msg = "FAILED"; }
++    else if (g->res_crown == 1) { mi = 2; msg = "做得好哦！"; }
++    else { mi = 0; msg = "再接再厉！"; }
+     char path[64];
+     snprintf(path, sizeof path, "result/crown/message/%d.png", mi);
+     dtex_r(path, 410.0f, 626.0f, 520.0f, 340.0f);
+-    sel_text_fit(670.0f, 780.0f, 46.0f, 380.0f, OTPV_RGB(72, 42, 12), 0, GFX_FONT_TITLE, msg);
++    sel_text_fit(670.0f, 806.0f, 50.0f, 380.0f, WHITE, 1, GFX_FONT_TITLE, msg);
+   }
+ }
+ 

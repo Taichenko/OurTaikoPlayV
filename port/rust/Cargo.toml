@@ -1,0 +1,39 @@
+# Rust core for the PS Vita build.
+#
+#   cargo build -Z build-std=std,panic_abort --target=armv7-sony-vita-newlibeabihf --release
+#   (or: cargo vita build vpk --release, once a VitaSDK environment is present)
+#
+# The judgment/parsing crates come straight from OurTaiko. They use no platform API — only
+# HashMap/HashSet, String/Vec, serde_json, and the pure-Rust num-*/sha2 — so the Vita's
+# newlib-backed std covers them. The presentation layer (vita2d / sceAudioOut / sceCtrl)
+# lives in C and calls the functions in include/ourtaiko_core.h.
+
+[package]
+name = "ourtaiko-vita-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+name = "ourtaiko_core"
+# staticlib is what the C main links against; rlib keeps `cargo test` on the host possible.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# Pinned to the commit this build was written against; bump deliberately and re-run the
+# crate's own `cargo test -p ourtaiko-play` (it needs the C# checkouts and dotnet 10).
+ourtaiko-play = { git = "https://github.com/OurTaiko/OuRustTaiko.git", rev = "4d7c0ea" }
+# ourtaiko-play does not re-export BranchRoute, so it is named here too.
+ourtaiko-tja = { package = "ourtaiko-tjaparser", git = "https://github.com/OurTaiko/TJAParser-Rust.git", tag = "v0.24.0" }
+
+# --- Co-development against a local checkout instead of the pinned commits:
+# ourtaiko-play = { path = "../../ref/OuRustTaiko/crates/play" }
+# ourtaiko-tja  = { path = "../../ref/TJAParser-Rust" }
+
+[profile.release]
+# Tier-3 target: keep codegen boring, and abort on panic (no unwinding on Vita).
+panic = "abort"
+opt-level = 2
+debug = 1
+lto = "thin"

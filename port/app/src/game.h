@@ -1,0 +1,250 @@
+#ifndef OTPV_GAME_H
+#define OTPV_GAME_H
+
+#include "songlib.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+  OTPV_SCREEN_ENTRY = 0,
+  OTPV_SCREEN_SELECT = 1,
+  OTPV_SCREEN_PLAY = 2,
+  OTPV_SCREEN_RESULT = 3,
+  OTPV_SCREEN_LOADING = 4,
+} OtpvScreen;
+
+// Edge-triggered button mask for the current frame.
+enum {
+  OTPV_BTN_LEFT   = 1u << 0,
+  OTPV_BTN_RIGHT  = 1u << 1,
+  OTPV_BTN_UP     = 1u << 2,
+  OTPV_BTN_DOWN   = 1u << 3,
+  OTPV_BTN_CIRCLE = 1u << 4,
+  OTPV_BTN_CROSS  = 1u << 5,
+  OTPV_BTN_SQUARE = 1u << 6,
+  OTPV_BTN_TRI    = 1u << 7,
+  OTPV_BTN_L      = 1u << 8,
+  OTPV_BTN_R      = 1u << 9,
+  OTPV_BTN_START  = 1u << 10,
+  OTPV_BTN_SELECT = 1u << 11,
+};
+
+typedef enum {
+  OTPV_ACT_NONE = 0,
+  OTPV_ACT_SFX_DON,
+  OTPV_ACT_SFX_KA,
+  OTPV_ACT_SFX_BIG_DON,
+  OTPV_ACT_SFX_BIG_KA,
+  OTPV_ACT_SFX_BALLOON,
+  OTPV_ACT_SFX_MOVE,
+  OTPV_ACT_SFX_OK,
+  OTPV_ACT_SFX_TICK,
+  OTPV_ACT_SFX_TICK_BAR,
+  OTPV_ACT_START_SONG,
+  OTPV_ACT_STOP_SONG,
+  OTPV_ACT_PAUSE_SONG,
+  OTPV_ACT_RESUME_SONG,
+  OTPV_ACT_SAVE_SCORE,
+  OTPV_ACT_SFX_ENTRY_SELECT,
+  OTPV_ACT_SFX_URA_SWITCH,
+  OTPV_ACT_SFX_CANCEL,
+  OTPV_ACT_SFX_VOICE_START,
+  OTPV_ACT_SFX_COMBO_50,
+  OTPV_ACT_SFX_COMBO_100,
+  OTPV_ACT_SFX_COMBO_200,
+  OTPV_ACT_SFX_COMBO_300,
+  OTPV_ACT_SFX_COMBO_400,
+  OTPV_ACT_SFX_COMBO_500,
+  OTPV_ACT_SFX_COMBO_600,
+  OTPV_ACT_SFX_COMBO_700,
+  OTPV_ACT_SFX_COMBO_800,
+  OTPV_ACT_SFX_COMBO_900,
+  OTPV_ACT_SFX_COMBO_1000,
+  OTPV_ACT_SFX_ENDING_FAIL,
+  OTPV_ACT_SFX_ENDING_CLEAR,
+  OTPV_ACT_SFX_ENDING_FULLCOMBO,
+  OTPV_ACT_SFX_ENDING_DONDERFUL,
+} OtpvActionType;
+
+typedef struct {
+  int (*on_action)(void* user, OtpvActionType act, const char* ogg_path, double offset_ms,
+                   OtpvSongEntry* song, int course_slot, int score, int crown, int rank);
+  void* user;
+} OtpvCallbacks;
+
+typedef struct {
+  int active;
+  int kind;    // 1..4 note kind
+  float age;   // seconds since hit (0..0.5001)
+  float shift;
+} OtpvFlyNote;
+
+typedef struct {
+  OtpvScreen screen;
+  float time_sec;
+
+  // Library
+  OtpvSongEntry songs[OTPV_MAX_SONGS];
+  int song_count;
+  int sel_song;
+  int sel_course;
+  int select_phase;   // 1 = song wheel, 2 = course cards
+  int select_view;    // 0 = song wheel, 1 = genre folders (+ random/back)
+  int folder_sel;     // selected row in genre folder view (0..genre_count+1: folders, random, back)
+  int genre_filter;   // -1 = all (local yellow), 0..genre_count-1 = active genre folder
+  char genre_names[12][48];  // library genre folders in scan order (SongSelectManager.Folders)
+  int genre_counts[12];      // songs per folder (folder.SongCount)
+  int genre_skin[12];        // Nijiiro palette index per folder (bar / backdrop skin)
+  int genre_count;
+  float folder_sel_at;       // time the folder wheel selection last changed (open animation)
+  int bg_genre;       // background strip index (0..9)
+  int prev_bg_genre;  // fading-out strip index
+  float bg_fade_t;    // 0..1 over GenreFadeMs (0.2s)
+  float wheel_offset, cursor_offset; // fractional slots
+
+  // Entry menu
+  int entry_auto_mode;
+  int entry_joined;
+
+  // Active play
+  OtpvLoadedChart chart;
+  int has_chart;
+  int auto_play;
+  int paused;
+  int pause_sel;
+  float paused_t;      // seconds since pause opened (PauseMenuView.OpenDuration 0.18)
+  int practice_mode;   // pause menu mode switch (visual/basic)
+
+  // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
+  int diff_focus;        // -2 Back, -1 Modifier, 0..3 course column
+  int diff_ura_presses;  // right presses on Oni/Ura column (10 flips)
+  int option_open;
+  int option_row;        // 0 Auto, 1 Speed, 2 Display, 3 Inverse, 4 Random, 5 Skip, 6 Neiro
+  float option_timer;    // seconds since panel opened (SlideMs 333.33)
+  int opt_speed;         // tenths: 10 = x1.0 ... 40 = x4.0, wraps through 30 (same StepSpeed)
+  int opt_display;       // ドロン: notes hidden
+  int opt_inverse;       // あべこべ: notes colour swapped
+  int opt_random;        // 0 off, 1 気まぐれ (30%), 2 でたらめ (50%)
+  int opt_mute;          // 無音 hit sound
+  int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
+  float opt_nudge_timer; // counts down from 0.25s
+  float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
+  int loading_started;   // chart loaded behind curtain
+  float intro_curtain_t; // SongTransition opening half over the play scene
+  int intro_curtain;
+  int ending_active;     // EndingView clip over the stopped play screen
+  float ending_t;
+  float ending_duration;
+  int ending_crown;
+  double song_ms;
+  double end_timer;
+  int last_beat_idx;
+  int gogo_active;
+  double cur_bpm;
+
+  // Scoring & stats
+  int base_good_score;
+  int base_ok_score;      // ShinuchiScoring.OkPoints = good/2 down to ten
+  int kiwami_threshold;   // ShinuchiScoring.KiwamiThreshold (ScoreRankUtil line)
+  int score;
+  int score_pop;
+  float score_pop_timer;
+  int combo;
+  int max_combo;
+  int good;
+  int ok;
+  int bad;
+  int rolls;
+  double gauge;        // 0..10000 (SoulGauge.Points; clear >= ClearPoints)
+  double gauge_inc_good;  // SoulGauge.Increment percent per judgment (route N)
+  double gauge_inc_ok;
+  double gauge_inc_bad;
+  int play_rank;             // PlayScoreRankView: ScoreRankUtil.FromScore of the live score
+  double play_rank_changed_ms;  // song clock at which the rank last changed
+  int miss_streak;           // PlayerLane.MissStreak: consecutive Bad judgments (tints the Don)
+  // NoteArcView trails: every big note hit starts a 0.7 s run of firework sparks along its arc.
+  double trail_start_ms[16];
+  int trail_next;
+  // ScoreAdditionView pool: every score increase runs its own 0.4467 s row (several overlap).
+  struct { double start_ms; int points; } score_adds[16];
+  int score_add_next;
+
+  // Visual feedback
+  float flash_l_don, flash_r_don, flash_l_ka, flash_r_ka;
+  float combo_pop;
+  int last_judge;      // 0 none, 1 good, 2 ok, 3 bad
+  float judge_timer;
+  float last_offset_ms;
+  float ring_timer;
+  int ring_kind;       // 1 good, 2 ok, 3 bad
+  int active_roll_idx; // >= 0 if hitting a roll/balloon
+  int roll_counter;
+  float roll_counter_timer;
+  int active_balloon_rem;
+  int active_balloon_total;  // BalloonCounterView.RecordHit total (inflation = hits*6/total)
+  int is_balloon_active;
+  float balloon_timer;       // time since the last balloon hit (text stretch clip, up to 0.65 s)
+
+  // OurTaikoPlay play-screen animation feedback
+  int last_hit_kind;   // 1..4 note kind of the most recent good/ok hit
+  float hit_timer;     // counts down from 0.35s (hit flash + outer ring)
+  float gogo_timer;    // seconds since GOGO started (fireworks + lane open)
+  int prev_gogo;
+  float full_gauge_sec;
+  float combo_announce_timer;
+  int combo_announce_val;
+  OtpvFlyNote fly_notes[32];
+  int fly_next;
+  float landed_timer;
+  int landed_kind;
+  double gauge_prev_points;       // SoulGaugeView.previousPoints (before the latest judgment)
+  double gauge_cell_changed_ms;   // cellChangedAt in song ms (-1e12 when no rise)
+  float balloon_pop_timer;
+  int kusudama_active;
+  double kusudama_first_s, kusudama_last_s, kusudama_popped_s;
+  int kusudama_popped, kusudama_rem;
+  float drum_squeeze_timer;  // unused: the lane drum is static (NoteLane.prefab); DrumPad's
+                             // squeeze is the bottom touch pad, not this one
+  float stage_clear_alpha;   // StageBandView crossfade 0..1 toward the clear header (fade 0.25s)
+  double expr_open_start, expr_fast_start, expr_angry_start;  // NoteExpression tier beats (NaN = not reached)
+  int auto_flash_right;      // AUTO drum-flash hand alternation (PlayerLane.nextAutoRight)
+  float score_table_fade;    // ScoreTableView 0.15s fade
+  int score_table_last_id;
+
+  // Timing offset diagnostics (for ResultAnalysisView TimingPage)
+  double offset_sum;
+  int offset_count;
+  float hit_offsets[4096];
+  int hit_offset_count;
+  int res_early, res_late, res_exact;
+
+  // Result snapshot & page switch (ScorePage <-> TimingPage)
+  int res_crown;
+  int res_rank;
+  int res_clear;
+  int res_high_diff;   // ScoreDifference shown by the high-score plate (0 = no record)
+  int res_page;       // 0 = 成绩, 1 = 判定详情
+  float res_page_t;   // transition progress 0..1
+
+  // Callbacks
+  OtpvCallbacks cb;
+} OtpvGame;
+
+void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, OtpvCallbacks cb);
+void game_fini(OtpvGame* g);
+void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
+                 uint32_t pressed_mask);
+void game_render(const OtpvGame* g);
+void game_touch(OtpvGame* g, int design_x, int design_y);
+
+// Helpers for host preview & result formatting
+const char* game_rank_name(int rank);
+const char* game_crown_name(int crown);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  // OTPV_GAME_H
