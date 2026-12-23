@@ -1,0 +1,234 @@
+#include "plate.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "draw.h"
+#include "gfx.h"
+#include "otanim.h"
+#include "pictures.h"
+#include "text.h"
+
+// NameplateLayout
+#define PLATE_W 408
+#define PLATE_H 96
+#define ICON_FROM 280
+#define ICON_GAP 4
+#define TITLE_Y 32.0f
+#define TITLE_SIZE 22.0f
+#define TEXT_SPACING 2.0f
+#define ICON_LEFT_SAMPLES 32
+#define CUTS 96
+
+typedef struct {
+  OnlinePlate plate;
+  Otanim* items[ONLINE_PLATE_FILES];
+  int clips[ONLINE_PLATE_ROWS];  // of the plates' file, by row
+  float cuts[CUTS][4];           // the plain band's shape, a row or several alike of the canvas each
+  int cut_count;
+  float icon_left;  // where the icon starts, -1 without one
+  int ready;        // set by the thread that read it
+} Worn;
+
+static Worn* g_worn;     // what is drawn
+static Worn* g_next;     // what is being read
+static int g_version, g_scene = -1, g_given;
+static double g_sec;
+
+static float text_lift(float size) { return size == 22 ? 2.5f : size == 24 ? 3.0f : size == 30 ? 7.0f : 0.0f; }
+
+static void discard(Worn* w) {
+  if (!w) return;
+  for (int i = 0; i < ONLINE_PLATE_FILES; ++i) otanim_free(w->items[i]);
+  free(w);
+}
+
+// NameplateItems.Read: a file for another canvas is not worn.
+static Otanim* open_item(const char* path, const char* const* clips, int n) {
+  Otanim* a = path[0] ? otanim_open(path, clips, n) : NULL;
+  if (a && !otanim_fits(a, PLATE_W, PLATE_H)) {
+    otanim_free(a);
+    a = NULL;
+  }
+  return a;
+}
+
+// NameplateItems.ClipOf: "idle", or a file's first.
+static Otanim* open_layer(const char* path) {
+  const char* clip = "idle";
+  Otanim* a = open_item(path, &clip, 1);
+  clip = NULL;
+  return a ? a : open_item(path, &clip, 1);
+}
+
+// NameplateItems.MeasureLeft: the first column that is opaque in the title's rows half of the time.
+static float measure_left(const Otanim* icon, uint8_t* cover) {
+  int counted[PLATE_W] = {0};
+  const int frames = otanim_clip_frames(icon, 0), samples = frames < ICON_LEFT_SAMPLES ? frames : ICON_LEFT_SAMPLES;
+  for (int i = 0; i < samples; ++i) {
+    otanim_cover(icon, 0, i * frames / samples, cover, PLATE_W, PLATE_H);
+    for (int x = 0; x < PLATE_W; ++x)
+      for (int y = (int)(TITLE_Y - TITLE_SIZE / 2); y < (int)(TITLE_Y + TITLE_SIZE / 2); ++y)
+        if (cover[y * PLATE_W + x] >= 128) {
+          ++counted[x];
+          break;
+        }
+  }
+  for (int x = 0; x < PLATE_W; ++x)
+    if (2 * counted[x] >= samples) return (float)x;
+  return PLATE_W;
+}
+
+static void measure_cuts(Worn* w, const uint8_t* cover) {
+  int from = -1, to = -1;
+  for (int y = 0; y < PLATE_H; ++y) {
+    int x0 = 0, x1 = PLATE_W;
+    while (x0 < PLATE_W && !cover[y * PLATE_W + x0]) ++x0;
+    while (x1 > x0 && !cover[y * PLATE_W + x1 - 1]) --x1;
+    if (x0 == x1) {
+      from = to = -1;
+      continue;
+    }
+    if (x0 != from || x1 != to) {
+      if (w->cut_count == CUTS) return;
+      float* cut = w->cuts[w->cut_count++];
+      cut[0] = (float)x0;
+      cut[1] = (float)y;
+      cut[2] = (float)x1;
+      from = x0;
+      to = x1;
+    }
+    w->cuts[w->cut_count - 1][3] = (float)y + 1;
+  }
+}
+
+static void read_worn(void* arg) {
+  Worn* w = (Worn*)arg;
+  const OnlinePlate* p = &w->plate;
+  const char* clips[OTANIM_CLIPS];
+  int n = 0;
+  for (int i = 0; i < p->row_count; ++i)
+    if (p->rows[i].role == ONLINE_PLATE_BASE && n < OTANIM_CLIPS) {
+      w->clips[i] = n;
+      clips[n++] = p->rows[i].clip;
+    } else {
+      w->clips[i] = -1;
+    }
+  w->items[ONLINE_PLATE_PLATES] = open_item(p->files[ONLINE_PLATE_PLATES], clips, n);
+  clips[0] = "1p";
+  w->items[ONLINE_PLATE_BADGES] = open_item(p->files[ONLINE_PLATE_BADGES], clips, 1);
+  clips[0] = p->dan_clip;
+  w->items[ONLINE_PLATE_EMBLEM] = open_item(p->files[ONLINE_PLATE_EMBLEM], clips, 1);
+  for (int i = ONLINE_PLATE_BAND_FILE; i < ONLINE_PLATE_FILES; ++i) w->items[i] = open_layer(p->files[i]);
+  w->icon_left = -1;
+  uint8_t* cover = (uint8_t*)malloc(PLATE_W * PLATE_H);
+  if (cover && w->items[ONLINE_PLATE_ICON_FILE]) w->icon_left = measure_left(w->items[ONLINE_PLATE_ICON_FILE], cover);
+  if (cover && w->items[ONLINE_PLATE_SHAPE]) {
+    otanim_cover(w->items[ONLINE_PLATE_SHAPE], 0, 0, cover, PLATE_W, PLATE_H);
+    measure_cuts(w, cover);
+    otanim_free(w->items[ONLINE_PLATE_SHAPE]);
+    w->items[ONLINE_PLATE_SHAPE] = NULL;
+  }
+  free(cover);
+  __atomic_store_n(&w->ready, 1, __ATOMIC_RELEASE);
+}
+
+static void start(const OnlinePlate* plate) {
+  g_next = (Worn*)calloc(1, sizeof *g_next);
+  if (!g_next) return;
+  g_next->plate = *plate;
+  pictures_run(read_worn, g_next);
+}
+
+void plate_wear(const OnlinePlate* plate) {
+  g_given = 1;
+  start(plate);
+}
+
+void plate_update(float dt_sec, int scene) {
+  g_sec = scene == g_scene ? g_sec + dt_sec : 0;
+  g_scene = scene;
+  if (g_next && __atomic_load_n(&g_next->ready, __ATOMIC_ACQUIRE)) {
+    discard(g_worn);
+    g_worn = g_next;
+    g_next = NULL;
+  }
+  OnlinePlate plate;
+  if (!g_next && !g_given && online_plate(&plate, &g_version)) start(&plate);
+}
+
+// The pictures have been stopped (pictures_stop), so nothing is being read any more.
+void plate_free(void) {
+  discard(g_worn);
+  discard(g_next);
+  g_worn = g_next = NULL;
+  g_version = g_given = 0;
+}
+
+static void item(const Worn* w, int file, int clip, float x, float y, float alpha, int cut) {
+  if (!w->items[file] || clip < 0) return;
+  float cuts[CUTS][4];
+  for (int i = 0; cut && i < w->cut_count; ++i) {
+    cuts[i][0] = DSX(x + w->cuts[i][0]);
+    cuts[i][1] = DSY(y + w->cuts[i][1]);
+    cuts[i][2] = DSX(x + w->cuts[i][2]);
+    cuts[i][3] = DSY(y + w->cuts[i][3]);
+  }
+  otanim_draw_clip(w->items[file], clip, g_sec, DSX(x), DSY(y), DSW(PLATE_W), DSH(PLATE_H), alpha, 1,
+                   cut ? cuts : NULL, cut ? w->cut_count : 0);
+}
+
+// Centred at (row.x, row.y) of the canvas, by its capitals.
+static void row_text(const OnlinePlateRow* r, float room, float x, float y, float alpha, const char* s) {
+  if (!s[0] || room <= 0) return;
+  float size = r->size, spacing = TEXT_SPACING;
+  const float width = text_spaced_width(size, spacing, s);
+  if (width > room) {
+    size *= room / width;
+    spacing *= room / width;
+  }
+  text_draw_spaced(DSX(x + r->x), DSY(y + r->y - text_lift(r->size)), size * 0.5f, spacing * 0.5f, with_alpha(r->color, alpha), r->stroke > 0, s);
+}
+
+void plate_draw(const char* name, float x, float y, float alpha) {
+  if (alpha <= 0.002f) return;
+  const Worn* w = g_worn;
+  if (!w) {  // PlateComposition.TextOnly
+    const OnlinePlateRow row = {.x = 226, .y = 53, .width = 190, .size = 30, .stroke = 3, .color = WHITE};
+    row_text(&row, row.width, x, y, alpha, name);
+    return;
+  }
+  const OnlinePlate* p = &w->plate;
+  const OnlinePlateRow* title = NULL;
+  int badge = 0, titled = 0;
+  for (int i = 0; i < p->row_count; ++i) {
+    if (p->rows[i].role == ONLINE_PLATE_TITLE) title = &p->rows[i];
+    badge |= p->rows[i].role == ONLINE_PLATE_BADGE;
+  }
+  // NameplateLayout.TitleRoom
+  float room = title ? title->width : 0;
+  if (title && w->icon_left >= 0) room = fminf(room, 2 * (fmaxf(w->icon_left, ICON_FROM) - ICON_GAP - title->x));
+  for (int i = 0; i < p->row_count; ++i) {
+    const OnlinePlateRow* r = &p->rows[i];
+    switch (r->role) {
+      case ONLINE_PLATE_BASE: item(w, ONLINE_PLATE_PLATES, w->clips[i], x, y, alpha, 0); break;
+      case ONLINE_PLATE_BAND:
+        item(w, ONLINE_PLATE_BAND_FILE, 0, x, y, alpha, p->cut_band);
+        if (title) row_text(title, room, x, y, alpha, p->title);
+        titled = 1;
+        item(w, ONLINE_PLATE_EFFECT_FILE, 0, x, y, alpha, p->cut_effect);
+        if (!badge) item(w, ONLINE_PLATE_ICON_FILE, 0, x, y, alpha, 0);
+        break;
+      case ONLINE_PLATE_BADGE:
+        item(w, ONLINE_PLATE_ICON_FILE, 0, x, y, alpha, 0);
+        item(w, ONLINE_PLATE_BADGES, 0, x, y, alpha, 0);
+        break;
+      case ONLINE_PLATE_DAN: item(w, ONLINE_PLATE_EMBLEM, 0, x, y, alpha, 0); break;
+      case ONLINE_PLATE_TITLE:
+        if (!titled) row_text(r, room, x, y, alpha, p->title);
+        break;
+      default: row_text(r, r->width, x, y, alpha, name); break;
+    }
+  }
+}

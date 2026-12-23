@@ -5,6 +5,7 @@
 
 #include "game.h"
 #include "gfx.h"
+#include "pictures.h"
 #include "skin.h"
 #include "stage.h"
 #include "text.h"
@@ -61,6 +62,68 @@ static void shot(const char* name) {
   save_frame(&game, path);
 }
 
+static int until(OtpvScreen screen) {
+  for (int i = 0; i < 1200 && (game.screen != screen || game.cover || game.intro_curtain || !game.song_running); ++i) press(0);
+  return game.screen == screen;
+}
+
+// PracticeMode with AUTO: a measure, a speed, an attempt that is stopped, its review, an option, and the
+// switch to normal play and back.
+static int practise(void) {
+  game.practice_mode = game.entry_auto_mode = 1;
+  run(5);
+  shot("select_practice.png");
+  press(OTPV_BTN_CIRCLE);
+  run(60);
+  press(OTPV_BTN_CIRCLE);
+  run(30);
+  press(OTPV_BTN_CIRCLE);
+  if (!until(OTPV_SCREEN_PLAY) || !game.paused || !game.pause.open) return 0;
+  run(30);
+  shot("practice.png");
+  const double first = game.song_ms;
+  press(OTPV_BTN_CIRCLE);
+  for (int i = 0; i < 12; ++i) press(OTPV_BTN_R);
+  run(20);
+  if (game.practice.at.measure != 12 || game.song_ms <= first) return 0;
+  shot("practice_measure.png");
+  press(OTPV_BTN_CIRCLE);
+  press(OTPV_BTN_DOWN);
+  for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);  // 0.7x
+  if (game.practice.at.speed != 7) return 0;
+  press(OTPV_BTN_START);
+  run(60);
+  if (game.paused || game.song_rate != 0.7) return 0;
+  shot("practice_lead_in.png");
+  run(60 * 6);
+  shot("practice_play.png");
+  press(OTPV_BTN_START);
+  run(30);
+  if (!game.paused || !game.practice.reviewed || !game.good) return 0;
+  shot("practice_review.png");
+  for (int i = 0; i < 20; ++i) press(OTPV_BTN_DOWN);
+  run(30);
+  if (game.pause.focus != PAUSE_BACK) return 0;
+  shot("practice_options.png");
+  tap(200, 100);  // the header: nothing
+  while (game.pause.focus != PAUSE_MODE) press(OTPV_BTN_UP);
+  press(OTPV_BTN_CIRCLE);
+  run(45);
+  shot("practice_leave.png");
+  if (!until(OTPV_SCREEN_PLAY) || game.practice_mode || game.paused) return 0;
+  run(60 * 8);
+  press(OTPV_BTN_START);
+  run(30);
+  shot("pause.png");
+  const double left = game.song_ms;
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_CIRCLE);
+  run(45);
+  if (!until(OTPV_SCREEN_PLAY) || !game.practice_mode || !game.paused || game.song_ms > left || game.song_ms < left - 5000) return 0;
+  return 1;
+}
+
 int main(int argc, char** argv) {
   if (argc > 1) out_dir = argv[1];
   const char* skin_dir = (argc > 2) ? argv[2] : "ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics";
@@ -81,6 +144,7 @@ int main(int argc, char** argv) {
 
   OtpvCallbacks cb = {noop_action, NULL};
   const char* songs_dir = (argc > 5) ? argv[5] : NULL;
+  pictures_at_once();
   game_init(&game, songs_dir, NULL, NULL, cb);
 
   // 1) Entry: the credit rows, the join, the mode list
@@ -91,6 +155,9 @@ int main(int argc, char** argv) {
   while (game.cover) run(1);
   run(20);
   shot("credit.png");
+  game.expired_at = game.entry_ms - 1000;
+  shot("entry_expired.png");
+  game.expired_at = -1;
   press(OTPV_BTN_CIRCLE);
   if (!game.entry_joined || game.screen != OTPV_SCREEN_ENTRY) return 12;
   press(OTPV_BTN_CROSS);
@@ -112,8 +179,12 @@ int main(int argc, char** argv) {
   run(30);
   shot("entry_auto.png");
   press(OTPV_BTN_DOWN);
-  press(OTPV_BTN_DOWN);  // the end of the list
   if (game.entry_focus != 2) return 11;
+  run(40);
+  shot("entry_practice.png");
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_DOWN);  // the end of the list
+  if (game.entry_focus != 3) return 11;
   run(40);
   shot("entry_settings.png");
   press(OTPV_BTN_CIRCLE);
@@ -156,8 +227,7 @@ int main(int argc, char** argv) {
   game.login.login.who = game.login.accounts[0];
   shot("login_save.png");
   memset(&game.login, 0, sizeof game.login);
-  press(OTPV_BTN_UP);
-  press(OTPV_BTN_UP);
+  for (int i = 0; i < 3; ++i) press(OTPV_BTN_UP);
   if (game.entry_focus) return 11;
   run(40);
 
@@ -449,6 +519,8 @@ int main(int argc, char** argv) {
     run(60);
     shot("select_after.png");
     printf("Result -> wheel OK\n");
+    if (!practise()) return 17;
+    printf("practice OK\n");
   }
   game_fini(&game);
   don3d_shutdown();

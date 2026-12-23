@@ -50,6 +50,15 @@ void online_prepare_state(OnlinePrepare* out);
 void online_preview(const OtpvSongEntry* song);
 int online_preview_ready(const OtpvSongEntry* song, char* path, int size);
 
+// The song's cover: whether it is here, and its file. Asking fetches it; ask again every frame it is wanted.
+int online_cover(const OtpvSongEntry* song, char* path, int size);
+
+// ---- the game's page (GitHubProject.cs) ----
+
+// Asks GitHub how many stars the repository has, unless that was within ten minutes.
+void online_ask_stars(void);
+int online_stars(void);  // -1 until it has said
+
 // ---- votes (OnlineClient.Votes) ----
 #define ONLINE_VOTE_UNKNOWN -2
 void online_ask_vote(const OtpvSongEntry* song);
@@ -84,6 +93,7 @@ typedef struct {
   char page[160];
   OnlineAccount who;
   char message[160];  // why it failed
+  char picture[256];  // the authorized account's, "" until it is here
 } OnlineLogin;
 
 void online_use_guest(void);
@@ -92,6 +102,47 @@ void online_authorize(void);
 void online_sign_in(int save);
 void online_login_cancel(void);
 void online_login_state(OnlineLogin* out);
+// True once after the account centre refused the player's sign-in in the middle of a game (OnlineManager.TakeExpired).
+int online_take_expired(void);
+
+// ---- nameplates (NameplateDownloads, NameplateItems, PlateComposition) ----
+enum {
+  ONLINE_PLATE_BASE,   // `clip` of the plates' file
+  ONLINE_PLATE_BAND,   // the title's band, the title on it and its effect
+  ONLINE_PLATE_BADGE,
+  ONLINE_PLATE_DAN,
+  ONLINE_PLATE_TITLE,
+  ONLINE_PLATE_NAME,
+};
+typedef struct {
+  int role;
+  char clip[32];
+  float x, y, width, size, stroke;  // of a text
+  uint32_t color;
+} OnlinePlateRow;
+
+enum {
+  ONLINE_PLATE_PLATES,
+  ONLINE_PLATE_BADGES,
+  ONLINE_PLATE_EMBLEM,
+  ONLINE_PLATE_BAND_FILE,
+  ONLINE_PLATE_EFFECT_FILE,
+  ONLINE_PLATE_ICON_FILE,
+  ONLINE_PLATE_SHAPE,  // the plain band, for what is cut to it
+  ONLINE_PLATE_FILES
+};
+#define ONLINE_PLATE_ROWS 12
+typedef struct {
+  char title[128];  // "" for none
+  OnlinePlateRow rows[ONLINE_PLATE_ROWS];  // from the back
+  int row_count;
+  char files[ONLINE_PLATE_FILES][256];
+  char dan_clip[16];
+  int cut_band, cut_effect;
+} OnlinePlate;
+
+// What the player's plate is made of, when that is something else than `*version` says; it says so then.
+int online_plate(OnlinePlate* out, int* version);
 
 #ifdef __cplusplus
 }

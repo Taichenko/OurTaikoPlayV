@@ -8,11 +8,13 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <climits>
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -23,6 +25,7 @@
 
 #include "json.h"
 #include "net.h"
+#include "plate_set.h"
 
 namespace {
 
@@ -63,21 +66,27 @@ struct State {
   std::string list_status;
 
   // What the worker is to do, the first of these first.
-  bool prepare_wanted = false, vote_ask_wanted = false, preview_wanted = false;
+  bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, preview_wanted = false, cover_wanted = false, stars_wanted = false;
   enum LoginJob { NO_LOGIN, AUTHORIZE, USE_ACCOUNT, SIGN_IN } login_job = NO_LOGIN;
   std::vector<std::pair<OtpvSongEntry, int>> votes;
   std::vector<std::string> logouts;  // tokens nobody uses any more
-  OtpvSongEntry prepare_song, vote_song, preview_song;
-  std::atomic<bool> prepare_cancel{false}, preview_cancel{false}, login_cancel{false};
+  OtpvSongEntry prepare_song, vote_song, preview_song, cover_song;
+  std::atomic<bool> prepare_cancel{false}, preview_cancel{false}, cover_cancel{false}, plate_cancel{false}, login_cancel{false};
+
+  int stars = -1;
+  std::chrono::steady_clock::time_point stars_at;  // when they were last asked for
 
   OnlinePrepare prepare;
   int my_vote = ONLINE_VOTE_UNKNOWN;
   std::string vote_id;                 // the song my_vote is of
   std::string preview_id, preview_path;  // the excerpt that is here
+  std::map<std::string, std::string> covers;  // by song, "" for one that has none
+  OnlinePlate plate;
+  int plate_version = 0;
 
   std::vector<Account> accounts;       // those kept
   Account current;                     // token "" for a guest
-  bool current_kept = false, last_guest = false;
+  bool current_kept = false, last_guest = false, expired = false;
   std::string session;                 // the current account's, for the site
   Account login_account;               // the one a sign-in is about
   bool login_save = false;
@@ -521,6 +530,17 @@ Resource read_resource(const Json& v, long long limit) {
   return r;
 }
 
+// Both the excerpt and the cover ask for a song's; the last answer is kept.
+Json resources_of(NetClient& net, const OtpvSongEntry& song, const std::atomic<bool>& cancel) {
+  static std::string of;
+  static Json files;
+  if (of == song.online_id) return files;
+  const Answer listed = call(net, chart_url(song) + "/resources", cancel);
+  if (listed.outcome != OK || listed.json["chartId"].text != song.online_id) return Json();
+  of = song.online_id;
+  return files = listed.json["resources"];
+}
+
 // Distribution.RootAsync, asked once.
 std::string distribution_root(NetClient& net, const std::atomic<bool>& cancel) {
   static std::string root;
@@ -543,10 +563,11 @@ std::string bytes_text(double n) {
 
 bool file_is(const std::string& path, const Resource& r) {
   struct stat there;
-  return stat(path.c_str(), &there) == 0 && there.st_size == r.size && hex(hash_of_file(path)) == r.hash;
+  return stat(path.c_str(), &there) == 0 && (!r.size || there.st_size == r.size) && hex(hash_of_file(path)) == r.hash;
 }
 
-// EnsureObjectAsync, DownloadAsync: the file is checked for its size and hash, here already or not.
+// EnsureObjectAsync, DownloadAsync: the file is checked for its size (0 for one not known) and hash, here
+// already or not.
 // Returns 0 when it is there, else the HTTP status, or -1 for anything else that went wrong.
 int fetch_file(NetClient& net, const Resource& r, const std::string& path, const std::atomic<bool>& cancel, const Report& report) {
   report("校验中");
@@ -568,9 +589,9 @@ int fetch_file(NetClient& net, const Resource& r, const std::string& path, const
     request.timeout_sec = 120;
     request.sink = [&](const char* data, size_t n) {
       got += (long long)n;
-      if (got > r.size || fwrite(data, 1, n, file) != n) return false;
+      if (got > (r.size ? r.size : 8LL << 20) || fwrite(data, 1, n, file) != n) return false;
       hash.add(data, n);
-      const int percent = (int)(got * 100 / r.size);
+      const int percent = r.size ? (int)(got * 100 / r.size) : shown;
       if (percent != shown) {
         shown = percent;
         report(std::to_string(percent) + "% (" + bytes_text((double)got) + "/" + bytes_text((double)r.size) + ")");
@@ -579,7 +600,7 @@ int fetch_file(NetClient& net, const Resource& r, const std::string& path, const
     };
     const NetReply reply = net.send(request, cancel);
     const bool written = fclose(file) == 0;
-    if (reply.status == 200 && written && got == r.size && hex(hash.digest()) == r.hash && replace_file(next, path)) {
+    if (reply.status == 200 && written && (!r.size || got == r.size) && hex(hash.digest()) == r.hash && replace_file(next, path)) {
       report("完成");
       return 0;
     }
@@ -688,9 +709,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
 void preview(NetClient& net, const OtpvSongEntry& song) {
   static int turn = 0;
   const std::atomic<bool>& cancel = g.preview_cancel;
-  const Answer listed = call(net, chart_url(song) + "/resources", cancel);
-  if (listed.outcome != OK || listed.json["chartId"].text != song.online_id) return;
-  const Resource r = read_resource(listed.json["resources"]["preview"], 32LL << 20);
+  const Resource r = read_resource(resources_of(net, song, cancel)["preview"], 32LL << 20);
   if (r.hash.empty() || r.type != "audio/ogg") return;
   turn ^= 1;
   const std::string path = g.dir + "/preview" + std::to_string(turn) + ".ogg";
@@ -699,6 +718,124 @@ void preview(NetClient& net, const OtpvSongEntry& song) {
   if (cancel) return;
   g.preview_id = song.online_id;
   g.preview_path = path;
+}
+
+// OnlineClient.SongCoverAsync.
+void cover(NetClient& net, const OtpvSongEntry& song) {
+  const std::atomic<bool>& cancel = g.cover_cancel;
+  const Json files = resources_of(net, song, cancel);
+  std::string path;
+  if (files.type == Json::OBJECT) {
+    const Resource r = read_resource(files["cover"], 8LL << 20);
+    if (!r.hash.empty() && r.type == "image/webp") path = object_path(r, ".webp");
+    if (!path.empty() && fetch_file(net, r, path, cancel, [](const std::string&) {}) != 0) path.clear();
+  }
+  Lock lock(g.mutex);
+  if (!cancel) g.covers[song.online_id] = path;
+  else if (!strcmp(g.cover_song.online_id, song.online_id) && !g.cover_wanted) g.cover_song.online_id[0] = 0;  // asked for again when it is shown again
+}
+
+// GitHubProject.Read: a question that fails leaves the last count as it is.
+void ask_stars(NetClient& net) {
+  NetRequest request;
+  request.url = "https://api.github.com/repos/OurTaiko/OurTaikoPlay";
+  request.timeout_sec = 10;
+  Json repository;
+  const NetReply reply = net.send(request, g.stop);
+  if (reply.status != 200 || !json_parse(reply.body, &repository)) return;
+  const Json& count = repository["stargazers_count"];
+  if (!count.is_number() || count.number < 0 || count.number > INT_MAX || count.number != std::floor(count.number)) return;
+  Lock lock(g.mutex);
+  g.stars = (int)count.number;
+}
+
+// ---------------------------------------------------------------- nameplates
+
+// Puts a plate on: with `fetch`, what of it is not here is downloaded first; else it is left out.
+void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::string& player, bool fetch) {
+  static std::map<std::string, bool> checked;  // files found whole in this run
+  OnlinePlate plate;
+  plate_compose(set, profile, &plate);
+  for (auto& file : plate.files) {
+    if (!file[0]) continue;
+    Resource r;
+    r.hash = file;
+    r.path = "nameplate/items/" + r.hash + ".otanim";
+    const std::string path = object_path(r, ".otanim");
+    bool& here = checked[r.hash];
+    if (!here) here = fetch ? fetch_file(net, r, path, g.plate_cancel, [](const std::string&) {}) == 0 : file_is(path, r);
+    if (here) put(file, path);
+    else file[0] = 0;
+  }
+  Lock lock(g.mutex);
+  if (g.current.id != player || g.plate_cancel || (g.plate_version && !memcmp(&plate, &g.plate, sizeof plate))) return;
+  g.plate = plate;
+  ++g.plate_version;
+}
+
+// NameplateDownloads.UseKept, RefreshAsync; OnlineManager.NameplateAsync, ShowAccount. What the site said last
+// is worn until it answers, and instead when it does not.
+void nameplate(NetClient& net) {
+  static PlateSet set;
+  static bool opened, fresh;
+  const std::atomic<bool>& cancel = g.plate_cancel;
+  const std::string kept_set = g.dir + "/nameplate-set.json";
+  std::string player;
+  {
+    Lock lock(g.mutex);
+    player = g.current.id;
+  }
+  if (!opened) {
+    opened = true;
+    Json v;
+    finish_replace(kept_set);
+    if (json_parse(read_file(kept_set), &v)) set.read(v["set"], v["parts"]);
+  }
+  const std::string kept = g.dir + "/plate-" + player + ".json";
+  Json profile;
+  if (is_hex(player, 32)) json_parse(read_file(kept), &profile);
+  if (!set.titles.empty()) wear(net, set, profile, player, false);
+
+  auto ask = [&](const std::string& path, std::string* text, Json* json) {
+    NetRequest request;
+    request.url = std::string(SITE) + path;
+    request.timeout_sec = 30;
+    const NetReply reply = net.send(request, cancel);
+    *text = reply.body;
+    return reply.status == 200 && json_parse(reply.body, json);
+  };
+  std::string texts[2], text;
+  Json answers[2], now;
+  if (!fresh && ask("/api/v2/nameplate/set", &texts[0], &answers[0]) && ask("/api/v2/title/items", &texts[1], &answers[1]) &&
+      set.read(answers[0], answers[1])) {
+    fresh = true;
+    write_file(kept_set, "{\"set\":" + texts[0] + ",\"parts\":" + texts[1] + "}");
+  }
+  if (is_hex(player, 32) && ask("/api/v2/users/" + player + "/nameplate", &text, &now)) {
+    profile = now;
+    write_file(kept, text);
+  }
+  if (!set.titles.empty()) wear(net, set, profile, player, true);
+}
+
+// MultiAvatars.DownloadAsync: the picture of an account, in a file named after its address; "" without one.
+std::string avatar(NetClient& net, const std::string& url, const std::atomic<bool>& cancel) {
+  if (url.compare(0, 8, "https://") != 0) return "";
+  const std::string path = g.dir + "/avatar-" + hex(sha256(url)).substr(0, 24);
+  struct stat there;
+  if (stat(path.c_str(), &there) == 0 && there.st_size > 0) return path;
+  const size_t canonical = strlen(DISTRIBUTION);
+  std::string first = url;
+  if (url.compare(0, canonical, DISTRIBUTION) == 0) first = distribution_root(net, cancel) + url.substr(canonical);
+  for (const std::string& from : {first, url}) {
+    NetRequest request;
+    request.url = from;
+    request.limit = 2u << 20;
+    const NetReply reply = net.send(request, cancel);
+    if (reply.status == 200 && !reply.body.empty() && write_file(path, reply.body)) return path;
+    if (first == url) break;
+  }
+  return "";
 }
 
 // ---------------------------------------------------------------- accounts
@@ -781,6 +918,13 @@ void unseat() {
   g.my_vote = ONLINE_VOTE_UNKNOWN;
 }
 
+// With the mutex held: the account centre refuses the account, which is no longer kept.
+void forget(const std::string id) {
+  g.accounts.erase(std::remove_if(g.accounts.begin(), g.accounts.end(), [&](const Account& a) { return a.id == id; }), g.accounts.end());
+  if (g.current.id == id) unseat();
+  save_accounts();
+}
+
 void login_failed(const std::string& message) {
   Lock lock(g.mutex);
   if (g.login_cancel) return;
@@ -795,10 +939,7 @@ void sign_in(NetClient& net, Account account, bool save) {
   if (answer.status == 401) {
     {
       Lock lock(g.mutex);
-      const std::string id = account.id;
-      g.accounts.erase(std::remove_if(g.accounts.begin(), g.accounts.end(), [&](const Account& a) { return a.id == id; }), g.accounts.end());
-      if (g.current.id == id) unseat();
-      save_accounts();
+      forget(account.id);
     }
     login_failed(account.nickname + " 的登录已过期，请重新登录。");
     return;
@@ -830,6 +971,7 @@ void sign_in(NetClient& net, Account account, bool save) {
   save_accounts();
   g.login.who = shown(account);
   g.login.state = ONLINE_LOGIN_DONE;
+  g.plate_wanted = true;
 }
 
 // AccountCenter.AuthorizeAsync: a code the player confirms on their phone.
@@ -875,6 +1017,10 @@ void authorize(NetClient& net) {
       g.login_account = account;
       g.login.who = shown(account);
       g.login.state = ONLINE_LOGIN_AUTHORIZED;
+      lock.unlock();
+      const std::string picture = avatar(net, account.avatar, cancel);
+      lock.lock();
+      if (!cancel) put(g.login.picture, picture);
       return;
     }
     if (poll.status == 429) interval = std::min(seconds, std::max(interval + 5, (double)poll.retry_after));
@@ -901,8 +1047,12 @@ Answer authorized(NetClient& net, const std::string& url, const char* method = "
     if (token.empty()) return Answer();
     if (session.empty()) {
       answer = trade(net, token, g.stop, &session);
-      if (answer.outcome != OK) return answer;
       Lock lock(g.mutex);
+      if (answer.status == 401 && g.current.token == token) {  // OnlineManager.Expire
+        forget(g.current.id);
+        g.expired = g.plate_wanted = true;
+      }
+      if (answer.outcome != OK) return answer;
       if (g.current.token == token) g.session = session;
     }
     answer = call(net, url, g.stop, method, body, session);
@@ -920,8 +1070,8 @@ std::string vote_url(const OtpvSongEntry& song) {
 // ---------------------------------------------------------------- the worker
 
 bool has_work() {
-  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || !g.votes.empty() || g.vote_ask_wanted ||
-         !g.logouts.empty() || g.preview_wanted;
+  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+         !g.logouts.empty() || g.preview_wanted || g.cover_wanted || g.stars_wanted;
 }
 
 void* work_main(void*) {
@@ -948,6 +1098,13 @@ void* work_main(void*) {
       lock.unlock();
       if (job == State::AUTHORIZE) authorize(net);
       else sign_in(net, account, save);
+    } else if (g.plate_wanted) {
+      g.plate_wanted = false;
+      g.plate_cancel = false;
+      lock.unlock();
+      nameplate(net);
+      lock.lock();
+      if (g.plate_cancel) g.plate_wanted = true;  // something more pressing came: again after it
     } else if (!g.votes.empty()) {
       const auto vote = g.votes.front();
       g.votes.erase(g.votes.begin());
@@ -966,12 +1123,22 @@ void* work_main(void*) {
       g.logouts.pop_back();
       lock.unlock();
       call(net, std::string(ISSUER) + "/api/v1/game/account/logout", g.stop, "POST", "{}", token);
-    } else {
+    } else if (g.preview_wanted) {
       g.preview_wanted = false;
       g.preview_cancel = false;
       const OtpvSongEntry song = g.preview_song;
       lock.unlock();
       preview(net, song);
+    } else if (g.stars_wanted) {
+      g.stars_wanted = false;
+      lock.unlock();
+      ask_stars(net);
+    } else {
+      g.cover_wanted = false;
+      g.cover_cancel = false;
+      const OtpvSongEntry song = g.cover_song;
+      lock.unlock();
+      cover(net, song);
     }
   }
 }
@@ -990,7 +1157,7 @@ void begin_login(State::LoginJob job, int state) {
   memset(&g.login, 0, sizeof g.login);
   g.login.state = state;
   g.login_job = job;
-  g.preview_cancel = true;
+  g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
   g.wake.notify_all();
 }
 
@@ -1006,9 +1173,10 @@ int online_start(const char* data_dir, const char* ca_file, const char* secret) 
   g.accounts.clear();
   g.current = Account();
   g.session.clear();
-  g.connected = g.current_kept = g.last_guest = false;
+  g.connected = g.current_kept = g.last_guest = g.expired = false;
   load_accounts();
-  g.stop = g.prepare_cancel = g.preview_cancel = g.login_cancel = false;
+  g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
+  g.plate_wanted = true;
   if (!start_thread(&g.work_thread, work_main)) return 0;
   if (!start_thread(&g.catalog_thread, catalog_main)) {
     g.stop = true;
@@ -1024,7 +1192,7 @@ void online_stop(void) {
   if (!g.started) return;
   {
     Lock lock(g.mutex);
-    g.stop = g.prepare_cancel = g.preview_cancel = g.login_cancel = true;
+    g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = true;
     g.wake.notify_all();
   }
   pthread_join(g.work_thread, nullptr);
@@ -1066,8 +1234,8 @@ void online_list_status(char* out, int size) {
 
 void online_prepare(const OtpvSongEntry* song) {
   Lock lock(g.mutex);
-  g.prepare_cancel = g.preview_cancel = true;
-  g.preview_wanted = false;
+  g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
+  g.preview_wanted = g.cover_wanted = false;
   memset(&g.prepare, 0, sizeof g.prepare);
   put(g.prepare.status, g.started ? "正在检查服务器…" : "下载失败");
   g.prepare.state = g.started ? 0 : -1;
@@ -1109,6 +1277,37 @@ int online_preview_ready(const OtpvSongEntry* song, char* path, int size) {
   if (g.preview_id != song->online_id) return 0;
   snprintf(path, (size_t)size, "%s", g.preview_path.c_str());
   return 1;
+}
+
+int online_cover(const OtpvSongEntry* song, char* path, int size) {
+  if (!g.started) return 0;
+  Lock lock(g.mutex);
+  const auto known = g.covers.find(song->online_id);
+  if (known != g.covers.end()) {
+    snprintf(path, (size_t)size, "%s", known->second.c_str());
+    return !known->second.empty();
+  }
+  if (!strcmp(g.cover_song.online_id, song->online_id)) return 0;
+  g.cover_song = *song;
+  g.cover_cancel = true;  // of the one before
+  g.cover_wanted = true;
+  g.wake.notify_all();
+  return 0;
+}
+
+void online_ask_stars(void) {
+  if (!g.started) return;
+  Lock lock(g.mutex);
+  const auto now = std::chrono::steady_clock::now();
+  if (g.stars_at != std::chrono::steady_clock::time_point() && now - g.stars_at < std::chrono::minutes(10)) return;
+  g.stars_at = now;
+  g.stars_wanted = true;
+  g.wake.notify_all();
+}
+
+int online_stars(void) {
+  Lock lock(g.mutex);
+  return g.stars;
 }
 
 void online_ask_vote(const OtpvSongEntry* song) {
@@ -1159,7 +1358,7 @@ int online_last_was_guest(void) {
 void online_use_guest(void) {
   Lock lock(g.mutex);
   unseat();
-  g.last_guest = true;
+  g.last_guest = g.plate_wanted = true;
   save_accounts();
   g.wake.notify_all();
 }
@@ -1202,6 +1401,21 @@ void online_login_cancel(void) {
 void online_login_state(OnlineLogin* out) {
   Lock lock(g.mutex);
   *out = g.login;
+}
+
+int online_take_expired(void) {
+  Lock lock(g.mutex);
+  const bool was = g.expired;
+  g.expired = false;
+  return was;
+}
+
+int online_plate(OnlinePlate* out, int* version) {
+  Lock lock(g.mutex);
+  if (*version == g.plate_version) return 0;
+  *out = g.plate;
+  *version = g.plate_version;
+  return 1;
 }
 
 }  // extern "C"

@@ -9,6 +9,8 @@
 
 static char g_dir[256] = "";
 static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
+static int g_picture_on = 1;
+static int g_practice = 0;  // the preset PRACTICE: a header, a scene and nothing else
 static Otanim* g_header = NULL;
 static Otanim* g_header_clear = NULL;
 static Otanim* g_scene = NULL;
@@ -63,7 +65,7 @@ static void renda_load(void) {
 }
 
 void stage_renda_hit(void) {
-  if (!g_dir[0] || g_renda_last == g_renda_now) return;  // at most one a frame
+  if (!g_dir[0] || g_practice || g_renda_last == g_renda_now) return;  // at most one a frame
   g_renda_last = g_renda_now;
   if (!g_renda_tried) renda_load();
   int pick = -1;
@@ -222,8 +224,11 @@ int stage_use_picture(const char* path) {
   if (g_picture) gfx_texture_free(g_picture);
   g_picture = path && *path ? gfx_picture_load(path) : NULL;
   if (path && *path && !g_picture) fprintf(stderr, "stage: background picture %s cannot be shown\n", path);
+  g_picture_on = 1;
   return g_picture != NULL;
 }
+
+void stage_show_picture(int on) { g_picture_on = on; }
 
 void stage_shutdown(void) {
   stage_use_picture(NULL);
@@ -244,6 +249,12 @@ void stage_shutdown(void) {
   stage_restart();
 }
 
+void stage_use_practice(int on) {
+  if (on == g_practice) return;
+  stage_shutdown();
+  g_practice = on;
+}
+
 void stage_restart(void) {
   g_scene_clear = 0;
   for (int i = 0; i < RENDA_SLOTS; ++i) g_renda_start[i] = -1e12;
@@ -256,14 +267,16 @@ void stage_restart(void) {
 int stage_load_step(void) {
   if (!g_dir[0]) return 0;
   if (!g_tried_header) {
-    g_header = otanim_load(g_dir, "header/common_0", "normal");
+    g_header = otanim_load(g_dir, g_practice ? "header/practice" : "header/common_0", "normal");
     g_tried_header = 1;
   } else if (!g_tried_header_clear) {
-    g_header_clear = otanim_load(g_dir, "header/common_0", "clear");
+    g_header_clear = otanim_load(g_dir, g_practice ? "header/practice" : "header/common_0", "clear");
     g_tried_header_clear = 1;
   } else if (!g_tried_scene) {
-    g_scene = otanim_load(g_dir, "scene/common_0", "normal");
+    g_scene = otanim_load(g_dir, g_practice ? "scene/practice" : "scene/common_0", "normal");
     g_tried_scene = 1;
+  } else if (g_practice) {
+    return 0;
   } else if (!g_tried_scene_clear) {
     g_scene_clear_clip = otanim_load(g_dir, "clear/common_0", "clear");
     g_tried_scene_clear = 1;
@@ -291,8 +304,9 @@ void stage_draw(const StageView* v) {
   g_renda_now = v->now;
   while (stage_load_step()) {}  // the loading screen has usually done it
 
+  const int picture = g_picture && g_picture_on;
   // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
-  if (g_picture) {
+  if (picture) {
     const float w = (float)gfx_texture_width(g_picture), h = (float)gfx_texture_height(g_picture);
     const float cw = w / h > 16.0f / 9.0f ? h * 16.0f / 9.0f : w;
     const float ch = w / h > 16.0f / 9.0f ? h : w * 9.0f / 16.0f;
@@ -302,9 +316,9 @@ void stage_draw(const StageView* v) {
 
   // Header band (1920x276 design = screen 0,2 960x138). Its set common_0 is syncClear (catalog.json): the
   // clear clip runs along with the normal one, which goes once the other covers it (StageBandView.Show).
-  if (!g_picture && g_header && clear_alpha < 1.0f)
+  if (!picture && g_header && (clear_alpha < 1.0f || g_practice))
     otanim_draw(g_header, v->now, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f, v->header_shade);
-  if (!g_picture && g_header_clear && clear_alpha > 0.0f)
+  if (!picture && g_header_clear && clear_alpha > 0.0f)
     otanim_draw(g_header_clear, v->now, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha, v->header_shade);
 
   // Festival scene (LOWER: design y 540..1080 = screen y 272..542). clear/common_0 is not syncClear: its
@@ -314,9 +328,9 @@ void stage_draw(const StageView* v) {
     g_scene_clear_t0 = v->now;
   }
   if (!v->is_clear && clear_alpha <= 0.0f) g_scene_clear = 0;
-  if (!g_picture && g_scene && clear_alpha < 1.0f)
+  if (!picture && g_scene && (clear_alpha < 1.0f || g_practice))
     otanim_draw(g_scene, v->now, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f, 1.0f);
-  if (!g_picture && g_scene_clear_clip && g_scene_clear && clear_alpha > 0.0f)
+  if (!picture && g_scene_clear_clip && g_scene_clear && clear_alpha > 0.0f)
     otanim_draw(g_scene_clear_clip, v->now - g_scene_clear_t0, 0.0f, 272.0f, 960.0f, 270.0f, clear_alpha, 1.0f);
 
   // Drumroll hits (StageRendaView): each active one-shot clip plays from its own start over the

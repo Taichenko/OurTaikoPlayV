@@ -9,8 +9,9 @@ extern "C" {
 
 #define CURTAIN_SEC 0.532f  // SceneSeconds, either way
 
-// The song it shows. Loads its pictures, one a call; 0 once all is there.
-int curtain_load(const char* title, const char* subtitle);
+// The song it shows. Loads its pictures, one a call, or without `wait` as they come from another thread; 0
+// once all is there.
+int curtain_load(const char* title, const char* subtitle, int wait);
 // The line under the title: how an online song's files come along, or in red why they do not.
 void curtain_status(const char* text, int error);
 const char* curtain_status_text(void);

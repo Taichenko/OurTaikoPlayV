@@ -127,11 +127,61 @@ static vita2d_texture_vertex* vertices(int n) {
   return (vita2d_texture_vertex*)vita2d_pool_memalign((unsigned int)n * sizeof(vita2d_texture_vertex), sizeof(vita2d_texture_vertex));
 }
 
+// The GPU's own clipping goes by tiles of 32 pixels, so the shapes are cut here.
+static int g_clipping;
+static float g_clip_top, g_clip_bottom;
+void gfx_clip(float top, float bottom) {
+  g_clipping = 1;
+  g_clip_top = top;
+  g_clip_bottom = bottom;
+}
+void gfx_clip_off(void) { g_clipping = 0; }
+
+// The part of a convex shape below (keep 1) or above (keep -1) the row `y`. At most one corner more.
+static int cut(const vita2d_texture_vertex* in, int n, float y, float keep, vita2d_texture_vertex* out) {
+  int count = 0;
+  for (int i = 0; i < n; ++i) {
+    const vita2d_texture_vertex *a = &in[i], *b = &in[(i + 1) % n];
+    const float da = (a->y - y) * keep, db = (b->y - y) * keep;
+    if (da >= 0) out[count++] = *a;
+    if ((da < 0) == (db < 0)) continue;
+    const float t = da / (da - db);
+    out[count++] = (vita2d_texture_vertex){a->x + (b->x - a->x) * t, y, a->z, a->u + (b->u - a->u) * t, a->v + (b->v - a->v) * t};
+  }
+  return count;
+}
+
+// Triangles, or one fan, cut to the rows and as triangles again. NULL when nothing is left.
+static const vita2d_texture_vertex* clipped(SceGxmPrimitiveType* type, const vita2d_texture_vertex* v, int* n) {
+  enum { CORNERS = 48 };
+  int inside = 1;
+  for (int i = 0; i < *n && inside; ++i) inside = v[i].y >= g_clip_top && v[i].y <= g_clip_bottom;
+  if (inside) return v;
+  const int fan = *type == SCE_GXM_PRIMITIVE_TRIANGLE_FAN, corners = fan ? *n : 3;
+  if (corners > CORNERS || (!fan && *type != SCE_GXM_PRIMITIVE_TRIANGLES)) return v;
+  vita2d_texture_vertex* out = vertices(*n / corners * corners * 3);
+  if (!out) return NULL;
+  int count = 0;
+  for (int i = 0; i + corners <= *n; i += corners) {
+    vita2d_texture_vertex below[CORNERS + 1], left[CORNERS + 2];
+    const int k = cut(below, cut(v + i, corners, g_clip_top, 1, below), g_clip_bottom, -1, left);
+    for (int j = 1; j + 1 < k; ++j) {
+      out[count++] = left[0];
+      out[count++] = left[j];
+      out[count++] = left[j + 1];
+    }
+  }
+  *type = SCE_GXM_PRIMITIVE_TRIANGLES;
+  *n = count;
+  return count ? out : NULL;
+}
+
 // Draws `n` vertices with u, v of 0..1; no texture: the tint alone.
 static void draw_light(const vita2d_texture* tex, SceGxmPrimitiveType type, const vita2d_texture_vertex* v, int n, const float color[4]) {
   static float wvp[16];
   if (!tex) tex = g_white;
   if (!tex || !g_fp || color[3] <= 0.0f) return;
+  if (g_clipping && !(v = clipped(&type, v, &n))) return;
   if (wvp[15] == 0) matrix_init_orthographic(wvp, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, 0, 0, 1);
   SceGxmContext* ctx = vita2d_get_context();
   void* buf = NULL;
@@ -226,6 +276,9 @@ void gfx_vita_end(void) {
   if (g_lit) {
     vita2d_start_drawing_advanced(NULL, 0);
     vita2d_draw_texture(g_screen, 0, 0);
+    // The layout is 540 rows of the 544: the two above and below it repeat its edges.
+    vita2d_draw_texture_part_scale(g_screen, 0, 0, 0, 2.495f, OTPV_SCREEN_W, 0.01f, 1, 200);
+    vita2d_draw_texture_part_scale(g_screen, 0, 542, 0, 541.495f, OTPV_SCREEN_W, 0.01f, 1, 200);
     vita2d_end_drawing();
   }
   g_drawing = 0;
@@ -846,15 +899,15 @@ void gfx_model_end(float thickness, float fx, float fy) {
   sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);  // vita2d leaves GXM's default
 }
 
-void gfx_model_show(float x, float y, float alpha) {
+void gfx_model_show(float x, float y, float scale, float alpha) {
   if (g_model_state != 1 || alpha <= 0.0f) return;
   vita2d_texture_vertex* v = (vita2d_texture_vertex*)vita2d_pool_memalign(4 * sizeof *v, sizeof *v);
   if (!v) return;
   for (int i = 0; i < 4; ++i) {
     v[i].u = (i & 1) ? 1.0f : 0.0f;
     v[i].v = (i & 2) ? 1.0f : 0.0f;
-    v[i].x = x + v[i].u * (float)MODEL_COMP;
-    v[i].y = y + v[i].v * (float)MODEL_COMP;
+    v[i].x = x + v[i].u * (float)MODEL_COMP * scale;
+    v[i].y = y + v[i].v * (float)MODEL_COMP * scale;
     v[i].z = 0.5f;
   }
   SceGxmContext* ctx = vita2d_get_context();

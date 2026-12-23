@@ -80,9 +80,8 @@ def main():
             want,f=frame(i/60,opening,under,title,sub,faces)
             name='%s%02d.png'%('open' if opening else 'close',i)
             got=np.asarray(Image.open(os.path.join(shots,name)).convert('RGB'))
-            if 35<=f<=78: want[:2]=want[-2:]=0
             if save: Image.fromarray(want).save(os.path.join(save,name))
-            d=np.abs(want.astype(int)-got).max(2)
+            d=np.abs(want.astype(int)-got).max(2)[2:-2]  # the layout's rows; the port repeats its edges in the others
             worst=max(worst,d.mean())
             print('%-11s %5.1f  %5.2f  %5.2f%%  %5.2f%%  %3d'%(name[:-4],f,d.mean(),100*(d>8).mean(),100*(d>32).mean(),d.max()))
     print('worst mean %.2f'%worst)

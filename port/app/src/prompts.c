@@ -6,6 +6,7 @@
 
 #include "draw.h"
 #include "game.h"
+#include "text.h"
 
 // ---------------------------------------------------------------- ChartRatingPrompt
 
@@ -191,6 +192,7 @@ void settings_panel_draw(const SettingsPanel* p, const OtpvSettings* s) {
   const float eased = 1.0f - t * t * t, a = p->open ? eased : 1.0f - eased;
   if (a <= 0.0f) return;
   s_grown = p->open ? 0.975f + 0.025f * eased : 1.0f - 0.015f * eased;
+  text_moving(t > 0 ? 2 : 0);
   const uint32_t ink = with_alpha(GLASS_INK, a), muted = with_alpha(GLASS_MUTED, a);
   // SettingsOverlayView.Build: its Shade, and the Panel's Box
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, with_alpha(OTPV_RGBA(7, 12, 24, 158), a));
@@ -218,6 +220,7 @@ void settings_panel_draw(const SettingsPanel* p, const OtpvSettings* s) {
   box(710, 762, 500, 76, 24, row_color[2]);
   words(960, 800, 36, 460, ink, "返回");
   words(960, 895, 24, 1100, muted, "↑↓ 选择 · ←→ 每次 1 ms · △ 恢复为 0 · 结算页的“判定详情”会给出建议值");
+  text_moving(0);
   // PlaceRing: 6 px about the row, breathing over 1.3 s while its glow spreads.
   {
     const uint32_t cyan = OTPV_RGB(0x4F, 0xD8, 0xEB);

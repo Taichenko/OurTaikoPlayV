@@ -928,8 +928,20 @@ void don3d_draw_at(float dx, float alpha) {
   if (gfx_model_ready()) {
     float x, y;
     area_origin(&x, &y);
-    if (s_shown_ready) gfx_model_show(floorf(x) + dx * 0.5f, floorf(y), alpha);
+    if (s_shown_ready) gfx_model_show(floorf(x) + dx * 0.5f, floorf(y), 1, alpha);
     return;
   }
   draw_painter(dx, alpha);
+}
+
+void don3d_place_still(void) {
+  don3d_place(960.0f, 540.0f, 1.0f, DON_ANIM_NORMAL);
+  don3d_pose(DON_ANIM_NORMAL, 0);
+}
+
+void don3d_still(float x, float y, float scale, float alpha) {
+  if (!don3d_ready() || !gfx_model_ready() || !s_shown_ready) return;
+  float ax, ay;
+  area_origin(&ax, &ay);
+  gfx_model_show(x * 0.5f - (g_spot_x * 0.5f - floorf(ax)) * scale, y * 0.5f + 2.0f - (g_spot_y * 0.5f + 2.0f - floorf(ay)) * scale, scale, alpha);
 }

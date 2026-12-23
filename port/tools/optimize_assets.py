@@ -26,7 +26,7 @@ SKIN_DIRS = [
     "song_select/yellow_box",
     "game/lane", "game/gauge", "game/notes", "game/hit_effect", "game/combo",
     "game/drumroll_counter", "game/gogo_time", "game/balloon", "game/rank_result_anim",
-    "game/branch", "game/kusudama", "game/judge_counter",
+    "game/branch", "game/kusudama", "game/judge_counter", "game/practice",
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
     "global/course_guide", "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
@@ -42,6 +42,7 @@ SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/
 HALF_PNG_SUFFIXES = [
     "entry/background/bg.png",
     "entry/mode_select/box/0.png", "entry/mode_select/box/1.png",
+    "entry/mode_select/box/2.png", "entry/mode_select/box/3.png",
     "entry/mode_select/box/9.png", "entry/mode_select/box/10.png",
     "entry/mode_select/box_highlight_center.png",
     "entry/side_select/credit_pill.png",
@@ -59,6 +60,7 @@ HALF_PNG_SUFFIXES = [
     "game/drumroll_counter/bubble.png",
 ]
 HALF_PNG_PREFIXES = [
+    "song_select/box/box_chara/",
     "song_select/box/background/",
     "song_select/box/bar_genre/",
     "song_select/diff_select/difficulty_bar/",
@@ -107,6 +109,7 @@ def stage_ending(skin_root: str, out_root: str) -> None:
 
 
 OTANIM_FILES = [
+    "header/practice", "scene/practice",
     "header/common_0", "scene/common_0", "clear/common_0", "footer/common_0",
     "renda/common_0",
     "dancers/common_0_0", "dancers/common_0_1", "dancers/common_0_2",
@@ -207,6 +210,14 @@ def main() -> int:
     os.makedirs(a.out, exist_ok=True)
     stage_skin(a.skin, a.out)
     stage_ending(a.skin, a.out)
+    # EntryAbout's icons (Resources/About), each as large as it is shown.
+    about = os.path.join(a.out, "skin", "about")
+    os.makedirs(about, exist_ok=True)
+    for name, side in (("github", 50), ("feedback", 44), ("star", 30)):
+        with open(os.path.join(a.stage, "..", "About", name + ".png"), "rb") as f:
+            icon = f.read()
+        with open(os.path.join(about, name + ".png"), "wb") as f:
+            f.write(downscale_png(icon, side / 2 / Image.open(io.BytesIO(icon)).width))
     # The packed select sheets shipped with this port (made from the same skin) go under skin/.
     sel_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "assets", "select_nijiiro")
     if os.path.isdir(sel_src):

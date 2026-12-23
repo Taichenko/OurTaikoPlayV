@@ -21,12 +21,17 @@ typedef struct {
   int score;            // never reset
   int current;          // PlaySession.CurrentBranch
   int level_held;       // a #LEVELHOLD took effect
+  int forced;           // practice: the routes are chosen, nothing is counted for them
   int next_event;       // into OtpvLoadedChart.events
   double last_value;    // what the last decision measured
 } OtpvBranchPlay;
 
 // A fresh play: no branch decided, Normal played.
 void branch_reset(OtpvBranchPlay* p, OtpvLoadedChart* c);
+
+// Practice: every branch takes `route`, or what stands in its place, and the play begins at `ms`
+// (PlaySession.PracticeAt).
+void branch_force(OtpvBranchPlay* p, OtpvLoadedChart* c, int route, double ms);
 
 // Applies events[next_event]: a #LEVELHOLD, a branch's decision or a #SECTION. The notes due by
 // its time are judged first (PlaySession.Advance).

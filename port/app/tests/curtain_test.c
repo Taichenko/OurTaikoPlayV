@@ -27,7 +27,7 @@ int main(int argc, char** argv) {
   }
   snprintf(path, sizeof path, "%s/faces.bin", argv[3]);
   ui_font_load_table(path);
-  while (curtain_load(argv[4], argv[5])) {}
+  while (curtain_load(argv[4], argv[5], 1)) {}
   printf("%d %d\n", ui_font_pick(argv[4]), ui_font_pick(argv[5]));
   int failed = curtain_covers(0, 0) || !curtain_covers(CURTAIN_SEC, 0) || !curtain_covers(-0.05f, 1) || curtain_covers(CURTAIN_SEC, 1);
   for (int opening = 0; opening < 2; ++opening)

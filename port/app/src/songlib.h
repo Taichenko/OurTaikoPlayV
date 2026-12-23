@@ -38,6 +38,10 @@ typedef struct {
   int state;       // 0 pending, 1 good, 2 ok, 3 bad, 4 roll-done
   int missed;      // its window passed without a hit, or a mine was left alone: it scrolls on
   int roll_hits;
+  int skipped;     // practice began behind it
+  int timed;       // 1: struck `offset_ms` off its time
+  float offset_ms;
+  int plain_kind;  // before the options turned its colour
   double beat;     // quarter notes from #START
   int moji;        // NoteMoji frame of the text under it, -1 for none
   int branch;      // the branch it stands in, -1 for the common part

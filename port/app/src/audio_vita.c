@@ -41,13 +41,17 @@ static volatile uint32_t g_sfx_head = 0, g_sfx_tail = 0;
 static volatile int g_running = 0;
 static volatile int g_song_active = 0;
 static volatile int g_song_paused = 0;
-static volatile uint64_t g_song_samples = 0;
+// What was given out of the song and its lead-in, and when the last buffer of it began to be heard. The
+// count is odd while the two are being changed.
+static volatile uint32_t g_song_turn = 0;
+static volatile uint64_t g_song_samples = 0, g_song_heard_us = 0;
 static double g_song_offset_ms = 0.0;
-// The chart's clock runs for the countdown (lead_in_ms in game.c) before the audio starts.
-// Positive TJA OFFSET moves the chart earlier relative to the audio, so it is added to the clock,
-// not to the pre-roll.
-static int g_song_lead_ms = 2000;
-static volatile int g_song_started = 0;
+// The chart's clock runs for the countdown (lead_in_ms in game.c) before the audio starts, which stands
+// at g_song_offset_ms on it.
+static double g_song_from_ms = 0.0;        // the chart's clock at the first sample given out
+static double g_song_rate = 1.0;           // its pace: practice's speed
+static volatile uint64_t g_song_silence;   // samples before the music
+static volatile uint32_t g_song_turn_of = 0;  // counts the places it was put on: a buffer made for the last is not counted
 static volatile float g_song_fade = 1.0f;
 static int g_has_bgm = 0;
 
@@ -61,7 +65,9 @@ typedef struct {
   int rate, channels;
   int16_t buf[4096];
   int pos, frames;
-  double frac;
+  double frac;        // between the two frames of the file at hand
+  int16_t at[2], next[2];
+  int held;           // how many of them there are
 } Stream;
 static Stream* g_song;
 
@@ -250,36 +256,62 @@ static void stream_close(Stream* s) {
 
 static void stream_seek(Stream* s, double sec) {
   ov_pcm_seek(&s->vf, (ogg_int64_t)(sec * s->rate));
-  s->pos = s->frames = 0;
+  s->pos = s->frames = s->held = 0;
   s->frac = 0.0;
 }
 
-// The next frame at AUDIO_SR; 0 at the end of the file.
-static int stream_next(Stream* s, int16_t* l, int16_t* r) {
-  while (s->pos >= s->frames) {
+// The file's next frame; 0 at its end.
+static int stream_read(Stream* s, int16_t out[2]) {
+  if (s->pos >= s->frames) {
     int section = 0;
     long bytes;
     do bytes = ov_read(&s->vf, (char*)s->buf, (int)sizeof s->buf, 0, 2, 1, &section);
     while (bytes == OV_HOLE);
+    s->pos = s->frames = 0;
     if (bytes <= 0) return 0;
-    s->pos -= s->frames;
     s->frames = (int)(bytes / (2 * s->channels));
   }
-  *l = s->buf[s->pos * s->channels];
-  *r = s->buf[s->pos * s->channels + s->channels - 1];
-  s->frac += (double)s->rate / AUDIO_SR;
-  while (s->frac >= 1.0) {
-    s->frac -= 1.0;
-    ++s->pos;
+  out[0] = s->buf[s->pos * s->channels];
+  out[1] = s->buf[s->pos * s->channels + s->channels - 1];
+  ++s->pos;
+  return 1;
+}
+
+// The next frame at AUDIO_SR, `rate` times as fast as the file goes, on the line between its two
+// neighbours; 0 once the file is over.
+static int stream_next(Stream* s, double rate, int16_t* l, int16_t* r) {
+  while (s->held < 2) {
+    int16_t* to = s->held ? s->next : s->at;
+    if (!stream_read(s, to)) {
+      if (!s->held) return 0;
+      to[0] = to[1] = 0;
+    }
+    ++s->held;
+  }
+  const float t = (float)s->frac;
+  *l = (int16_t)((float)s->at[0] + (float)(s->next[0] - s->at[0]) * t);
+  *r = (int16_t)((float)s->at[1] + (float)(s->next[1] - s->at[1]) * t);
+  for (s->frac += rate * s->rate / AUDIO_SR; s->frac >= 1.0; s->frac -= 1.0) {
+    memcpy(s->at, s->next, sizeof s->at);
+    if (stream_read(s, s->next)) continue;
+    if (s->held == 2) {  // the last one
+      s->next[0] = s->next[1] = 0;
+      s->held = 3;
+    } else {
+      s->held = 0;
+      s->frac = 0.0;
+      break;
+    }
   }
   return 1;
 }
 
-// Mixes one block, its volume running from `from` to `to`. Returns 0 when the file ended.
-static int stream_mix(Stream* s, int32_t* left, int32_t* right, float from, float to) {
-  for (int i = 0; i < AUDIO_BUFSAMPLES; ++i) {
+// Mixes one block from its sample `first` on, its volume running from `from` to `to`. Returns 0 when the
+// file ended.
+static int stream_mix(Stream* s, double rate, int first, int32_t* left, int32_t* right, float from, float to) {
+  for (int i = first; i < AUDIO_BUFSAMPLES; ++i) {
     int16_t l, r;
-    if (!stream_next(s, &l, &r)) return 0;
+    if (!stream_next(s, rate, &l, &r)) return 0;
     const float gain = 0.72f * (from + (to - from) * (float)i / AUDIO_BUFSAMPLES);
     left[i] += (int32_t)(l * gain);
     right[i] += (int32_t)(r * gain);
@@ -309,11 +341,11 @@ static void mix_menu_music(int32_t* left, int32_t* right) {
   Stream* music = g_menu[MENU_MUSIC].stream;
   if (preview) {
     const float to = MENU_MUSIC_GAIN * preview_volume(preview, g_menu[MENU_PREVIEW].start);
-    stream_mix(preview, left, right, g_preview_gain, to);
+    stream_mix(preview, 1.0, 0, left, right, g_preview_gain, to);
     g_preview_gain = to;
   } else if (music) {
     const float to = MENU_MUSIC_GAIN * g_music_volume;
-    if (!stream_mix(music, left, right, g_music_gain, to)) stream_seek(music, 0.0);
+    if (!stream_mix(music, 1.0, 0, left, right, g_music_gain, to)) stream_seek(music, 0.0);
     g_music_gain = to;
   }
   sceKernelUnlockMutex(g_mtx, 1);
@@ -416,10 +448,7 @@ static int audio_thread(SceSize args, void* argp) {
   static int16_t out[AUDIO_BUFSAMPLES * 2];
 
   while (g_running) {
-    if (g_song_active && !g_song_paused && !g_song_started) {
-      const uint64_t lead_samples = (uint64_t)g_song_lead_ms * (uint64_t)AUDIO_SR / 1000ULL;
-      if (g_song_samples >= lead_samples) g_song_started = 1;
-    }
+    const uint32_t song_turn = g_song_turn_of;
     // Drain SFX queue
     while (g_sfx_tail != g_sfx_head) {
       int k = g_sfx_queue[g_sfx_tail % SFX_QUEUE];
@@ -433,10 +462,12 @@ static int audio_thread(SceSize args, void* argp) {
     memset(mixL, 0, sizeof mixL);
     memset(mixR, 0, sizeof mixR);
 
-    // Optional OGG BGM
-    if (g_song_active && !g_song_paused && g_song_started && g_song) {
+    // The song: a buffer it was paused in the middle of being made is still given out and counted.
+    const int song_runs = g_song_active && !g_song_paused;
+    if (song_runs && g_song && g_song_samples + AUDIO_BUFSAMPLES > g_song_silence) {
       sceKernelLockMutex(g_mtx, 1, NULL);
-      if (g_song) stream_mix(g_song, mixL, mixR, g_song_fade, g_song_fade);
+      const int first = g_song_samples < g_song_silence ? (int)(g_song_silence - g_song_samples) : 0;
+      if (g_song) stream_mix(g_song, g_song_rate, first, mixL, mixR, g_song_fade, g_song_fade);
       sceKernelUnlockMutex(g_mtx, 1);
     }
     if (g_menu[MENU_MUSIC].stream || g_menu[MENU_PREVIEW].stream) mix_menu_music(mixL, mixR);
@@ -472,8 +503,15 @@ static int audio_thread(SceSize args, void* argp) {
       sceKernelDelayThread(10666);
     }
 
-    if (g_song_active && !g_song_paused) {
-      g_song_samples += AUDIO_BUFSAMPLES;
+    if (song_runs) {
+      sceKernelLockMutex(g_mtx, 1, NULL);
+      ++g_song_turn;
+      __sync_synchronize();
+      if (g_song_turn_of == song_turn) g_song_samples += AUDIO_BUFSAMPLES;
+      g_song_heard_us = sceKernelGetProcessTimeWide();
+      __sync_synchronize();
+      ++g_song_turn;
+      sceKernelUnlockMutex(g_mtx, 1);
     }
   }
   return 0;
@@ -550,13 +588,22 @@ static void set_song(Stream* s) {
   stream_close(old);
 }
 
+// Where the song goes on. The file itself stands there already.
+static void place_song(double chart_ms, double rate) {
+  sceKernelLockMutex(g_mtx, 1, NULL);
+  ++g_song_turn_of;
+  g_song_from_ms = chart_ms;
+  g_song_rate = rate;
+  g_song_samples = 0;
+  g_song_silence = (uint64_t)(fmax(0.0, g_song_offset_ms - chart_ms) / rate * AUDIO_SR / 1000.0 + 0.5);
+  sceKernelUnlockMutex(g_mtx, 1);
+}
+
 int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms) {
   g_song_active = 0;
   set_song(ogg_path && *ogg_path ? stream_open(ogg_path) : NULL);
-  g_song_samples = 0;
   g_song_offset_ms = start_offset_ms;
-  g_song_lead_ms = lead_ms;
-  g_song_started = 0;
+  place_song(start_offset_ms - lead_ms, 1.0);
   g_song_paused = 0;
   g_song_fade = 1.0f;
   g_song_active = 1;
@@ -565,7 +612,6 @@ int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms) {
 
 void audio_song_stop(void) {
   g_song_active = 0;
-  g_song_started = 0;
   g_song_paused = 0;
   g_song_fade = 1.0f;
   set_song(NULL);
@@ -575,6 +621,13 @@ void audio_song_pause(int paused) {
   g_song_paused = paused ? 1 : 0;
 }
 
+void audio_song_seek(double chart_ms, double rate) {
+  sceKernelLockMutex(g_mtx, 1, NULL);
+  if (g_song) stream_seek(g_song, fmax(0.0, chart_ms - g_song_offset_ms) / 1000.0);
+  sceKernelUnlockMutex(g_mtx, 1);
+  place_song(chart_ms, rate);
+}
+
 void audio_song_set_fade(float fade) {
   if (fade < 0.0f) fade = 0.0f;
   if (fade > 1.0f) fade = 1.0f;
@@ -582,9 +635,23 @@ void audio_song_set_fade(float fade) {
 }
 
 double audio_song_time_ms(void) {
-  // Same stream for silence and song: the position counts through the lead-in, then the music
-  // begins at chart time 0. Positive OFFSET moves the chart earlier (chart clock += offset).
-  return ((double)g_song_samples * 1000.0 / (double)AUDIO_SR) - (double)g_song_lead_ms + g_song_offset_ms;
+  // Same stream for silence and song: the position counts through the lead-in.
+  // Of the last buffer only as much is heard as time has gone since it was taken.
+  uint32_t turn;
+  uint64_t samples, since;
+  do {
+    turn = g_song_turn;
+    __sync_synchronize();
+    samples = g_song_samples;
+    since = g_song_heard_us;
+    __sync_synchronize();
+  } while ((turn & 1) || turn != g_song_turn);
+  double ms = (double)samples * 1000.0 / AUDIO_SR;
+  if (samples) {
+    const double buffer = AUDIO_BUFSAMPLES * 1000.0 / AUDIO_SR;
+    ms -= buffer - fmin(buffer, (double)(sceKernelGetProcessTimeWide() - since) / 1000.0);
+  }
+  return ms * g_song_rate + g_song_from_ms;
 }
 
 int audio_song_has_bgm(void) {

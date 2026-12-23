@@ -8,6 +8,7 @@
 #include <zlib.h>
 
 #include "gfx.h"
+#include "pictures.h"
 
 typedef struct {
   float u[4];
@@ -42,7 +43,9 @@ struct Otanim {
   float unit;
   OtPart* parts;
   int nparts;
-  OtClip clip;
+  OtClip clips[OTANIM_CLIPS];
+  int nclips;
+  uint32_t* px;  // the picture until there is a texture of it (otanim_open's alone)
 };
 
 typedef struct {
@@ -194,7 +197,7 @@ static int parse_parts(Otanim* a, const unsigned char* chunk, size_t chunk_len) 
   return !r.err;
 }
 
-static int parse_clip(Otanim* a, const unsigned char* chunk, size_t chunk_len) {
+static int parse_clip(OtClip* c, const unsigned char* chunk, size_t chunk_len) {
   unsigned char* data = NULL;
   size_t len = 0;
   if (!inflate_chunk(chunk, chunk_len, &data, &len)) return 0;
@@ -207,7 +210,6 @@ static int parse_clip(Otanim* a, const unsigned char* chunk, size_t chunk_len) {
   const uint32_t loop_from = rd_u32(&r);
   if (r.err || frame_count == 0 || frame_count > r.len / 2) { free(data); return 0; }
 
-  OtClip* c = &a->clip;
   c->fps = fps;
   c->loops = loops;
   c->loop_from = loop_from;
@@ -241,9 +243,8 @@ static int parse_clip(Otanim* a, const unsigned char* chunk, size_t chunk_len) {
   return !r.err;
 }
 
-Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
-  char path[512];
-  snprintf(path, sizeof path, "%s/%s.otanim", dir, name);
+// Reads `n` clips by their names; `keep` holds on to the picture's pixels as well.
+static Otanim* load(const char* path, const char* const* names, int n, int keep) {
   FILE* f = fopen(path, "rb");
   if (!f) {
     fprintf(stderr, "otanim: missing %s\n", path);
@@ -252,6 +253,7 @@ Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
   Otanim* a = (Otanim*)calloc(1, sizeof(Otanim));
   if (!a) { fclose(f); return NULL; }
   a->vx0 = 0; a->vy0 = 0; a->vx1 = 1; a->vy1 = 1; a->unit = 1;
+  a->nclips = n;
 
   // "OTAN", version, premultiplied flag; then chunks of a tag, a length and that many bytes. Of the
   // clips, which can be most of the file, only the start is read of those not asked for.
@@ -263,11 +265,13 @@ Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
   while (!r.err && fread(tag, 1, 8, f) == 8) {
     const uint32_t count = (uint32_t)tag[4] | ((uint32_t)tag[5] << 8) | ((uint32_t)tag[6] << 16) | ((uint32_t)tag[7] << 24);
     size_t have = 0;
+    int clip = 0;
     if (count > 64u * 1024u * 1024u) { r.err = 1; break; }
     if (memcmp(tag, "CLIP", 4) == 0) {
       unsigned char head[512];
       have = fread(head, 1, count < sizeof head ? count : sizeof head, f);
-      if (!clip_is(head, have, clip_name)) {
+      while (clip < n && (a->clips[clip].data || !(names[clip] ? clip_is(head, have, names[clip]) : 1))) ++clip;
+      if (clip == n) {
         if (fseek(f, (long)(count - have), SEEK_CUR) != 0) r.err = 1;
         continue;
       }
@@ -285,46 +289,167 @@ Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
       a->vx1 = rd_f32(&ir);
       a->vy1 = rd_f32(&ir);
       a->unit = rd_f32(&ir);
-    } else if (memcmp(tag, "TEXR", 4) == 0) {
-      a->tex = gfx_texture_load_mem(chunk, (int)count);
-      if (a->tex) {
-        a->tex_w = (float)gfx_texture_width(a->tex);
-        a->tex_h = (float)gfx_texture_height(a->tex);
+    } else if (memcmp(tag, "TEXR", 4) == 0 && !a->tex && !a->px) {
+      int w = 0, h = 0;
+      if (keep) {
+        a->px = pictures_decode(chunk, (int)count, &w, &h);
+      } else {
+        a->tex = gfx_texture_load_mem(chunk, (int)count);
+        if (a->tex) {
+          w = gfx_texture_width(a->tex);
+          h = gfx_texture_height(a->tex);
+        }
       }
+      a->tex_w = (float)w;
+      a->tex_h = (float)h;
     } else if (memcmp(tag, "PART", 4) == 0) {
-      if (!a->tex || !parse_parts(a, chunk, count)) r.err = 1;
+      if ((!a->tex && !a->px) || a->parts || !parse_parts(a, chunk, count)) r.err = 1;
     } else if (memcmp(tag, "CLIP", 4) == 0) {
-      if (!parse_clip(a, chunk, count)) r.err = 1;
+      if (!parse_clip(&a->clips[clip], chunk, count)) r.err = 1;
     }
     free(chunk);
     chunk = NULL;
   }
   free(chunk);
   fclose(f);
-  if (r.err || !a->tex || !a->clip.data) {
-    fprintf(stderr, "otanim: failed to load %s (clip %s)\n", path, clip_name);
+  for (int i = 0; i < n; ++i)
+    if (!a->clips[i].data) r.err = 1;
+  if (r.err || (!a->tex && !a->px) || !a->parts) {
+    fprintf(stderr, "otanim: failed to load %s (clip %s)\n", path, names[0] ? names[0] : "");
     otanim_free(a);
     return NULL;
   }
   return a;
 }
 
+Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
+  char path[512];
+  snprintf(path, sizeof path, "%s/%s.otanim", dir, name);
+  return load(path, &clip_name, 1, 0);
+}
+
+Otanim* otanim_open(const char* path, const char* const* clips, int n) {
+  return n > 0 && n <= OTANIM_CLIPS ? load(path, clips, n, 1) : NULL;
+}
+
 void otanim_free(Otanim* a) {
   if (!a) return;
   if (a->tex) gfx_texture_free(a->tex);
   free(a->parts);
-  free(a->clip.frames);
-  free(a->clip.data);
+  for (int i = 0; i < a->nclips; ++i) {
+    free(a->clips[i].frames);
+    free(a->clips[i].data);
+  }
+  free(a->px);
   free(a);
 }
 
-float otanim_fps(const Otanim* a) { return a ? a->clip.fps : 0.0f; }
-int otanim_frame_count(const Otanim* a) { return a ? (int)a->clip.frame_count : 0; }
+int otanim_fits(const Otanim* a, float w, float h) {
+  return fabsf(a->vx0) < 0.01f && fabsf(a->vy0) < 0.01f && fabsf(a->vx1 - w) < 0.01f && fabsf(a->vy1 - h) < 0.01f;
+}
+
+// Otanim.MarkOpaqueColumns, for every unit of the view.
+void otanim_cover(const Otanim* a, int clip, int frame, uint8_t* cover, int w, int h) {
+  const OtClip* c = &a->clips[clip];
+  memset(cover, 0, (size_t)w * (size_t)h);
+  if (!a->px || frame < 0 || frame >= (int)c->frame_count) return;
+  const unsigned char* draws = c->data + c->frames[frame];
+  const int tw = (int)a->tex_w, th = (int)a->tex_h;
+  for (unsigned i = 0, n = get16(draws); i < n; ++i) {
+    const unsigned char* d = draws + 2 + i * DRAW_BYTES;
+    if ((int)draw_part(d) >= a->nparts || a->parts[draw_part(d)].blend || !draw_alpha(d)) continue;
+    const OtPart* p = &a->parts[draw_part(d)];
+    int16_t at[8];
+    draw_at(d, at);
+    for (int half = 0; half < 2; ++half) {
+      const int k[3] = {0, 1 + half, 2 + half};
+      float x[3], y[3];
+      for (int j = 0; j < 3; ++j) {
+        x[j] = (float)at[2 * k[j]] * a->unit - a->vx0;
+        y[j] = a->vy1 - (float)at[2 * k[j] + 1] * a->unit;
+      }
+      const float area = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]);
+      if (fabsf(area) < 1e-6f) continue;
+      const int x0 = (int)fmaxf(0, floorf(fminf(x[0], fminf(x[1], x[2])))), x1 = (int)fminf((float)w - 1, floorf(fmaxf(x[0], fmaxf(x[1], x[2]))));
+      const int y0 = (int)fmaxf(0, floorf(fminf(y[0], fminf(y[1], y[2])))), y1 = (int)fminf((float)h - 1, floorf(fmaxf(y[0], fmaxf(y[1], y[2]))));
+      for (int row = y0; row <= y1; ++row)
+        for (int column = x0; column <= x1; ++column) {
+          const float px = (float)column + 0.5f, py = (float)row + 0.5f;
+          const float b = ((px - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (py - y[0])) / area;
+          const float g = ((x[1] - x[0]) * (py - y[0]) - (px - x[0]) * (y[1] - y[0])) / area;
+          if (b < 0 || g < 0 || b + g > 1) continue;
+          int u = (int)(p->u[k[0]] * (1 - b - g) + p->u[k[1]] * b + p->u[k[2]] * g);
+          int v = (int)(p->v[k[0]] * (1 - b - g) + p->v[k[1]] * b + p->v[k[2]] * g);
+          u = u < 0 ? 0 : u >= tw ? tw - 1 : u;
+          v = v < 0 ? 0 : v >= th ? th - 1 : v;
+          const unsigned alpha = (a->px[v * tw + u] >> 24) * draw_alpha(d);
+          const uint8_t value = (uint8_t)((alpha + 254) / 255);
+          uint8_t* to = &cover[row * w + column];
+          if (value > *to) *to = value;
+        }
+    }
+  }
+}
+
+float otanim_fps(const Otanim* a) { return a ? a->clips[0].fps : 0.0f; }
+int otanim_frame_count(const Otanim* a) { return a ? (int)a->clips[0].frame_count : 0; }
+int otanim_clip_frames(const Otanim* a, int clip) { return (int)a->clips[clip].frame_count; }
+
+// What of a four-cornered part is within the rectangle x0, y0, x1, y1 (Sutherland and Hodgman's way).
+static void draw_cut(const GfxTexture* tex, const float xy[8], const float uv[8], const float cut[4], uint32_t tint) {
+  float from[10][4], to[10][4];
+  int n = 4;
+  for (int k = 0; k < 4; ++k) {
+    from[k][0] = xy[2 * k];
+    from[k][1] = xy[2 * k + 1];
+    from[k][2] = uv[2 * k];
+    from[k][3] = uv[2 * k + 1];
+  }
+  for (int side = 0; side < 4 && n; ++side) {
+    const int axis = side & 1;
+    const float sign = side < 2 ? 1.0f : -1.0f;
+    int m = 0;
+    for (int k = 0; k < n; ++k) {
+      const float *a = from[k], *b = from[(k + 1) % n];
+      const float da = (a[axis] - cut[side]) * sign, db = (b[axis] - cut[side]) * sign;
+      if (da >= 0) memcpy(to[m++], a, sizeof to[0]);
+      if ((da >= 0) != (db >= 0)) {
+        const float t = da / (da - db);
+        for (int j = 0; j < 4; ++j) to[m][j] = a[j] + (b[j] - a[j]) * t;
+        ++m;
+      }
+    }
+    n = m;
+    memcpy(from, to, sizeof from);
+  }
+  float txy[48], tuv[48];
+  int t = 0;
+  for (int k = 1; k + 1 < n; ++k)
+    for (int j = 0; j < 3; ++j, ++t) {
+      const float* p = from[j == 0 ? 0 : k + j - 1];
+      txy[2 * t] = p[0];
+      txy[2 * t + 1] = p[1];
+      tuv[2 * t] = p[2];
+      tuv[2 * t + 1] = p[3];
+    }
+  if (t) gfx_texture_draw_tris(tex, txy, tuv, t, tint);
+}
 
 void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float area_w,
                  float area_h, float alpha, float shade) {
+  otanim_draw_clip(a, 0, seconds, area_x, area_y, area_w, area_h, alpha, shade, NULL, 0);
+}
+
+void otanim_draw_clip(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w,
+                      float area_h, float alpha, float shade, const float (*cuts)[4], int ncuts) {
   if (!a || alpha <= 0.0f) return;
-  OtClip* c = &a->clip;
+  if (!a->tex) {
+    a->tex = a->px ? gfx_texture_create(a->px, (int)a->tex_w, (int)a->tex_h) : NULL;
+    free(a->px);
+    a->px = NULL;
+    if (!a->tex) return;
+  }
+  OtClip* c = &a->clips[clip];
   if (c->frame_count == 0) return;
   const double fps = c->fps > 0.0f ? (double)c->fps : 60.0;
   // Otanim.FrameAt: the clip position in frames, looped from loop_from once past the end; the
@@ -383,7 +508,7 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
     if (opa > 255) opa = 255;
 
     if (p->blend) gfx_set_blend((int)p->blend);
-    if (is_upright(here, p)) {
+    if (is_upright(here, p) && !cuts) {
       float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
       for (int k = 0; k < 4; ++k) {
         const float x = area_x + (corners[2 * k] - a->vx0) * sx;
@@ -394,8 +519,9 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
         if (y > bottom) bottom = y;
       }
       if (right > left && bottom > top) {
-        gfx_texture_draw_uv(a->tex, p->x0, p->y0, p->x1 - p->x0, p->y1 - p->y0, left, top,
-                            right - left, bottom - top, OTPV_RGBA(grey, grey, grey, opa));
+        // Not gfx_texture_draw_uv, which moves what is half a pixel off: these move by less in a frame.
+        const GfxPiece piece = {p->x0, p->y0, p->x1 - p->x0, p->y1 - p->y0, left, top, right - left, bottom - top};
+        gfx_texture_draw_pieces(a->tex, &piece, 1, OTPV_RGBA(grey, grey, grey, opa));
       }
     } else {
       float xy[8], uv[8];
@@ -405,7 +531,8 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
         uv[2 * k] = p->u[k];
         uv[2 * k + 1] = p->v[k];
       }
-      gfx_texture_draw_quad(a->tex, xy, uv, OTPV_RGBA(grey, grey, grey, opa));
+      if (!cuts) gfx_texture_draw_quad(a->tex, xy, uv, OTPV_RGBA(grey, grey, grey, opa));
+      for (int k = 0; k < ncuts; ++k) draw_cut(a->tex, xy, uv, cuts[k], OTPV_RGBA(grey, grey, grey, opa));
     }
     if (p->blend) gfx_set_blend(GFX_BLEND_ALPHA);
   }

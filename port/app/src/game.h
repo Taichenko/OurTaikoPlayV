@@ -9,6 +9,8 @@
 #include "search.h"
 #include "login.h"
 #include "prompts.h"
+#include "pause_menu.h"
+#include "practice.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT } OtpvMusic;
 
@@ -98,6 +100,8 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_RESULT_SUCCESS,
   OTPV_ACT_SFX_VOICE_RESULT_PERFECT,
   OTPV_ACT_STOP_COUNT_LOOP,
+  OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
+  OTPV_ACT_OPEN_PAGE,     // the address in ogg_path in the system's browser
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
 } OtpvActionType;
 
@@ -114,7 +118,13 @@ typedef struct {
   float from[2];  // where #JPOSSCROLL had the judge
 } OtpvFlyNote;
 
-typedef enum { OTPV_DON_NONE, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT } OtpvDonScene;
+// PlayOptions, with what a shuffle of the colours came to.
+typedef struct {
+  int auto_play, speed, display, inverse, random, mute;
+  unsigned roll;
+} OtpvPlayOptions;
+
+typedef enum { OTPV_DON_NONE, OTPV_DON_LOGIN, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT } OtpvDonScene;
 
 typedef struct {
   OtpvScreen screen;
@@ -139,8 +149,11 @@ typedef struct {
   int select_phase;   // 1 = browsing, 2 = choosing a course, 3 = decided (the start voice plays)
   int select_drawing; // a random board's song is on its way
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
+  int strip, strip_from, strip_late;  // the backdrop, the one it fades in over; it had to be waited for
+  double strip_at, strip_genre_at; // since when; the wheel's genre_at it came with
   int jacket_song, jacket_shown;  // the song whose picture is wanted, and the one drawn (-1: none)
   float jacket_alpha;
+  double expired_at;     // entry_ms when the notice of an expired sign-in came up, -1 for none
   int table_folder;   // the folder the score table counts, OTPV_MAX_FOLDERS for all, -1 before the first
   int table_counts[10];
   float table_alpha;
@@ -161,16 +174,18 @@ typedef struct {
     int down, dragging, spent;  // spent: this touch stopped the wheel and is no tap
     int start_x, start_y, x, y;
     int pending;                  // of a swipe over Entry's boards
+    int about;                    // the AboutPart it came down on
   } pointer;
 
   // Entry menu
-  int entry_focus;         // the board in focus: 0 plays, 1 lets AUTO play, 2 the settings
+  int entry_focus;         // the board in focus: 0 plays, 1 lets AUTO play, 2 practises, 3 the settings
   int entry_auto_mode;
   LoginPanel login;
   SettingsPanel settings_panel;
   char player_name[64];    // the account's, "" for a guest
   int entry_joined;
   double entry_ms;         // the scene's clock; the times below are on it, -1 before they come
+  int entry_asked;  // GitHub, for its stars
   double entry_joined_at, entry_shown_at, entry_selected_at;
   int entry_leaps;        // the Don comes from the login panel's pedestal: its place and scale there
   float entry_leap[3];
@@ -179,7 +194,7 @@ typedef struct {
     float from[2], to[2];  // its slide between list slots
     double slide_at, open_at;
     int opening;
-  } entry_board[3];
+  } entry_board[4];
 
   // SceneSwitcher's cover between scenes: 0 none, 1 closing, 2 opening. No input while it is up.
   int cover;
@@ -197,18 +212,32 @@ typedef struct {
   OtpvLoadedChart chart;
   int has_chart;
   int auto_play;
-  // PauseMenuView: the clock stands from its opening until it has closed, or until the scene is left.
+  // The clock stands from the menu's opening until it has closed, or until the scene is left; in
+  // practice until the lane has scrolled back to where it plays from.
   int paused;
-  int pause_sel;
-  int pause_closing;   // the row that closed it, plus one
-  float pause_t;       // seconds since it began to open or to close
-  float pause_alpha, pause_slide;            // now
-  float pause_alpha_from, pause_slide_from;  // when it began to close
-  float pause_ring[2];  // the focus ring's top and height, which run after the row's
-  int pause_ring_placed;
-  float pause_bump_t;  // since the ring bumped at an end of the list
-  int pause_bump_dir;
-  int practice_mode;   // pause menu mode switch (visual/basic)
+  PauseMenu pause;
+  PauseRow pause_choice;  // what closes the menu
+  int has_picture, picture_on;  // the chart's BGIMAGE
+  int kept_picture;
+  double song_rate;       // chart time per real time: practice's speed
+  int practice_mode;      // as chosen on Entry's board, or with the menu's switch since
+  // PracticeMode: the play stops at a measure, and starts from it as often as wanted.
+  struct {
+    PracticeProgress at;
+    int rewinding;        // the lane scrolls back to where it plays from
+    int route;            // what every branch takes
+    double start_ms;      // where the attempt begins: what lies before is not played
+    double furthest;      // 0..1, of the attempts since the last restart
+    int has_entry, entry_route;  // a normal play was left for this one, at entry_ms
+    double entry_ms;
+    unsigned roll;        // tells one shuffle of the colours from the next
+    OtpvPlayOptions own, kept;  // the player's from before; those before a change in the menu
+    double kept_target;
+    int kept_speed, kept_route;
+    // PracticeTimingReview: of the last attempt, note by note, until the next.
+    struct { int timed, missed; float offset_ms; } * review;
+    int reviewed;
+  } practice;
 
   // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
   int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
@@ -229,6 +258,7 @@ typedef struct {
   float opt_nudge_timer; // counts down from 0.25s
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
   int loading_step;      // how many of the play screen's pictures are in, -1 once all are
+  int loading_over_play; // the curtain closes over the play screen (SceneSwitcher.SwitchPlayMode)
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
   float intro_curtain_t; // SongTransition opening half over the play scene

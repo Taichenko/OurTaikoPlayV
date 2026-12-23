@@ -8,9 +8,9 @@
 // over once the picture is stored at half the size; it is shown texel for pixel as well.
 static inline void gfx_settle(float* at, float* shown, float texels) {
   const float size = fabsf(texels), over = fabsf(*shown - size), f = *at - floorf(*at);
-  if (over > 0.01f && fabsf(over - 0.5f) > 0.01f) return;
+  if (over > 0.001f && fabsf(over - 0.5f) > 0.001f) return;
   *shown = size;
-  if (f > 0.47f && f < 0.53f) *at = floorf(*at);
+  if (fabsf(f - 0.5f) < 0.001f) *at = floorf(*at);
 }
 
 #endif  // OTPV_GFX_SETTLE_H

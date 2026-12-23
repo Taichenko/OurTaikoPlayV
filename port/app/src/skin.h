@@ -15,7 +15,10 @@ const char* skin_root(void);
 // Loads (and caches) a picture by its path relative to Graphics, e.g. "game/lane/drum.png".
 // Returns NULL when the file is missing or cannot be decoded.
 GfxTexture* skin_get(const char* rel);
-GfxTexture* skin_jacket(const char* chart_path);
+
+// Has the picture read and decoded on pictures.h's thread, for a skin_get that does not wait: 1 once it is
+// there (or cannot be). Ask again every frame; with too many on their way a call does nothing.
+int skin_want(const char* rel);
 
 // Frees every cached picture whose path starts with `prefix` (memory optimisation when leaving
 // a screen: e.g. the 3 MB song-select backdrop).

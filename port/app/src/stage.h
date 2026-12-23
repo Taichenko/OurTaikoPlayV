@@ -11,11 +11,16 @@ extern "C" {
 void stage_set_root(const char* dir);
 void stage_shutdown(void);
 
+// StageCatalog's preset PRACTICE, or the festival's set: a change drops the files of the other.
+void stage_use_practice(int on);
+
 // ChartBackdropView: the chart's BGIMAGE, which takes the place of the header band and the scene and
 // covers the play area; the dancers, the drumroll effect and the footer stay over it.
 // The stage keeps it until the next call or stage_shutdown. NULL, a missing file or one that is no
 // picture leaves the stage. Returns whether there is a picture.
 int stage_use_picture(const char* path);
+// Whether it shows, for as long as the stage keeps it.
+void stage_show_picture(int on);
 
 // Loads the next of the stage's files that is not here yet. Returns 0 once there is none. Drawing
 // loads whatever is left at once.

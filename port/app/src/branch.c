@@ -57,6 +57,10 @@ static double condition_value(const OtpvBranchPlay* p, const OtpvBranch* b) {
 // PlaySession.SelectBranch. A branch without #E or #M is refused upstream outside practice; here
 // it is played as practice plays it, on the route drawn in the missing one's place.
 static void select_branch(OtpvBranchPlay* p, OtpvBranch* b) {
+  if (p->forced) {
+    p->current = b->selected;
+    return;
+  }
   const double v = condition_value(p, b);
   int chosen;
   if (p->level_held || b->condition == OTPV_COND_NONE) chosen = p->current;
@@ -78,6 +82,13 @@ void branch_apply_event(OtpvBranchPlay* p, OtpvLoadedChart* c) {
     memset(&p->all, 0, sizeof p->all);
     memset(&p->big, 0, sizeof p->big);
   }
+}
+
+void branch_force(OtpvBranchPlay* p, OtpvLoadedChart* c, int route, double ms) {
+  branch_reset(p, c);
+  p->forced = 1;
+  for (int i = 0; i < c->branch_count; ++i) c->branches[i].selected = c->branches[i].routes[route];
+  while (p->next_event < c->event_count && c->events[p->next_event].time_ms <= ms) branch_apply_event(p, c);
 }
 
 int branch_active(const OtpvLoadedChart* c, int branch, int route) {

@@ -33,6 +33,9 @@ void gfx_circle(float cx, float cy, float r, uint32_t color);
 
 enum { GFX_BLEND_ALPHA = 0, GFX_BLEND_ADD = 1 };
 void gfx_set_blend(int mode);
+// Shapes, texts and pictures show between these two rows only, until gfx_clip_off.
+void gfx_clip(float top, float bottom);
+void gfx_clip_off(void);
 
 // Font faces: the UI face (ResourceHanRoundedCN), the song-title face (大江户勘亭流) and 方正胖娃.
 enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };
@@ -113,8 +116,9 @@ void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, i
 // black rim out of 16 taps `thickness` target pixels out. (fx, fy) is where in its first screen
 // pixel the area begins (0..1).
 void gfx_model_end(float thickness, float fx, float fy);
-// Shows the composite with its first texel at screen (x, y), premultiplied, faded by alpha.
-void gfx_model_show(float x, float y, float alpha);
+// Shows the composite with its first texel at screen (x, y), `scale` screen pixels to a texel, premultiplied,
+// faded by alpha.
+void gfx_model_show(float x, float y, float scale, float alpha);
 
 #ifdef __cplusplus
 }

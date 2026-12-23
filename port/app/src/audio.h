@@ -73,6 +73,9 @@ void audio_load_skin_sounds(const char* sounds_dir);
 int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms);
 void audio_song_stop(void);
 void audio_song_pause(int paused);
+// A paused song goes on from `chart_ms` of the chart's clock, `rate` times as fast; before the music's
+// start in silence.
+void audio_song_seek(double chart_ms, double rate);
 // SongEnd.Fade: the music's volume (1 to 0) while the ending plays.
 void audio_song_set_fade(float fade);
 double audio_song_time_ms(void);

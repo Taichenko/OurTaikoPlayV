@@ -44,12 +44,13 @@ static void line_draw(const struct Line* l, float alpha) {
   text_draw(DSX(960) - text_width(px, l->text) * 0.5f, DSY(l->cy), px, with_alpha(l->error ? OTPV_RGB(255, 89, 89) : WHITE, alpha), 1, l->text);
 }
 
-int curtain_load(const char* title, const char* subtitle) {
+int curtain_load(const char* title, const char* subtitle, int wait) {
   static const char* const PICTURES[] = {PICTURE("rainbow_bg_top"), PICTURE("rainbow_bg"), PICTURE("glow"), PICTURE("stars"),
                                          PICTURE("chara_left"), PICTURE("chara_right"), PICTURE("band"), PICTURE("hint")};
   static int step;
   const int pictures = (int)(sizeof PICTURES / sizeof *PICTURES);
   if (step == 0) curtain_status("", 0);
+  if (step < pictures && !wait && !skin_want(PICTURES[step])) return 1;
   if (step < pictures) skin_get(PICTURES[step]);
   else {
     line_set(&g_title, title, 0);

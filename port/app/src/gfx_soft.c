@@ -32,7 +32,15 @@ void gfx_soft_clear(uint32_t color) {
     for (int c = 0; c < 3; ++c) g_fb[i][c] = light_of(color >> (8 * c));
 }
 
+static float g_clip_top, g_clip_bottom = OTPV_SCREEN_H;
+void gfx_clip(float top, float bottom) {
+  g_clip_top = top;
+  g_clip_bottom = bottom;
+}
+void gfx_clip_off(void) { gfx_clip(0, OTPV_SCREEN_H); }
+
 static inline void blend(int x, int y, const float rgb[3], float a) {
+  if ((float)y + 0.5f < g_clip_top || (float)y + 0.5f >= g_clip_bottom) return;
   float* d = g_fb[y * OTPV_SCREEN_W + x];
   const float keep = g_blend == GFX_BLEND_ALPHA ? 1.0f - a : 1.0f;
   for (int c = 0; c < 3; ++c) d[c] = fminf(1.0f, rgb[c] * a + d[c] * keep);
@@ -203,8 +211,10 @@ int gfx_soft_save_png(const char* path) {
   for (int y = 0; y < OTPV_SCREEN_H; ++y) {
     unsigned char* row = raw + (size_t)y * stride;
     row[0] = 0;
+    // As gfx_vita_end: the layout's edges fill the two rows above and below it.
+    const int from = y < 2 ? 2 : y > OTPV_SCREEN_H - 3 ? OTPV_SCREEN_H - 3 : y;
     for (int x = 0; x < OTPV_SCREEN_W; ++x) {
-      for (int c = 0; c < 3; ++c) row[1 + x * 4 + c] = value_of(g_fb[y * OTPV_SCREEN_W + x][c]);
+      for (int c = 0; c < 3; ++c) row[1 + x * 4 + c] = value_of(g_fb[from * OTPV_SCREEN_W + x][c]);
       row[1 + x * 4 + 3] = 255;
     }
   }
@@ -567,16 +577,17 @@ void gfx_model_end(float thickness, float fx, float fy) {
   }
 }
 
-void gfx_model_show(float x, float y, float alpha) {
-  const int left = (int)floorf(x), top = (int)floorf(y);
-  const float fx = x - (float)left, fy = y - (float)top;
-  for (int j = 0; j <= MODEL_COMP; ++j)
-    for (int i = 0; i <= MODEL_COMP; ++i) {
-      const int px = left + i, py = top + j;
+void gfx_model_show(float x, float y, float scale, float alpha) {
+  const float side = (float)MODEL_COMP * scale;
+  for (int py = (int)floorf(y); py <= (int)ceilf(y + side); ++py)
+    for (int px = (int)floorf(x); px <= (int)ceilf(x + side); ++px) {
       if (px < 0 || py < 0 || px >= OTPV_SCREEN_W || py >= OTPV_SCREEN_H) continue;
+      const float u = ((float)px + 0.5f - x) / scale - 0.5f, v = ((float)py + 0.5f - y) / scale - 0.5f;
+      const int left = (int)floorf(u), top = (int)floorf(v);
+      const float fx = u - (float)left, fy = v - (float)top;
       float s[4] = {0, 0, 0, 0};  // premultiplied light and coverage between the texels
       for (int k = 0; k < 4; ++k) {
-        const int tx = i - (k & 1), ty = j - (k >> 1);
+        const int tx = left + (k & 1), ty = top + (k >> 1);
         const float share = (k & 1 ? fx : 1.0f - fx) * (k >> 1 ? fy : 1.0f - fy);
         if (share <= 0.0f || tx < 0 || ty < 0 || tx >= MODEL_COMP || ty >= MODEL_COMP) continue;
         const uint32_t p = g_mcomp[ty * MODEL_COMP + tx];

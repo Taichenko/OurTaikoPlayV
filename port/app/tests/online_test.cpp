@@ -47,7 +47,7 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   asked.push_back(r.method + " " + r.url + (r.bearer.empty() ? "" : " " + r.bearer.substr(0, 1)) + (r.body.empty() ? "" : " " + r.body));
   NetReply out;
   if (down || cancel) return out;
-  const std::string user = "\"user\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"username\":\"tester\",\"nickname\":\"太鼓 \\\"T\\\"\",\"avatarUrl\":\"\"}";
+  const std::string user = "\"user\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"username\":\"tester\",\"nickname\":\"太鼓 \\\"T\\\"\",\"avatarUrl\":\"https://distrib.ourtaiko.org/sso/avatars/t.webp\"}";
   out.status = 200;
   if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/device") {
     out.body = "{\"deviceCode\":\"" + std::string(64, 'd') + "\",\"userCode\":\"ABCD2345\",\"expiresIn\":600,\"interval\":1}";
@@ -58,7 +58,7 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
     if (expired || r.bearer != ACCOUNT) out.status = 401, out.body = "{}";
     else out.body = "{\"accessToken\":\"" + SESSION + "\"," + user + "}";
   } else if (starts(r.url, "https://net.ourtaiko.org/api/v2/game/charts/")) {
-    if (r.bearer != SESSION) out.status = 401, out.body = "{}";
+    if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
     else out.body = "{\"myVote\":0}";
   } else if (pages.count(r.url)) {
     out.body = pages[r.url];
@@ -128,8 +128,30 @@ static std::string chart(const std::string& id, const char* title, const char* c
   const std::string at = SITE + "/api/v2/sources/fanmade/charts/" + id;
   pages[at + "?by=id"] = json;
   pages[at + "/resources"] = "{\"chartId\":\"" + id + "\",\"resources\":{\"tja\":" + resource(".tja", tja, "text/plain") + ",\"audio\":" +
-                             resource(".ogg", audio, type) + ",\"preview\":" + resource("p.ogg", audio + "excerpt", "audio/ogg") + "}}";
+                             resource(".ogg", audio, type) + ",\"preview\":" + resource("p.ogg", audio + "excerpt", "audio/ogg") +
+                             (*title == 'O' ? ",\"cover\":" + resource(".webp", audio + "cover", "image/webp") : "") + "}}";
   return json;
+}
+
+// A nameplate set of three states, whose files say their names.
+static std::string plate_file(const char* id) {
+  files["https://mirror.example/nameplate/items/" + sha(id) + ".otanim"] = id;
+  return std::string("\"") + id + "\":\"" + sha(id) + "\"";
+}
+static void build_plates() {
+  std::string all;
+  for (const char* id : {"composition/plates", "composition/badges", "composition/dan-clear", "composition/dan-full", "band/lumen-title-wood",
+                         "band/gold", "effect/gold", "icon/star"}) all += (all.empty() ? "" : ",") + plate_file(id);
+  pages["https://net.ourtaiko.org/api/v2/nameplate/set"] =
+      "{\"version\":1,\"files\":{" + all + "},\"layout\":{\"states\":{\"1p_coin\":[{\"role\":\"base\",\"clip\":\"1p_coin/3\"},{\"role\":\"plate_player_no\"},"
+      "{\"role\":\"text_name\",\"x\":226,\"y\":53,\"width\":190,\"size\":30,\"rgba\":[1,1,1,1],\"stroke\":3},{\"role\":\"blank_instance\"}],"
+      "\"1p_shougou_dani\":[{\"role\":\"base\",\"clip\":\"x\"},{\"role\":\"title_instance\"},{\"role\":\"dani\"}]}}}";
+  pages["https://net.ourtaiko.org/api/v2/title/items"] =
+      "{\"presets\":[{\"name\":\"wood\",\"kind\":\"player\",\"layers\":{\"band\":\"band/lumen-title-wood\",\"effect\":null,\"icon\":null}},"
+      "{\"name\":\"gold\",\"kind\":\"player\",\"layers\":{\"band\":\"band/gold\",\"effect\":\"effect/gold\",\"icon\":\"icon/star\",\"effectOverflow\":false}}]}";
+  pages["https://net.ourtaiko.org/api/v2/users/0123456789abcdef0123456789abcdef/nameplate"] =
+      "{\"title\":{\"name\":\"Title\",\"nameTranslations\":{\"zh-Hans\":\"称号\"},\"style\":\"gold\"},\"dan\":{\"index\":11,\"verdict\":5,\"gold\":false}}";
+  files["https://mirror.example/sso/avatars/t.webp"] = "a picture";
 }
 
 static const std::string FIRST(32, '1'), SECOND(32, '2'), THIRD(32, '3');
@@ -182,6 +204,7 @@ int main(int argc, char** argv) {
   if (argc < 2) return 2;
   const std::string dir = argv[1];
   build_site();
+  build_plates();
   CHECK(online_start(dir.c_str(), "", "device secret") && online_enabled());
 
   // the lists
@@ -243,12 +266,28 @@ int main(int argc, char** argv) {
 
   // excerpts
   char path[256], other[256];
+  FILE* f = nullptr;
   online_preview(&one);
   CHECK(wait_until([&] { return online_preview_ready(&one, path, sizeof path) != 0; }));
   online_preview(&two);
   CHECK(wait_until([&] { return online_preview_ready(&two, other, sizeof other) != 0; }) && strcmp(path, other) != 0);
   CHECK(!online_preview_ready(&one, path, sizeof path));
   online_preview(nullptr);
+
+  // covers
+  CHECK(!online_cover(&one, path, sizeof path) && wait_until([&] { return online_cover(&one, path, sizeof path) != 0; }) && strstr(path, ".webp"));
+  const int listings = times_asked("GET https://net.ourtaiko.org/api/v2/sources/fanmade/charts/" + SECOND + "/resources");
+  online_cover(&two, path, sizeof path);
+  usleep(50000);
+  CHECK(!online_cover(&two, path, sizeof path) && times_asked("GET https://net.ourtaiko.org/api/v2/sources/fanmade/charts/" + SECOND + "/resources") <= listings + 1);
+
+  // a guest's nameplate
+  OnlinePlate plate;
+  int plate_version = 0;
+  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !online_plate(&plate, &plate_version));
+  CHECK(plate.row_count == 3 && !strcmp(plate.rows[0].clip, "1p_coin/3") && plate.rows[1].role == ONLINE_PLATE_BADGE && plate.rows[2].size == 30);
+  CHECK(plate.files[ONLINE_PLATE_PLATES][0] && plate.files[ONLINE_PLATE_BADGES][0] && !plate.files[ONLINE_PLATE_BAND_FILE][0] && !plate.title[0]);
+  CHECK(times_asked("GET https://mirror.example/nameplate/items/") == 2);
 
   // votes need an account
   online_ask_vote(&one);
@@ -274,6 +313,7 @@ int main(int argc, char** argv) {
   denied = false;
   online_authorize();
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
+  CHECK(wait_until([&] { login_state(&login); return login.picture[0] != 0; }));
   online_sign_in(1);
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) && online_current(&who) && !strcmp(who.nickname, "太鼓 \"T\""));
   online_ask_vote(&one);
@@ -281,11 +321,20 @@ int main(int argc, char** argv) {
   online_vote(&one, -1);
   CHECK(wait_until([] { return times_asked("PUT https://net.ourtaiko.org/api/v2/game/charts/" + FIRST + "/vote b {\"value\":-1}") == 1; }));
   CHECK(online_my_vote() == -1);
+  // the account's nameplate: a title whose effect stays in the band, and a rank with a full combo
+  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && !strcmp(plate.dan_clip, "1dan_gold"));
+  CHECK(plate.row_count == 3 && plate.cut_effect && !plate.cut_band && plate.files[ONLINE_PLATE_SHAPE][0] && plate.files[ONLINE_PLATE_ICON_FILE][0]);
+  f = fopen(plate.files[ONLINE_PLATE_EMBLEM], "rb");
+  char said[32] = "";
+  if (f) {
+    CHECK(fread(said, 1, sizeof said - 1, f) > 0 && !strcmp(said, "composition/dan-full"));
+    fclose(f);
+  }
 
   // the next run: the kept lists and accounts, sealed
   online_free_library(lib);
   online_stop();
-  FILE* f = fopen((dir + "/online/account.dat").c_str(), "rb");
+  f = fopen((dir + "/online/account.dat").c_str(), "rb");
   CHECK(f != nullptr);
   if (f) {
     char data[4096];
@@ -298,8 +347,11 @@ int main(int argc, char** argv) {
   char status[96];
   CHECK(wait_until([&] { online_list_status(status, sizeof status); return strstr(status, "离线") != nullptr; }) && !online_connected());
   CHECK(online_accounts(&who, 1) == 1 && !online_current(&who) && !online_last_was_guest());
+  plate_version = 0;
+  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !plate.title[0] && plate.files[ONLINE_PLATE_PLATES][0]);
   online_use_account(who.id);  // offline, and in all the same
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) && online_current(&who));
+  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && plate.files[ONLINE_PLATE_BAND_FILE][0]);
   online_use_guest();
   CHECK(!online_current(&who) && online_last_was_guest() && online_accounts(&who, 1) == 1);
   down = false;
@@ -379,6 +431,18 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 9 && game.search.row != SEARCH_ROW_APPLY; ++i) press(OTPV_BTN_DOWN);
   press(OTPV_BTN_CIRCLE, 40);
   CHECK(game.searching && game.found_count == 1);
+
+  // the repository's stars, asked for once in ten minutes
+  CHECK(online_stars() == -1);
+  pages["https://api.github.com/repos/OurTaiko/OurTaikoPlay"] = "{\"id\":1,\"stargazers_count\":1234}";
+  online_ask_stars();
+  CHECK(online_stars() == -1);  // Entry asked already, and there was no answer
+
+  // the account centre refuses the account while it plays
+  CHECK(online_current(&who) && !online_take_expired());
+  expired = true;
+  online_ask_vote(&one);
+  CHECK(wait_until([&] { return !online_current(&who); }) && online_take_expired() && !online_take_expired());
   game_fini(&game);
   online_stop();
   printf("online_test: %d checks, %d failed\n", checks, failures);

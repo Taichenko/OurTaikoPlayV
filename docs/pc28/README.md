@@ -1203,3 +1203,51 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 换到另一种分类的歌曲时才读它的背景（每张约 3 MB，全部常驻超出缓存），第一次会停一两帧。菜单板、设置、登录、搜索和判定详情第一次出现时，
   生成文字还要 10–45 ms（Vita3K 上测得，真机更长）。
 - 没有做：名牌的动画图层、在线封面和 JPEG 封面、登录过期提示、入口的「关于」、暂停菜单里练习模式的选项。账号圈上是徽章，不是咚酱的静止像。
+
+## 演奏页三处问题；补齐名牌、封面、练习模式、「关于」（2026-12-23 08:4x，macOS）
+
+### 三处问题的原因
+- 背景在第一个音符前不动：`bfda418` 及更早的版本用歌曲时间驱动舞台，开场前它是负数，被夹成 0。上一轮（`59bf6b9`）已改为帧时钟，这一轮在主机和 Vita3K 里确认。
+- 抽搐：音频时钟按缓冲区跳，每步 10.67 ms，音符和舞者跟着抖。改为移植上游的歌曲时钟（`Core/SongClock.cs`、`Core/AudioLockedClock.cs`）。
+  用户没有说明是哪一张贴图；素材数据本身没有跳变，另一个可能（crowd）上一轮已移除。
+- 满魂后的黑线：彩虹魂槽的 8 格在图集里紧贴，双线性采样读到上一格最下面的黑行。`cel_uv` 向内收半个纹素，演奏、结算和难度图标都用它。
+  画面最上、最下各两行原来露出底色，现在重复相邻的行。
+
+### 上游依据
+- 练习：`Play/PracticeMode.cs`、`Core/PracticeProgress.cs` 13–20（回滚 0.2 s，准备 2 s）、`Play/PracticeView.cs`、`Play/PracticeTimingReview.cs`、
+  `Play/PauseMenuView.cs` 447、512，`Play/PlayScene.ModeSwitch.cs` 48，`Assets/Scenes/Play/Play.Practice.unity`。
+- 名牌：`Scenes/NameplateView.cs`、`PlateComposition.cs`、`NameplateLayers.cs`、`Online/NameplateDownloads.cs` 35–44。
+- 封面、头像：`Scenes/SongJackets.cs` 25–31，`Multi/MultiAvatars.cs`。登录过期：`Scenes/EntryScene.cs` 125。
+- 关于：`Scenes/EntryAbout.cs` 19–21、50–84，`RoundButton.cs`、`PressedFace.cs`，`Online/GitHubProject.cs` 25–26、92。
+
+### 改动
+- 练习模式（`practice.c`、`pause_menu.c`）：入口第四块板；选小节、速度、分歧路线，准备两秒后开始；判定回看；普通演奏与练习互相切换；暂停菜单的演奏选项和背景图开关。
+- 名牌（`plate_set.cpp`、`plate.c`）：从曲库网站取得套件，按上游的图层和动画绘制。
+- 图片（`pictures.cpp`、`webp.cpp`）：后台线程解码 PNG、JPEG、WebP；选曲和难度面板显示在线封面；账号圈显示头像或咚酱静止像。
+- 入口：登录过期提示；版本号、反馈和 GitHub 按钮、Star 数（`about.c`）。Star 数向 `api.github.com` 匿名查询，10 分钟内最多一次，失败时保留上次的数。
+- 停顿：分类背景、难度底图、菜单板在后台解码；面板文字在遮幕后预先生成。
+- `optimize_assets.py`：打包 `Resources/About` 的三个图标；`box_chara` 按一半尺寸存。
+
+### 验证
+- 主机：文件夹曲库 `build/verify52` `score=1000230 good=77 max_combo=77`；内置谱面 `build/verify53` `score=1005500 good=131 ok=0 bad=0 rolls=99 max_combo=131`；
+  都是 `Result -> wheel OK`、`practice OK`。两条基准都没变。
+- 单元测试（AddressSanitizer）全过：`practice_test`、`online_test` 86、`wheel_test` 78、`result_seq_test` 38、`branch_test`、`note_kinds_test`、`don_scene_test`、
+  `ui_font_test`、`song_clock_test`；`webp_test` 73 张图与参考解码一致（之后没有再改 WebP）。
+- 过场：`curtain_check.py` 66 帧，平均差最大 0.89。上下各两行不在上游的布局里，移植版改为重复相邻行，所以脚本不再比较它们。
+- Vita3K：第一个音符前背景和舞者在动；满魂截图两张没有黑线；练习的菜单、演奏、回看正常；封面和名牌能显示；Star 数取得成功；约 60 帧。
+- 停顿（Vita3K，前 → 后）：设置面板 58 → 10 ms 以内；登录面板 45、菜单板 10–20 → 不再出现；换分类 44–56 → 多数 14 ms 以内；确定难度 60 + 51 → 不再出现。
+- VPK：**64,399,063 字节，SHA-256 `c59ff2c2535f8d4baa3bb9557f070bb26d38d10b762d16c11b7e34475a321924`**，727 条目。已装进 Vita3K，`eboot.bin` 的 SHA-256 一致
+  （`36cb2038b3db58085097ae56b52d059dc130fa99358f2fc71545de3565e88c7b`）。
+
+### 没有验证
+- 真机全部没有测过，包括打开浏览器（`sceAppMgrLaunchAppByUri`）、后台解码和新的歌曲时钟。
+- 按钮打开网页只在主机测试里核对了地址，Vita3K 里没有点过。
+- 没有用真实账号登录过，所以登录后的头像和名牌只用测试数据核对。练习变速时的声音没有用耳朵听过。
+- 任务说明里的 `good=456` 基准谱面不在仓库里，没有跑。
+
+### 仍存差异
+- 名牌只下载身上用到的文件（上游全部下载）；套件到达前只显示名字；没有做升段特效和空白标签。
+- 封面在内存里留 12 张（上游 24）；咚酱静止像是默认外观；鼓声选项只有太鼓和静音；判定回看总是打开。
+- 分类背景要等图片解码完才开始渐变。难度面板第一次打开仍停约 27–37 ms，新出现的在线曲名 10–43 ms（Vita3K）。
+- 版本号是移植版自己的（v0.40）；SELECT 切换自动演奏是移植版自己的功能。
+- 没有做：背景影片、歌词、MP3 歌曲、成绩上传。

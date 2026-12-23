@@ -4,8 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "don3d.h"
 #include "draw.h"
 #include "game.h"
+#include "pictures.h"
 #include "ui_font.h"
 
 // LoginPanel's places
@@ -248,7 +250,7 @@ static void choice(float x, float y, float w, float h, int selected, float a) {
   if (selected) panel_rim(x, y, w, h, 18, with_alpha(GLASS_ACCENT, a));
 }
 
-// The first letter of a name on a disc, where upstream has the account's picture.
+// The first letter of a name on a disc: an account without a picture, or whose picture is on its way.
 static void emblem(float cx, float cy, float size, const char* name, float a) {
   char first[8] = {0};
   int n = 1;
@@ -276,7 +278,7 @@ static void draw_ring(const LoginPanel* p, float a) {
       panel_stroke(at.x - 32 * s, cy, 64 * s, 8 * s, 0, with_alpha(GLASS_INK, alpha));
       panel_stroke(at.x, cy - 32 * s, 64 * s, 8 * s, 90, with_alpha(GLASS_INK, alpha));
     } else {
-      emblem(at.x, cy, 160 * s, item == LOGIN_GUEST ? "客" : p->accounts[item - LOGIN_ACCOUNTS].nickname, alpha);
+      don3d_still(at.x, at.y, s, alpha);
     }
   }
   const int shown = front(p);
@@ -351,7 +353,9 @@ void login_draw(const LoginPanel* p) {
   }
   if (p->stage == LOGIN_ASK_SAVE) {
     const char* name = p->login.who.nickname[0] ? p->login.who.nickname : p->login.who.username;
-    emblem(RIGHT_X + RIGHT_W * 0.5f, 338, 96, name, a);
+    GfxTexture* face = pictures_get(p->login.picture, 128, 1);  // LoginPanel.Avatar
+    if (face) gfx_texture_draw(face, DSX(RIGHT_X + RIGHT_W * 0.5f - 48), DSY(290), DSW(96), DSH(96), white_a(a));
+    else emblem(RIGHT_X + RIGHT_W * 0.5f, 338, 96, name, a);
     centred(446, 40, ink, name);
     centred(528, 32, ink, "要把这个账号保存在本机吗？");
     for (int i = 0; i < 2; ++i) {

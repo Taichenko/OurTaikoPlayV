@@ -58,8 +58,13 @@ add_executable(${PROJECT_NAME}
   src/gfx_vita2d.c
   src/audio_vita.c
   src/game.c
+  src/song_clock.c
+  src/practice.c
+  src/pause_menu.c
+  src/about.c
   src/skin.c
   src/otanim.c
+  src/plate.c
   src/stage.c
   src/don3d.c
   src/branch.c
@@ -79,6 +84,9 @@ add_executable(${PROJECT_NAME}
   src/bench_vita.c
   src/songlib.cpp
   src/online.cpp
+  src/plate_set.cpp
+  src/pictures.cpp
+  src/webp.cpp
   src/json.cpp
   src/net.cpp
   src/net_crypto.cpp
@@ -91,7 +99,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja
 )
 
-target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB)
+string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
+target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
 # For runs nobody plays (port/scripts/run-vita3k-mac.sh): presses, touches and pictures by a script.
 option(OTPV_BENCH "Follow ux0:data/ourtaiko/bench.txt" OFF)
 if(OTPV_BENCH)

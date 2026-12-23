@@ -1,3 +1,4 @@
+#include <psp2/appmgr.h>
 #include <psp2/touch.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/stat.h>
@@ -7,6 +8,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
 #include <malloc.h>
+#include <math.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -17,6 +19,7 @@
 #include "keyboard_vita.h"
 #include "online.h"
 #include "skin.h"
+#include "song_clock.h"
 #include "stage.h"
 #include "text.h"
 #include "ui_font.h"
@@ -79,9 +82,15 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_RESUME_SONG:
       audio_song_pause(0);
       break;
+    case OTPV_ACT_SEEK_SONG:
+      audio_song_seek(offset_ms, score / 10.0);
+      break;
     case OTPV_ACT_SAVE_SCORE:
       songlib_save_score(SCORES_PATH, song, slot, score, crown, rank,
                          (const int[4]){g_game.good, g_game.ok, g_game.bad, g_game.rolls});
+      break;
+    case OTPV_ACT_OPEN_PAGE:
+      sceAppMgrLaunchAppByUri(0x20000, ogg_path);
       break;
     case OTPV_ACT_TYPE_KEYWORD:
       if (!keyboard_open("歌曲搜索", ogg_path)) game_typed(&g_game, NULL);
@@ -243,7 +252,26 @@ int main(void) {
     g_game.held = map_buttons(prev_btn);
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     const uint64_t frame_us = sceKernelGetProcessTimeWide();
-    game_update(&g_game, dt, audio_song_time_ms(), use_audio_clk, map_buttons(edge));
+    // SongClock.cs; it is told where the music was when the frame's time was taken.
+    static SongClock clock;
+    static int clock_runs = 0;
+    double song_ms = 0;
+    const double rate = g_game.song_rate;
+    if (!use_audio_clk) clock_runs = 0;
+    else if (clock_runs) {
+      // It runs on the console's time: the song's, by how fast practice plays it.
+      const double heard = audio_song_time_ms() / rate - (double)(sceKernelGetProcessTimeWide() - now_us) / 1000.0;
+      song_ms = 1000.0 * rate * song_clock_tick(&clock, (double)now_us / 1e6, heard / 1000.0);
+    }
+    game_update(&g_game, dt, song_ms, clock_runs, map_buttons(edge));
+    if (g_game.screen == OTPV_SCREEN_PLAY && g_game.song_running && !g_game.paused && !clock_runs) {
+      // Until the music has begun half of the silence before it is there to meet it.
+      const double pace = 1000.0 * g_game.song_rate;
+      const double at = g_game.song_ms / pace + g_game.played.audio_offset_ms / 1000.0;
+      const double silence = g_game.chart.offset_ms / pace - at;
+      song_clock_start(&clock, (double)now_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
+      clock_runs = 1;
+    }
     play_menu_music();
 
     // SongEnd.Fade: the play screen's ending plays over the music, which fades linearly to 0

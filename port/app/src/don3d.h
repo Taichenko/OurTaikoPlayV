@@ -85,6 +85,9 @@ int don3d_frames(int anim_id);
 // page sliding), faded by alpha.
 void don3d_draw(void);
 void don3d_draw_at(float dx, float alpha);
+// DonStill: the Don in its rest pose, for don3d_still to show any number of times: feet at (x, y).
+void don3d_place_still(void);
+void don3d_still(float x, float y, float scale, float alpha);
 
 #ifdef __cplusplus
 }

@@ -1,9 +1,11 @@
 #include "skin.h"
-#include "asset_io.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "asset_io.h"
+#include "pictures.h"
 
 #define SKIN_MAX_ENTRIES 512
 
@@ -69,48 +71,7 @@ void skin_evict(const char* prefix) {
   g_count = out;
 }
 
-// Single resident sibling PNG, including negative caching for missing covers.
-GfxTexture* skin_jacket(const char* chart_path) {
-  static char previous[256];
-  static GfxTexture* cover;
-  if (!chart_path) chart_path = "";
-  if (!strcmp(previous, chart_path)) return cover;
-  if (cover) gfx_texture_free(cover);
-  cover = NULL;
-  snprintf(previous, sizeof previous, "%s", chart_path);
-  char path[400];
-  snprintf(path, sizeof path, "%s", previous);
-  char* ext = strrchr(path, '.');
-  if (!ext) {
-    size_t n = strlen(path);
-    if (n + 4 >= sizeof path) return NULL;
-    strcat(path, ".png");
-  } else {
-    char* e = ext + 1;
-    if ((e[0]=='p'||e[0]=='P') && (e[1]=='n'||e[1]=='N') && (e[2]=='g'||e[2]=='G')) {
-      /* already a PNG */
-    } else if ((e[0]=='t'||e[0]=='T') && (e[1]=='j'||e[1]=='J') && (e[2]=='a'||e[2]=='A')) {
-      strcpy(ext, ".png");
-    } else {
-      return NULL;
-    }
-  }
-  FILE* f = asset_open(path);
-  if (!f) return NULL;
-  unsigned char h[24];
-  size_t n = fread(h, 1, sizeof h, f);
-  fclose(f);
-  if (n != sizeof h || memcmp(h, "\211PNG\r\n\032\n", 8) || memcmp(h+12,"IHDR",4)) return NULL;
-  for (int i=16; i<=20; i+=4) {
-    unsigned size = h[i+2]*256u + h[i+3];
-    if (h[i] || h[i+1] || !size || size > 1024) return NULL;
-  }
-  cover = gfx_texture_load(path);
-  return cover;
-}
-
 void skin_shutdown(void) {
-  skin_jacket(NULL);
   for (int i = 0; i < g_count; ++i) {
     if (g_entries[i].tex) gfx_texture_free(g_entries[i].tex);
     g_entries[i].tex = NULL;
@@ -121,16 +82,94 @@ void skin_shutdown(void) {
   g_clock = 0;
 }
 
-GfxTexture* skin_get(const char* rel) {
-  if (!rel || !*rel) return NULL;
+static SkinEntry* entry_of(const char* rel) {
   ++g_clock;
   const unsigned int hash = hash_of(rel);
   for (int i = 0; i < g_count; ++i) {
     if (g_entries[i].hash == hash && strcmp(g_entries[i].rel, rel) == 0) {
       g_entries[i].used = g_clock;
-      return g_entries[i].tex;
+      return &g_entries[i];
     }
   }
+  return NULL;
+}
+
+static void entry_add(const char* rel, GfxTexture* t) {
+  const unsigned int bytes = (unsigned int)gfx_texture_width(t) * (unsigned int)gfx_texture_height(t) * 4u;
+  while (g_count > 0 && (g_bytes + bytes > SKIN_BUDGET_BYTES || g_count >= SKIN_MAX_ENTRIES))
+    evict_oldest();
+  SkinEntry* e = &g_entries[g_count++];
+  snprintf(e->rel, sizeof e->rel, "%s", rel);
+  e->hash = hash_of(rel);
+  e->tex = t;
+  e->used = g_clock;
+  e->bytes = bytes;
+  g_bytes += bytes;
+}
+
+// ---------------------------------------------------------------- ahead of time
+enum { FREE, ASKED, DECODED };
+typedef struct {
+  int state;  // the thread sets DECODED, everything else happens on the game's
+  char rel[160], path[420];
+  uint32_t* px;  // NULL: it cannot be read
+  int w, h;
+} Ahead;
+static Ahead g_ahead[2];
+
+static void decode_ahead(void* arg) {
+  Ahead* a = (Ahead*)arg;
+  FILE* f = asset_open(a->path);
+  if (f) {
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    void* data = size > 0 ? malloc((size_t)size) : NULL;
+    fseek(f, 0, SEEK_SET);
+    if (data && fread(data, 1, (size_t)size, f) == (size_t)size) a->px = pictures_decode(data, (int)size, &a->w, &a->h);
+    free(data);
+    fclose(f);
+  }
+  __atomic_store_n(&a->state, DECODED, __ATOMIC_RELEASE);
+}
+
+static void take(Ahead* a) {
+  if (!entry_of(a->rel)) {
+    GfxTexture* t = a->px ? gfx_texture_create(a->px, a->w, a->h) : NULL;
+    if (t) entry_add(a->rel, t);
+    else skin_get(a->rel);
+  }
+  free(a->px);
+  a->px = NULL;
+  a->state = FREE;
+}
+
+int skin_want(const char* rel) {
+  Ahead* unused = NULL;
+  for (int i = 0; i < 2; ++i) {
+    Ahead* a = &g_ahead[i];
+    const int state = __atomic_load_n(&a->state, __ATOMIC_ACQUIRE);
+    if (state == DECODED) {
+      take(a);
+      return !strcmp(a->rel, rel);  // one a frame, as they are large
+    }
+    if (state == FREE) unused = a;
+    else if (!strcmp(a->rel, rel)) return 0;
+  }
+  if (entry_of(rel)) return 1;
+  if (!unused) return 0;
+  snprintf(unused->rel, sizeof unused->rel, "%s", rel);
+  snprintf(unused->path, sizeof unused->path, "%s/%s", g_root, rel);
+  unused->state = ASKED;
+  pictures_run(decode_ahead, unused);
+  if (__atomic_load_n(&unused->state, __ATOMIC_ACQUIRE) != DECODED) return 0;
+  take(unused);
+  return 1;
+}
+
+GfxTexture* skin_get(const char* rel) {
+  if (!rel || !*rel) return NULL;
+  const SkinEntry* known = entry_of(rel);
+  if (known) return known->tex;
 
   char path[512];
   snprintf(path, sizeof path, "%s/%s", g_root, rel);
@@ -139,16 +178,6 @@ GfxTexture* skin_get(const char* rel) {
     fprintf(stderr, "skin: missing %s\n", path);
     return NULL;
   }
-  unsigned int bytes = (unsigned int)gfx_texture_width(t) * (unsigned int)gfx_texture_height(t) * 4u;
-  while (g_count > 0 && (g_bytes + bytes > SKIN_BUDGET_BYTES || g_count >= SKIN_MAX_ENTRIES))
-    evict_oldest();
-
-  snprintf(g_entries[g_count].rel, sizeof g_entries[g_count].rel, "%s", rel);
-  g_entries[g_count].hash = hash;
-  g_entries[g_count].tex = t;
-  g_entries[g_count].used = g_clock;
-  g_entries[g_count].bytes = bytes;
-  ++g_count;
-  g_bytes += bytes;
+  entry_add(rel, t);
   return t;
 }
