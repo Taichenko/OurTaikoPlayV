@@ -142,15 +142,15 @@ LoginAct login_input(LoginPanel* p, uint32_t pressed) {
 
 // ---------------------------------------------------------------- the ring
 
-typedef struct { float x, y, scale, near; } Pedestal;
+typedef struct { float x, y, scale, around; } Pedestal;
 
 static Pedestal pedestal(const LoginPanel* p, int item) {
   const float turn = ahead(p, (float)item) * TWO_PI / (float)ring_count(p);
   Pedestal at;
-  at.near = (cosf(turn) + 1) * 0.5f;
+  at.around = (cosf(turn) + 1) * 0.5f;
   at.x = RING_X + RING_RADIUS * sinf(turn);
-  at.y = RING_Y - RING_RISE * (1 - at.near);
-  at.scale = 0.44f + (0.72f - 0.44f) * at.near;
+  at.y = RING_Y - RING_RISE * (1 - at.around);
+  at.scale = 0.44f + (0.72f - 0.44f) * at.around;
   return at;
 }
 
@@ -158,7 +158,7 @@ static Pedestal pedestal(const LoginPanel* p, int item) {
 static void by_depth(const LoginPanel* p, int order[LOGIN_ACCOUNTS + ONLINE_MAX_ACCOUNTS]) {
   for (int i = 0; i < ring_count(p); ++i) {
     int k = i;
-    for (; k > 0 && pedestal(p, order[k - 1]).near > pedestal(p, i).near; --k) order[k] = order[k - 1];
+    for (; k > 0 && pedestal(p, order[k - 1]).around > pedestal(p, i).around; --k) order[k] = order[k - 1];
     order[k] = i;
   }
 }
@@ -268,7 +268,7 @@ static void draw_ring(const LoginPanel* p, float a) {
   for (int k = 0; k < ring_count(p); ++k) {
     const int item = order[k];
     const Pedestal at = pedestal(p, item);
-    const float s = at.scale, alpha = a * (0.4f + 0.6f * at.near), cy = at.y - 120 * s;
+    const float s = at.scale, alpha = a * (0.4f + 0.6f * at.around), cy = at.y - 120 * s;
     const int faces = item == front(p);
     panel_dot(at.x, at.y, 190 * s, 54 * s, with_alpha(faces ? GLASS_LIT : GLASS_FAINT, alpha));
     if (faces) panel_ring(at.x, at.y, 198 * s, 60 * s, with_alpha(GLASS_ACCENT, alpha));

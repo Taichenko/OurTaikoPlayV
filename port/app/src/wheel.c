@@ -616,8 +616,8 @@ int wheel_swipe(Wheel* w, double now) {
   choose_near(w);
   const double blend = cubic_out((now - w->swipe.started_at) / MOVE_MS);
   for (int k = 0; k < w->near_count; ++k) {
-    WheelBoard* b = &w->boards[w->near[k]];
-    const double row = row_of(w, w->near[k]) - w->swipe.offset;
+    WheelBoard* b = &w->boards[w->near_rows[k]];
+    const double row = row_of(w, w->near_rows[k]) - w->swipe.offset;
     b->position = b->move_from + (CENTRE_Y + row * ROW_PITCH - b->move_from) * blend;
     b->cross = b->cross_from + (CENTRE_X + row * ROW_CURVE - b->cross_from) * blend;
   }
@@ -630,12 +630,12 @@ int wheel_swipe(Wheel* w, double now) {
 static void choose_near(Wheel* w) {
   w->near_count = 0;
   if (w->count <= 2 * WHEEL_NEAR + 1) {
-    while (w->near_count < w->count) { w->near[w->near_count] = w->near_count; ++w->near_count; }
+    while (w->near_count < w->count) { w->near_rows[w->near_count] = w->near_count; ++w->near_count; }
     return;
   }
   // Round the wheel's end the last boards are in it too; they come after the first ones.
   const int first = w->focused - WHEEL_NEAR, last = w->focused + WHEEL_NEAR;
-#define ADD(from, to) for (int i = (from); i <= (to); ++i) w->near[w->near_count++] = i
+#define ADD(from, to) for (int i = (from); i <= (to); ++i) w->near_rows[w->near_count++] = i
   if (last >= w->count) ADD(0, last - w->count);
   ADD(first < 0 ? 0 : first, last >= w->count ? w->count - 1 : last);
   if (first < 0) ADD(w->count + first, w->count - 1);
@@ -660,7 +660,7 @@ void wheel_update(Wheel* w, double now) {
   const int everywhere = now <= w->closing_until;
   const int looked = everywhere ? w->count : w->near_count;
   for (int k = 0; k < looked; ++k) {
-    const int i = everywhere ? k : w->near[k];
+    const int i = everywhere ? k : w->near_rows[k];
     const WheelBoard* b = &w->boards[i];
     advance(w, i, now);
     if (i == w->focused || b->open <= 0 || gap_count == 63) continue;
@@ -673,7 +673,7 @@ void wheel_update(Wheel* w, double now) {
   gaps[gap_count].position = focus->position;
   gaps[gap_count++].weight = fmax(focus->open, fmin(gap_reserve(w, now), fmax(0, 1 - others)));
   for (int k = 0; k < w->near_count; ++k) {
-    WheelBoard* b = &w->boards[w->near[k]];
+    WheelBoard* b = &w->boards[w->near_rows[k]];
     double shift = 0;
     for (int g = 0; g < gap_count; ++g) {
       const double d = b->position - gaps[g].position;

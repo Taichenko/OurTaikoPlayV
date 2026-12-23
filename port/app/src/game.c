@@ -3211,7 +3211,7 @@ static void tap(OtpvGame* g, int x, int y) {
   if (g->select_phase == 1) {
     // later boards are drawn over earlier ones
     for (int k = g->wheel.near_count - 1; k >= 0; --k) {
-      const int i = g->wheel.near[k];
+      const int i = g->wheel.near_rows[k];
       const WheelBoard* b = &g->wheel.boards[i];
       if (fabs(x - b->x) > 462 || fabs(y - b->y) > 64 + 94 * b->open) continue;
       if (i == g->wheel.focused) { select_confirm(g); return; }
@@ -4131,7 +4131,7 @@ static void render_select(const OtpvGame* g) {
   text_moving(wheel_scrolling(w, g->sel_ms) || wheel_swiping(w));
   for (int pass = 0; pass < 2; ++pass) {
     for (int k = 0; k < w->near_count; ++k) {
-      const int i = w->near[k];
+      const int i = w->near_rows[k];
       const WheelBoard* b = &w->boards[i];
       if (b->y <= -400 || b->y >= 1480 || b->alpha <= 0.002) continue;
       if (i == w->focused && g->select_phase != 1) continue;  // the course panel stands for it

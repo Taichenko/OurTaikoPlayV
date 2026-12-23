@@ -1364,3 +1364,19 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 外传代码用 Vita 的系统键盘输入，提示文字是移植版自己写的。
 - 在线段位列表晚到时会重建分页；段位里的歌曲仍会下载背景图，但不显示；结算第二页完全不透明后不再画下面的曲目板。
 - 不做：背景影片、双人。
+
+## Windows 主机回归与跨平台编译修复（2026-12-24）
+
+- 拉取 `c829590` 后在本机（Windows 11，VitaSDK 2026.08 / GCC 15.2）重新准备素材
+  （`OTPV_UPSTREAM=C:/Temp/otp-upstream` @ `05c0c88`，皮肤 `C:/Temp/OTPlayNijiiroSkin`）验证：
+  - 修了两处 Windows 主机编译问题：`wheel.h` 的成员 `near` 与 Windows 头文件的 `near` 宏冲突
+    （改名 `near_rows`，`login.c` 里 `Pedestal.near` 同步改为 `around`）；
+    `online.cpp` 的 `mkdir(path, 0777)` 在 MinGW 下只有一个参数（`_WIN32` 分支用 `_mkdir`）。
+  - `vdpm install curl openssl-1.1.1 zstd` 后，Windows 下 CMake + VitaSDK 交叉编译通过。产物
+    `build/vita-win/OurTaikoPlayV.vpk` 为 **77,019,535 字节，SHA-256
+    `148225401E16337A529B1FE31FF5106843C7D347736BABCAEC29BD43B8837B26`**；其中 `eboot.bin`
+    的 SHA-256 与 macOS 构建一致（`7025efd4…`，1169 条目）。
+  - 主机 preview（内置谱面，不传 `-Songs`）通过：`songs=5 final_screen=3 score=1005500
+    good=131 ok=0 bad=0 rolls=99 max_combo=131`、`Result -> wheel OK`、`practice OK`，与文档
+    中的基准一致。旧的 `-Songs C:/Temp/otp-reference01/Songs`（6 首）不适用于这一版的滑动
+    测试步骤（`main_host.c:334`，exit 18）；那一版测试按内置谱面 / 文件夹曲库两组设计。

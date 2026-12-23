@@ -22,6 +22,13 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(_WIN32)
+#include <direct.h>
+static void otpv_mkdir(const char* p) { _mkdir(p); }
+#else
+static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
+#endif
+
 #ifdef __vita__
 #include <psp2/kernel/threadmgr.h>
 #endif
@@ -1231,7 +1238,7 @@ std::string upload_path(const std::string& key) { return g.dir + "/scores/" + ke
 
 void load_uploads() {
   const std::string folder = g.dir + "/scores";
-  mkdir(folder.c_str(), 0777);
+  otpv_mkdir(folder.c_str());
   std::vector<std::string> names;
   if (DIR* dir = opendir(folder.c_str())) {
     while (const dirent* entry = readdir(dir)) names.push_back(entry->d_name);
@@ -1696,7 +1703,7 @@ int online_start(const char* data_dir, const char* ca_file, const char* secret) 
   if (g.started || !data_dir || !net_start(ca_file ? ca_file : "")) return 0;
   g.dir = std::string(data_dir) + "/online";
   g.secret = secret ? secret : "";
-  mkdir(g.dir.c_str(), 0777);
+  otpv_mkdir(g.dir.c_str());
   g.accounts.clear();
   g.current = Account();
   g.session.clear();

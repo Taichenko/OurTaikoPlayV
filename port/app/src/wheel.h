@@ -51,7 +51,7 @@ typedef struct {
   int searching;                      // the folders are a search's results
   int change;                         // counts the folders opened and closed
 
-  int near[2 * WHEEL_NEAR + 1], near_count;  // in the wheel's order
+  int near_rows[2 * WHEEL_NEAR + 1], near_count;  // in the wheel's order
   double updated_at;
   double closing_until;               // a board may be closing anywhere on the wheel until then
 
