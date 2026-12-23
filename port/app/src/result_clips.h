@@ -2,55 +2,7 @@
 #ifndef OTPV_RESULT_CLIPS_H
 #define OTPV_RESULT_CLIPS_H
 
-// Linear keyframe track: interleaved (frame, value) float pairs, clamped outside.
-typedef struct { const float* keys; int n; float first; float last; } OtpvLumen;
-
-static const float otpv_fb_cursor_sy_keys[] = {
-   0.0000f,0.2167f,8.0000f,0.2167f,13.0000f,1.0000f,33.0000f,1.0000f,38.0000f,0.2167f,44.0000f,
-   0.2167f,45.0000f,1.0000f,50.0000f,1.0000f,
-};
-static const OtpvLumen otpv_fb_cursor_sy = {otpv_fb_cursor_sy_keys, 8, 0.0f, 50.0f};
-
-static const float otpv_fb_cursor_a_keys[] = {
-   0.0000f,0.0000f,8.0000f,0.0000f,13.0000f,1.0000f,33.0000f,1.0000f,38.0000f,0.0000f,44.0000f,
-   0.0000f,45.0000f,0.1992f,50.0000f,0.3008f,
-};
-static const OtpvLumen otpv_fb_cursor_a = {otpv_fb_cursor_a_keys, 8, 0.0f, 50.0f};
-
-static const float otpv_fb_board_sy_keys[] = {
-   0.0000f,0.2168f,8.0000f,0.2168f,13.0000f,1.0000f,33.0000f,1.0000f,38.0000f,0.2168f,44.0000f,
-   0.2168f,45.0000f,1.0000f,50.0000f,1.0000f,
-};
-static const OtpvLumen otpv_fb_board_sy = {otpv_fb_board_sy_keys, 8, 0.0f, 50.0f};
-
-static const float otpv_fb_chara_tx_keys[] = {
-   0.0000f,-340.0000f,8.0000f,-340.0000f,9.0000f,-379.6000f,10.0000f,-410.4000f,11.0000f,
-   -432.4000f,12.0000f,-445.6000f,13.0000f,-450.0000f,14.0000f,-448.9000f,15.0000f,-445.5500f,
-   16.0000f,-440.0000f,30.0000f,-440.0000f,31.0000f,-438.0000f,32.0000f,-432.0000f,33.0000f,
-   -422.0000f,34.0000f,-408.0000f,35.0000f,-390.0000f,44.0000f,-390.0000f,45.0000f,-440.0000f,
-   50.0000f,-440.0000f,
-};
-static const OtpvLumen otpv_fb_chara_tx = {otpv_fb_chara_tx_keys, 19, 0.0f, 50.0f};
-
-static const float otpv_fb_chara_a_keys[] = {
-   0.0000f,0.0000f,8.0000f,0.0000f,9.0000f,0.3594f,10.0000f,0.6406f,11.0000f,0.8398f,12.0000f,
-   0.9609f,13.0000f,1.0000f,14.0000f,1.0000f,15.0000f,1.0000f,16.0000f,1.0000f,30.0000f,1.0000f,
-   31.0000f,0.9609f,32.0000f,0.8398f,33.0000f,0.6406f,34.0000f,0.3594f,35.0000f,0.0000f,
-   44.0000f,0.0000f,45.0000f,1.0000f,50.0000f,1.0000f,
-};
-static const OtpvLumen otpv_fb_chara_a = {otpv_fb_chara_a_keys, 19, 0.0f, 50.0f};
-
-static const float otpv_fb_intro_a_keys[] = {
-   0.0000f,0.0000f,13.0000f,0.0000f,18.0000f,1.0000f,30.0000f,1.0000f,35.0000f,0.0000f,44.0000f,
-   0.0000f,45.0000f,1.0000f,50.0000f,1.0000f,
-};
-static const OtpvLumen otpv_fb_intro_a = {otpv_fb_intro_a_keys, 8, 0.0f, 50.0f};
-
-static const float otpv_fb_title_ty_keys[] = {
-   0.0000f,0.0000f,8.0000f,0.0000f,13.0000f,-94.0000f,33.0000f,-94.0000f,38.0000f,0.0000f,
-   44.0000f,0.0000f,45.0000f,-94.0000f,50.0000f,-94.0000f,
-};
-static const OtpvLumen otpv_fb_title_ty = {otpv_fb_title_ty_keys, 8, 0.0f, 50.0f};
+#include "lumen.h"
 
 static const float otpv_judge_sx_keys[] = {
    25.0000f,1.3000f,29.0000f,1.0000f,
@@ -163,9 +115,6 @@ static const float otpv_msg_a_keys[] = {
 };
 static const OtpvLumen otpv_msg_a = {otpv_msg_a_keys, 10, 35.0f, 44.0f};
 
-#define OTPV_FB_SELECT_ON 5.0f
-#define OTPV_FB_ON 20.0f
-#define OTPV_FB_SELECT_OFF 30.0f
 #define OTPV_HS_START 5.0f
 #define OTPV_CROWN_START 5.0f
 #define OTPV_CROWN_END 120.0f

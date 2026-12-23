@@ -126,6 +126,8 @@ typedef struct {
   int best_score;
   int best_crown;     // 0 none, 1 clear, 2 full combo, 3 donderful combo
   int best_rank;      // 0 none, 1 white..7 rainbow(极)
+  int best_counts[4]; // 良 可 不可 連打 of the best score
+  int has_counts;     // a best kept before the counts were stored has none
   uint64_t score_key;
   int has_branch;     // chart has #BRANCHSTART
 } OtpvCourseInfo;
@@ -138,7 +140,9 @@ typedef struct {
   char subtitle[96];
   char maker[128];
   char genre[48];
-  int genre_color_idx;  // 0..7 Nijiiro genre palette
+  int genre_frame;      // OnlineManager.GenreFrame: the board and backdrop it wears (0..8)
+  int folder;           // index into the library's folders
+  double demo_start;    // DEMOSTART, seconds
   double bpm;
   double offset_sec;
   char ogg_path[256];
@@ -148,6 +152,15 @@ typedef struct {
   int num_courses;
   OtpvCourseInfo courses[OTPV_MAX_COURSES];
 } OtpvSongEntry;
+
+// SongFolder: folder 0 is the Local source; the others are the library's box.def folders, each
+// followed by the folders inside it.
+#define OTPV_MAX_FOLDERS 64
+typedef struct {
+  char title[96];
+  int genre;   // GenreFrame, 0 for none
+  int parent;  // -1 for the source folder
+} OtpvFolder;
 
 typedef struct {
   OtpvNote* notes;
@@ -179,7 +192,8 @@ typedef struct {
   int has_branch;
 } OtpvLoadedChart;
 
-int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs);
+int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvFolder* folders,
+                 int* folder_count);
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out);
 void songlib_free_chart(OtpvLoadedChart* c);
 // NoteMoji.Assign, after the options changed the notes' kinds (PlayOptions.cs).
@@ -187,7 +201,7 @@ void songlib_assign_moji(OtpvLoadedChart* c);
 
 void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count);
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
-                        int score, int crown, int rank);
+                        int score, int crown, int rank, const int counts[4]);
 
 #ifdef __cplusplus
 }

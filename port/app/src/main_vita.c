@@ -18,6 +18,8 @@
 #define SONGS_DIR   "ux0:data/ourtaiko/songs"
 #define SCORES_PATH "ux0:data/ourtaiko/scores.bin"
 
+static OtpvGame g_game;
+
 static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, double offset_ms,
                           OtpvSongEntry* song, int slot, int score, int crown, int rank) {
   (void)user;
@@ -69,9 +71,15 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_song_pause(0);
       break;
     case OTPV_ACT_SAVE_SCORE:
-      songlib_save_score(SCORES_PATH, song, slot, score, crown, rank);
+      songlib_save_score(SCORES_PATH, song, slot, score, crown, rank,
+                         (const int[4]){g_game.good, g_game.ok, g_game.bad, g_game.rolls});
+      break;
+    case OTPV_ACT_STOP_COUNT_LOOP:
+      audio_stop_sfx(SFX_COUNT_LOOP);
       break;
     default:
+      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_VOICE_RESULT_PERFECT)
+        audio_play_sfx((OtSfxKind)(SFX_SKIP + (act - OTPV_ACT_SFX_SKIP)));
       break;
   }
   return 0;
@@ -94,7 +102,23 @@ static uint32_t map_buttons(uint32_t edge) {
   return out;
 }
 
-static OtpvGame g_game;
+// Starts and stops the menus' music and the preview as the game asks.
+static void play_menu_music(void) {
+  static const char* const MUSIC[] = {NULL, "app0:/data/sound/entry/bgm.ogg",
+                                      "app0:/data/sound/song_select/bgm.ogg",
+                                      "app0:/data/sound/result/bgm.ogg"};
+  static int music = OTPV_MUSIC_NONE, preview = -1;
+  audio_music_set_volume(g_game.music_muted ? 0.0f : 1.0f);
+  if (g_game.preview_song != preview) {
+    preview = g_game.preview_song;
+    if (preview < 0) audio_preview_play(NULL, 0.0);
+    else audio_preview_play(g_game.songs[preview].ogg_path, g_game.songs[preview].demo_start);
+  }
+  if (g_game.music != music) {
+    music = g_game.music;
+    audio_music_play(MUSIC[music]);
+  }
+}
 
 int main(void) {
   scePowerSetArmClockFrequency(444);
@@ -170,7 +194,10 @@ int main(void) {
     prev_touch = touching;
 
     const int use_audio_clk = (g_game.screen == OTPV_SCREEN_PLAY && !g_game.paused);
+    g_game.held = map_buttons(prev_btn);
+    g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     game_update(&g_game, dt, audio_song_time_ms(), use_audio_clk, map_buttons(edge));
+    play_menu_music();
 
     // SongEnd.Fade: the play screen's ending plays over the music, which fades linearly to 0
     // over the clip's duration (PlayScene.UpdateEnding).

@@ -3,6 +3,9 @@
 
 #include "songlib.h"
 #include "branch.h"
+#include "wheel.h"
+
+typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT } OtpvMusic;
 
 #ifdef __cplusplus
 extern "C" {
@@ -69,6 +72,27 @@ typedef enum {
   OTPV_ACT_SFX_ENDING_CLEAR,
   OTPV_ACT_SFX_ENDING_FULLCOMBO,
   OTPV_ACT_SFX_ENDING_DONDERFUL,
+  // in the order of audio.h's sounds after SFX_SKIP
+  OTPV_ACT_SFX_SKIP,
+  OTPV_ACT_SFX_VOICE_OPTIONS,
+  OTPV_ACT_SFX_VOICE_ENTER,
+  OTPV_ACT_SFX_ENTRY_START,
+  OTPV_ACT_SFX_COUNT_LOOP,
+  OTPV_ACT_SFX_COUNT_STOP,
+  OTPV_ACT_SFX_ACHIEVE_SOUL,
+  OTPV_ACT_SFX_DON_BIG,
+  OTPV_ACT_SFX_ATMOS_CLEAR,
+  OTPV_ACT_SFX_SCORE_RANK,
+  OTPV_ACT_SFX_CROWN_CLEAR,
+  OTPV_ACT_SFX_CROWN_FC,
+  OTPV_ACT_SFX_CROWN_DFC,
+  OTPV_ACT_SFX_VOICE_HIGH_SCORE,
+  OTPV_ACT_SFX_VOICE_FULL_COMBO,
+  OTPV_ACT_SFX_VOICE_RESULT_MISS,
+  OTPV_ACT_SFX_VOICE_RESULT_NEAR,
+  OTPV_ACT_SFX_VOICE_RESULT_SUCCESS,
+  OTPV_ACT_SFX_VOICE_RESULT_PERFECT,
+  OTPV_ACT_STOP_COUNT_LOOP,
 } OtpvActionType;
 
 typedef struct {
@@ -93,25 +117,41 @@ typedef struct {
   // Library
   OtpvSongEntry songs[OTPV_MAX_SONGS];
   int song_count;
-  int sel_song;
-  int sel_course;
-  int select_phase;   // 1 = song wheel, 2 = course cards
-  int select_view;    // 0 = song wheel, 1 = genre folders (+ random/back)
-  int folder_sel;     // selected row in genre folder view (0..genre_count+1: folders, random, back)
-  int genre_filter;   // -1 = all (local yellow), 0..genre_count-1 = active genre folder
-  char genre_names[12][48];  // library genre folders in scan order (SongSelectManager.Folders)
-  int genre_counts[12];      // songs per folder (folder.SongCount)
-  int genre_skin[12];        // Nijiiro palette index per folder (bar / backdrop skin)
-  int genre_count;
-  float folder_sel_at;       // time the folder wheel selection last changed (open animation)
-  int bg_genre;       // background strip index (0..9)
-  int prev_bg_genre;  // fading-out strip index
-  float bg_fade_t;    // 0..1 over GenreFadeMs (0.2s)
-  float wheel_offset, cursor_offset; // fractional slots
+  OtpvFolder folders[OTPV_MAX_FOLDERS];
+  int folder_count;
+  int sel_song;       // the song whose courses were last opened
+  int sel_course;     // index into its courses
+
+  // Song select (SongSelectManager, SongSelectScene): one wheel of folders and songs.
+  Wheel wheel;
+  double sel_ms;      // the scene's clock
+  int select_phase;   // 1 = browsing, 2 = choosing a course, 3 = decided (the start voice plays)
+  int select_drawing; // a random board's song is on its way
+  struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
+  int jacket_song, jacket_shown;  // the song whose picture is wanted, and the one drawn (-1: none)
+  float jacket_alpha;
+  int table_folder;   // the folder the score table counts, -1 before the first
+  int table_counts[10];
+  float table_alpha;
+  int best_song;      // whose best scores are listed, -1 for none
+  double best_since;
 
   // Entry menu
-  int entry_auto_mode;
+  int entry_auto_mode;     // the board in focus: 0 plays, 1 lets AUTO play
   int entry_joined;
+  double entry_ms;         // the scene's clock; the times below are on it, -1 before they come
+  double entry_joined_at, entry_shown_at, entry_selected_at;
+  int entry_announced;
+  struct {
+    float from[2], to[2];  // its slide between list slots
+    double slide_at, open_at;
+    int opening;
+  } entry_board[2];
+
+  // SceneSwitcher's cover between scenes: 0 none, 1 closing, 2 opening. No input while it is up.
+  int cover;
+  float cover_t;
+  OtpvScreen cover_to;
 
   // The menus' 3D Don (EntryDons, SongSelectScene.PlaceDons, ResultBoard.PlaceDon)
   int don_scene;         // OtpvDonScene it was placed for
@@ -129,11 +169,15 @@ typedef struct {
   int practice_mode;   // pause menu mode switch (visual/basic)
 
   // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
-  int diff_focus;        // -2 Back, -1 Modifier, 0..3 course column
+  int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
+  int diff_ura;          // the shared column shows Ura
   int diff_ura_presses;  // right presses on Oni/Ura column (10 flips)
-  int option_open;
-  int option_row;        // 0 Auto, 1 Speed, 2 Display, 3 Inverse, 4 Random, 5 Skip, 6 Neiro
-  float option_timer;    // seconds since panel opened (SlideMs 333.33)
+  double diff_ura_at;    // sel_ms of the last flip, -1 when it is over
+  int last_course;       // SceneSwitcher.LastDifficulty: the course last decided on, -1 for none
+  int option_open;       // until it has slid out
+  int option_closing;
+  int option_row;        // 7 confirmed; 0 Auto, 1 Speed, 2 Display, 3 Inverse, 4 Random, 5 Skip, 6 Neiro
+  float option_timer;    // seconds since the panel opened, or began to close (SlideMs 333.33)
   int opt_speed;         // tenths: 10 = x1.0 ... 40 = x4.0, wraps through 30 (same StepSpeed)
   int opt_display;       // ドロン: notes hidden
   int opt_inverse;       // あべこべ: notes colour swapped
@@ -142,7 +186,6 @@ typedef struct {
   int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
   float opt_nudge_timer; // counts down from 0.25s
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
-  int loading_started;   // chart loaded behind curtain
   float intro_curtain_t; // SongTransition opening half over the play scene
   int intro_curtain;
   int ending_active;     // EndingView clip over the stopped play screen
@@ -230,8 +273,6 @@ typedef struct {
   float stage_clear_alpha;   // StageBandView crossfade 0..1 toward the clear header (fade 0.25s)
   double expr_open_start, expr_fast_start, expr_angry_start;  // NoteExpression tier beats (NaN = not reached)
   int auto_flash_right;      // AUTO drum-flash hand alternation (PlayerLane.nextAutoRight)
-  float score_table_fade;    // ScoreTableView 0.15s fade
-  int score_table_last_id;
 
   // Timing offset diagnostics (for ResultAnalysisView TimingPage)
   double offset_sum;
@@ -247,6 +288,16 @@ typedef struct {
   int res_high_diff;   // ScoreDifference shown by the high-score plate (0 = no record)
   int res_page;       // 0 = 成绩, 1 = 判定详情
   float res_page_t;   // transition progress 0..1
+
+  // What the caller should be playing: the menus' music and song select's preview.
+  int music;           // OtpvMusic
+  int music_muted;
+  int preview_song;    // a song, or -1
+
+  // Set by the caller before each game_update: the buttons held down, and whether the voice of
+  // Entry's join or of a decided song still plays.
+  uint32_t held;
+  int voice_playing;
 
   // Callbacks
   OtpvCallbacks cb;

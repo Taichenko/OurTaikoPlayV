@@ -24,8 +24,25 @@ static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry
   (void)u; (void)a; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
   return 0;
 }
-static void step(uint32_t b) { game_update(&g, 1.0f / 60.0f, 0, 0, b); }
+static void step(uint32_t b) {
+  g.voice_playing = 0;
+  game_update(&g, 1.0f / 60.0f, 0, 0, b);
+}
 static void run(int frames) { while (frames-- > 0) step(0); }
+// Until the scene cover has opened on the next screen.
+static void until_screen(OtpvScreen screen) {
+  for (int i = 0; i < 600 && (g.screen != screen || g.cover); ++i) step(0);
+  if (g.screen != screen) s_fail |= printf("FAIL screen %d, not %d\n", g.screen, screen) > 0;
+}
+// From the wheel to a song's courses, through the folders it is in.
+static void to_courses(void) {
+  for (int i = 0; i < 400 && wheel_focus(&g.wheel)->kind != WHEEL_SONG; ++i) {
+    step(wheel_focus(&g.wheel)->kind == WHEEL_FOLDER ? OTPV_BTN_CIRCLE : OTPV_BTN_RIGHT);
+    run(20);
+  }
+  step(OTPV_BTN_CIRCLE);
+  run(60);
+}
 static void expect(const char* what, int want) {
   const int got = don3d_anim();
   printf("%s %-34s motion %d (want %d)\n", got == want ? "ok  " : "FAIL", what, got, want);
@@ -72,11 +89,13 @@ int main(int argc, char** argv) {
   expect("Entry, waiting", DON_ANIM_ENTRY_LOOP);
 
   step(OTPV_BTN_CIRCLE);
+  until_screen(OTPV_SCREEN_SELECT);
   expect("Select", DON_ANIM_SELECT_LOOP);
   run(100);
-  step(OTPV_BTN_CIRCLE);
+  to_courses();
   expect("Select, courses", DON_ANIM_SELECT_LOOP);
   while (g.diff_focus > -1) step(OTPV_BTN_LEFT);
+  while (g.diff_focus < -1) step(OTPV_BTN_RIGHT);
   step(OTPV_BTN_CIRCLE);
   expect("Select, options opened", DON_ANIM_SELECT_PANEL_UP);
   run(12);
@@ -103,7 +122,9 @@ int main(int argc, char** argv) {
 
   // The same song failed: no input at all.
   step(OTPV_BTN_CIRCLE);
-  step(OTPV_BTN_CIRCLE);
+  if (!g.cover) step(OTPV_BTN_CIRCLE);  // the first landed the reveal
+  until_screen(OTPV_SCREEN_SELECT);
+  to_courses();
   while (g.diff_focus < 0) step(OTPV_BTN_RIGHT);
   if (g.auto_play) step(OTPV_BTN_SELECT);
   step(OTPV_BTN_CIRCLE);

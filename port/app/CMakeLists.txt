@@ -63,6 +63,8 @@ add_executable(${PROJECT_NAME}
   src/stage.c
   src/don3d.c
   src/branch.c
+  src/wheel.c
+  src/lumen.c
   src/songlib.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja/tja.cpp
 )
@@ -107,7 +109,20 @@ file(COPY "${OTPV_FONT_DIR}" DESTINATION "${STAGE_DIR}/data")
 # They live under data/skin/select_nijiiro because the select renderer resolves them through skin_get().
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/select_nijiiro" DESTINATION "${STAGE_DIR}/data/skin")
 set(SOUND_ARGS)
-foreach(s don.ogg ka.ogg balloon_pop.ogg kusudama_pop.ogg adlib.ogg)
+# What audio_vita.c's SKIN_SOUNDS and main_vita.c's MUSIC name.
+foreach(s
+  don.ogg ka.ogg balloon_pop.ogg kusudama_pop.ogg adlib.ogg entry/select_mode.ogg
+  song_select/ura_switch.ogg song_select/cancel.ogg song_select/voice_start_song_1p.ogg
+  combo/50_1p.ogg combo/100_1p.ogg combo/200_1p.ogg combo/300_1p.ogg combo/400_1p.ogg
+  combo/500_1p.ogg combo/600_1p.ogg combo/700_1p.ogg combo/800_1p.ogg combo/900_1p.ogg
+  combo/1000_1p.ogg game/fail.ogg game/clear.ogg game/full_combo.ogg game/donderful_combo.ogg
+  song_select/skip.ogg song_select/voice_options_1p.ogg song_select/voice_enter.ogg
+  entry/entry_start_1p.ogg result/count_up_loop_c.ogg result/count_stop.ogg
+  result/achieve_tamashii_l.ogg result/don_big.ogg result/atmos_clear_c.ogg
+  result/scorerank_c.ogg result/crown_silver_c.ogg result/crown_gold_c.ogg
+  result/crown_rainbow_c.ogg result/high_score_voice_1p.ogg result/full_combo_voice_1p.ogg
+  result/max_fail_voice_1p.ogg result/fail_voice_1p.ogg result/clear_voice_1p.ogg
+  result/max_clear_voice_1p.ogg entry/bgm.ogg song_select/bgm.ogg result/bgm.ogg)
   if(EXISTS "${OTPV_SOUND_DIR}/${s}")
     list(APPEND SOUND_ARGS FILE "${OTPV_SOUND_DIR}/${s}" "data/sound/${s}")
   endif()

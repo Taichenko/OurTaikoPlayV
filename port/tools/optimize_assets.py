@@ -26,11 +26,14 @@ SKIN_DIRS = [
     "song_select/yellow_box",
     "game/lane", "game/gauge", "game/notes", "game/hit_effect", "game/combo",
     "game/drumroll_counter", "game/gogo_time", "game/balloon", "game/rank_result_anim",
-    "game/branch", "game/kusudama",
+    "game/branch", "game/kusudama", "game/judge_counter",
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
     "global/course_guide", "global/rainbow_transition", "ui/material_symbols",
 ]
+
+# Flip-book sheets that select_bake.py packs instead.
+SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"]
 
 # Files the game draws whole, safe to store at half resolution (source size shown for reference).
 HALF_PNG_SUFFIXES = [
@@ -135,6 +138,8 @@ def stage_skin(skin_root: str, out_root: str) -> None:
                     continue
                 full = os.path.join(dp, name)
                 rel_actual = os.path.relpath(full, skin_root).replace("\\", "/")
+                if rel_actual in SKIP_FILES:
+                    continue
                 dst_full = os.path.join(out_root, "skin", rel_actual)
                 os.makedirs(os.path.dirname(dst_full), exist_ok=True)
                 if want_half(rel_actual):

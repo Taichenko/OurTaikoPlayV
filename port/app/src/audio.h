@@ -36,13 +36,37 @@ typedef enum {
   SFX_ENDING_CLEAR,
   SFX_ENDING_FULLCOMBO,
   SFX_ENDING_DONDERFUL,
+  // from here on in the order of OtpvActionType's sounds after OTPV_ACT_SFX_SKIP
+  SFX_SKIP,
+  SFX_VOICE_OPTIONS,
+  SFX_VOICE_ENTER,
+  SFX_ENTRY_START,
+  SFX_COUNT_LOOP,
+  SFX_COUNT_STOP,
+  SFX_ACHIEVE_SOUL,
+  SFX_DON_BIG,
+  SFX_ATMOS_CLEAR,
+  SFX_SCORE_RANK,
+  SFX_CROWN_CLEAR,
+  SFX_CROWN_FC,
+  SFX_CROWN_DFC,
+  SFX_VOICE_HIGH_SCORE,
+  SFX_VOICE_FULL_COMBO,
+  SFX_VOICE_RESULT_MISS,
+  SFX_VOICE_RESULT_NEAR,
+  SFX_VOICE_RESULT_SUCCESS,
+  SFX_VOICE_RESULT_PERFECT,
+  SFX_KINDS
 } OtSfxKind;
 
 int audio_init(void);
 void audio_fini(void);
 void audio_play_sfx(OtSfxKind kind);
+void audio_stop_sfx(OtSfxKind kind);
+// Whether the sound was asked for and has not ended (nor been cut short) yet.
+int audio_sfx_playing(OtSfxKind kind);
 // Replaces the built-in synthetic hit sounds with the skin's own .ogg files (don.ogg, ka.ogg,
-// balloon_pop.ogg, ...). Call after audio_init().
+// balloon_pop.ogg, ...) and loads the rest in the background. Call after audio_init().
 void audio_load_skin_sounds(const char* sounds_dir);
 
 // Starts/stops song BGM from an .ogg path (NULL/missing -> silent/metronome mode).
@@ -53,6 +77,13 @@ void audio_song_pause(int paused);
 void audio_song_set_fade(float fade);
 double audio_song_time_ms(void);
 int audio_song_has_bgm(void);
+
+// The menus' music, looping; NULL stops it. It opens in the background.
+void audio_music_play(const char* ogg_path);
+void audio_music_set_volume(float volume);
+// Song select's preview (SongPreview): from start_sec on, fading out over its last second and in
+// again from start_sec; the menus' music waits while it plays. NULL stops it.
+void audio_preview_play(const char* ogg_path, double start_sec);
 
 #ifdef __cplusplus
 }

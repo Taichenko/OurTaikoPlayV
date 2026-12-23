@@ -11,10 +11,11 @@
 #include "don3d.h"
 #include "ending_clips.h"
 #include "result_clips.h"
+#include "menu_clips.h"
+#include "select_clips.h"
+#include "select_cells.h"
 #include "rank_clips.h"
 #include "play_clips.h"
-
-static float lumen_sample(const OtpvLumen* c, float f, float def);  // defined with the result helpers
 
 // Exact OurTaikoPlay Nijiiro design constants (1920x1080 scaled 0.5 -> 960x544)
 #define LANE_TOP     140.0f
@@ -66,40 +67,6 @@ static void play_windows(const OtpvGame* g, double* good, double* ok, double* ba
 #define LBL_CLEAR "CLEAR"
 #endif
 
-static uint32_t genre_color(int idx) {
-  static const uint32_t pal[8] = {
-    OTPV_RGB(34, 178, 198),   // 0 Pop teal
-    OTPV_RGB(238, 104, 146),  // 1 Anime pink
-    OTPV_RGB(108, 178, 232),  // 2 Vocaloid sky
-    OTPV_RGB(118, 192, 68),   // 3 Variety lime
-    OTPV_RGB(218, 160, 42),   // 4 Classic gold
-    OTPV_RGB(144, 100, 206),  // 5 Game purple
-    OTPV_RGB(238, 190, 46),   // 6 Kids yellow
-    OTPV_RGB(232, 78, 52),    // 7 Namco vermilion
-  };
-  return pal[idx & 7];
-}
-
-static uint32_t diff_color(int course_id) {
-  switch (course_id) {
-    case 0: return OTPV_RGB(232, 76, 52);   // Easy
-    case 1: return OTPV_RGB(118, 188, 56);  // Normal
-    case 2: return OTPV_RGB(228, 158, 36);  // Hard
-    case 3: return OTPV_RGB(212, 48, 122);  // Oni
-    default: return OTPV_RGB(116, 72, 188); // Edit / Ura
-  }
-}
-
-static const char* diff_short(int course_id) {
-  switch (course_id) {
-    case 0: return "EASY";
-    case 1: return "NORMAL";
-    case 2: return "HARD";
-    case 3: return "ONI";
-    default: return "URA";
-  }
-}
-
 const char* game_rank_name(int rank) {
   switch (rank) {
     case 7: return "KIWAMI";
@@ -127,16 +94,6 @@ static void emit(OtpvGame* g, OtpvActionType act, const char* ogg, double off,
   if (g->cb.on_action) {
     g->cb.on_action(g->cb.user, act, ogg, off, song, slot, score, crown, rank);
   }
-}
-
-static void clamp_course(OtpvGame* g) {
-  if (g->song_count <= 0) { g->sel_song = 0; g->sel_course = 0; return; }
-  if (g->sel_song < 0) g->sel_song = g->song_count - 1;
-  if (g->sel_song >= g->song_count) g->sel_song = 0;
-  int nc = g->songs[g->sel_song].num_courses;
-  if (nc <= 0) { g->sel_course = 0; return; }
-  if (g->sel_course >= nc) g->sel_course = nc - 1;
-  if (g->sel_course < 0) g->sel_course = 0;
 }
 
 
@@ -181,7 +138,7 @@ static void start_song(OtpvGame* g) {
   if (g->song_count <= 0) return;
   skin_jacket(NULL);
   skin_evict("song_select/");
-  skin_evict("select_nijiiro/");
+  skin_evict("select");  // select/ and select_nijiiro/
   skin_evict("global/course_guide/");
   if (g->has_chart) {
     songlib_free_chart(&g->chart);
@@ -829,33 +786,18 @@ static void drive_branch_lane(OtpvGame* g) {
   if (g->song_ms - g->lane_changed_ms >= BRANCH_CHANGE_MS) g->lane_animating = 0;
 }
 
+static void enter_entry(OtpvGame* g);
+
 void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, OtpvCallbacks cb) {
   memset(g, 0, sizeof *g);
   g->cb = cb;
-  g->screen = OTPV_SCREEN_ENTRY;
-  g->song_count = songlib_scan(songs_dir, g->songs, OTPV_MAX_SONGS);
+  enter_entry(g);
+  g->song_count = songlib_scan(songs_dir, g->songs, OTPV_MAX_SONGS, g->folders, &g->folder_count);
+  wheel_reset(&g->wheel, g->songs, g->song_count, g->folders, g->folder_count);
   songlib_load_scores(scores_path, g->songs, g->song_count);
   g->opt_speed = 10;  // PlayOptions.DefaultSpeed
   g->diff_focus = 3;
-  g->bg_genre = 0;
-  g->prev_bg_genre = 0;
-  g->bg_fade_t = 1.0f;
-  g->genre_filter = -1;
-  g->select_view = 0;
-  g->folder_sel = 0;
-  // SongSelectScene.Boards.cs BindFolder: the wheel's rows are the library's own genre folders
-  // (Manager.Folders), in scan order, plus the random pick and the back row.
-  for (int i = 0; i < g->song_count && g->genre_count < 12; ++i) {
-    const char* gn = g->songs[i].genre;
-    int k = 0;
-    for (; k < g->genre_count; ++k) if (!strcmp(g->genre_names[k], gn)) break;
-    if (k == g->genre_count) {
-      snprintf(g->genre_names[k], sizeof g->genre_names[k], "%s", gn);
-      g->genre_skin[k] = g->songs[i].genre_color_idx;
-      g->genre_count = k + 1;
-    }
-    g->genre_counts[k]++;
-  }
+  g->last_course = -1;
   g->sel_song = 0;
   // Prefer Oni when available so the Song Select preview looks iconic
   if (g->song_count > 0) {
@@ -870,44 +812,70 @@ void game_fini(OtpvGame* g) {
   }
 }
 
-static int course_slot(const OtpvGame* g) {
-  int id = g->songs[g->sel_song].courses[g->sel_course].course_id;
-  return id > 3 ? 3 : id;
-}
-
-static int course_slot_of_id(int id) { return id > 3 ? 3 : id; }
-
-// DifficultyCursor.VisibleCourses: Oni and Edit/Ura share the fourth column.
-static int course_has_id(const OtpvSongEntry* s, int id) {
+static int course_index(const OtpvSongEntry* s, int id) {
   for (int i = 0; i < s->num_courses; ++i)
-    if (s->courses[i].course_id == id) return 1;
-  return 0;
+    if (s->courses[i].course_id == id) return i;
+  return -1;
 }
 
-static int course_index_for_slot(const OtpvSongEntry* s, int slot, int current) {
-  if (current >= 0 && current < s->num_courses &&
-      course_slot_of_id(s->courses[current].course_id) == slot)
-    return current;  // keep Ura chosen when moving back onto the shared column
-  int fallback = -1;
-  for (int i = 0; i < s->num_courses; ++i) {
-    int id = s->courses[i].course_id;
-    if (course_slot_of_id(id) != slot) continue;
-    if (id == slot) return i;
-    if (fallback < 0) fallback = i;
-  }
-  return fallback;
-}
-
-static void toggle_ura_course(OtpvGame* g) {
+// DifficultyCursor.VisibleCourses: Oni and Ura share the fourth column.
+static int course_visible(const OtpvGame* g, int id) {
   const OtpvSongEntry* s = &g->songs[g->sel_song];
-  int oni = -1, ura = -1;
-  for (int i = 0; i < s->num_courses; ++i) {
-    if (s->courses[i].course_id == 3) oni = i;
-    else if (s->courses[i].course_id == 4) ura = i;
+  return course_index(s, id) >= 0 && !(id == 3 && g->diff_ura) && !(id == 4 && !g->diff_ura);
+}
+
+static void focus_course(OtpvGame* g, int id) {
+  g->diff_focus = id;
+  if (id >= 0) g->sel_course = course_index(&g->songs[g->sel_song], id);
+}
+
+// DifficultyCursor.Initial: the highest visible course not above the last one decided on, else the
+// lowest; Back before any was.
+static void new_course_cursor(OtpvGame* g) {
+  const OtpvSongEntry* s = &g->songs[g->sel_song];
+  g->diff_ura_presses = 0;
+  g->diff_ura = course_index(s, 4) >= 0 && (g->diff_ura || course_index(s, 3) < 0);
+  const int desired = g->last_course > 3 ? 3 : g->last_course;
+  int pick = -2;
+  if (desired >= 0) {
+    for (int id = 0; id <= 4; ++id)
+      if (course_visible(g, id) && (id > 3 ? 3 : id) <= desired) pick = id;
+    for (int id = 0; id <= 4 && pick < 0; ++id)
+      if (course_visible(g, id)) pick = id;
   }
-  if (oni < 0 || ura < 0) return;
-  int id = s->courses[g->sel_course].course_id;
-  g->sel_course = (id == 4) ? oni : ura;
+  g->sel_course = 0;
+  focus_course(g, pick);
+}
+
+static int toggle_ura_course(OtpvGame* g) {
+  const OtpvSongEntry* s = &g->songs[g->sel_song];
+  if (course_index(s, 3) < 0 || course_index(s, 4) < 0) return 0;
+  g->diff_ura_presses = 0;
+  g->diff_ura = !g->diff_ura;
+  focus_course(g, g->diff_ura ? 4 : 3);
+  g->diff_ura_at = g->sel_ms;
+  emit(g, OTPV_ACT_SFX_URA_SWITCH, NULL, 0, NULL, 0, 0, 0, 0);
+  return 1;
+}
+
+static void course_left(OtpvGame* g) {
+  if (g->diff_focus == -2) return;
+  if (g->diff_focus == -1) { focus_course(g, -2); return; }
+  for (int id = g->diff_focus - 1; id >= 0; --id)
+    if (course_visible(g, id)) { focus_course(g, id); return; }
+  focus_course(g, -1);
+}
+
+static void course_right(OtpvGame* g) {
+  const OtpvSongEntry* s = &g->songs[g->sel_song];
+  if (g->diff_focus >= 3 && course_index(s, 3) >= 0 && course_index(s, 4) >= 0) {
+    // every tenth right press on the shared column flips it
+    if (++g->diff_ura_presses >= 10) toggle_ura_course(g);
+    return;
+  }
+  if (g->diff_focus == -2) { focus_course(g, -1); return; }
+  for (int id = g->diff_focus + 1; id <= 4; ++id)
+    if (course_visible(g, id)) { focus_course(g, id); return; }
 }
 
 // PlayOptions.StepSpeed: 0.1 steps to 2.0, then 3.0 and 4.0, wrapping at both ends.
@@ -925,69 +893,321 @@ static int option_step_speed(int value, int direction) {
 }
 
 static void change_option_value(OtpvGame* g, int direction) {
+  if (g->option_closing) return;
   switch (g->option_row) {
     case 0: g->auto_play = !g->auto_play; break;
     case 1: g->opt_speed = option_step_speed(g->opt_speed, direction); break;
     case 2: g->opt_display = !g->opt_display; break;
     case 3: g->opt_inverse = !g->opt_inverse; break;
     case 4: g->opt_random = (g->opt_random + direction + 3) % 3; break;
-    case 5: break;  // 演奏スキップ is greyed in single play (OptionMenu.IsGreyed)
+    case 5: return;  // 演奏スキップ is greyed in single play (OptionMenu.IsGreyed)
     case 6: g->opt_mute = !g->opt_mute; break;
   }
   g->opt_nudge_dir = direction;
   g->opt_nudge_timer = 0.25f;
-  emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
 }
 
-static int folder_skin_idx(int genre_idx) {
-  static const int map[8] = {1, 2, 3, 6, 7, 10, 5, 4};
-  return (genre_idx >= 0 && genre_idx < 8) ? map[genre_idx] : 0;
+// ---------------------------------------------------------------- song select
+#define COURSE_FADE_DELAY_MS 400.0
+#define COURSE_FADE_MS 483.0
+#define CURTAIN_SEC 0.532f  // SceneSwitcher's rainbow curtain, either way
+#define VIEW_FADE_SEC 0.15f  // SongJacketView, ScoreTableView
+#define OPTION_SLIDE_SEC 0.33333f
+
+static float course_fade(const OtpvGame* g) {
+  if (g->select_phase == 1) return 0.0f;
+  const double t = (g->sel_ms - g->wheel.chosen_at - COURSE_FADE_DELAY_MS) / COURSE_FADE_MS;
+  return t < 0 ? 0.0f : t > 1 ? 1.0f : (float)t;
 }
 
-static int genre_bg_idx(int genre_idx) {
-  static const int map[8] = {1, 2, 3, 6, 7, 1, 5, 4};
-  return (genre_idx >= 0 && genre_idx < 8) ? map[genre_idx] : 0;
+static void sfx(OtpvGame* g, OtpvActionType act) { emit(g, act, NULL, 0, NULL, 0, 0, 0, 0); }
+
+// ScoreTableView.Count's order: Kiwami, Gold, Pink, Purple, White, Bronze, Silver, Clear, FullCombo,
+// Donderful, over the folder's Oni and Ura courses (PlayerDefaults).
+static void count_scores(OtpvGame* g, int folder) {
+  static const int rank_slot[8] = {-1, 4, 5, 6, 1, 2, 3, 0};
+  memset(g->table_counts, 0, sizeof g->table_counts);
+  for (int i = 0; i < g->song_count; ++i) {
+    if (!wheel_in_folder(&g->wheel, g->songs[i].folder, folder)) continue;
+    for (int c = 0; c < g->songs[i].num_courses; ++c) {
+      const OtpvCourseInfo* ci = &g->songs[i].courses[c];
+      if (ci->course_id < 3) continue;
+      if (ci->best_rank >= 1 && ci->best_rank <= 7) ++g->table_counts[rank_slot[ci->best_rank]];
+      if (ci->best_crown >= 1 && ci->best_crown <= 3) ++g->table_counts[6 + ci->best_crown];
+    }
+  }
 }
 
-static int genre_song_count(const OtpvGame* g, int folder) {
-  if (folder < 0 || folder >= g->genre_count) return 0;
-  int n = 0;
+// A new Entry: whoever plays joins again.
+static void enter_entry(OtpvGame* g) {
+  g->screen = OTPV_SCREEN_ENTRY;
+  g->entry_auto_mode = g->entry_joined = g->entry_announced = 0;
+  g->entry_ms = 0;
+  g->entry_joined_at = g->entry_shown_at = g->entry_selected_at = -1;
+}
+
+// A new song select. `song` is the one it comes back from, -1 from Entry.
+static void enter_select(OtpvGame* g, int song) {
+  g->screen = OTPV_SCREEN_SELECT;
+  sfx(g, OTPV_ACT_SFX_VOICE_ENTER);
+  g->select_phase = 1;
+  g->sel_ms = 0;
+  g->select_drawing = 0;
+  g->select_repeat[0].stage = g->select_repeat[1].stage = 0;
+  g->option_open = g->option_closing = 0;
+  g->diff_ura_at = -1;
+  g->jacket_song = g->jacket_shown = -1;
+  g->jacket_alpha = g->table_alpha = 0;
+  g->table_folder = g->best_song = -1;
+  wheel_load(&g->wheel, song, 0);
+}
+
+static void leave_select(OtpvGame* g) {
+  skin_jacket(NULL);
+  skin_evict("song_select/");
+  skin_evict("select");  // select/ and select_nijiiro/
+  skin_evict("global/course_guide/");
+  enter_entry(g);
+}
+
+// SceneSwitcher: the cover closes over 0.9 s, the scenes change behind it, 50 ms later it opens over
+// 0.8 s with the new scene already running.
+#define COVER_CLOSE_SEC 0.9f
+#define COVER_WAIT_SEC 0.05f
+#define COVER_OPEN_SEC 0.8f
+
+static void switch_scene(OtpvGame* g, OtpvScreen to) {
+  if (g->cover == 1) return;
+  g->cover = 1;
+  g->cover_t = 0;
+  g->cover_to = to;
+}
+
+static void arrive(OtpvGame* g) {
+  if (g->cover_to == OTPV_SCREEN_ENTRY) {
+    leave_select(g);
+  } else if (g->cover_to == OTPV_SCREEN_RESULT) {
+    finish_song(g);
+  } else if (g->screen == OTPV_SCREEN_ENTRY) {
+    skin_evict("entry/");
+    wheel_reset(&g->wheel, g->songs, g->song_count, g->folders, g->folder_count);
+    enter_select(g, -1);
+  } else {
+    skin_evict("result/");
+    skin_evict("game/");
+    stage_shutdown();
+    g->paused = 0;
+    enter_select(g, g->sel_song);
+  }
+}
+
+static void enter_courses(OtpvGame* g) {
+  // PlayerDefaults.ResetOptions: what was changed for a song left unplayed does not come along.
+  g->auto_play = g->entry_auto_mode;
+  g->opt_speed = 10;
+  g->opt_display = g->opt_inverse = g->opt_random = g->opt_mute = 0;
+  g->sel_song = wheel_focus(&g->wheel)->song;
+  new_course_cursor(g);
+  g->diff_ura_at = -1;
+  g->select_phase = 2;
+  wheel_enter_courses(&g->wheel, g->sel_ms);
+}
+
+static void close_options(OtpvGame* g) {
+  g->option_row = 7;
+  g->option_closing = 1;
+  g->option_timer = 0;
+}
+
+static void exit_courses(OtpvGame* g) {
+  g->select_phase = 1;
+  wheel_exit_courses(&g->wheel, g->sel_ms);
+}
+
+static int select_accepts(const OtpvGame* g) {
+  if (g->select_phase == 3 || g->select_drawing) return 0;
+  return g->select_phase == 1 || course_fade(g) >= 1.0f;  // ignored while the panel fades in
+}
+
+static void select_step(OtpvGame* g, int direction) {
+  if (!select_accepts(g)) return;
+  sfx(g, OTPV_ACT_SFX_MOVE);
+  if (g->option_open) change_option_value(g, direction);
+  else if (g->select_phase == 1) wheel_navigate(&g->wheel, direction, g->sel_ms);
+  else if (direction < 0) course_left(g);
+  else course_right(g);
+}
+
+// CStageSongSelect: a ka while the wheel still scrolls skips seven boards.
+static void select_ka(OtpvGame* g, int direction) {
+  if (g->select_phase == 1 && select_accepts(g) && wheel_scrolling(&g->wheel, g->sel_ms)) {
+    sfx(g, OTPV_ACT_SFX_SKIP);
+    wheel_navigate(&g->wheel, direction * 7, g->sel_ms);
+  } else {
+    select_step(g, direction);
+  }
+}
+
+static void draw_song(OtpvGame* g, int folder) {
+  int songs[OTPV_MAX_SONGS], n = 0;
   for (int i = 0; i < g->song_count; ++i)
-    if (!strcmp(g->songs[i].genre, g->genre_names[folder])) ++n;
-  return n;
+    if (g->songs[i].folder == folder) songs[n++] = i;
+  if (!n) return;
+  static unsigned seed;
+  seed = (seed ^ (unsigned)(g->sel_ms * 1000.0)) * 1664525u + 1013904223u;
+  sfx(g, OTPV_ACT_SFX_SKIP);
+  g->select_drawing = wheel_go_to_song(&g->wheel, songs[(seed >> 8) % (unsigned)n], g->sel_ms);
 }
 
-// SongSelectScene.cs: backgroundTiles and folderBoards are indexed by the genre id itself
-// (genreBackgrounds[currentGenre], folderBoards[board.Genre]) -- not by a palette remap.
-static int folder_bg_idx(const OtpvGame* g, int folder) {
-  (void)g;
-  return folder < 0 ? 0 : (folder % 10);
+static void select_confirm(OtpvGame* g) {
+  if (!select_accepts(g)) return;
+  sfx(g, OTPV_ACT_SFX_OK);
+  if (g->option_open) {  // OptionMenu.Confirm: to the next row, closing after the last
+    if (!g->option_closing && ++g->option_row == 7) close_options(g);
+    return;
+  }
+  if (g->select_phase == 1) {
+    const WheelBoard* b = wheel_focus(&g->wheel);
+    if (b->kind == WHEEL_FOLDER) wheel_open_folder(&g->wheel, g->sel_ms);
+    else if (b->kind == WHEEL_RANDOM) draw_song(g, b->folder);
+    else if (b->kind == WHEEL_SONG) enter_courses(g);
+    else if (b->folder < 0) switch_scene(g, OTPV_SCREEN_ENTRY);
+    else wheel_close_folder(&g->wheel, g->sel_ms);
+    return;
+  }
+  if (g->diff_focus == -2) {
+    exit_courses(g);
+  } else if (g->diff_focus == -1) {
+    g->option_open = 1;
+    g->option_closing = 0;
+    g->option_row = 0;
+    g->option_timer = g->opt_nudge_timer = 0;
+    sfx(g, OTPV_ACT_SFX_VOICE_OPTIONS);
+  } else {
+    g->last_course = g->diff_focus;
+    g->select_phase = 3;
+    g->voice_playing = 1;  // until the caller says otherwise
+    sfx(g, OTPV_ACT_SFX_VOICE_START);
+  }
 }
 
-static int folder_skin_of(const OtpvGame* g, int folder) {
-  (void)g;
-  return folder < 0 ? 0 : (folder % 12);
+static void select_back(OtpvGame* g) {
+  if (g->option_open) {
+    if (!select_accepts(g) || g->option_closing) return;
+    sfx(g, OTPV_ACT_SFX_OK);
+    close_options(g);
+  } else if (g->select_phase == 1 && g->wheel.open_count) {
+    if (!select_accepts(g)) return;
+    sfx(g, OTPV_ACT_SFX_OK);
+    wheel_close_folder(&g->wheel, g->sel_ms);
+  } else if (g->select_phase == 1) {
+    switch_scene(g, OTPV_SCREEN_ENTRY);
+  } else if (select_accepts(g)) {
+    // The port's own: upstream's back key leaves for Entry from the course panel too.
+    sfx(g, OTPV_ACT_SFX_OK);
+    exit_courses(g);
+  }
 }
 
-// The genre folder a song belongs to (scan order = the manager's genre id).
-static int song_folder_of(const OtpvGame* g, int song) {
-  if (song < 0 || song >= g->song_count) return -1;
-  for (int k = 0; k < g->genre_count; ++k)
-    if (!strcmp(g->songs[song].genre, g->genre_names[k])) return k;
-  return -1;
+// KeyRepeat: at once, after 200 ms, then every 30 ms.
+static int repeat_tick(OtpvGame* g, int side, int pressed) {
+  int* stage = &g->select_repeat[side].stage;
+  double* at = &g->select_repeat[side].fired_at;
+  if (!pressed) { *stage = 0; return 0; }
+  if (*stage && g->sel_ms - *at <= (*stage == 1 ? 200 : 30)) return 0;
+  if (*stage < 2) ++*stage;
+  *at = g->sel_ms;
+  return 1;
 }
 
-static void set_bg_genre(OtpvGame* g, int next_bg) {
-  if (next_bg < 0 || next_bg > 9) next_bg = 0;
-  if (next_bg == g->bg_genre) return;
-  g->prev_bg_genre = g->bg_genre;
-  g->bg_genre = next_bg;
-  g->bg_fade_t = 0.0f;
+static void select_input(OtpvGame* g, uint32_t pressed) {
+  if (g->select_drawing) {
+    if (wheel_scrolling(&g->wheel, g->sel_ms)) return;
+    g->select_drawing = 0;
+    enter_courses(g);
+    return;
+  }
+  if (pressed & OTPV_BTN_CROSS) { select_back(g); return; }
+  const uint32_t down = g->cover ? 0 : g->held | pressed;
+  int left, right;
+  if (g->select_phase == 1) {
+    // Browsing, up and down move the wheel as well; a held key steps once per slide.
+    left = right = 0;
+    if (!wheel_scrolling(&g->wheel, g->sel_ms)) {
+      left = repeat_tick(g, 0, !!(down & (OTPV_BTN_LEFT | OTPV_BTN_UP)));
+      right = repeat_tick(g, 1, !!(down & (OTPV_BTN_RIGHT | OTPV_BTN_DOWN)));
+    }
+  } else {
+    g->select_repeat[0].stage = g->select_repeat[1].stage = 0;
+    left = !!(pressed & OTPV_BTN_LEFT);
+    right = !!(pressed & OTPV_BTN_RIGHT);
+  }
+  const int row = !!(pressed & OTPV_BTN_DOWN) - !!(pressed & OTPV_BTN_UP);
+  if (pressed & OTPV_BTN_L) select_ka(g, -1);
+  else if (pressed & OTPV_BTN_R) select_ka(g, 1);
+  else if (left) select_step(g, -1);
+  else if (right) select_step(g, 1);
+  else if (row && g->option_open && !g->option_closing && select_accepts(g)) {
+    g->option_row = (g->option_row + row + 7) % 7;
+    sfx(g, OTPV_ACT_SFX_MOVE);
+  } else if (pressed & OTPV_BTN_CIRCLE) select_confirm(g);
+  else if ((pressed & OTPV_BTN_SELECT) && select_accepts(g)) {
+    // The port's own shortcut for the first option row.
+    g->auto_play = !g->auto_play;
+    if (g->select_phase == 1) g->entry_auto_mode = g->auto_play;
+    sfx(g, OTPV_ACT_SFX_MOVE);
+  }
 }
 
-static float settle(float x, float dt) {
-  float next = x * expf(-20 * dt);
-  return fabsf(next) < .015f ? 0 : next;
+static float move_towards(float v, float to, float step) {
+  return v < to ? fminf(to, v + step) : fmaxf(to, v - step);
+}
+
+static void animate_select(OtpvGame* g, float dt_sec);
+
+static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  g->sel_ms += dt_sec * 1000.0;
+  if (g->option_open) {
+    g->option_timer += dt_sec;
+    if (g->option_closing && g->option_timer >= OPTION_SLIDE_SEC) g->option_open = g->option_closing = 0;
+  }
+  if (g->diff_ura_at >= 0 && g->sel_ms - g->diff_ura_at >= 1500.0) g->diff_ura_at = -1;
+  select_input(g, pressed);
+  if (g->screen != OTPV_SCREEN_SELECT) return;
+  if (g->select_phase == 3 && !g->voice_playing) {
+    g->screen = OTPV_SCREEN_LOADING;
+    g->loading_timer = 0.0f;
+    return;
+  }
+  animate_select(g, dt_sec);
+}
+
+static void animate_select(OtpvGame* g, float dt_sec) {
+  wheel_update(&g->wheel, g->sel_ms);
+
+  // SongJacketView: the picture of a song whose board has opened, fading out before the next.
+  const WheelBoard* focus = wheel_focus(&g->wheel);
+  int song = focus->kind == WHEEL_SONG ? focus->song : -1;
+  if (song != g->jacket_song && !wheel_song_opened(&g->wheel, g->sel_ms)) song = -1;
+  g->jacket_song = song;
+  const float step = dt_sec / VIEW_FADE_SEC;
+  int same = song >= 0 && g->jacket_shown == song;
+  g->jacket_alpha = move_towards(g->jacket_alpha, same ? 1.0f : 0.0f, step);
+  if (g->jacket_alpha <= 0 && !same) g->jacket_shown = song;
+  // ScoreTableView: the counts of the folder the player is in, gone while the options are open.
+  const int folder = g->option_open ? -1 : wheel_current_folder(&g->wheel);
+  same = folder >= 0 && g->table_folder == folder;
+  g->table_alpha = move_towards(g->table_alpha, same ? 1.0f : 0.0f, step);
+  if (g->table_alpha <= 0 && !same) {
+    g->table_folder = folder;
+    if (folder >= 0) count_scores(g, folder);
+  }
+  // SongBestScoreView
+  song = focus->kind == WHEEL_SONG ? focus->song : -1;
+  if (song != g->best_song) {
+    g->best_song = song;
+    g->best_since = g->sel_ms;
+  }
 }
 
 // 3D Don (DonLaneDriver.Update): BPM/beat drive the motion, the gauge/gogo/clear/miss states
@@ -1031,7 +1251,9 @@ static float entry_don_drop(double ms) {
 // The menus' Don: placed when its screen comes on (DonStage.Place), then run on the clock.
 static void drive_menu_don(OtpvGame* g, float dt_sec) {
   const int scene = g->screen == OTPV_SCREEN_ENTRY ? (g->entry_joined ? OTPV_DON_ENTRY : OTPV_DON_NONE)
-                  : g->screen == OTPV_SCREEN_SELECT ? OTPV_DON_SELECT
+                  : g->screen == OTPV_SCREEN_SELECT ||
+                            (g->screen == OTPV_SCREEN_LOADING && g->loading_timer < CURTAIN_SEC)
+                      ? OTPV_DON_SELECT
                   : g->screen == OTPV_SCREEN_PLAY   ? OTPV_DON_PLAY  // start_song resets it
                   : g->screen == OTPV_SCREEN_RESULT ? OTPV_DON_RESULT
                                                     : OTPV_DON_NONE;
@@ -1054,7 +1276,7 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
   if (scene == OTPV_DON_ENTRY) {
     don3d_move(215.0f, 910.0f + entry_don_drop(g->don_ms));
   } else if (scene == OTPV_DON_SELECT) {
-    const int open = g->select_phase == 2 && g->option_open;
+    const int open = g->option_open && !g->option_closing;
     if (open != g->don_option_open) {
       g->don_option_open = open;
       don3d_set_anim(open ? DON_ANIM_SELECT_PANEL_UP : DON_ANIM_SELECT_PANEL_DOWN);
@@ -1067,6 +1289,85 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
   don3d_update(g->don_ms);
 }
 
+// ---------------------------------------------------------------- Entry
+#define ENTRY_CLOUD_MS 1233.0  // EntryFlow.CloudGateMs: the mode list waits for the join
+#define ENTRY_FADE_MS 160.0    // EntryFlow.BoardFadeMs
+#define ENTRY_SLIDE_MS 150.0   // EntryModeList.SlideFrames
+
+// EntryModeList.Slot: a board's place, `rel` slots below the open one.
+static void entry_slot(int rel, float out[2]) {
+  out[0] = 50.0f * (float)rel;
+  out[1] = 305.0f * (float)rel;
+}
+
+static void entry_board_at(const OtpvGame* g, int i, float out[2]) {
+  const double p = (g->entry_ms - g->entry_board[i].slide_at) / ENTRY_SLIDE_MS;
+  const float t = p < 0 ? 0.0f : p > 1 ? 1.0f : (float)p;
+  for (int k = 0; k < 2; ++k)
+    out[k] = g->entry_board[i].from[k] + (g->entry_board[i].to[k] - g->entry_board[i].from[k]) * t;
+}
+
+static int entry_ready(const OtpvGame* g) {
+  return g->entry_joined && g->entry_ms - g->entry_joined_at > ENTRY_CLOUD_MS;
+}
+
+static void entry_don(OtpvGame* g) {
+  if (!g->entry_joined) {
+    if (g->entry_ms < 120.0) return;  // EntryFlow.SideInputLockMs
+    g->entry_joined = 1;
+    g->entry_joined_at = g->entry_ms;
+    g->voice_playing = 1;  // until the caller says otherwise
+    sfx(g, OTPV_ACT_SFX_OK);
+    sfx(g, OTPV_ACT_SFX_ENTRY_START);
+  } else if (entry_ready(g) && g->entry_selected_at < 0) {
+    g->entry_selected_at = g->entry_ms;
+    sfx(g, OTPV_ACT_SFX_OK);
+  }
+}
+
+static void entry_ka(OtpvGame* g, int direction) {
+  if (!entry_ready(g) || g->entry_selected_at >= 0) return;
+  sfx(g, OTPV_ACT_SFX_MOVE);  // at either end of the list too
+  const int mode = g->entry_auto_mode + direction;
+  if (mode < 0 || mode > 1) return;
+  g->entry_auto_mode = mode;
+  for (int i = 0; i < 2; ++i) {
+    float at[2];
+    entry_board_at(g, i, at);
+    memcpy(g->entry_board[i].from, at, sizeof at);
+    entry_slot(i - mode, g->entry_board[i].to);
+    g->entry_board[i].slide_at = g->entry_ms;
+    g->entry_board[i].opening = i == mode;  // once the slide is over
+    g->entry_board[i].open_at = g->entry_ms + (i == mode ? ENTRY_SLIDE_MS : 0.0);
+  }
+}
+
+static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  g->entry_ms += dt_sec * 1000.0;
+  if (entry_ready(g) && g->entry_shown_at < 0) {
+    g->entry_shown_at = g->entry_ms;
+    for (int i = 0; i < 2; ++i) {
+      entry_slot(i - g->entry_auto_mode, g->entry_board[i].to);
+      memcpy(g->entry_board[i].from, g->entry_board[i].to, sizeof g->entry_board[i].to);
+      g->entry_board[i].opening = i == g->entry_auto_mode;
+      g->entry_board[i].slide_at = g->entry_board[i].open_at = -1e9;
+    }
+  }
+  if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_START)) entry_don(g);
+  else if ((pressed & OTPV_BTN_CROSS) && !g->entry_joined) entry_don(g);
+  else if ((pressed & OTPV_BTN_CROSS) && g->entry_selected_at < 0) enter_entry(g);  // the port's own
+  else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_UP | OTPV_BTN_L)) entry_ka(g, -1);
+  else if (pressed & (OTPV_BTN_RIGHT | OTPV_BTN_DOWN | OTPV_BTN_R)) entry_ka(g, 1);
+  if (entry_ready(g) && !g->entry_announced && !g->voice_playing) {
+    g->entry_announced = 1;
+    sfx(g, OTPV_ACT_SFX_ENTRY_SELECT);
+  }
+  if (g->entry_selected_at >= 0 && g->entry_ms - g->entry_selected_at >= ENTRY_FADE_MS) {
+    g->auto_play = g->entry_auto_mode;
+    switch_scene(g, OTPV_SCREEN_SELECT);
+  }
+}
+
 static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                           uint32_t pressed) {
   if (dt_sec > 0.05f) dt_sec = 0.05f;
@@ -1074,7 +1375,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 
   if (g->screen == OTPV_SCREEN_PLAY && g->intro_curtain) {
     g->intro_curtain_t += dt_sec;
-    if (g->intro_curtain_t >= 0.532f) {
+    if (g->intro_curtain_t >= CURTAIN_SEC) {
       g->intro_curtain = 0;
       skin_evict("global/rainbow_transition/");
     }
@@ -1097,299 +1398,41 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   if (g->balloon_timer > 0.0f) g->balloon_timer -= dt_sec;
   if (g->drum_squeeze_timer > 0.0f) g->drum_squeeze_timer = fmaxf(0.0f, g->drum_squeeze_timer - dt_sec);
   if (g->opt_nudge_timer > 0.0f) g->opt_nudge_timer = fmaxf(0.0f, g->opt_nudge_timer - dt_sec);
-  if (g->score_table_fade < 1.0f) g->score_table_fade = fminf(1.0f, g->score_table_fade + dt_sec / 0.15f);
-  if (g->bg_fade_t < 1.0f) g->bg_fade_t = fminf(1.0f, g->bg_fade_t + dt_sec / 0.2f);
-  if (g->screen == OTPV_SCREEN_SELECT && g->song_count > 0) {
-    const OtpvSongEntry* cs = &g->songs[g->sel_song];
-    if (cs->num_courses > 0 && g->sel_course >= 0 && g->sel_course < cs->num_courses) {
-      int cid = cs->courses[g->sel_course].course_id;
-      int board_id = cid >= 3 ? 5 : cid;
-      if (board_id != g->score_table_last_id) {
-        g->score_table_last_id = board_id;
-        g->score_table_fade = 0.0f;
-      }
+
+  if (g->cover) {
+    g->cover_t += dt_sec;
+    pressed = 0;
+    if (g->cover == 1 && g->cover_t >= COVER_CLOSE_SEC + COVER_WAIT_SEC) {
+      arrive(g);
+      g->cover = 2;
+      g->cover_t = 0;
+      return;
     }
+    if (g->cover == 2 && g->cover_t >= COVER_OPEN_SEC) g->cover = 0;
   }
 
   // ---------------------------------------------------------------- Entry
   if (g->screen == OTPV_SCREEN_ENTRY) {
-    if (!g->entry_joined) {
-      if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_START | OTPV_BTN_CROSS)) {
-        g->entry_joined = 1;
-        g->time_sec = 0;
-        emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-      }
-      return;
-    }
-    if (pressed & OTPV_BTN_CROSS) {
-      g->entry_joined = 0;
-      g->time_sec = 0;
-      return;
-    }
-    if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_RIGHT | OTPV_BTN_UP | OTPV_BTN_DOWN)) {
-      g->entry_auto_mode = !g->entry_auto_mode;
-      emit(g, OTPV_ACT_SFX_ENTRY_SELECT, NULL, 0, NULL, 0, 0, 0, 0);
-    }
-    if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_START)) {
-      g->auto_play = g->entry_auto_mode;
-      skin_evict("entry/");
-      emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-      g->screen = OTPV_SCREEN_SELECT;
-      g->select_phase = 1;
-      g->wheel_offset = 0;
-      clamp_course(g);
-    }
+    update_entry(g, dt_sec, pressed);
     return;
   }
 
-  
   // ---------------------------------------------------------------- Song Select
   if (g->screen == OTPV_SCREEN_SELECT) {
-    g->wheel_offset = settle(g->wheel_offset, dt_sec);
-    g->cursor_offset = settle(g->cursor_offset, dt_sec);
-    // SongSelectScene.cs ChangeGenre(Manager.FocusedItem.Genre): the backdrop follows the
-    // focused item's genre -- the folder row in the folder view, the focused song's genre
-    // otherwise -- with the 200 ms crossfade (GenreFadeMs).
-    {
-      const int want = g->select_view == 1 ? g->folder_sel : song_folder_of(g, g->sel_song);
-      set_bg_genre(g, want >= 0 ? (want % 10) : 0);
-    }
-    if (g->select_phase == 1) {
-      if (pressed & (OTPV_BTN_TRI | OTPV_BTN_L | OTPV_BTN_R)) {
-        g->select_view = !g->select_view;
-        g->wheel_offset = 0.0f;
-        g->folder_sel_at = g->time_sec;
-        if (g->select_view == 1) {
-          set_bg_genre(g, g->folder_sel < g->genre_count ? folder_bg_idx(g, g->folder_sel) : 0);
-        } else {
-          set_bg_genre(g, g->genre_filter >= 0 ? folder_bg_idx(g, g->genre_filter) : 0);
-        }
-        emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        return;
-      }
-      if (g->select_view == 1) {
-        // Folder wheel: the library's genre folders, then the random pick, then back.
-        const int total = g->genre_count + 2;
-        const int random_row = total - 2, back_row = total - 1;
-        int step = !!(pressed & (OTPV_BTN_DOWN | OTPV_BTN_RIGHT)) -
-                   !!(pressed & (OTPV_BTN_UP | OTPV_BTN_LEFT));
-        if (step) {
-          g->wheel_offset = fmaxf(-2, fminf(2, g->wheel_offset + step));
-          g->folder_sel = (g->folder_sel + step + total) % total;
-          g->folder_sel_at = g->time_sec;  // replay the folder_board open clip on the new row
-          set_bg_genre(g, g->folder_sel < g->genre_count ? folder_bg_idx(g, g->folder_sel) : 0);
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        }
-        if (pressed & OTPV_BTN_CIRCLE) {
-          if (g->folder_sel == back_row) {
-            g->select_view = 0;
-            g->genre_filter = -1;
-            set_bg_genre(g, 0);
-            emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-          } else if (g->folder_sel == random_row && g->song_count > 0) {
-            unsigned h = (unsigned)(g->time_sec * 1000.0f) * 2654435761u ^ (unsigned)g->sel_song * 40503u;
-            g->sel_song = (int)(h % (unsigned)g->song_count);
-            clamp_course(g);
-            g->select_view = 0;
-            g->select_phase = 2;
-            g->wheel_offset = g->cursor_offset = 0;
-            g->diff_focus = course_slot(g);
-            g->option_open = 0;
-            emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-          } else if (genre_song_count(g, g->folder_sel) > 0) {
-            g->genre_filter = g->folder_sel;
-            for (int i = 0; i < g->song_count; ++i) {
-              if (!strcmp(g->songs[i].genre, g->genre_names[g->genre_filter])) { g->sel_song = i; break; }
-            }
-            clamp_course(g);
-            g->select_view = 0;
-            g->wheel_offset = 0;
-            set_bg_genre(g, folder_bg_idx(g, g->genre_filter));
-            emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-          }
-          return;
-        }
-        if (pressed & OTPV_BTN_CROSS) {
-          g->select_view = 0;
-          g->wheel_offset = 0;
-          set_bg_genre(g, g->genre_filter >= 0 ? folder_bg_idx(g, g->genre_filter) : 0);
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        }
-        return;
-      }
-      int step = !!(pressed & (OTPV_BTN_DOWN | OTPV_BTN_RIGHT)) -
-                 !!(pressed & (OTPV_BTN_UP | OTPV_BTN_LEFT));
-      if (step && g->song_count > 1) {
-        g->wheel_offset = fmaxf(-2, fminf(2,g->wheel_offset+step));
-        if (g->genre_filter >= 0) {
-          for (int k = 1; k <= g->song_count; ++k) {
-            int cand = (g->sel_song + step * k + 6 * g->song_count) % g->song_count;
-            if (!strcmp(g->songs[cand].genre, g->genre_names[g->genre_filter])) { g->sel_song = cand; break; }
-          }
-        } else {
-          g->sel_song += step;
-        }
-        clamp_course(g);
-        emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-      }
-      if (pressed & OTPV_BTN_SELECT) {
-        g->auto_play = !g->auto_play;
-        emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-      }
-      if ((pressed & OTPV_BTN_CIRCLE) && g->song_count > 0) {
-        clamp_course(g);
-        if (g->sel_course > 4) g->sel_course = 4;
-        g->select_phase = 2;
-        g->wheel_offset = g->cursor_offset = 0;
-        g->diff_focus = course_slot(g);
-        g->diff_ura_presses = 0;
-        g->option_open = 0;
-        emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-        return;
-      }
-      if (pressed & OTPV_BTN_CROSS) {
-        if (g->genre_filter >= 0) {
-          g->select_view = 1;
-          g->genre_filter = -1;
-          g->wheel_offset = 0;
-          set_bg_genre(g, folder_bg_idx(g, g->folder_sel));
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-          return;
-        }
-        emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        skin_jacket(NULL);
-        skin_evict("song_select/");
-        skin_evict("select_nijiiro/");
-        skin_evict("global/course_guide/");
-        g->screen = OTPV_SCREEN_ENTRY;
-        g->time_sec = 0;
-        return;
-      }
-      return;
-    }
-    // Phase 2: difficulty selector. OurTaikoPlay DifficultyCursor:
-    // Back(-2) / Modifier(-1) / course cards (0..3); Oni and Ura share column 3.
-    {
-      const OtpvSongEntry* s = &g->songs[g->sel_song];
-      const int from = course_slot(g);
-      if (g->diff_focus < -2 || g->diff_focus > 3) g->diff_focus = from;
-
-      if (g->option_open) {
-        g->option_timer += dt_sec;
-        if (pressed & OTPV_BTN_DOWN) {
-          g->option_row = (g->option_row + 1) % 7;
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        }
-        if (pressed & OTPV_BTN_UP) {
-          g->option_row = (g->option_row + 6) % 7;
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        }
-        if (pressed & OTPV_BTN_LEFT) change_option_value(g, -1);
-        if (pressed & OTPV_BTN_RIGHT) change_option_value(g, +1);
-        // OptionMenu.Confirm: don walks to the next row and closes after the last one.
-        if (pressed & OTPV_BTN_CIRCLE) {
-          emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-          if (++g->option_row >= 7) g->option_open = 0;
-        }
-        if (pressed & (OTPV_BTN_CROSS | OTPV_BTN_START)) {
-          g->option_open = 0;
-          emit(g, OTPV_ACT_SFX_CANCEL, NULL, 0, NULL, 0, 0, 0, 0);
-        }
-        return;
-      }
-
-      // D-pad: left/right move the cursor; up/down are the same convenience on cards.
-      const int go_left = !!(pressed & (OTPV_BTN_LEFT | OTPV_BTN_UP));
-      const int go_right = !!(pressed & (OTPV_BTN_RIGHT | OTPV_BTN_DOWN));
-      if (go_left) {
-        if (g->diff_focus == -2) {
-          // Back stays Back, like DifficultyCursor.Left().
-        } else if (g->diff_focus == -1) {
-          g->diff_focus = -2;
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        } else {
-          int prev = -1;
-          for (int sl = g->diff_focus - 1; sl >= 0; --sl)
-            if (course_index_for_slot(s, sl, g->sel_course) >= 0) { prev = sl; break; }
-          if (prev >= 0) {
-            g->diff_focus = prev;
-            g->sel_course = course_index_for_slot(s, prev, g->sel_course);
-            emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-          } else {
-            g->diff_focus = -1;
-            emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-          }
-        }
-      } else if (go_right) {
-        if (g->diff_focus == -2) {
-          g->diff_focus = -1;
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        } else if (g->diff_focus == -1) {
-          int first = -1;
-          for (int sl = 0; sl < 4; ++sl)
-            if (course_index_for_slot(s, sl, g->sel_course) >= 0) { first = sl; break; }
-          if (first >= 0) {
-            g->diff_focus = first;
-            g->sel_course = course_index_for_slot(s, first, g->sel_course);
-            emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-          }
-        } else if (g->diff_focus == 3 && course_has_id(s, 3) && course_has_id(s, 4)) {
-          // DifficultyCursor.Right: the tenth right press on the shared column flips Ura.
-          if (++g->diff_ura_presses >= 10) {
-            g->diff_ura_presses = 0;
-            toggle_ura_course(g);
-            emit(g, OTPV_ACT_SFX_URA_SWITCH, NULL, 0, NULL, 0, 0, 0, 0);
-          }
-        } else {
-          int next = -1;
-          for (int sl = g->diff_focus + 1; sl < 4; ++sl)
-            if (course_index_for_slot(s, sl, g->sel_course) >= 0) { next = sl; break; }
-          if (next >= 0) {
-            g->diff_focus = next;
-            g->sel_course = course_index_for_slot(s, next, g->sel_course);
-            emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-          }
-        }
-      }
-      g->cursor_offset += from - course_slot(g);
-      if (pressed & OTPV_BTN_SELECT) {
-        g->auto_play = !g->auto_play;
-        emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-      }
-      if (pressed & OTPV_BTN_CIRCLE) {
-        if (g->diff_focus == -2) {
-          emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-          g->select_phase = 1;
-          g->cursor_offset = g->wheel_offset = 0;
-        } else if (g->diff_focus == -1) {
-          g->option_open = 1;
-          g->option_row = 0;
-          g->option_timer = 0;
-          emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-        } else {
-          emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-          emit(g, OTPV_ACT_SFX_VOICE_START, NULL, 0, NULL, 0, 0, 0, 0);
-          g->screen = OTPV_SCREEN_LOADING;
-          g->loading_timer = 0.0f;
-          g->loading_started = 0;
-        }
-        return;
-      }
-      if (pressed & OTPV_BTN_CROSS) {
-        emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-        g->select_phase = 1;
-        g->cursor_offset = g->wheel_offset = 0;
-      }
-      return;
-    }
+    if (g->song_count > 0) update_select(g, dt_sec, pressed);
+    return;
   }
 
   // ---------------------------------------------------------------- Song Loading Curtain
   if (g->screen == OTPV_SCREEN_LOADING) {
     g->loading_timer += dt_sec;
-    // SongLoadingScene.minimumSeconds = 2: close (532 ms), park frame 55, then the play scene
-    // opens the curtain (frames 60..109) over itself.
-    if (g->loading_timer >= 2.0f) {
+    // The curtain closes over song select (532 ms), SongLoadingScene parks it for minimumSeconds = 2
+    // and 50 ms go by, then it opens (frames 60..109) over the play scene.
+    if (g->loading_timer < CURTAIN_SEC) {
+      g->sel_ms += dt_sec * 1000.0;
+      animate_select(g, dt_sec);
+    }
+    if (g->loading_timer >= CURTAIN_SEC + 2.0f + COVER_WAIT_SEC) {
       start_song(g);
       if (g->screen == OTPV_SCREEN_PLAY) {
         g->intro_curtain = 1;
@@ -1409,10 +1452,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       return;
     }
     if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START)) {
-      skin_evict("result/");
-      skin_evict("game/");  // result rank and soul icon
-      g->screen = OTPV_SCREEN_SELECT;
-      g->select_phase = 1;
+      switch_scene(g, OTPV_SCREEN_SELECT);
       emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
     }
     return;
@@ -1423,10 +1463,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     g->ending_t += dt_sec;
     g->song_ms += dt_sec * 1000.0;
     drive_play_don(g);  // PlayScene.UpdateEnding: the play's visuals go on under the ending
-    if (g->ending_t >= g->ending_duration) {
-      g->ending_active = 0;
-      finish_song(g);
-    }
+    if (g->ending_t >= g->ending_duration) switch_scene(g, OTPV_SCREEN_RESULT);
     return;
   }
   if (pressed & OTPV_BTN_START) {
@@ -1463,9 +1500,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
         start_song(g);
       } else {
         emit(g, OTPV_ACT_STOP_SONG, NULL, 0, NULL, 0, 0, 0, 0);
-        g->screen = OTPV_SCREEN_SELECT;
-      g->select_phase = 1;
-
+        switch_scene(g, OTPV_SCREEN_SELECT);
       }
     }
     return;
@@ -1576,70 +1611,102 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   }
 }
 
+// Entry's and song select's music stop as the cover closes, the result's when the next scene is there.
+static void choose_music(OtpvGame* g) {
+  const int leaving = g->cover == 1;
+  g->music = g->screen == OTPV_SCREEN_RESULT             ? OTPV_MUSIC_RESULT
+             : leaving                                   ? OTPV_MUSIC_NONE
+             : g->screen == OTPV_SCREEN_ENTRY            ? OTPV_MUSIC_ENTRY
+             : g->screen == OTPV_SCREEN_SELECT           ? OTPV_MUSIC_SELECT
+                                                         : OTPV_MUSIC_NONE;
+  g->music_muted = 0;
+  g->preview_song = -1;
+  if (g->music != OTPV_MUSIC_SELECT || !g->song_count) return;
+  // SongSelectScene.UpdateBgmMute: silent on the board that leaves the scene.
+  const WheelBoard* focus = wheel_focus(&g->wheel);
+  g->music_muted = focus->kind == WHEEL_BACK && focus->folder < 0;
+  // UpdatePreview: once the song's board has opened, as its picture; on until the focus moves.
+  if (g->jacket_song >= 0 && g->songs[g->jacket_song].ogg_path[0]) g->preview_song = g->jacket_song;
+}
+
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed) {
   if (dt_sec > 0.05f) dt_sec = 0.05f;
   update_screen(g, dt_sec, external_song_ms, use_external_clock, pressed);
   drive_menu_don(g, dt_sec);
+  choose_music(g);
 }
 
 // Touch on the difficulty selector (OurTaikoPlay SongSelectManager.SelectCourse /
 // SwitchUra): tapping a button or card selects it, tapping the current one confirms it.
 // Coordinates are design pixels (1920x1080); main_vita maps the front touch panel's report.
+// SongSelectManager.SelectItem, SelectCourse, TapOptionRow: what a tap at (x, y) does.
 void game_touch(OtpvGame* g, int x, int y) {
-  if (!g || g->screen != OTPV_SCREEN_SELECT || g->select_phase != 2 || g->option_open) return;
-  if (g->song_count <= 0) return;
-  const OtpvSongEntry* s = &g->songs[g->sel_song];
-  const int from = course_slot(g);
-
-  if (x >= 376 && x < 504 && y >= 398 && y < 526) {
-    if (g->diff_focus == -2) {
-      emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-      g->select_phase = 1;
-      g->cursor_offset = g->wheel_offset = 0;
-    } else {
-      g->diff_focus = -2;
-      emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-    }
-    return;
-  }
-  if (x >= 508 && x < 636 && y >= 398 && y < 526) {
-    if (g->diff_focus == -1) {
-      g->option_open = 1;
-      g->option_row = 0;
-      g->option_timer = 0;
-      emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-    } else {
-      g->diff_focus = -1;
-      emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-    }
-    return;
-  }
-  if (course_has_id(s, 3) && course_has_id(s, 4) && x >= 1296 && x < 1484 && y >= 777 && y < 823) {
-    toggle_ura_course(g);
-    g->diff_focus = 3;
-    g->diff_ura_presses = 0;
-    g->cursor_offset += from - course_slot(g);
-    emit(g, OTPV_ACT_SFX_URA_SWITCH, NULL, 0, NULL, 0, 0, 0, 0);
-    return;
-  }
-  for (int slot = 0; slot < 4; ++slot) {
-    const float cx = 745.0f + (float)slot * 215.0f;
-    if (x >= cx - 100.0f && x < cx + 100.0f && y >= 403 && y < 763) {
-      int idx = course_index_for_slot(s, slot, g->sel_course);
-      if (idx < 0) return;
-      if (g->diff_focus == slot) {
-        emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-        start_song(g);
-      } else {
-        g->diff_focus = slot;
-        g->sel_course = idx;
-        g->cursor_offset += from - course_slot(g);
-        emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-      }
+  if (g && g->screen == OTPV_SCREEN_ENTRY && !g->cover) {
+    // EntryScene.TapBackground, TapBoard: the open board is picked, another one moved to.
+    if (!g->entry_joined) { entry_don(g); return; }
+    if (!entry_ready(g) || g->entry_shown_at < 0) return;
+    for (int i = 1; i >= 0; --i) {
+      float at[2];
+      entry_board_at(g, i, at);
+      const int open = i == g->entry_auto_mode;
+      if (fabsf((float)x - 960.0f - at[0]) > (open ? 525.0f : 482.0f) ||
+          fabsf((float)y - 535.0f - at[1]) > (open ? 218.0f : 78.5f)) continue;
+      if (open) entry_don(g);
+      else entry_ka(g, i - g->entry_auto_mode);
       return;
     }
+    return;
   }
+  if (g && g->cover) return;
+  if (!g || g->screen != OTPV_SCREEN_SELECT || !g->song_count || !select_accepts(g)) return;
+  if (g->option_open) {
+    if (g->option_closing) return;
+    if (x < 5 || x >= 425 || y < 532) {
+      sfx(g, OTPV_ACT_SFX_OK);
+      close_options(g);
+      return;
+    }
+    const int row = (y - 618) / 61;
+    if (y < 618 || row > 6) return;
+    if (row != g->option_row) {
+      sfx(g, OTPV_ACT_SFX_MOVE);
+      g->option_row = row;
+    } else if (x >= 204 && x < 240) select_step(g, -1);
+    else if (x >= 360) select_step(g, 1);
+    else select_confirm(g);
+    return;
+  }
+  if (g->select_phase == 1) {
+    // later boards are drawn over earlier ones
+    for (int i = g->wheel.count - 1; i >= 0; --i) {
+      const WheelBoard* b = &g->wheel.boards[i];
+      if (fabs(x - b->x) > 462 || fabs(y - b->y) > 64 + 94 * b->open) continue;
+      if (i == g->wheel.focused) { select_confirm(g); return; }
+      int delta = i - g->wheel.focused;
+      if (delta > g->wheel.count / 2) delta -= g->wheel.count;
+      else if (delta < -g->wheel.count / 2) delta += g->wheel.count;
+      sfx(g, OTPV_ACT_SFX_MOVE);
+      wheel_navigate(&g->wheel, delta, g->sel_ms);
+      return;
+    }
+    return;
+  }
+  const OtpvSongEntry* s = &g->songs[g->sel_song];
+  if (course_index(s, 3) >= 0 && course_index(s, 4) >= 0 && abs(x - 1390) < 125 && abs(y - 803) < 32) {
+    toggle_ura_course(g);
+    return;
+  }
+  int target = -3;
+  if (abs(x - 440) < 64 && abs(y - 462) < 64) target = -2;
+  else if (abs(x - 572) < 64 && abs(y - 462) < 64) target = -1;
+  for (int slot = 0; slot < 4; ++slot)
+    if (abs(x - (745 + slot * 215)) < 100 && abs(y - 583) < 180) target = slot == 3 && g->diff_ura ? 4 : slot;
+  if (target < -2 || (target >= 0 && course_index(s, target) < 0)) return;
+  const int there = g->diff_focus == target;
+  if (!there) focus_course(g, target);
+  if (there || target < 0) select_confirm(g);
+  else sfx(g, OTPV_ACT_SFX_MOVE);
 }
 
 // ================================================================ RENDERING
@@ -1722,13 +1789,6 @@ static const SpriteRect* note_sprite(const char* name) {
   return NULL;
 }
 
-static void dtex(const char* rel, float x, float y) {
-  GfxTexture* t = skin_get(rel);
-  if (!t) return;
-  gfx_texture_draw(t, DSX(x), DSY(y), DSW((float)gfx_texture_width(t)),
-                   DSH((float)gfx_texture_height(t)), WHITE);
-}
-
 static void dtex_r(const char* rel, float x, float y, float w, float h) {
   GfxTexture* t = skin_get(rel);
   if (!t) return;
@@ -1763,133 +1823,25 @@ static void dtext(float x, float y, uint32_t col, uint32_t shadow, float size, i
   }
 }
 
-// Digits from a strip of ten equal cells (x*10 in the texture).
-static void ddigits(const char* sheet, int value, float left0, float top, float cell_w,
-                    float cell_h, float pitch, uint32_t tint) {
-  GfxTexture* t = skin_get(sheet);
-  if (!t) return;
-  char buf[16];
-  snprintf(buf, sizeof buf, "%d", value < 0 ? 0 : value);
-  const int n = (int)strlen(buf);
-  for (int i = 0; i < n; ++i) {
-    const int d = buf[i] - '0';
-    gfx_texture_draw_uv(t, (float)d * (float)gfx_texture_width(t) / 10.0f, 0.0f,
-                        (float)gfx_texture_width(t) / 10.0f, (float)gfx_texture_height(t),
-                        DSX(left0 + (float)i * pitch), DSY(top), DSW(cell_w), DSH(cell_h), tint);
-  }
-}
-
 // ---------------------------------------------------------------- Entry
 static void sel_tex(const char* rel, float x, float y, float w, float h, uint32_t tint);
 static void sel_text_c(float,float,float,uint32_t,int,int,const char*);
+static uint32_t white_a(float a);
+static uint32_t with_alpha(uint32_t c, float a);
 static void sel_text_fit(float,float,float,float,uint32_t,int,int,const char*);
 static float anim_curve(const float (*pts)[2], int count, float t);
 static const char* visible_subtitle(const char* s) {
   return s && ((s[0]=='-' && s[1]=='-') || (s[0]=='+' && s[1]=='+')) ? s+2 : s;
 }
-static void player_tag(float x, float y) {
-  gfx_round_rect(DSX(x),DSY(y),161,37,18,OTPV_RGB(0,0,0));
-  gfx_round_rect(DSX(x+6),DSY(y+6),155,31,15,WHITE);
-  gfx_circle(DSX(x+37),DSY(y+37),15,OTPV_RGB(185,52,26));
-  sel_text_c(x+37,y+37,25,WHITE,1,GFX_FONT_UI,"1P");
-  sel_text_c(x+186,y+37,34,WHITE,1,GFX_FONT_TITLE,"Don-chan");
+static void player_tag(float x, float y, float alpha) {
+  if (alpha <= 0.002f) return;
+  const uint32_t white = white_a(alpha);
+  gfx_round_rect(DSX(x),DSY(y),161,37,18,with_alpha(OTPV_RGB(0,0,0),alpha));
+  gfx_round_rect(DSX(x+6),DSY(y+6),155,31,15,white);
+  gfx_circle(DSX(x+37),DSY(y+37),15,with_alpha(OTPV_RGB(185,52,26),alpha));
+  sel_text_c(x+37,y+37,25,white,1,GFX_FONT_UI,"1P");
+  sel_text_c(x+186,y+37,34,white,1,GFX_FONT_TITLE,"Don-chan");
 }
-static void drum_hint(int active) {
-  gfx_round_rect(-22,21,168,125,18,WHITE);
-  if (active) {
-    dtex_r("select_nijiiro/pc_drum.png",52,67,230,191);
-    gfx_round_rect(38,118,92,23,11,OTPV_RGB(0,0,0));
-    gfx_round_rect(40,120,88,19,9,WHITE);
-    sel_text_c(168,253,28,OTPV_RGB(0,0,0),0,GFX_FONT_UI,"确定");
-  }
-  else dtex_r("select_nijiiro/pc_drum_idle.png",86,68,162,188);
-}
-static void render_entry(const OtpvGame* g) {
-  dtex_r("entry/background/bg.png", 0, 0, 1920, 1080);
-  // EntryBackground: street-light flash for 19 frames, two lantern glows, four twinkles.
-  if (g->time_sec < 0.316f) {
-    const uint32_t a = (uint32_t)((1.0f - g->time_sec / 0.316f) * 255.0f);
-    dtex_uv("entry/background/street_lit.png", 0, 0, 1920, 1080, 0, 0, 1920, 1080,
-            OTPV_RGBA(255, 255, 255, a));
-  }
-  {
-    const float t = g->time_sec;
-    const float ef = fmodf(t * 60.0f, 359.0f);
-    // entry_bg.txt #16@3/#14@0: lantern glow pulses 1.0 -> 0.5 -> 1.0 every 120 frames.
-    static const float glow_keys[4][2] = {{0, 1.0f}, {60, 0.5f}, {119, 1.0f}, {120, 1.0f}};
-    static const float glow_c[2][2] = {{294.5f, 350.0f}, {1625.5f, 398.0f}};
-    const uint32_t ga = (uint32_t)(anim_curve(glow_keys, 4, fmodf(ef, 120.0f)) * 255.0f);
-    for (int i = 0; i < 2; ++i) {
-      char gp[64];
-      snprintf(gp, sizeof gp, "entry/background/glow/%d.png", i);
-      dtex_uv(gp, 0, 0, 589, 328, glow_c[i][0] - 294.5f, glow_c[i][1] - 164.0f, 589, 328,
-              OTPV_RGBA(255, 255, 255, ga));
-    }
-    // entry_bg.txt twinkle tracks (normal alpha per Entry.unity m_Material=0).
-    static const float tw_c[4][2] = {{1366, 38}, {756, 196}, {386, 72}, {1108, 284}};
-    static const float tw_start[4] = {0.0f, 120.0f, 90.0f, 219.0f};
-    static const float tw_base_s[4] = {1.0f, 0.5f, 1.0f, 0.5f};
-    for (int i = 0; i < 4; ++i) {
-      const float age = ef - tw_start[i];
-      if (age < 0.0f || age > 119.0f) continue;
-      const float sx = tw_base_s[i] * (0.5f + age / 119.0f);
-      const float a = age < 30.0f ? (age / 30.0f) : (1.0f - (age - 30.0f) / 89.0f);
-      if (a <= 0.004f) continue;
-      const float side = 360.0f * sx;
-      char tp[64];
-      snprintf(tp, sizeof tp, "entry/background/twinkle/%d.png", i & 1);
-      dtex_uv(tp, 0, 0, 360, 360, tw_c[i][0] - side * 0.5f, tw_c[i][1] - side * 0.5f, side,
-              side, OTPV_RGBA(255, 255, 255, (uint32_t)(a * 255.0f)));
-    }
-  }
-  if (!g->entry_joined) {
-    drum_hint(1);
-    // Entry.unity Credit: left-aligned Label, centred Message, both at 56px.
-    // EntryCredit.ShowWaiting: credit_flash stays hidden until join/decide.
-    gfx_set_font(GFX_FONT_TITLE);
-    for (int i=0; i<2; ++i) {
-      float y = 504 + 176*i;
-      dtex_r("entry/side_select/credit_pill.png",380,y-100,1160,200);
-      const char* label = i ? "双人游玩" : "单人游玩";
-      const char* prompt = "敲击太鼓开始！";
-      float sc = 56.f/36;
-      gfx_text(DSX(517),DSY(y-28),OTPV_RGB(0,0,0),sc,label);
-      gfx_text(DSX(519),DSY(y-28),OTPV_RGB(0,0,0),sc,label);
-      float x = DSX(1150)-gfx_text_width(sc,prompt)*.5f;
-      for (int j=0; j<8; ++j) {
-        float a = j*.78539816f;
-        gfx_text(x+3*cosf(a),DSY(y-28)+3*sinf(a),OTPV_RGB(0,0,0),sc,prompt);
-      }
-      gfx_text(x,DSY(y-28),WHITE,sc,prompt);
-    }
-    gfx_set_font(GFX_FONT_UI);
-    return;
-  }
-
-  // Entry.unity: Closed/Open are states of one board, not separate modes.
-  float t = fminf(1, g->time_sec / .3f);
-  float open = t*t*(3-2*t);
-  float h = 160+300*open;
-  if (open < .18f) sel_tex("entry/mode_select/box/1.png",380,305,1160,460,
-                            OTPV_RGBA(255,255,255,(uint32_t)(255*(1-open/.18f))));
-  uint32_t pulse = (uint32_t)(open*(196 + 58*sinf(g->time_sec*5)));
-  sel_tex("entry/mode_select/box_highlight_center.png",380,535-h/2,1160,h,
-          OTPV_RGBA(255,255,255,pulse));
-  sel_tex("entry/mode_select/box/0.png",380,535-h/2,1160,h,
-          OTPV_RGBA(255,255,255,(uint32_t)(255*open)));
-  gfx_set_font(GFX_FONT_TITLE);
-  dtext(960, 493-101*open, WHITE, OTPV_RGB(140, 26, 56), 80, 1,
-        g->entry_auto_mode ? "自动演奏" : "演奏游戏");
-  gfx_set_font(GFX_FONT_UI);
-  if (open > .8f) {
-    dtext(960,544,WHITE,OTPV_RGB(133,30,58),40,1,"自由选择喜欢的歌曲");
-    dtext(960,597,WHITE,OTPV_RGB(133,30,58),40,1,"和难度来游玩！");
-  }
-  // Entry.unity Nameplate (14,910) 408x96; EntryDons stands the Don above everything on the Stage.
-  player_tag(57, 921);
-  don3d_draw();
-}
-
 // ---------------------------------------------------------------- Song Select
 static void sel_uv(const char* rel, float u0, float v0, float u1, float v1, float x, float y,
                    float w, float h, uint32_t tint) {
@@ -1913,7 +1865,9 @@ static void sel_text_c(float cx, float cy, float size, uint32_t col, int outline
   const float x = DSX(cx) - w * 0.5f;
   const float y = DSY(cy) - size * 0.25f;
   if (outline) {
-    const uint32_t black = OTPV_RGB(0, 0, 0);
+    // fades with the text; the passes overlap about four deep
+    const float a = (float)(col >> 24) / 255.0f;
+    const uint32_t black = (uint32_t)((1.0f - powf(1.0f - a, 0.25f)) * 255.0f + 0.5f) << 24;
     float r = size >= 45 ? 2.5f : size >= 28 ? 1.7f : 1.f;
     for (int i=0; i<8; ++i) {
       float a = i*.78539816f;
@@ -1933,6 +1887,13 @@ static void sel_text_fit(float cx, float cy, float size, float max_w, uint32_t c
   if (w_design > max_w && w_design > 0.0f) size *= max_w / w_design;
   gfx_set_font(GFX_FONT_UI);
   sel_text_c(cx, cy, size, col, outline, face, s);
+}
+
+static uint32_t white_a(float a) {
+  return OTPV_RGBA(255, 255, 255, (uint32_t)(fmaxf(0.0f, fminf(1.0f, a)) * 255.0f + 0.5f));
+}
+static uint32_t with_alpha(uint32_t c, float a) {
+  return (c & 0xFFFFFFu) | ((uint32_t)((float)(c >> 24) * fmaxf(0.0f, fminf(1.0f, a)) + 0.5f) << 24);
 }
 
 static void sel_nineslice(const char* rel, float x, float y, float w, float h, float border,
@@ -1956,20 +1917,18 @@ static void sel_nineslice(const char* rel, float x, float y, float w, float h, f
   }
 }
 
+// A panel stretched between its top and bottom borders, all in design px.
 static void sel_vslice(const char* rel, float x, float y, float w, float h, float border,
-                       float design_h) {
+                       float design_h, uint32_t tint) {
   GfxTexture* t = skin_get(rel);
   if (!t || design_h <= 0.0f) return;
   const float W = (float)gfx_texture_width(t), H = (float)gfx_texture_height(t);
   const float b = border * (H / design_h);
-  const float mid_h = h - border * 2.0f;
-  gfx_texture_draw_uv(t, 0.0f, 0.0f, W, b, DSX(x), DSY(y), DSW(w), DSH(border), WHITE);
-  if (mid_h > 0.0f) {
-    gfx_texture_draw_uv(t, 0.0f, b, W, H - b * 2.0f, DSX(x), DSY(y + border), DSW(w),
-                        DSH(mid_h), WHITE);
-  }
-  gfx_texture_draw_uv(t, 0.0f, H - b, W, b, DSX(x), DSY(y + h - border), DSW(w), DSH(border),
-                      WHITE);
+  const float ys[4] = {DSY(y), DSY(y + border), DSY(y + h - border), DSY(y + h)};
+  gfx_texture_draw_uv(t, 0.0f, 0.0f, W, b, DSX(x), ys[0], DSW(w), ys[1] - ys[0], tint);
+  if (ys[2] > ys[1])
+    gfx_texture_draw_uv(t, 0.0f, b, W, H - b * 2.0f, DSX(x), ys[1], DSW(w), ys[2] - ys[1], tint);
+  gfx_texture_draw_uv(t, 0.0f, H - b, W, b, DSX(x), ys[2], DSW(w), ys[3] - ys[2], tint);
 }
 
 static void sel_flip(const char* rel, float x, float y, float w, float h, int flip_x,
@@ -1983,128 +1942,185 @@ static void sel_flip(const char* rel, float x, float y, float w, float h, int fl
 
 #define SEL "select_nijiiro/"
 
-static int song_has_course_id(const OtpvSongEntry* s, int course_id) {
-  for (int j = 0; j < s->num_courses; ++j) {
-    if (s->courses[j].course_id == course_id) return 1;
-  }
-  return 0;
+// score_number's digits (56x64 cells), `height` tall and 30/64 of it apart: right-aligned at x
+// (JudgeCounterView.PlaceDigit), or about x.
+static void score_digits(int value, float x, float cy, float height, int centred, uint32_t tint) {
+  GfxTexture* nums = skin_get("game/lane/score_number.png");
+  if (!nums) return;
+  char buf[16];
+  const int n = snprintf(buf, sizeof buf, "%d", value);
+  const float w = 56.0f * height / 64.0f, pitch = height * 30.0f / 64.0f;
+  const float cw = (float)gfx_texture_width(nums) / 10.0f, ch = (float)gfx_texture_height(nums);
+  const float first = centred ? x - (float)(n - 1) * 0.5f * pitch - w * 0.5f : x - w - (float)(n - 1) * pitch;
+  for (int k = 0; k < n; ++k)
+    gfx_texture_draw_uv(nums, (float)(buf[k] - '0') * cw, 0.0f, cw, ch, DSX(first + (float)k * pitch),
+                        DSY(cy - height * 0.5f), DSW(w), DSH(height), tint);
 }
 
-static void draw_score_table(const OtpvGame* g, int id) {
+// ScoreTableView: what the folder's songs have on their Oni and Ura courses.
+static void draw_score_table(const OtpvGame* g) {
   GfxTexture* sheet = skin_get("song_select/score_table/score_table.png");
-  if (!sheet) return;
+  if (!sheet || g->table_folder < 0 || g->table_alpha <= 0) return;
   const float sx = (float)gfx_texture_width(sheet) / 1924.0f;
   const float sy = (float)gfx_texture_height(sheet) / 852.0f;
-  // Upstream defaults to Oni+Ura combined board (index 5) on Oni/Ura charts.
-  const int board = (id >= 3) ? 5 : id;
   const float bx = 26.0f, by = 317.0f;
-  const float fade = g->score_table_fade <= 0.0f ? 1.0f : fminf(1.0f, g->score_table_fade);
-  const uint32_t st_tint = OTPV_RGBA(255, 255, 255, (uint32_t)(fade * 255.0f));
-  gfx_texture_draw_uv(sheet, (2.0f + 640.0f * (board % 3)) * sx,
-                      (2.0f + 376.0f * (board / 3)) * sy, 636.0f * sx, 372.0f * sy, DSX(bx),
-                      DSY(by), DSW(318.0f), DSH(186.0f), st_tint);
-
-  // ScoreTableView.Count order: Kiwami(7), Gold(4), Pink(5), Purple(6), White(1), Bronze(2), Silver(3),
-  // Clear(1), FullCombo(2), Donderful(3).
-  static const int rank_slot[8] = {-1, 4, 5, 6, 1, 2, 3, 0};
-  int tally[10] = {0};
-  for (int j = 0; j < g->song_count; ++j) {
-    const OtpvSongEntry* it = &g->songs[j];
-    for (int k = 0; k < it->num_courses; ++k) {
-      const OtpvCourseInfo* ci = &it->courses[k];
-      int match = (board == 5) ? (ci->course_id == 3 || ci->course_id == 4) : (ci->course_id == id);
-      if (!match) continue;
-      if (ci->best_rank >= 1 && ci->best_rank <= 7) ++tally[rank_slot[ci->best_rank]];
-      if (ci->best_crown >= 1 && ci->best_crown <= 3) ++tally[6 + ci->best_crown];
-    }
-  }
-
-  static const float sparkle[2][2] = {{197.0f, 22.0f}, {250.0f, 51.0f}};
-  gfx_set_blend(GFX_BLEND_ADD);
-  for (int i = 0; i < 2; ++i) {
-    const float sp = 0.55f + 0.45f * sinf(g->time_sec * 4.5f + i * 2.2f);
-    gfx_texture_draw_uv(sheet, (2.0f + 100.0f * 10) * sx, 754.0f * sy, 96.0f * sx, 96.0f * sy,
-                        DSX(bx + sparkle[i][0] - 24.0f), DSY(by + sparkle[i][1] - 24.0f),
-                        DSW(48.0f), DSH(48.0f), OTPV_RGBA(255, 255, 255, (uint32_t)(fade * sp * 255.0f)));
-  }
-  gfx_set_blend(GFX_BLEND_ALPHA);
-  static const float icon_at[10][2] = {
-      {224.0f, 36.0f}, {39.0f, 74.0f},  {132.0f, 74.0f},  {225.0f, 72.0f},  {39.0f, 111.0f},
-      {131.0f, 112.0f}, {224.0f, 112.0f}, {39.0f, 149.0f}, {132.0f, 149.0f}, {224.0f, 149.0f}};
-  for (int i = 0; i < 10; ++i) {
-    gfx_texture_draw_uv(sheet, (2.0f + 100.0f * i) * sx, 754.0f * sy, 96.0f * sx, 96.0f * sy,
-                        DSX(bx + icon_at[i][0] - 24.0f), DSY(by + icon_at[i][1] - 24.0f),
-                        DSW(48.0f), DSH(48.0f), st_tint);
-  }
-
+  const uint32_t tint = white_a(g->table_alpha);
+  // the sheet's sixth board: Oni and Ura
+  gfx_texture_draw_uv(sheet, 1282.0f * sx, 378.0f * sy, 636.0f * sx, 372.0f * sy, DSX(bx), DSY(by),
+                      DSW(318.0f), DSH(186.0f), tint);
+  // two sparkles, then the ten marks
+  static const float at[12][3] = {
+      {10, 197, 22}, {10, 250, 51}, {0, 224, 36}, {1, 39, 74}, {2, 132, 74}, {3, 225, 72},
+      {4, 39, 111}, {5, 131, 112}, {6, 224, 112}, {7, 39, 149}, {8, 132, 149}, {9, 224, 149}};
+  for (int i = 0; i < 12; ++i)
+    gfx_texture_draw_uv(sheet, (2.0f + 100.0f * at[i][0]) * sx, 754.0f * sy, 96.0f * sx, 96.0f * sy,
+                        DSX(bx + at[i][1] - 24.0f), DSY(by + at[i][2] - 24.0f), DSW(48.0f), DSH(48.0f), tint);
   static const float col_x[3] = {82.5f, 173.5f, 272.5f};
   static const float row_y[4] = {34.0f, 73.0f, 111.0f, 154.5f};
   static const int cells[10][2] = {{2, 0}, {0, 1}, {1, 1}, {2, 1}, {0, 2},
                                    {1, 2}, {2, 2}, {0, 3}, {1, 3}, {2, 3}};
-  GfxTexture* nums = skin_get("game/lane/score_number.png");
-  if (!nums) return;
-  const float dh = 30.0f, dw = 56.0f * dh / 64.0f, pitch = dh * 30.0f / 64.0f;
-  const float ncw = (float)gfx_texture_width(nums) / 10.0f;
-  const float nch = (float)gfx_texture_height(nums);
-  for (int i = 0; i < 10; ++i) {
-    char buf[16];
-    const int n = snprintf(buf, sizeof buf, "%d", tally[i]);
-    const float cx = bx + col_x[cells[i][0]];
-    const float cy = by + row_y[cells[i][1]];
-    const float first = -(float)(n - 1) * 0.5f * pitch;
-    for (int k = 0; k < n; ++k) {
-      const int d = buf[k] - '0';
-      gfx_texture_draw_uv(nums, (float)d * ncw, 0.0f, ncw, nch,
-                          DSX(cx + first + (float)k * pitch - dw * 0.5f), DSY(cy - dh * 0.5f),
-                          DSW(dw), DSH(dh), st_tint);
+  for (int i = 0; i < 10; ++i)
+    score_digits(g->table_counts[i], bx + col_x[cells[i][0]], by + row_y[cells[i][1]], 30.0f, 1, tint);
+}
+
+// ---- CourseGuideView: a ka selects, a don decides ----
+static float g_guide_alpha;
+
+static float ramp(float f, float f0, float f1, float v0, float v1) {
+  const float t = (f - f0) / (f1 - f0);
+  return v0 + (v1 - v0) * (t < 0 ? 0 : t > 1 ? 1 : t);
+}
+
+// A picture of the guide with its top left at (x, y) from the centre, turned clockwise about it.
+static void guide_put(const char* name, float x, float y, float alpha, float scale, float degrees, int mirror) {
+  if (alpha <= 0.001f) return;
+  char path[64];
+  snprintf(path, sizeof path, "global/course_guide/%s.png", name);
+  GfxTexture* t = skin_get(path);
+  if (!t) return;
+  const float W = (float)gfx_texture_width(t), H = (float)gfx_texture_height(t);
+  const float px = DSX(960.0f + x), py = DSY(978.0f + y), w = DSW(W * scale), h = DSH(H * scale);
+  const float c = cosf(degrees * 0.0174532925f), n = sinf(degrees * 0.0174532925f);
+  const float xy[8] = {px, py, px + w * c, py + w * n, px + w * c - h * n, py + w * n + h * c, px - h * n, py + h * c};
+  const float u0 = mirror ? W : 0.0f, u1 = W - u0;
+  const float uv[8] = {u0, 0, u1, 0, u1, H, u0, H};
+  gfx_texture_draw_quad(t, xy, uv, white_a(alpha * g_guide_alpha));
+}
+
+typedef struct {
+  float shift, hits[2], flashes[2];
+  float low[2], high[2], top[2], rim_give[2], drum_give[2];
+  float rim_x, flash_x;
+  int mirror;
+} GuideHand;
+static const GuideHand GUIDE_HANDS[2] = {
+    {0, {60, 145}, {60, 145}, {-26, -32}, {-29.15f, -43.2f}, {-29, -44}, {1.32f, 1.6f}, {1.32f, 1.52f}, -48, -21, 0},
+    {210, {270, 354}, {270, 355}, {2, -32}, {4.9f, -43.25f}, {5, -44}, {-0.36f, 1.6f}, {0.6f, 1.52f}, 0, 21, 1},
+};
+#define GUIDE_SELECT_X -133.0f
+#define GUIDE_DECIDE_X 40.0f
+
+static float guide_press(float f, const float hits[2]) {
+  for (int i = 0; i < 2; ++i)
+    if (f >= hits[i] && f < hits[i] + 5) return 1 - (f - hits[i]) / 5;
+  return 0;
+}
+
+static void guide_hands(float f, const char* side) {
+  char name[32];
+  for (int i = 0; i < 2; ++i) {
+    const GuideHand* h = &GUIDE_HANDS[i];
+    const float g = f - h->shift;
+    int before = 0, after = 0;
+    for (int k = 0; k < 2; ++k) {
+      before |= f >= h->hits[k] - 5 && f < h->hits[k];
+      after |= f >= h->hits[k] && f < h->hits[k] + 5;
     }
+    const float* from = g < 54 ? h->low : h->high;
+    const float* to = g < 54 ? h->high : h->top;
+    const float t = g < 54 ? ramp(g, 40, 54, 0, 1) : ramp(g, 54, 64, 0, 1);
+    const float alpha = before || after ? 0 : ramp(g, 0, 20, 0, 1) * ramp(g, 180, 190, 1, 0);
+    snprintf(name, sizeof name, "stick_up%s", side);
+    guide_put(name, GUIDE_SELECT_X + from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, alpha, 1, 0, h->mirror);
+    snprintf(name, sizeof name, "stick_%s%s", before ? "lift" : "drop", side);
+    guide_put(name, GUIDE_SELECT_X + h->top[0], h->top[1], before || after ? 1 : 0, 1, 0, h->mirror);
   }
 }
 
-static void draw_course_guide(float t) {
-  const float cx = 960.0f, cy = 978.0f;
-  const float phase = fmodf(t, 1.4f);
-  const int right_ka = phase >= 0.7f;
-  const int ka_down = (phase < 0.22f) || (phase >= 0.7f && phase < 0.92f);
-  const int don_down = (phase >= 0.35f && phase < 0.57f) || (phase >= 1.05f && phase < 1.27f);
-  dtex_r("global/course_guide/panel.png", cx - 186.0f, cy - 48.0f, 372.0f, 96.0f);
-  // Left drum: alternating left/right ka rim taps -> 选择
-  dtex_r("global/course_guide/drum.png", cx - 172.0f, cy - 48.0f, 96.0f, 96.0f);
-  if (ka_down) {
-    if (!right_ka) dtex_r("global/course_guide/rim_sharp.png", cx - 172.0f, cy - 40.0f, 48.0f, 80.0f);
-    else sel_flip("global/course_guide/rim_sharp.png", cx - 124.0f, cy - 40.0f, 48.0f, 80.0f, 1, WHITE);
+static void guide_rims(const char* name, float f) {
+  const float p = fmodf(f, 20.0f), pulse = p < 10 ? 1 - 0.05f * p : ramp(p, 10, 19, 0.5f, 1);
+  for (int i = 0; i < 2; ++i) {
+    const GuideHand* h = &GUIDE_HANDS[i];
+    const float g = f - h->shift, press = guide_press(f, h->flashes);
+    const float alpha = g < 0 || g >= 210 ? 0 : pulse * ramp(g, 0, 10, 0, 1) * ramp(g, 200, 209, 1, 0);
+    guide_put(name, GUIDE_SELECT_X + h->rim_x + h->rim_give[0] * press, -52 + h->rim_give[1] * press,
+              alpha, 1 - 0.02f * press, 0, h->mirror);
   }
-  const char* lstick = (!right_ka && ka_down) ? "global/course_guide/stick_drop.png" : "global/course_guide/stick_lift.png";
-  const char* rstick = (right_ka && ka_down) ? "global/course_guide/stick_drop.png" : "global/course_guide/stick_lift.png";
-  dtex_r(lstick, cx - 172.0f, cy - 46.0f, 24.0f, 64.0f);
-  sel_flip(rstick, cx - 100.0f, cy - 46.0f, 24.0f, 64.0f, 1, WHITE);
-  sel_text_c(cx - 50.0f, cy + 2.0f, 28.0f, OTPV_RGB(30, 30, 30), 0, GFX_FONT_UI, "选择");
-  // Right drum: double don face taps -> 确定
-  dtex_r("global/course_guide/drum.png", cx + 6.0f, cy - 48.0f, 96.0f, 96.0f);
-  const char* dstick = don_down ? "global/course_guide/stick_drop.png" : "global/course_guide/stick_lift.png";
-  dtex_r(dstick, cx + 26.0f, cy - (don_down ? 28.0f : 38.0f), 24.0f, 64.0f);
-  sel_flip(dstick, cx + 58.0f, cy - (don_down ? 28.0f : 38.0f), 24.0f, 64.0f, 1, WHITE);
-  sel_text_c(cx + 128.0f, cy + 2.0f, 28.0f, OTPV_RGB(30, 30, 30), 0, GFX_FONT_UI, "确定");
 }
 
-static void draw_song_board_crown(const OtpvSongEntry* it, float cx, float y, float expand) {
-  int best_crown = 0, best_id = 0;
-  for (int j = 0; j < it->num_courses; ++j) {
-    const OtpvCourseInfo* ci = &it->courses[j];
-    if (ci->best_crown > 0 && (ci->best_crown > best_crown ||
-        (ci->best_crown == best_crown && ci->course_id > best_id))) {
-      best_crown = ci->best_crown;
-      best_id = ci->course_id;
-    }
+static void guide_taps(float f, const char* side) {
+  char name[32];
+  const float alpha = ramp(f, 0, 20, 0, 1) * ramp(f, 179, 190, 1, 0), tilt = ramp(f, 70, 84, 0, 1);
+  snprintf(name, sizeof name, "tap_%s%s", f < 85 ? "raised" : f < 95 ? "a" : f < 100 ? "b" : "hold", side);
+  if (f < 85) {
+    guide_put(name, GUIDE_DECIDE_X - 49 + 5.55f * tilt, -15 - 9.19f * tilt, alpha, 1, 5.526f * tilt, 0);
+    guide_put(name, GUIDE_DECIDE_X + 9 - 5.396f * tilt, -15 - 5.33f * tilt, alpha, 1, -5.526f * tilt, 1);
+  } else {
+    guide_put(name, GUIDE_DECIDE_X - 46, -23, alpha, 1, 0, 0);
+    guide_put(name, GUIDE_DECIDE_X + 6, -23, alpha, 1, 0, 1);
   }
-  if (best_crown < 1 || best_crown > 3 || best_id < 0 || best_id > 4) return;
-  const char* dir = (best_crown == 3) ? "crown_dfc" : (best_crown == 2) ? "crown_fc" : "crown_clear";
-  char path[96];
-  snprintf(path, sizeof path, "song_select/yellow_box/%s/%d.png", dir, best_id);
-  const float sc = 0.75f + 0.25f * expand;
-  const float sz = 72.0f * sc;
-  // SongBoard.prefab: closed centre (-425,-27), open moves up 87 px in Unity Y-up (-87 top-down).
-  dtex_r(path, cx - 425.0f - sz * 0.5f, y - 27.0f - 87.0f * expand - sz * 0.5f, sz, sz);
+}
+
+static void draw_course_guide(double ms, float alpha) {
+  if (alpha <= 0) return;
+  g_guide_alpha = alpha;
+  float f = (float)fmod(ms * 0.06, 420.0);
+  guide_put("panel", -186, -48, 1, 1, 0, 0);
+  guide_put("pill", GUIDE_SELECT_X - 14, -28, 1, 1, 0, 0);
+  guide_hands(f, "_outline");
+  for (int i = 0; i < 2; ++i)
+    for (int k = 0; k < 2; ++k) {
+      const float t = f - GUIDE_HANDS[i].flashes[k];
+      if (t < -1 || t >= 10) continue;
+      const float scale = t < 5 ? ramp(t, 0, 5, 0.8333f, 1.25f) : ramp(t, 5, 10, 1.25f, 1.5f);
+      guide_put("flash", GUIDE_SELECT_X + GUIDE_HANDS[i].flash_x - 20 * scale, -34 - 20 * scale,
+                ramp(t, -1, 0, 0, 1) * ramp(t, 5, 10, 1, 0), scale, 0, 0);
+    }
+  guide_rims("rim_soft", f);
+  const float left = guide_press(f, GUIDE_HANDS[0].flashes), right = guide_press(f, GUIDE_HANDS[1].flashes);
+  guide_put("drum", GUIDE_SELECT_X - 48 + 1.32f * left + 0.6f * right, -48 + 1.52f * (left + right), 1,
+            1 - 0.02f * (left + right), 0, 0);
+  guide_rims("rim_sharp", f);
+  guide_hands(f, "");
+
+  f = fmodf(f, 210.0f);
+  guide_put("pill", GUIDE_DECIDE_X - 14, -28, 1, 1, 0, 0);
+  guide_taps(f, "_outline");
+  const float press = f >= 100 ? ramp(f, 100, 105, 1, 0) : 0;
+  guide_put("drum", GUIDE_DECIDE_X - 48 + 1.92f * press, -48 + 3.27f * press, 1, 1 - 0.04f * press, 0, 0);
+  // The face glows as it waits, and the glow bursts on the tap.
+  float x = -40, y = -40, scale = 1, a;
+  if (f < 20) a = ramp(f, 0, 20, 0, 1);
+  else if (f < 100) a = 0.5f + 0.05f * fabsf(fmodf(f - 20, 20) - 10);
+  else if (f < 105) {
+    x = ramp(f, 100, 105, -40, -65); y = ramp(f, 100, 105, -40, -58.75f);
+    scale = ramp(f, 100, 105, 1, 1.625f); a = ramp(f, 100, 105, 1, 0.75f);
+  } else {
+    x = ramp(f, 105, 120, -65, -70); y = ramp(f, 105, 120, -58.75f, -62.5f);
+    scale = ramp(f, 105, 120, 1.625f, 1.75f); a = ramp(f, 105, 120, 0.75f, 0);
+  }
+  guide_put("glow", GUIDE_DECIDE_X + x, y, a, scale, 0, 0);
+  guide_taps(f, "");
+  const uint32_t ink = OTPV_RGBA(40, 40, 40, (uint32_t)(alpha * 255.0f));
+  sel_text_c(904, 980, 24, ink, 0, GFX_FONT_UI, "选择");
+  sel_text_c(1077, 980, 24, ink, 0, GFX_FONT_UI, "决定");
+}
+
+// One frame of a flip-book whose picture has its top left at (x, y).
+static void draw_cell(const OtpvCells* book, int frame, float x, float y, float alpha) {
+  const int k = book->order[frame];
+  dtex_uv(book->sheet, (float)(k % book->columns) * book->pitch_x + 1, (float)(k / book->columns) * book->pitch_y + 1,
+          book->cell_w, book->cell_h, x + book->x, y + book->y, book->w, book->h, white_a(alpha));
 }
 
 static void draw_result_clouds(float frame, int clear) {
@@ -2154,68 +2170,81 @@ static void draw_result_clouds(float frame, int clear) {
   }
 }
 
-// Song libraries may omit any course. Edit and Oni share the fourth slot.
-static const OtpvCourseInfo* slot_course(const OtpvSongEntry* s, int selected, int slot) {
-  const OtpvCourseInfo* match = NULL;
-  for (int j = 0; j < s->num_courses; ++j) {
-    const OtpvCourseInfo* c = &s->courses[j];
-    if (c->course_id != slot && !(slot == 3 && c->course_id == 4)) continue;
-    if (j == selected) return c;
-    if (!match || c->course_id == slot) match = c;
+static const char* const COURSE_NAMES[5] = {"简单", "普通", "困难", "魔王", "里魔王"};
+
+static int course_level(const OtpvCourseInfo* c) { return (int)fmax(1, fmin(11, round(c->level))); }
+
+// The course whose crown (or rank) a board shows: the highest that has one.
+static const OtpvCourseInfo* best_course(const OtpvSongEntry* s, int rank) {
+  const OtpvCourseInfo* best = NULL;
+  for (int i = 0; i < s->num_courses; ++i) {
+    const OtpvCourseInfo* c = &s->courses[i];
+    if ((rank ? c->best_rank : c->best_crown) > 0 && c->course_id <= 4 && (!best || c->course_id > best->course_id))
+      best = c;
   }
-  return match;
+  return best;
 }
 
-// SongBoard.prefab and CourseSelect.Enso use different origins and sprites.
-static void course_badge(const OtpvCourseInfo* c, int slot, int card, float x) {
-  int id = c ? c->course_id : slot;
-  if (id < 0 || id > 4 || (!card && !c)) return;
-  char path[112];
-  const char* names[] = {"简单", "普通", "困难", "魔王", "里魔王"};
-  int lv = c ? (int)fmax(1,fmin(11,round(c->level))) : 0;
-  if (!card) {
-    snprintf(path,sizeof path,"song_select/yellow_box/frame_score/%d.png",id);
-    dtex_r(path,x-92,567,184,96);
-    snprintf(path,sizeof path,"song_select/yellow_box/star/%d.png",id);
-    dtex_r(path,x+7,595,40,40);
-    snprintf(path,sizeof path,"song_select/yellow_box/level_number/%d.png",id*11+lv-1);
-    dtex_r(path,x+37,591,48,48);
-    if (c && c->has_branch)
-      dtex_r("song_select/yellow_box/branch_indicator.png", x - 89.0f, 572.0f, 40.0f, 40.0f);
-    sel_text_fit(x-42,645,18,84,WHITE,1,GFX_FONT_TITLE,names[id]);
-    return;
-  }
-  snprintf(path,sizeof path,"song_select/diff_select/difficulty_bar/%d.png",id);
-  sel_tex(path,x-100,403,200,360,c ? WHITE : OTPV_RGBA(255,255,255,102));
-  if (!c) return;
-  sel_text_fit(x,632,34,174,WHITE,1,GFX_FONT_TITLE,names[id]);
-  int crown = c->best_crown;
-  if (crown < 0 || crown > 3) crown = 0;
-  sel_uv(SEL "diff_crown.png",crown*.25f,0,(crown+1)*.25f,1,x-78,425,40,40,WHITE);
-  sel_uv(SEL "diff_star.png",0,0,1.f/12,1,x-40,649,56,40,WHITE);
-  sel_uv(SEL "diff_star.png",lv/12.f,0,(lv+1)/12.f,1,x-4,651,56,40,WHITE);
-  sel_tex(id == 4 ? "song_select/diff_select/ura_oni_plate.png" : SEL "level_bar.png",
-          x-86,687,172,24,WHITE);
-  for (int j=0; j<lv && j<10; ++j) dtex_r(SEL "dot.png",x-79+j*15,687,24,24);
-  if (c->has_branch)
-    dtex_r("song_select/yellow_box/branch_indicator_diff.png", x - 20.0f, 707.0f, 40.0f, 40.0f);
+static void draw_rank_icon(int rank, float cx, float cy, float size, float alpha) {
+  if (rank < 1 || rank > 7) return;
+  char path[64];
+  snprintf(path, sizeof path, "game/rank_result_anim/s%d.png", 72 + 2 * rank);
+  sel_tex(path, cx - size * 0.5f, cy - size * 0.5f, size, size, white_a(alpha));
 }
 
-static void course_row(const OtpvSongEntry* s, int selected, int card) {
-  const OtpvCourseInfo* columns[4];
-  int count=0;
-  for (int i=0;i<4;++i) {
-    columns[i]=slot_course(s,selected,i);
-    if (columns[i]) ++count;
+// SongBoard.prefab's course plates, at the board's middle (cx, y).
+static void draw_plates(const OtpvGame* g, const OtpvSongEntry* s, float cx, float y, float alpha) {
+  if (alpha <= 0) return;
+  int columns = 0;
+  for (int id = 0; id < 3; ++id) columns += course_index(s, id) >= 0;
+  const int oni = course_index(s, 3), ura = course_index(s, 4);
+  columns += oni >= 0 || ura >= 0;
+  const float loop = 10.0f + (float)fmod(g->sel_ms * 0.06, 180.0);
+  int column = 0;
+  for (int id = 0; id <= 4; ++id) {
+    const int i = course_index(s, id);
+    if (i < 0) continue;
+    const OtpvCourseInfo* c = &s->courses[i];
+    float a = alpha;
+    if (oni >= 0 && ura >= 0 && id >= 3)
+      a *= lumen_sample(id == 3 ? &otpv_ura_oni_a : &otpv_ura_ura_a, loop, 1.0f);
+    const float x = cx + ((float)column - (float)(columns - 1) * 0.5f) * 182.0f, py = y + 75.0f;
+    if (id < 3) ++column;
+    if (a <= 0.002f) continue;
+    const uint32_t tint = white_a(a);
+    char path[80];
+    snprintf(path, sizeof path, "song_select/yellow_box/frame_score/%d.png", id);
+    sel_tex(path, x - 92, py - 48, 184, 96, tint);
+    snprintf(path, sizeof path, "song_select/yellow_box/star/%d.png", id);
+    sel_tex(path, x + 7, py - 20, 40, 40, tint);
+    snprintf(path, sizeof path, "song_select/yellow_box/level_number/%d.png", id * 11 + course_level(c) - 1);
+    sel_tex(path, x + 37, py - 24, 48, 48, tint);
+    if (c->has_branch) sel_tex("song_select/yellow_box/branch_indicator.png", x - 89, py - 43, 40, 40, tint);
+    sel_text_fit(x - 42, py + 30, 18, 84, tint, 1, GFX_FONT_TITLE, COURSE_NAMES[id]);
   }
-  int index=0;
-  for (int i=0;i<4;++i) {
-    if (!card && !columns[i]) continue;
-    // PlatePosition: shared Oni/Ura column; missing courses take no space.
-    float x=card ? 745+i*215 : 960+(index-(count-1)*.5f)*182;
-    course_badge(columns[i],i,card,x);
-    ++index;
-  }
+}
+
+// CourseSelect.Enso's course cards (FillCard). While the Ura column turns, only its card stays.
+static void draw_course_card(const OtpvSongEntry* s, int id, float x, int changing, float alpha) {
+  char path[80];
+  const int i = course_index(s, id);
+  snprintf(path, sizeof path, "song_select/diff_select/difficulty_bar/%d.png", id);
+  sel_tex(path, x - 100, 403, 200, 360, white_a(i >= 0 ? alpha : alpha * 0.4f));
+  if (i < 0) return;
+  const OtpvCourseInfo* c = &s->courses[i];
+  const uint32_t tint = white_a(alpha);
+  sel_text_fit(x, 632, 34, 174, tint, 1, GFX_FONT_TITLE, COURSE_NAMES[id]);
+  if (changing) return;
+  snprintf(path, sizeof path, "song_select/diff_select/difficulty_crown/%d.png", c->best_crown < 0 || c->best_crown > 3 ? 0 : c->best_crown);
+  sel_tex(path, x - 78, 425, 40, 40, tint);
+  draw_rank_icon(c->best_rank, x - 20, 445, 40, alpha);
+  const int level = course_level(c);
+  sel_uv("song_select/diff_select/difficulty_star.png", 0, 0, 1.f / 12, 1, x - 40, 649, 56, 40, tint);
+  sel_uv("song_select/diff_select/difficulty_star.png", level / 12.f, 0, (level + 1) / 12.f, 1, x - 4, 651, 56, 40, tint);
+  sel_tex("song_select/diff_select/ura_oni_plate.png", x - 86, 687, 172, 24, tint);
+  for (int k = 0; k < level && k < 10; ++k)
+    sel_tex("song_select/diff_select/disable.png", x - 79 + (float)k * 15, 687, 24, 24, tint);
+  if (c->has_branch) sel_tex("song_select/yellow_box/branch_indicator_diff.png", x - 20, 707, 40, 40, tint);
 }
 
 static float option_slide_in_ms(float ms) {
@@ -2224,6 +2253,15 @@ static float option_slide_in_ms(float ms) {
   if (ms <= 0.0f) return 0.0f;
   if (ms < peak_ms) return peak * ms / peak_ms;
   if (ms < dur) return peak + (548.0f - peak) * (ms - peak_ms) / (dur - peak_ms);
+  return 548.0f;
+}
+
+// OptionMenu.SlideOut: how far the panel has dropped from its rest.
+static float option_slide_out_ms(float ms) {
+  const float dur = 333.33f, peak_ms = dur * 0.2105f;
+  if (ms <= 0.0f) return 0.0f;
+  if (ms < peak_ms) return -75.0f * ms / peak_ms;
+  if (ms < dur) return -75.0f + 623.0f * (ms - peak_ms) / (dur - peak_ms);
   return 548.0f;
 }
 
@@ -2273,9 +2311,8 @@ static const char* option_badge_path(const OtpvGame* g, int row) {
 static void draw_option_panel(const OtpvGame* g) {
   // PlayOptions.prefab: root 1920x1080; Board (0,-532); Top at (215,-269) 420x538,
   // so at rest the panel spans design x=5..425, y=532..1070 (left edge of the screen).
-  const float slide = option_slide_in_ms(g->option_timer * 1000.0f);
-  const float py = 1080.0f - slide;
-  gfx_rect(0.0f, 0.0f, 960.0f, 544.0f, OTPV_RGBA(0, 0, 0, 120));
+  const float ms = g->option_timer * 1000.0f;
+  const float py = g->option_closing ? 532.0f + option_slide_out_ms(ms) : 1080.0f - option_slide_in_ms(ms);
   dtex_r("song_select/modifier/top.png", 5.0f, py, 420.0f, 538.0f);
   dtex_r("song_select/modifier/1p.png", 32.0f, py + 17.0f, 64.0f, 64.0f);
   sel_text_fit(215.0f, py + 49.0f, 32.0f, 330.0f, WHITE, 1, GFX_FONT_TITLE,
@@ -2292,23 +2329,22 @@ static void draw_option_panel(const OtpvGame* g) {
   const float nudge = g->opt_nudge_timer > 0.0f ? 5.0f * (1.0f - nt * (2.0f - nt)) : 0.0f;
   for (int row = 0; row < 7; ++row) {
     const float cy = py + row_y[row];
-    const uint32_t col = (row == 5) ? OTPV_RGBA(255, 255, 255, 160) : WHITE;
     sel_tex("song_select/modifier/mod_bg.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, WHITE);
-    if (row == g->option_row) {
+    if (row == 5) {  // OptionMenu.IsGreyed: 演奏スキップ
+      sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, OTPV_RGB(166, 168, 171));
+    } else if (row == g->option_row) {
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f,
               OTPV_RGBA(255, 255, 255, (uint32_t)(opt_pulse * 255.0f)));
     }
-    if (row == 5)  // OptionMenu.IsGreyed: 演奏スキップ
-      gfx_rect(DSX(31.0f), DSY(cy - 28.0f), DSW(368.0f), DSH(56.0f), OTPV_RGBA(0, 0, 0, 56));
     const char* badge = option_badge_path(g, row);
     if (badge) dtex_r(badge, 165.0f, cy - 20.0f, 40.0f, 40.0f);
-    option_text_left(44.0f, cy, 26.0f, col, names[row]);
+    option_text_left(44.0f, cy, 26.0f, WHITE, names[row]);
     // Draw mod_box first (yellow tint when off-default), then arrows on current row (OptionPanel.cs).
-    const int changed = (row == 0 && g->auto_play) || (row == 1 && g->opt_speed > 10) ||
+    const int changed = (row == 0 && g->auto_play) || (row == 1 && g->opt_speed != 10) ||
                         (row == 2 && g->opt_display) || (row == 3 && g->opt_inverse) ||
                         (row == 4 && g->opt_random) || (row == 6 && g->opt_mute);
     sel_tex("song_select/modifier/mod_box.png", 208.0f, cy - 20.0f, 184.0f, 40.0f,
-            changed ? OTPV_RGB(255, 255, 110) : WHITE);
+            changed ? OTPV_RGB(255, 255, 0) : WHITE);
     if (row == g->option_row) {
       const float la_dx = g->opt_nudge_dir < 0 ? -nudge : 0.0f;
       const float ra_dx = g->opt_nudge_dir > 0 ? nudge : 0.0f;
@@ -2328,266 +2364,365 @@ static void draw_option_panel(const OtpvGame* g) {
       case 5: snprintf(val, sizeof val, "关"); break;
       case 6: snprintf(val, sizeof val, "%s", g->opt_mute ? "静音" : "太鼓"); break;
     }
-    sel_text_fit(300.0f, cy, 26.0f, 170.0f, col, 1, GFX_FONT_UI, val);
+    sel_text_fit(300.0f, cy, 26.0f, 170.0f, WHITE, 1, GFX_FONT_UI, val);
+    if (row == 5)  // the greyed row's scrim, over everything on it
+      gfx_rect(DSX(31.0f), DSY(cy - 28.0f), DSW(368.0f), DSH(56.0f), OTPV_RGBA(0, 0, 0, 128));
   }
 }
 
+// SongSelectScene.DrawBackground: 2880 px strips, 1920 px per 15 s; a new genre fades in over 200 ms.
 static void draw_select_background(const OtpvGame* g) {
-  // SongSelectScene.DrawBackground: 2880x1080 strip, 1920 design px / 15 s; 200 ms genre crossfade.
-  const float offset = floorf(fmodf(g->time_sec, 7.5f) * 64.f);
-  char bp[64];
-  const float fade = g->bg_fade_t >= 1.0f ? 1.0f : fmaxf(0.0f, g->bg_fade_t);
-  if (fade < 1.0f && g->prev_bg_genre != g->bg_genre) {
-    snprintf(bp, sizeof bp, "song_select/box/background/%d.png", g->prev_bg_genre);
-    GfxTexture* prev = skin_get(bp);
-    if (prev) {
-      float unit = gfx_texture_height(prev) / 540.f;
-      gfx_texture_draw_uv(prev, offset * unit, 0, 960 * unit, 540 * unit, 0, 2, 960, 540, WHITE);
-    }
-  }
-  snprintf(bp, sizeof bp, "song_select/box/background/%d.png", g->bg_genre);
-  GfxTexture* strip = skin_get(bp);
-  if (strip) {
-    float unit = gfx_texture_height(strip) / 540.f;
-    gfx_texture_draw_uv(strip, offset * unit, 0, 960 * unit, 540 * unit, 0, 2, 960, 540,
-                        OTPV_RGBA(255, 255, 255, (uint32_t)(fade * 255.0f)));
+  const float move = (float)(fmod(g->sel_ms, 15000.0) / 15000.0 * 1920.0);
+  const float change = (float)fmin(1.0, (g->sel_ms - g->wheel.genre_at) / 200.0);
+  for (int i = change >= 1.0f; i < 2; ++i) {
+    char path[64];
+    snprintf(path, sizeof path, "song_select/box/background/%d.png", i ? g->wheel.genre : g->wheel.previous_genre);
+    GfxTexture* strip = skin_get(path);
+    if (!strip) continue;
+    const float unit = (float)gfx_texture_height(strip) / 1080.0f;
+    gfx_texture_draw_uv(strip, move * unit, 0, 1920.0f * unit, 1080.0f * unit, 0, 2, 960, 540,
+                        white_a(i ? change : 1.0f));
   }
 }
 
-static void draw_folder_wheel(const OtpvGame* g) {
-  // SongSelectScene.Boards.cs + anim/folder_board (common_song_select_main_genre_board #73):
-  // the selected folder board opens by scaling sy 0.2168 -> 1 over frames select_on(5)..on(20)
-  // while its characters slide in (instance_character_l tx/a), the title rides up (title ty
-  // 0 -> -94) and the intro line fades in (intro a); the cursor glow pops with cursor_center.
-  const int total = g->genre_count + 2;
-  const int random_row = total - 2, back_row = total - 1;
-  const float closed_sy = lumen_sample(&otpv_fb_board_sy, 1.0f, 0.2168f);
-  int front = -(int)roundf(g->wheel_offset);
-  for (int k = -6; k <= 7; ++k) {
-    if (k == front) continue;
-    int r = (k == 7) ? front : k;
-    int idx = (g->folder_sel + r + 6 * total) % total;
-    float d = r + g->wheel_offset;
-    float y = 540.0f + 135.0f * d + 120.0f * fmaxf(-1.0f, fminf(1.0f, d));
-    if (y < -90.0f || y > 1170.0f) continue;
-    const int sel = (idx == g->folder_sel);
-    float f = closed_sy == 0.2168f ? 1.0f
-              : sel ? fminf(OTPV_FB_ON, OTPV_FB_SELECT_ON + (g->time_sec - g->folder_sel_at) * 60.0f)
-                    : 1.0f;
-    const float sy = sel ? lumen_sample(&otpv_fb_board_sy, f, closed_sy) : closed_sy;
-    const float un = fmaxf(0.0f, (sy - closed_sy) / (1.0f - closed_sy));  // 0 closed .. 1 open
-    float h = 352.0f * sy;
-    float cx = 960.0f + fmaxf(-160.0f, fminf(160.0f, d * 40.0f));
-    if (sel) {
-      static const float glow_keys[10][2] = {
-          {0, 1.0f}, {8, 0.9258f}, {15, 0.7344f}, {22, 0.4258f}, {29, 0.0f},
-          {32, 0.1914f}, {38, 0.5117f}, {44, 0.75f}, {51, 0.9297f}, {59, 1.0f}};
-      const float breathe = anim_curve(glow_keys, 10, fmodf(g->time_sec * 60.0f, 59.0f));
-      const float csa = lumen_sample(&otpv_fb_cursor_a, f, 0.0f);
-      const float css = lumen_sample(&otpv_fb_cursor_sy, f, 0.2167f);
-      if (csa > 0.004f) {
-        gfx_set_blend(GFX_BLEND_ADD);
-        sel_tex(SEL "glow.png", cx - 512.0f * css, y - (h / 2 + 24.0f) * css,
-                1024.0f * css, (h + 48.0f) * css,
-                OTPV_RGBA(255, 255, 255, (uint32_t)(csa * breathe * 210.0f)));
-        gfx_set_blend(GFX_BLEND_ALPHA);
-      }
+static float panel_height(const WheelBoard* b) { return 164.0f + 188.0f * (float)b->open; }
+
+static void draw_board_glow(const OtpvGame* g, const WheelBoard* b) {
+  if (b->open <= 0) return;
+  const float pulse = lumen_sample(&otpv_glow_a, (float)fmod(g->sel_ms * 0.06, 60.0), 1.0f);
+  const float h = panel_height(b) + 48.0f;
+  sel_vslice("song_select/box/bar_genre_overlay.png", (float)b->x - 512.0f, (float)b->y - h * 0.5f, 1024.0f, h,
+             80.0f, 400.0f, white_a((float)b->open * pulse * (float)b->alpha));
+}
+
+static void draw_board_panel(const char* rel, const WheelBoard* b, float alpha) {
+  const float h = panel_height(b);
+  sel_vslice(rel, (float)b->x - 480.0f, (float)b->y - h * 0.5f, 960.0f, h, 56.0f, 352.0f, white_a(alpha));
+}
+
+static void draw_song_board(const OtpvGame* g, const WheelBoard* b) {
+  const OtpvSongEntry* s = &g->songs[b->song];
+  const float x = (float)b->x, y = (float)b->y, open = (float)b->open, alpha = (float)b->alpha;
+  char path[80];
+  draw_board_glow(g, b);
+  snprintf(path, sizeof path, "song_select/box/bar_genre/%d.png", b->genre);
+  draw_board_panel(path, b, alpha);
+  const float info = b->frame >= 0 ? lumen_sample(&otpv_sb_info_a, (float)b->frame, 0.0f) : 0.0f;
+  draw_plates(g, s, x, y, info * alpha);
+  // crown and rank: the highest course's, rising and growing as the board opens
+  const float fade = (open > 0 ? info : 1.0f) * alpha, scale = 0.75f + 0.25f * open;
+  const OtpvCourseInfo* crowned = best_course(s, 0);
+  if (crowned && fade > 0) {
+    const char* dir = crowned->best_crown >= 3 ? "crown_dfc" : crowned->best_crown == 2 ? "crown_fc" : "crown_clear";
+    snprintf(path, sizeof path, "song_select/yellow_box/%s/%d.png", dir, crowned->course_id);
+    const float size = 72.0f * scale;
+    sel_tex(path, x - 425.0f - size * 0.5f, y - 27.0f - 87.0f * open - size * 0.5f, size, size, white_a(fade));
+  }
+  const OtpvCourseInfo* ranked = best_course(s, 1);
+  if (ranked) draw_rank_icon(ranked->best_rank, x - 425.0f, y + 27.0f - 69.0f * open, 72.0f * scale, fade);
+  sel_text_fit(x, y - 70.0f * open, 42, 860, white_a(alpha), 1, GFX_FONT_TITLE, s->title);
+  if (info > 0) sel_text_fit(x, y - 28.0f, 24, 860, white_a(info * alpha), 1, GFX_FONT_UI, visible_subtitle(s->subtitle));
+}
+
+static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
+  const float x = (float)b->x, y = (float)b->y, open = (float)b->open, alpha = (float)b->alpha;
+  const float intro = b->frame >= 0 ? lumen_sample(&otpv_fb_intro_a, (float)b->frame, 0.0f) : 0.0f;
+  char path[80];
+  draw_board_glow(g, b);
+  if (b->kind == WHEEL_BACK) {
+    draw_board_panel("song_select/box/bar_genre_back.png", b, alpha);
+    sel_text_fit(x, y, 42, 860, white_a(alpha), 1, GFX_FONT_TITLE, "返回");
+    return;
+  }
+  const char* title = "随机选曲";
+  if (b->kind == WHEEL_RANDOM) {
+    draw_board_panel("song_select/box/bar_random.png", b, alpha);
+    char count[64];
+    snprintf(count, sizeof count, "从这 %d 首里随机一首", wheel_folder_songs(&g->wheel, b->folder));
+    if (intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 860, white_a(intro * alpha), 1, GFX_FONT_TITLE, count);
+  } else {
+    title = g->folders[b->folder].title;
+    // folder_graphic, the closed look fading out over it, and the two characters sliding in
+    if (open > 0) {
+      snprintf(path, sizeof path, "song_select/box/folder_graphic/%d.png", b->genre);
+      draw_board_panel(path, b, alpha);
     }
-    char path[96];
-    if (idx == back_row) {
-      sel_vslice("song_select/box/bar_genre_back.png", cx - 480.0f, y - h / 2, 960.0f, h, 56.0f, 352.0f);
-    } else if (idx == random_row) {
-      sel_vslice("song_select/box/bar_random.png", cx - 480.0f, y - h / 2, 960.0f, h, 56.0f, 352.0f);
-    } else {
-      const int skin = folder_skin_of(g, idx);
-      if (un > 0.4f) {
-        snprintf(path, sizeof path, "song_select/box/folder_graphic/%d.png", skin);
-        sel_vslice(path, cx - 480.0f, y - h / 2, 960.0f, h, 56.0f, 352.0f);
-      } else {
-        snprintf(path, sizeof path, "song_select/box/bar_genre/%d.png", skin);
-        sel_vslice(path, cx - 480.0f, y - h / 2, 960.0f, h, 56.0f, 352.0f);
-      }
-      // Characters slide in from the sides with the open clip (instance_character_l tx/a).
-      const float ctx = sel ? lumen_sample(&otpv_fb_chara_tx, f, -340.0f) : -340.0f;
-      const float ca = sel ? lumen_sample(&otpv_fb_chara_a, f, 0.0f) : 0.0f;
-      if (ca > 0.004f) {
-        const int ch_idx = skin <= 9 ? skin : 1;
-        snprintf(path, sizeof path, "song_select/box/box_chara/%d.png", ch_idx);
-        GfxTexture* ch = skin_get(path);
-        if (ch) {
-          const float half_w = (float)gfx_texture_width(ch) * 0.5f;
-          const float ch_h = 480.0f;
-          const uint32_t tint = OTPV_RGBA(255, 255, 255, (uint32_t)(ca * 255.0f));
-          gfx_texture_draw_uv(ch, 0.0f, 0.0f, half_w, ch_h, DSX(cx + ctx - half_w * 0.5f),
-                              DSY(y - ch_h * 0.5f), DSW(half_w), DSH(ch_h), tint);
-          gfx_texture_draw_uv(ch, half_w, 0.0f, half_w, ch_h, DSX(cx - ctx - half_w * 0.5f),
-                              DSY(y - ch_h * 0.5f), DSW(half_w), DSH(ch_h), tint);
-        }
-      }
-    }
-    char name[64];
-    if (idx == random_row) snprintf(name, sizeof name, "随机选曲");
-    else if (idx == back_row) snprintf(name, sizeof name, "返回");
-    else snprintf(name, sizeof name, "%s", g->genre_names[idx]);
-    const float tty = sel ? lumen_sample(&otpv_fb_title_ty, f, 0.0f) : 0.0f;
-    sel_text_fit(cx, y + tty - (un > 0.5f ? 32.0f : 0.0f), 46.0f + 10.0f * un, 520.0f, WHITE, 1,
-                 GFX_FONT_TITLE, name);
-    const float ia = sel ? lumen_sample(&otpv_fb_intro_a, f, 0.0f) : 0.0f;
-    if (ia > 0.004f) {
-      char sub[64];
-      if (idx == random_row) snprintf(sub, sizeof sub, "从 %d 首曲目中随机抽取", g->song_count);
-      else if (idx == back_row) snprintf(sub, sizeof sub, "回到全部歌曲列表");
-      else snprintf(sub, sizeof sub, "共 %d 首曲目", genre_song_count(g, idx));
-      sel_text_fit(cx, y + 40.0f + tty, 30.0f, 520.0f,
-                   OTPV_RGBA(255, 255, 255, (uint32_t)(ia * 255.0f)), 1, GFX_FONT_UI, sub);
-    }
-    // The count balloon hangs under its own folder row (board.Balloon), fading with the intro.
-    if (idx < g->genre_count && sel && !g->wheel_offset && ia > 0.004f) {
-      const float by = y + h * 0.5f + 6.0f;
-      const uint32_t bt = OTPV_RGBA(255, 255, 255, (uint32_t)(ia * 255.0f));
-      GfxTexture* bl = skin_get("song_select/box/song_count_balloon.png");
-      if (bl) gfx_texture_draw_uv(bl, 0, 0, (float)gfx_texture_width(bl),
-                                  (float)gfx_texture_height(bl), DSX(960.0f - 432.0f), DSY(by),
-                                  DSW(864.0f), DSH(144.0f), bt);
-      char sub[64];
-      snprintf(sub, sizeof sub, "%d 首歌曲", genre_song_count(g, idx));
-      sel_text_fit(960.0f, by + 54.0f, 36.0f, 760.0f, bt, 1, GFX_FONT_UI, sub);
+    snprintf(path, sizeof path, "song_select/box/bar_genre/%d.png", b->genre);
+    if (open < 1) draw_board_panel(path, b, (1.0f - open) * alpha);
+    const float a = b->frame >= 0 ? lumen_sample(&otpv_fb_chara_a, (float)b->frame, 0.0f) * alpha : 0.0f;
+    if (a > 0) {
+      const float tx = lumen_sample(&otpv_fb_chara_tx, (float)b->frame, -340.0f);
+      snprintf(path, sizeof path, "song_select/box/box_chara/%d.png", b->genre);
+      sel_uv(path, 0.0f, 0, 0.5f, 1, x - 480.0f + (450.0f + tx) - 480.0f, y - 240.0f, 960, 480, white_a(a));
+      sel_uv(path, 0.5f, 0, 1.0f, 1, x + 480.0f - (450.0f + tx) - 480.0f, y - 240.0f, 960, 480, white_a(a));
     }
   }
+  sel_text_fit(x, y - 94.0f * open, 42, 860, white_a(alpha), 1, GFX_FONT_TITLE, title);
+}
+
+// BoardBalloons: how many songs a folder holds, who charted a song, on the open board's top edge.
+static void draw_board_balloon(const OtpvGame* g, const WheelBoard* b) {
+  if (b->frame < 0) return;
+  char text[160];
+  float alpha = (float)b->alpha;
+  if (b->kind == WHEEL_SONG && g->songs[b->song].maker[0]) {
+    snprintf(text, sizeof text, "谱师：%s", g->songs[b->song].maker);
+    alpha *= lumen_sample(&otpv_sb_info_a, (float)b->frame, 0.0f);
+  } else if (b->kind == WHEEL_FOLDER) {
+    snprintf(text, sizeof text, "全 %d 曲", wheel_folder_songs(&g->wheel, b->folder));
+    alpha *= lumen_sample(&otpv_fb_intro_a, (float)b->frame, 0.0f);
+  } else {
+    return;
+  }
+  if (alpha <= 0.001f) return;
+  const float cy = (float)b->y - panel_height(b) * 0.5f + 18.0f - 43.0f;
+  sel_tex("song_select/box/song_count_balloon.png", (float)b->x - 432.0f, cy - 72.0f, 864, 144, white_a(alpha));
+  sel_text_fit((float)b->x, cy, 40, 780, white_a(alpha), 1, GFX_FONT_UI, text);
+}
+
+static void draw_jacket(const OtpvGame* g) {
+  if (g->jacket_shown < 0 || g->jacket_alpha <= 0) return;
+  const OtpvSongEntry* s = &g->songs[g->jacket_shown];
+  GfxTexture* cover = skin_jacket(s->jacket[0] ? s->jacket : s->tja_path);
+  if (!cover) return;
+  // SongJacketView: longest side 288 about (1740,430), an 8 px white border and a 6 px black edge
+  const float cw = (float)gfx_texture_width(cover), ch = (float)gfx_texture_height(cover);
+  const float fit = 288.0f / fmaxf(1.0f, fmaxf(cw, ch)), w = cw * fit, h = ch * fit, a = g->jacket_alpha;
+  gfx_round_rect(DSX(1726.0f - w * 0.5f), DSY(416.0f - h * 0.5f), DSW(w + 28.0f), DSH(h + 28.0f), DSW(18.0f),
+                 with_alpha(OTPV_RGB(0, 0, 0), a));
+  gfx_round_rect(DSX(1732.0f - w * 0.5f), DSY(422.0f - h * 0.5f), DSW(w + 16.0f), DSH(h + 16.0f), DSW(12.0f), white_a(a));
+  gfx_texture_draw(cover, DSX(1740.0f - w * 0.5f), DSY(430.0f - h * 0.5f), DSW(w), DSH(h), white_a(a));
+}
+
+// SongBestScoreView: Oni and Ura in turn, a second each, else the hardest lower course with a record.
+static void draw_best_score(const OtpvGame* g) {
+  if (g->best_song < 0 || g->option_open) return;
+  const OtpvSongEntry* s = &g->songs[g->best_song];
+  const OtpvCourseInfo* listed[2];
+  int n = 0;
+  for (int id = 3; id <= 4; ++id) {
+    const int i = course_index(s, id);
+    if (i >= 0 && s->courses[i].best_score > 0) listed[n++] = &s->courses[i];
+  }
+  for (int id = 2; id >= 0 && !n; --id) {
+    const int i = course_index(s, id);
+    if (i >= 0 && s->courses[i].best_score > 0) listed[n++] = &s->courses[i];
+  }
+  if (!n) return;
+  const OtpvCourseInfo* c = listed[(int)((g->sel_ms - g->best_since) / 1000.0) % n];
+  const float x = 24.0f, y = 585.0f;
+  sel_nineslice("game/judge_counter/panel.png", x, y, 310, 300, 24, 64, 64);
+  dtex_uv("game/lane/lane_difficulty.png", 0, (float)c->course_id * 96.0f, 132, 96, x + 10, y + 12, 64, 48, WHITE);
+  sel_nineslice("game/judge_counter/bar.png", x + 76, y + 18, 216, 34, 17, 68, 34);
+  sel_text_c(x + 184, y + 35, 28, WHITE, 1, GFX_FONT_UI, "个人最佳");
+  score_digits(c->best_score, x + 288, y + 81, 42, 0, WHITE);
+  if (!c->has_counts) return;  // a record from before the counts were kept
+  static const char* const labels[4] = {"良", "可", "不可", "连打"};
+  const float k = 0.8806818f;  // JudgeCounterBestScore.prefab, at (0,106) in the panel
+  for (int i = 0; i < 4; ++i) {
+    const float cy = y + 106.0f + k * (35.0f + 45.0f * (float)i);
+    sel_nineslice("game/judge_counter/bar.png", x + k * 26.0f, cy - k * 17.0f, k * 174.0f, k * 34.0f, k * 17.0f, k * 68.0f, k * 34.0f);
+    sel_text_c(x + k * 113.0f, cy, 28.0f * k, WHITE, 1, GFX_FONT_UI, labels[i]);
+    score_digits(c->best_counts[i], x + k * 300.0f, cy, 38.0f * k, 0, WHITE);
+  }
+}
+
+// UraSwitchButton
+static void draw_ura_button(int shows_ura, float alpha) {
+  const float x = 1265.0f, y = 771.0f;
+  gfx_round_rect(DSX(x), DSY(y + 5), DSW(250), DSH(64), DSH(32), with_alpha(OTPV_RGBA(0, 0, 0, 89), alpha));
+  gfx_round_rect(DSX(x), DSY(y), DSW(250), DSH(64), DSH(32), with_alpha(OTPV_RGB(0x1e, 0x16, 0x1a), alpha));
+  gfx_round_rect(DSX(x + 5), DSY(y + 5), DSW(240), DSH(54), DSH(27),
+                 with_alpha(shows_ura ? OTPV_RGB(0xe4, 0x2c, 0x8f) : OTPV_RGB(0x6c, 0x4a, 0xdc), alpha));
+  sel_text_fit(1390, 803, 29, 211.6f, white_a(alpha), 1, GFX_FONT_UI, shows_ura ? "切换到表谱面" : "切换到里谱面");
+}
+
+static void draw_course_panel(const OtpvGame* g) {
+  const float fade = course_fade(g);
+  if (fade <= 0) return;
+  const OtpvSongEntry* s = &g->songs[g->sel_song];
+  const uint32_t tint = white_a(fade);
+  const int focus = g->diff_focus, column = focus > 3 ? 3 : focus;
+  char path[80];
+  if (focus >= 0) {
+    snprintf(path, sizeof path, "song_select/diff_select/diff_tower_shadow/%d.png", focus);
+    sel_tex(path, -140, 68, 680, 680, tint);
+  }
+  snprintf(path, sizeof path, "song_select/diff_select/difficulty_back/%d.png", wheel_focus(&g->wheel)->genre);
+  sel_tex(path, 324, 48, 1272, 784, tint);
+  // the flip of the shared column: 90 cells in 1500 ms, the card behind them changing at 450
+  const double turn = g->diff_ura_at < 0 ? -1 : g->sel_ms - g->diff_ura_at;
+  const int turning = turn >= 0;
+  const int shows_ura = turning && turn < 450 ? !g->diff_ura : g->diff_ura;
+  const float x = column >= 0 ? 745.0f + 215.0f * (float)column : column == -1 ? 572.0f : 440.0f;
+  const int hidden = column == 3 && turning;
+  if (column < 0) sel_tex("song_select/yellow_box/s_crown_clear.png", x - 84, 378, 168, 168, tint);
+  sel_tex("song_select/diff_select/back_ja.png", 376, 398, 128, 128, tint);
+  sel_tex("song_select/diff_select/option_ja.png", 508, 398, 128, 128, tint);
+  if (g->auto_play) sel_tex("song_select/modifier/mod_auto.png", 596, 486, 40, 40, tint);
+  if (column >= 0 && !hidden) sel_tex("song_select/diff_select/difficulty_select_bar.png", x - 124, 379, 248, 408, tint);
+  for (int i = 0; i < 4; ++i)
+    draw_course_card(s, i == 3 && shows_ura ? 4 : i, 745.0f + 215.0f * (float)i, i == 3 && turning, fade);
+  if (turning) {
+    const int cell = (int)(turn / 1500.0 * 90.0);
+    draw_cell(g->diff_ura ? &otpv_ura_to_ura : &otpv_ura_to_oni, cell > 89 ? 89 : cell, 1220, 373, fade);
+  }
+  sel_text_fit(960, 178, 48, 1000, tint, 1, GFX_FONT_TITLE, s->title);
+  sel_text_fit(960, 242, 30, 1000, tint, 1, GFX_FONT_UI, visible_subtitle(s->subtitle));
+  if (!hidden) sel_tex("song_select/diff_select/1p_balloon.png", x - 62, 308, 124, 124, tint);
+  if (course_index(s, 3) >= 0 && course_index(s, 4) >= 0 && !g->option_open) draw_ura_button(g->diff_ura, fade);
 }
 
 static void render_select(const OtpvGame* g) {
   if (!g->song_count) return;
-  const OtpvSongEntry* s = &g->songs[g->sel_song];
-  if (!s->num_courses) return;
-  const OtpvCourseInfo* c = &s->courses[g->sel_course];
-  int id = c->course_id;
-  if (id < 0 || id > 4) return;
-  char path[80];
+  const Wheel* w = &g->wheel;
   draw_select_background(g);
-  int card = g->select_phase == 2;
-  if (!card) drum_hint(0);
-  else {
-    snprintf(path,sizeof path,"song_select/diff_select/diff_tower_shadow/%d.png",id);
-    dtex_r(path,-140,68,680,680);
+  for (int pass = 0; pass < 2; ++pass) {
+    for (int i = 0; i < w->count; ++i) {
+      const WheelBoard* b = &w->boards[i];
+      if (b->y <= -400 || b->y >= 1480 || b->alpha <= 0.002) continue;
+      if (i == w->focused && g->select_phase != 1) continue;  // the course panel stands for it
+      if (pass) draw_board_balloon(g, b);
+      else if (b->kind == WHEEL_SONG) draw_song_board(g, b);
+      else draw_folder_board(g, b);
+    }
   }
-  player_tag(57,919);
+  draw_jacket(g);
+  player_tag(57,919,1);
   don3d_draw();
-  if (card) {
-    dtex_r("song_select/diff_select/difficulty_back/0.png",324,48,1272,784);
-    // Source sprites: diff_select/back_ja.png, option_ja.png, 1p_balloon.png.
-    sel_tex("song_select/diff_select/back_ja.png",376,398,128,128,WHITE);
-    sel_tex("song_select/diff_select/option_ja.png",508,398,128,128,WHITE);
-    draw_course_guide(g->time_sec);
-    const int focus = (g->diff_focus >= -2 && g->diff_focus <= 3) ? g->diff_focus : course_slot(g);
-    float x = 745 + ((focus >= 0 ? focus : 0) + g->cursor_offset) * 215;
-    if (focus == -2) x = 440;
-    else if (focus == -1) x = 572;
-    sel_text_fit(960,178,54,1090,WHITE,1,GFX_FONT_TITLE,s->title);
-    sel_text_fit(960,242,36,1090,WHITE,1,GFX_FONT_UI,visible_subtitle(s->subtitle));
-    if (focus >= 0) {
-      sel_tex(SEL "cursor.png",x-124,379,248,408,WHITE);
-    } else {
-      // CourseSelect.Enso scene: ButtonCursor (440,-462) 168x168, sprite yellow_box/s_crown_clear.png;
-      // SongSelectScene.Drawing moves it from Back (440) to Option (572) with the cursor. Plain
-      // Image alpha -- no pulse.
-      dtex_r("song_select/yellow_box/s_crown_clear.png", x - 84.0f, 462.0f - 84.0f, 168.0f, 168.0f);
-    }
-    // Selector 1P balloon follows the cursor, including Back and Modifier.
-    sel_tex("song_select/diff_select/1p_balloon.png", x-62, 308, 124,124, WHITE);
-    if (song_has_course_id(s, 3) && song_has_course_id(s, 4) && !g->option_open) {
-      const int show_ura = (c->course_id == 4);
-      const float ux = 1390.0f, uy = 800.0f, uw = 188.0f, uh = 46.0f;
-      gfx_round_rect(DSX(ux - uw * 0.5f), DSY(uy - uh * 0.5f + 4.0f), DSW(uw), DSH(uh),
-                     DSH(uh * 0.5f), OTPV_RGBA(0, 0, 0, 89));
-      gfx_round_rect(DSX(ux - uw * 0.5f), DSY(uy - uh * 0.5f), DSW(uw), DSH(uh),
-                     DSH(uh * 0.5f), OTPV_RGB(0x1e, 0x16, 0x1a));
-      gfx_round_rect(DSX(ux - uw * 0.5f + 4.0f), DSY(uy - uh * 0.5f + 4.0f), DSW(uw - 8.0f),
-                     DSH(uh - 8.0f), DSH(uh * 0.5f - 4.0f),
-                     show_ura ? OTPV_RGB(0xe4, 0x2c, 0x8f) : OTPV_RGB(0x6c, 0x4a, 0xdc));
-      sel_text_fit(ux, uy + 1.0f, 24.0f, uw - 28.0f, WHITE, 1, GFX_FONT_UI,
-                   show_ura ? "切换: 魔王" : "切换: 里魔王");
-    }
-  } else if (g->select_view == 1) {
-    draw_folder_wheel(g);
-  } else {
-    // Paint the most expanded board last so neighbours cannot clip its glow.
-    int front = -(int)roundf(g->wheel_offset);
-    for (int k=-6; k<=7; ++k) {
-      if (k == front) continue;
-      int r = k == 7 ? front : k;
-      if (r && g->song_count == 1) continue;
-      int idx = (g->sel_song+r+6*g->song_count)%g->song_count;
-      const OtpvSongEntry* it = &g->songs[idx];
-      float d = r + g->wheel_offset;
-      float expand = fmaxf(0,1-fabsf(d));
-      float y = 540 + 135*d + 120*fmaxf(-1,fminf(1,d));
-      if (y < -90 || y > 1170) continue;
-      float h = 164 + 188*expand;
-      if (expand > .5f) {
-        // Exact cursor_glow.txt 60-frame pulse (0..59 @ 60 fps), additive blend.
-        static const float glow_keys[10][2] = {
-            {0, 1.0f}, {8, 0.9258f}, {15, 0.7344f}, {22, 0.4258f}, {29, 0.0f},
-            {32, 0.1914f}, {38, 0.5117f}, {44, 0.75f}, {51, 0.9297f}, {59, 1.0f}};
-        const float a = anim_curve(glow_keys, 10, fmodf(g->time_sec * 60.0f, 59.0f));
-        gfx_set_blend(GFX_BLEND_ADD);
-        sel_tex(SEL "glow.png", 448, y - h / 2 - 24, 1024, h + 48,
-                OTPV_RGBA(255, 255, 255, (uint32_t)(a * 210.0f)));
-        gfx_set_blend(GFX_BLEND_ALPHA);
+  if (g->select_phase != 1) draw_course_panel(g);
+  draw_score_table(g);
+  // the guide of the wheel gives way to the course panel's own
+  const float guide = g->select_phase == 1 ? 1.0f
+      : 1.0f - (float)fmax(0, fmin(1, (g->sel_ms - w->chosen_at - 33.0) / 33.0));
+  if (guide > 0) draw_cell(&otpv_guide_ka, (int)(g->sel_ms / 1000.0 * 30.0) % otpv_guide_ka.frames, 0, 12, guide);
+  draw_course_guide(g->sel_ms, 1.0f - guide);
+  draw_best_score(g);
+  if (g->auto_play && g->select_phase == 1) dtex_r("song_select/modifier/mod_auto.png", 384, 936, 40, 40);
+  if (g->option_open) draw_option_panel(g);
+}
+
+// ---------------------------------------------------------------- Entry (EntryViews.cs)
+static void draw_entry_background(double ms) {
+  static const struct { float x, y; const OtpvLumen *sx, *a; } TWINKLES[4] = {
+      {1366, 38, &otpv_tw0_sx, &otpv_tw0_a}, {756, 196, &otpv_tw1_sx, &otpv_tw1_a},
+      {386, 72, &otpv_tw2_sx, &otpv_tw2_a},  {1108, 284, &otpv_tw3_sx, &otpv_tw3_a}};
+  static const char* const STARS[4] = {
+      "entry/background/twinkle/0.png", "entry/background/twinkle/0.png",
+      "entry/background/twinkle/1.png", "entry/background/twinkle/1.png"};
+  const double frames = ms * 0.06;
+  const float f = (float)fmod(frames, 360.0);
+  dtex_r("entry/background/bg.png", 0, 0, 1920, 1080);
+  for (int i = 0; i < 4; ++i) {
+    const float a = f < TWINKLES[i].a->first || f > TWINKLES[i].a->last ? 0 : lumen_sample(TWINKLES[i].a, f, 0);
+    if (a <= 0.002f) continue;
+    const float side = 360.0f * lumen_sample(TWINKLES[i].sx, f, 1);
+    sel_tex(STARS[i], TWINKLES[i].x - side * 0.5f, TWINKLES[i].y - side * 0.5f, side, side, white_a(a));
+  }
+  const uint32_t glow = white_a(lumen_sample(&otpv_lantern_a, f, 1));
+  sel_tex("entry/background/glow/0.png", 0, 186, 589, 328, glow);
+  sel_tex("entry/background/glow/1.png", 1331, 234, 589, 328, glow);
+  if (frames < 19.0)  // the lights come on once
+    sel_tex("entry/background/street_lit.png", 0, 0, 1920, 1080, white_a(lumen_sample(&otpv_street_a, (float)frames, 0)));
+}
+
+// EntryCredit.Draw: both rows, the message blinking on credit_row `frame`; the first flashes white.
+// The highlight over the message is the same white in Entry.unity, so it shows nothing of its own.
+static void draw_entry_credit(float alpha, float frame, float flash) {
+  if (alpha <= 0.002f) return;
+  const float message = lumen_sample(&otpv_credit_text_a, frame, 1);
+  for (int i = 0; i < 2; ++i) {
+    const float y = 504.0f + 176.0f * (float)i;
+    const char* label = i ? "双人游玩" : "单人游玩";
+    sel_tex("entry/side_select/credit_pill.png", 380, y - 100, 1160, 200, white_a(alpha));
+    gfx_set_font(GFX_FONT_TITLE);
+    const float w = gfx_text_width(56.0f / 36.0f, label) * 2.0f;
+    sel_text_c(517 + w * 0.5f, y, 56, with_alpha(OTPV_RGB(0, 0, 0), alpha), 0, GFX_FONT_TITLE, label);
+    sel_text_c(1150, y, 56, white_a(alpha * message), 1, GFX_FONT_TITLE, "敲击太鼓开始！");
+    if (i == 0 && flash > 0.002f)
+      sel_tex("entry/side_select/credit_flash.png", 380, y - 100, 1160, 200, white_a(alpha * flash));
+  }
+}
+
+static float entry_board_open(float frame) {
+  const float o = (lumen_sample(&otpv_mode_sy, frame, 0) - 0.1857f) / (1.0f - 0.1857f);
+  return fmaxf(0.0f, fminf(1.0f, o));
+}
+
+// EntryModeList.Show, EntryModeBoard.Draw
+static void draw_entry_boards(const OtpvGame* g) {
+  static const char* const TITLES[2] = {"演奏游戏", "自动演奏"};
+  if (g->entry_shown_at < 0) return;
+  const float in = (float)((g->entry_ms - g->entry_shown_at) * 0.06);
+  const int entering = in <= OTPV_MODE_CHOOSE - OTPV_MODE_IN - 1.0f;
+  const double chosen = g->entry_selected_at < 0 ? -1 : g->entry_ms - g->entry_selected_at;
+  const float fade = chosen < 0 ? 1.0f : (float)fmax(0, 1 - chosen / ENTRY_FADE_MS);
+  const float pulse = lumen_sample(&otpv_glow_a, (float)fmod(g->entry_ms * 0.06, 60.0), 1);
+  if (fade <= 0.001f) return;
+  for (int i = 0; i < 2; ++i) {
+    const int selected = i == g->entry_auto_mode;
+    float at[2], alpha = fade, open, info, cursor;
+    entry_board_at(g, i, at);
+    if (entering) {
+      const float f = OTPV_MODE_IN + in;
+      open = selected ? entry_board_open(f) : 0;
+      info = selected ? lumen_sample(&otpv_mode_info_a, f, 0) : 0;
+      cursor = selected ? lumen_sample(&otpv_mode_cursor_a, f, 0) : 0;
+      alpha *= lumen_sample(&otpv_mode_a, f, 0);
+      if (!selected) {  // it flies in from three slots out (mode_list's `in`: 170, 878)
+        const float sign = i < g->entry_auto_mode ? -1.0f : 1.0f;
+        const float t = fmaxf(0.0f, fminf(1.0f, (in - 10.0f) / 12.0f));
+        const float left = (1.0f - t) * (1.0f - t);
+        at[0] += left * (sign * 170.0f - sign * 50.0f);
+        at[1] += left * (sign * 878.0f - sign * 305.0f);
       }
-      float cx = 960 + fmaxf(-160,fminf(160,d*40));
-      snprintf(path, sizeof path, "song_select/box/bar_genre/%d.png",
-               g->genre_filter >= 0 ? folder_skin_of(g, song_folder_of(g, idx)) : 0);
-      sel_vslice(path,cx-480,y-h/2,960,h,56,352);
-      draw_song_board_crown(it,cx,y,expand);
-      sel_text_fit(cx,y-66*expand,44+6*expand,780,WHITE,1,GFX_FONT_TITLE,it->title);
-      if (expand > .65f) sel_text_fit(cx,y-24,30,780,WHITE,1,GFX_FONT_UI,visible_subtitle(it->subtitle));
+    } else {
+      const float u = (float)fmax(0, (g->entry_ms - g->entry_board[i].open_at) * 0.06);
+      const float f = g->entry_board[i].opening ? OTPV_MODE_ON + fminf(u, OTPV_MODE_OFF - OTPV_MODE_ON - 1.0f)
+                                                : OTPV_MODE_OFF + fminf(u, OTPV_MODE_IN - OTPV_MODE_OFF - 1.0f);
+      cursor = open = entry_board_open(f);
+      info = lumen_sample(&otpv_mode_info_a, f, 0);
+    }
+    if (alpha <= 0.001f) continue;
+    const float x = 380.0f + at[0], y = 305.0f + at[1], cx = 960.0f + at[0];
+    if (cursor > 0.002f)
+      sel_tex("entry/mode_select/box_highlight_center.png", x, y, 1160, 460, white_a(alpha * cursor * pulse));
+    if (open < 0.999f) sel_tex("entry/mode_select/box/1.png", x, y, 1160, 460, white_a(alpha * (1 - open)));
+    if (open > 0.001f) sel_tex("entry/mode_select/box/0.png", x, y, 1160, 460, white_a(alpha * open));
+    if (info > 0.001f) {
+      sel_text_c(cx, 568 + at[1], 34, white_a(alpha * info), 1, GFX_FONT_TITLE,
+                 i ? "由 AUTO 示范演奏，" : "自由选择喜欢的歌曲");
+      sel_text_c(cx, 621 + at[1], 34, white_a(alpha * info), 1, GFX_FONT_TITLE,
+                 i ? "成绩不会记录！" : "和难度来游玩！");
+    }
+    sel_text_c(cx, 539 - 101 * open + at[1], 72, white_a(entering && selected ? alpha * info : alpha), 1,
+               GFX_FONT_TITLE, TITLES[i]);
+    const float c = (float)(chosen * 0.06);
+    if (selected && chosen >= 0 && c <= 34.0f) {
+      const float flash = lumen_sample(&otpv_mode_flash_a, OTPV_MODE_CHOOSE + c, 0);
+      if (flash > 0.002f) sel_tex("entry/mode_select/box/8.png", x, y, 1160, 460, white_a(flash));
     }
   }
-  if (!g->wheel_offset && g->select_view == 0) {
-    if (!card && s->maker[0]) {
-      // BoardBalloons.cs: Tip=123, Dip=8, BodyCentre=72 on open board frame top (540-176+18=382).
-      char credit[160];
-      snprintf(credit,sizeof credit,"谱师：%s",s->maker);
-      dtex_r("song_select/box/song_count_balloon.png",528,251,864,144);
-      sel_text_fit(960,323,36,760,WHITE,1,GFX_FONT_UI,credit);
-    }
-    GfxTexture* cover = skin_jacket(s->jacket[0] ? s->jacket : s->tja_path);
-    if (cover) {
-      // SongJacketView.cs: centre (1740,430), max side 288 keeping aspect, 8 px white + 6 px black edge.
-      const float cw = (float)gfx_texture_width(cover), ch = (float)gfx_texture_height(cover);
-      const float longest = fmaxf(1.0f, fmaxf(cw, ch));
-      const float jw = cw * (288.0f / longest), jh = ch * (288.0f / longest);
-      gfx_round_rect(DSX(1740.0f - jw * 0.5f - 14.0f), DSY(430.0f - jh * 0.5f - 14.0f),
-                     DSW(jw + 28.0f), DSH(jh + 28.0f), DSW(18.0f), OTPV_RGB(0, 0, 0));
-      gfx_round_rect(DSX(1740.0f - jw * 0.5f - 8.0f), DSY(430.0f - jh * 0.5f - 8.0f),
-                     DSW(jw + 16.0f), DSH(jh + 16.0f), DSW(12.0f), WHITE);
-      gfx_texture_draw(cover,DSX(1740.0f - jw * 0.5f),DSY(430.0f - jh * 0.5f),DSW(jw),DSH(jh),WHITE);
-    }
+}
+
+static void render_entry(const OtpvGame* g) {
+  const double joined = g->entry_joined ? g->entry_ms - g->entry_joined_at : -1;
+  draw_entry_background(g->entry_ms);
+  draw_entry_boards(g);
+  if (!g->entry_joined) {
+    draw_entry_credit(lumen_sample(&otpv_credit_fade_a, (float)fmin(15, 5 + g->entry_ms * 0.06), 1),
+                      5.0f + (float)fmod(g->entry_ms * 0.06, 120.0), 0);
+  } else {
+    const float t = (float)(joined * 0.06);
+    draw_entry_credit(lumen_sample(&otpv_credit_fade_a, fminf(16 + fmaxf(0, t - 25), 35), 0), 5.0f,
+                      lumen_sample(&otpv_credit_flash_a, OTPV_CREDIT_CHOOSE + fminf(t, 24), 0));
   }
-  if ((card || fabsf(g->wheel_offset) < .045f) && g->select_view == 0)
-    course_row(s,g->sel_course,card);
-  draw_score_table(g, id);
-  if (!card) {
-    // Compact L/R folder-view mode pill in top-right (above jacket zone).
-    gfx_round_rect(DSX(1584.0f), DSY(24.0f), DSW(312.0f), DSH(50.0f), DSH(25.0f),
-                   OTPV_RGBA(24, 18, 26, 200));
-    gfx_round_rect(DSX(1588.0f), DSY(28.0f), DSW(304.0f), DSH(42.0f), DSH(21.0f), WHITE);
-    sel_text_fit(1740.0f, 49.0f, 24.0f, 280.0f, OTPV_RGB(40, 30, 24), 0, GFX_FONT_UI,
-                 g->select_view == 1 ? "L / R · 全部歌曲" : "L / R · 流派文件夹");
-  }
-  if (c->best_score>0) {
-    // Positioned cleanly between ScoreTable (bottom 503) and Don-chan (top 685).
-    sel_nineslice(SEL "score_panel.png",24,530,310,138,24,64,64);
-    sel_text_c(179,566,30,WHITE,1,GFX_FONT_UI,"个人最佳");
-    snprintf(path,sizeof path,"%d",c->best_score);
-    sel_text_c(179,624,42,WHITE,1,GFX_FONT_UI,path);
-  }
-  if (g->auto_play) {
-    if (card) sel_tex(SEL "mod_auto.png",596,486,40,40,WHITE);
-    else sel_tex(SEL "mod_auto.png",270,933,40,40,WHITE);
-  }
-  if (card && g->option_open) draw_option_panel(g);
+  const float plate = joined < 0 ? 0.0f : (float)fmin(1, joined / 200.0);
+  draw_cell(&otpv_guide_don, (int)((joined < 0 ? g->entry_ms : joined) * 0.03) % otpv_guide_don.frames, 0, 12,
+            joined < 0 ? 1.0f : plate);
+  // Entry.unity Nameplate (14,910) 408x96; EntryDons stands the Don above everything on the Stage.
+  player_tag(57, 921, plate);
+  don3d_draw();
 }
 
 // ---------------------------------------------------------------- Play
@@ -3675,7 +3810,7 @@ static void render_play(const OtpvGame* g) {
   draw_soul_gauge(g, LANE_TOP_D);
   draw_flights(g);
   draw_kusudama(g);
-  player_tag(0,448);
+  player_tag(0,448,1);
 
   // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
   if (g->intro_curtain) {
@@ -3697,12 +3832,6 @@ static void render_play(const OtpvGame* g) {
 // score digits 8 x 64x82 from x=392 down to 70 at y=322 (cells 0..9 outline, 10..19 fill);
 // judge labels from max_combo_ja.png; judge_num cells 36x48 at x=842..718, rows y=290..538;
 // crown (308,425) 168x168 with shine (232,349) 320x320; message (410,626) 520x340.
-
-static void res_digit_cell(const char* sheet, const char* rel, float cell_x, float cell_w,
-                           float cell_h, float x, float y, float w, float h) {
-  (void)sheet;
-  dtex_uv(rel, cell_x, 0.0f, cell_w, cell_h, x, y, w, h, WHITE);
-}
 
 static void draw_result_soul_gauge(const OtpvGame* g, int shown_cells) {
   const int clear_cell = clear_cells(g);
@@ -3795,31 +3924,6 @@ static float st_poly(float f, const float* keys, int count) {
   return keys[(count - 1) * 2 + 1];
 }
 
-static void st_don_at(float f, float* x, float* y, float* alpha) {
-  static const float k[][4] = {
-      {0, 160.0f, 294.0f, 0.0f},     {34, 160.0f, 294.0f, 0.0f},
-      {35, -166.25f, 738.1f, 0.0f},  {37, -138.9f, 708.4f, 0.1016f},
-      {40, -89.75f, 672.95f, 0.25f}, {45, 9.6f, 658.45f, 0.5f},
-      {50, 99.95f, 704.85f, 0.75f},  {55, 160.0f, 786.0f, 1.0f},
-      {60, 160.0f, 786.0f, 1.0f},    {65, 160.0f, 806.0f, 1.0f},
-      {66, 160.0f, 786.4f, 0.9609f}, {70, 160.0f, 681.9f, 0.7578f},
-      {75, 160.0f, 492.55f, 0.3867f},{79, 160.0f, 294.0f, 0.0f},
-      {109, 160.0f, 294.0f, 0.0f},
-  };
-  const int n = (int)(sizeof(k) / sizeof(k[0]));
-  if (f <= k[0][0]) { *x = k[0][1]; *y = k[0][2]; *alpha = k[0][3]; return; }
-  for (int i = 1; i < n; ++i) {
-    if (f <= k[i][0]) {
-      const float u = (f - k[i - 1][0]) / (k[i][0] - k[i - 1][0]);
-      *x = k[i - 1][1] + (k[i][1] - k[i - 1][1]) * u;
-      *y = k[i - 1][2] + (k[i][2] - k[i - 1][2]) * u;
-      *alpha = k[i - 1][3] + (k[i][3] - k[i - 1][3]) * u;
-      return;
-    }
-  }
-  *x = k[n - 1][1]; *y = k[n - 1][2]; *alpha = k[n - 1][3];
-}
-
 static void draw_song_transition(const OtpvGame* g, float f, float info, int second) {
   (void)g;
   const char* base = "global/rainbow_transition/";
@@ -3880,8 +3984,8 @@ static void draw_song_transition(const OtpvGame* g, float f, float info, int sec
   }
 
   // Don / Katsu (loading_song tracks), 560x560 around (tx,ty); katsu mirrors x around 960.
-  float dx, dy, da;
-  st_don_at(f, &dx, &dy, &da);
+  const float dx = lumen_sample(&otpv_load_don_tx, f, 0), dy = lumen_sample(&otpv_load_don_ty, f, 0);
+  const float da = lumen_sample(&otpv_load_don_a, f, 0);
   if (da > 0.002f) {
     const uint32_t tint = OTPV_RGBA(255, 255, 255, (uint32_t)(da * 255.0f));
     dtex_uv("global/rainbow_transition/chara_left.png", 0.0f, 0.0f, 280.0f, 280.0f,
@@ -3906,9 +4010,9 @@ static void draw_song_transition(const OtpvGame* g, float f, float info, int sec
   if (g->song_count > 0) {
     const OtpvSongEntry* s = &g->songs[g->sel_song];
     const uint32_t ta = (uint32_t)(info * 255.0f);
-    sel_text_fit(960.0f, 382.0f, 80.0f, 1800.0f, OTPV_RGBA(255, 255, 255, ta), 1, GFX_FONT_TITLE,
+    sel_text_fit(960.0f, 382.0f, 64.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1, GFX_FONT_TITLE,
                  s->title);
-    sel_text_fit(960.0f, 462.0f, 52.0f, 1700.0f, OTPV_RGBA(255, 255, 255, ta), 1, GFX_FONT_UI,
+    sel_text_fit(960.0f, 462.0f, 40.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1, GFX_FONT_UI,
                  visible_subtitle(s->subtitle));
   }
 }
@@ -3919,8 +4023,8 @@ static void render_loading(const OtpvGame* g) {
   const float t = g->loading_timer;
   float f = 55.0f;
   float info = 1.0f;
-  if (t < 0.532f) {
-    f = 5.0f + (55.0f - 5.0f) * (t / 0.532f);
+  if (t < CURTAIN_SEC) {
+    f = 5.0f + (55.0f - 5.0f) * (t / CURTAIN_SEC);
     info = fmaxf(0.0f, fminf(1.0f, (t - 0.266f) / 0.266f));
   }
   draw_song_transition(g, f, info, 0);
@@ -4047,18 +4151,6 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
 
 // ResultBoard.cs samples the Lumen timelines with frame = first + ms*0.06 (the cabinet's 60 fps
 // container clock) and linear interpolation between rows; values clamp outside the clip.
-static float lumen_sample(const OtpvLumen* c, float f, float def) {
-  (void)def;
-  if (!c || !c->keys || c->n <= 0) return 1.0f;
-  if (f <= c->first) return c->keys[1];
-  const int lasti = (c->n - 1) * 2;
-  if (f >= c->last) return c->keys[lasti + 1];
-  int i = 0;
-  while (2 * i + 2 < lasti && c->keys[2 * i + 2] <= f) i += 1;
-  const float f0 = c->keys[2 * i], v0 = c->keys[2 * i + 1];
-  const float f1 = c->keys[2 * i + 2], v1 = c->keys[2 * i + 3];
-  return f1 > f0 ? v0 + (v1 - v0) * (f - f0) / (f1 - f0) : v0;
-}
 
 // A number's landing pop: its scale from the clip's first frame at the landing moment; 1 once
 // the clip has run out (ResultBoard.Pop).
@@ -4207,7 +4299,7 @@ static void render_result(const OtpvGame* g) {
   // Result.Enso.unity: DonBack is a still sprite; the Don stands right above the nameplate
   // (ResultBoard.PlaceDon, beside: true) and slides with the page.
   dtex_r("result/bottom/chara_0/0.png",59+score_ox,606,845,355);
-  player_tag(45+score_ox,933);
+  player_tag(45+score_ox,933,1);
   don3d_draw_at(score_ox, 1.0f);
   draw_result_soul_gauge(g, gauge_cells);
   // ScoreRankAnimation.Show: the rank entrance table drives the icon and its rays; the base
@@ -4422,5 +4514,10 @@ void game_render(const OtpvGame* g) {
     case OTPV_SCREEN_LOADING: render_loading(g); break;
     case OTPV_SCREEN_PLAY:    render_play(g);    break;
     case OTPV_SCREEN_RESULT:  render_result(g);  break;
+  }
+  if (g->cover) {
+    const float p = fminf(1.0f, g->cover_t / (g->cover == 1 ? COVER_CLOSE_SEC : COVER_OPEN_SEC));
+    const float left = powf(1.0f - p, 5.0f);  // OutQuint
+    gfx_rect(0, 0, 960, 544, with_alpha(OTPV_RGB(28, 29, 32), g->cover == 1 ? 1.0f - left : left));
   }
 }

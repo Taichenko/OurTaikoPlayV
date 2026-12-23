@@ -26,8 +26,31 @@ static void save_frame(const OtpvGame* g, const char* path) {
   else fprintf(stderr, "failed to write %s\n", path);
 }
 
+static OtpvGame game;
+static const char* out_dir = ".";
+
+static void press(uint32_t button) {
+  game.voice_playing = 0;
+  game_update(&game, 1.f / 60, 0, 0, button);
+}
+static void run(int frames) {
+  while (frames-- > 0) press(0);
+}
+// Runs until the scene cover has opened again.
+static void settle(void) {
+  for (int i = 0; i < 300 && (i == 0 || game.cover || game.entry_selected_at >= 0); ++i) {
+    if (game.screen != OTPV_SCREEN_ENTRY && !game.cover) break;
+    press(0);
+  }
+}
+static void shot(const char* name) {
+  char path[512];
+  snprintf(path, sizeof path, "%s/%s", out_dir, name);
+  save_frame(&game, path);
+}
+
 int main(int argc, char** argv) {
-  const char* out_dir = (argc > 1) ? argv[1] : ".";
+  if (argc > 1) out_dir = argv[1];
   const char* skin_dir = (argc > 2) ? argv[2] : "ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics";
   const char* font_dir = (argc > 3) ? argv[3] : "build/assets/fonts";
   skin_set_root(skin_dir);
@@ -42,101 +65,151 @@ int main(int argc, char** argv) {
   char path[512];
 
   OtpvCallbacks cb = {noop_action, NULL};
-  static OtpvGame game;
   const char* songs_dir = (argc > 5) ? argv[5] : NULL;
   game_init(&game, songs_dir, NULL, cb);
 
-  // 1) Entry screen (after the 19-frame StreetLit intro flash)
-  for (int f=0; f<24; ++f) game_update(&game,1.f/60,0,0,0);
-  snprintf(path, sizeof path, "%s/credit.png", out_dir);
-  save_frame(&game,path);
-  game_update(&game,1.f/60,0,0,OTPV_BTN_CIRCLE);
+  // 1) Entry: the credit rows, the join, the mode list
+  press(OTPV_BTN_CIRCLE);
+  if (game.entry_joined) return 12;  // not in the first 120 ms
+  run(4);
+  shot("credit_open.png");
+  run(20);
+  shot("credit.png");
+  press(OTPV_BTN_CIRCLE);
   if (!game.entry_joined || game.screen != OTPV_SCREEN_ENTRY) return 12;
-  game_update(&game,1.f/60,0,0,OTPV_BTN_CROSS);
+  press(OTPV_BTN_CROSS);
   if (game.entry_joined) return 13;
-  game_update(&game,1.f/60,0,0,OTPV_BTN_CIRCLE);
-  for (int f=0; f<9; ++f) game_update(&game,1.f/60,0,0,0);
-  snprintf(path, sizeof path, "%s/entry_open.png", out_dir);
-  save_frame(&game,path);
-  for (int f=0; f<15; ++f) game_update(&game,1.f/60,0,0,0);
-  snprintf(path, sizeof path, "%s/entry.png", out_dir);
-  save_frame(&game, path);
-  game_update(&game,1.f/60,0,0,OTPV_BTN_DOWN);
+  run(10);
+  press(OTPV_BTN_CIRCLE);
+  run(9);
+  shot("entry_join.png");
+  press(OTPV_BTN_DOWN);
+  if (game.entry_auto_mode) return 11;  // the list is not up yet
+  run(75);
+  shot("entry_open.png");
+  run(40);
+  shot("entry.png");
+  press(OTPV_BTN_DOWN);
   if (!game.entry_auto_mode) return 11;
-  snprintf(path, sizeof path, "%s/entry_auto.png", out_dir);
-  save_frame(&game,path);
-  game_update(&game,1.f/60,0,0,OTPV_BTN_UP);
+  run(12);
+  shot("entry_slide.png");
+  run(30);
+  shot("entry_auto.png");
+  press(OTPV_BTN_DOWN);  // the end of the list
+  if (!game.entry_auto_mode) return 11;
+  press(OTPV_BTN_UP);
+  run(40);
 
-  // Entry -> wheel; verify library wrap and back navigation.
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_CIRCLE);
-  if (game.select_phase != 1 || !game.song_count) return 2;
-  int initial = game.sel_song;
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_RIGHT);
-  if (game.sel_song != (initial + 1) % game.song_count) return 3;
-  for (int f=0; f<2; ++f) game_update(&game,1.f/60,0,0,0);
-  snprintf(path, sizeof path, "%s/wheel_motion.png", out_dir);
-  save_frame(&game,path);
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_LEFT);    // back
-  if (game.sel_song != initial) return 4;
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_CIRCLE);
+  // Entry -> song select: the root's folders, in and out of one, then a song.
+  press(OTPV_BTN_CIRCLE);
+  run(4);
+  shot("entry_choose.png");
+  run(14);
+  if (game.cover != 1 || game.music != OTPV_MUSIC_NONE) return 2;
+  shot("cover.png");
+  settle();
+  if (game.screen != OTPV_SCREEN_SELECT || game.select_phase != 1 || !game.song_count) return 2;
+  if (game.music != OTPV_MUSIC_SELECT) return 2;
+  if (wheel_focus(&game.wheel)->kind != WHEEL_FOLDER) return 3;
+  run(40);
+  shot("select_root.png");
+  press(OTPV_BTN_CROSS);  // nothing open: back to Entry
+  settle();
+  if (game.screen != OTPV_SCREEN_ENTRY || game.entry_joined) return 7;
+  press(OTPV_BTN_CIRCLE);  // join again
+  run(90);
+  press(OTPV_BTN_CIRCLE);
+  settle();
+  if (game.screen != OTPV_SCREEN_SELECT) return 7;
+  run(20);
+  press(OTPV_BTN_CIRCLE);
+  if (game.wheel.open_count != 1) return 4;
+  run(3);
+  shot("folder_opening.png");
+  run(40);
+  press(OTPV_BTN_CROSS);  // closes the folder
+  if (game.wheel.open_count != 0 || wheel_focus(&game.wheel)->kind != WHEEL_FOLDER) return 4;
+  run(40);
+  press(OTPV_BTN_CIRCLE);
+  run(40);
+  for (int guard = 0; guard < 400 && wheel_focus(&game.wheel)->kind != WHEEL_SONG; ++guard) {
+    press(wheel_focus(&game.wheel)->kind == WHEEL_FOLDER ? OTPV_BTN_CIRCLE : OTPV_BTN_RIGHT);
+    run(20);
+    if (guard == 1) shot("select_folders.png");
+  }
+  if (wheel_focus(&game.wheel)->kind != WHEEL_SONG) return 5;
+  run(40);
+  const int first = game.wheel.focused;
+  press(OTPV_BTN_RIGHT);
+  run(2);
+  shot("wheel_motion.png");
+  run(20);
+  press(OTPV_BTN_LEFT);
+  if (game.wheel.focused != first) return 5;
+  run(60);
+  shot("select.png");
+
+  // the courses of the song
+  press(OTPV_BTN_CIRCLE);
   if (game.select_phase != 2) return 5;
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_CROSS);
+  run(15);
+  press(OTPV_BTN_CROSS);  // ignored while the panel fades in
+  if (game.select_phase != 2) return 6;
+  shot("course_enter.png");
+  run(50);
+  press(OTPV_BTN_CROSS);
   if (game.select_phase != 1) return 6;
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_CROSS);
-  if (game.screen != OTPV_SCREEN_ENTRY) return 7;
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_CIRCLE);
-  game_update(&game, 0.25f, 0.0, 0, 0);
-  snprintf(path, sizeof path, "%s/select.png", out_dir);
-  save_frame(&game, path);
-
-  // 2b) Genre folders view preview (L toggle -> Anime folder -> let 200ms bg fade finish -> back)
-  game_update(&game, 1.f/60, 0.0, 0, OTPV_BTN_L);
-  game_update(&game, 1.f/60, 0.0, 0, OTPV_BTN_DOWN);
-  for (int f=0; f<20; ++f) game_update(&game, 1.f/60, 0.0, 0, 0);
-  snprintf(path, sizeof path, "%s/select_folders.png", out_dir);
-  save_frame(&game, path);
-  game_update(&game, 1.f/60, 0.0, 0, OTPV_BTN_R);
-  for (int f=0; f<16; ++f) game_update(&game, 1.f/60, 0.0, 0, 0);
-
-  // 2c) Select, phase 2: difficulty selector
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_CIRCLE);
-  game_update(&game, 0.25f, 0.0, 0, 0);
-  snprintf(path, sizeof path, "%s/select_diff.png", out_dir);
-  save_frame(&game, path);
-  if (game.sel_course > 0) {
-    game_update(&game,1.f/60,0,0,OTPV_BTN_LEFT);
-    for (int f=0; f<2; ++f) game_update(&game,1.f/60,0,0,0);
-    snprintf(path, sizeof path, "%s/cursor_motion.png", out_dir);
-    save_frame(&game,path);
-    game_update(&game,1.f/60,0,0,OTPV_BTN_RIGHT);
+  run(5);
+  shot("course_exit.png");
+  run(50);
+  press(OTPV_BTN_CIRCLE);
+  run(60);
+  if (game.diff_focus != -2) return 6;  // no course was decided on yet
+  shot("select_back.png");
+  press(OTPV_BTN_RIGHT);
+  press(OTPV_BTN_CIRCLE);
+  if (!game.option_open) return 6;
+  run(22);
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_RIGHT);
+  run(4);
+  shot("option.png");
+  press(OTPV_BTN_LEFT);  // back to x1.0
+  press(OTPV_BTN_CROSS);
+  run(10);
+  shot("option_closing.png");
+  run(20);
+  if (game.option_open || game.opt_speed != 10) return 6;
+  for (int guard = 0; guard < 5 && game.diff_focus < 3; ++guard) {
+    const int before = game.diff_focus;
+    press(OTPV_BTN_RIGHT);
+    if (game.diff_focus == before) break;
   }
-
-  // 2d) Option panel preview (move cursor to Modifier button -1, open, step speed, close, restore Oni)
-  const int saved_course = game.sel_course;
-  const int saved_focus = game.diff_focus;
-  while (game.diff_focus > -1) game_update(&game, 1.f/60, 0, 0, OTPV_BTN_LEFT);
-  game_update(&game, 1.f/60, 0, 0, OTPV_BTN_CIRCLE);
-  for (int f=0; f<22; ++f) game_update(&game, 1.f/60, 0, 0, 0);
-  if (game.option_open) {
-    game_update(&game, 1.f/60, 0, 0, OTPV_BTN_DOWN);
-    game_update(&game, 1.f/60, 0, 0, OTPV_BTN_RIGHT);
-    for (int f=0; f<4; ++f) game_update(&game, 1.f/60, 0, 0, 0);
-    snprintf(path, sizeof path, "%s/option.png", out_dir);
-    save_frame(&game, path);
-    game_update(&game, 1.f/60, 0, 0, OTPV_BTN_LEFT); // restore speed x1.0
-    game_update(&game, 1.f/60, 0, 0, OTPV_BTN_CROSS);
+  run(5);
+  shot("select_diff.png");
+  if (game.diff_focus == 3) {
+    for (int k = 0; k < 10; ++k) press(OTPV_BTN_RIGHT);
+    if (game.diff_ura_at >= 0) {
+      run(20);
+      shot("ura_change.png");
+      run(75);
+      shot("select_ura.png");
+      for (int k = 0; k < 10; ++k) press(OTPV_BTN_RIGHT);
+      run(95);
+    }
   }
-  while (game.sel_course < saved_course || game.diff_focus < saved_focus)
-    game_update(&game, 1.f/60, 0, 0, OTPV_BTN_RIGHT);
 
   // 3) Loading curtain -> Play screen (autoplay to GOGO section mid-song)
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_SELECT);  // AUTO ON
-  game_update(&game, 0.016f, 0.0, 0, OTPV_BTN_CIRCLE);  // Start -> Loading!
+  press(OTPV_BTN_SELECT);  // AUTO ON
+  press(OTPV_BTN_CIRCLE);  // decide: the start voice, then the loading scene
+  run(1);
   if (game.screen == OTPV_SCREEN_LOADING) {
-    for (int f=0; f<42; ++f) game_update(&game, 1.f/60, 0, 0, 0);
+    run(20);
+    shot("curtain.png");
+    for (int f=0; f<22; ++f) game_update(&game, 1.f/60, 0, 0, 0);
     snprintf(path, sizeof path, "%s/loading.png", out_dir);
     save_frame(&game, path);
-    for (int f=0; f<60 && game.screen == OTPV_SCREEN_LOADING; ++f)
+    for (int f=0; f<120 && game.screen == OTPV_SCREEN_LOADING; ++f)
       game_update(&game, 1.f/60, 0, 0, 0);
   }
   for (int i = 0; i < 1400; ++i) {
@@ -212,8 +285,12 @@ int main(int argc, char** argv) {
          game.rolls, game.max_combo);
 
   if (finished) {
-    game_update(&game,1.f/60,0,0,OTPV_BTN_CIRCLE);
-    if (game.screen != OTPV_SCREEN_SELECT || game.select_phase != 1) return 10;
+    press(OTPV_BTN_CIRCLE);
+    settle();
+    if (game.screen != OTPV_SCREEN_SELECT || game.select_phase != 1 ||
+        wheel_focus(&game.wheel)->song != game.sel_song) return 10;
+    run(60);
+    shot("select_after.png");
     printf("Result -> wheel OK\n");
   }
   game_fini(&game);

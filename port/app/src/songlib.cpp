@@ -143,17 +143,25 @@ bool ends_with_tja(const std::string& name) {
   return lower(name.substr(name.size() - 4)) == ".tja";
 }
 
-// Map genre string to Nijiiro palette index 0..7
-int genre_idx_of(const std::string& g) {
-  std::string l = lower(g);
-  if (l.find("pop") != std::string::npos || l.find("j-pop") != std::string::npos) return 0;      // teal/cyan
-  if (l.find("anime") != std::string::npos) return 1;                                              // coral/pink
-  if (l.find("vocal") != std::string::npos) return 2;                                              // sky blue
-  if (l.find("variety") != std::string::npos) return 3;                                            // lime green
-  if (l.find("classic") != std::string::npos) return 4;                                            // gold/amber
-  if (l.find("game") != std::string::npos) return 5;                                               // purple
-  if (l.find("kid") != std::string::npos) return 6;                                                // warm yellow
-  return 7;                                                                                        // Namco red/orange
+std::string trimmed(const std::string& s) {
+  const size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
+  return a == std::string::npos ? "" : s.substr(a, b - a + 1);
+}
+
+// OnlineManager.GenreFrame: the board and backdrop a genre wears.
+int genre_frame(const std::string& genre) {
+  static const struct { const char* name; int frame; } known[] = {
+      {"j-pop", 1}, {"pop", 1}, {"ポップス", 1}, {"anime", 2}, {"アニメ", 2},
+      {"game", 3}, {"game music", 3}, {"ゲームミュージック", 3},
+      {"namco", 4}, {"namco original", 4}, {"ナムコオリジナル", 4},
+      {"classical", 5}, {"classic", 5}, {"クラシック", 5},
+      {"variety", 6}, {"バラエティー", 6}, {"バラエティ", 6},
+      {"children", 7}, {"どうよう", 7}, {"vocaloid", 8}, {"ボーカロイド", 8},
+  };
+  const std::string g = lower(trimmed(genre));
+  for (const auto& k : known)
+    if (g == k.name) return k.frame;
+  return 0;
 }
 
 uint64_t fnv1a_64(const std::string& s) {
@@ -190,18 +198,16 @@ bool file_exists(const char* path) {
 }
 
 bool fill_entry_from_text(const std::string& text, const char* tja_path, int builtin_idx,
-                          OtpvSongEntry* e, const char* default_genre) {
+                          OtpvSongEntry* e) {
   ot::tja::ParseResult r = ot::tja::parse(text);
   if (!r.ok || r.song.courses.empty()) return false;
   std::memset(e, 0, sizeof *e);
   copy_str(e->title, sizeof e->title, r.song.title.empty() ? "Untitled" : r.song.title);
   copy_str(e->subtitle, sizeof e->subtitle, r.song.subtitle);
   copy_str(e->maker, sizeof e->maker, r.song.maker);
-  const char* genre = !r.song.genre.empty()
-                          ? r.song.genre.c_str()
-                          : ((default_genre && *default_genre) ? default_genre : "Namco Original");
-  copy_str(e->genre, sizeof e->genre, genre);
-  e->genre_color_idx = genre_idx_of(e->genre);
+  copy_str(e->genre, sizeof e->genre, r.song.genre);
+  e->genre_frame = genre_frame(r.song.genre);
+  e->demo_start = r.song.demo_start_sec;
   e->bpm = r.song.bpm;
   e->offset_sec = r.song.offset_sec;
   e->builtin_idx = builtin_idx;
@@ -258,62 +264,137 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
   return nc > 0;
 }
 
+// A directory's sub-directories and .tja files, each in ordinal order (LocalSongScanner.Files,
+// Directories).
+void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vector<std::string>* files) {
 #ifdef __vita__
-void scan_dir_vita(const std::string& dir, int depth, const char* genre, OtpvSongEntry* out,
-                   int& count, int max_songs) {
-  if (depth > 4 || count >= max_songs) return;
   SceUID dfd = sceIoDopen(dir.c_str());
   if (dfd < 0) return;
   SceIoDirent ent;
-  while (count < max_songs) {
+  for (;;) {
     std::memset(&ent, 0, sizeof ent);
-    int r = sceIoDread(dfd, &ent);
-    if (r <= 0) break;
-    std::string name = ent.d_name;
+    if (sceIoDread(dfd, &ent) <= 0) break;
+    const std::string name = ent.d_name;
     if (name == "." || name == "..") continue;
-    std::string full = dir;
-    if (!full.empty() && full.back() != '/' && full.back() != ':') full.push_back('/');
-    full += name;
-    if (SCE_S_ISDIR(ent.d_stat.st_mode)) {
-      const char* g = (depth == 0) ? name.c_str() : genre;
-      scan_dir_vita(full, depth + 1, g, out, count, max_songs);
-    } else if (ends_with_tja(name)) {
-      std::string text = read_file_all(full.c_str());
-      if (!text.empty() && fill_entry_from_text(text, full.c_str(), -1, &out[count], genre)) {
-        ++count;
-      }
-    }
+    if (SCE_S_ISDIR(ent.d_stat.st_mode)) dirs->push_back(name);
+    else if (ends_with_tja(name)) files->push_back(name);
   }
   sceIoDclose(dfd);
-}
 #else
-void scan_dir_host(const std::string& dir, int depth, const char* genre, OtpvSongEntry* out,
-                   int& count, int max_songs) {
-  if (depth > 4 || count >= max_songs) return;
   namespace fs = std::filesystem;
   std::error_code ec;
   fs::directory_iterator it(fs::u8path(dir), fs::directory_options::skip_permission_denied, ec), end;
-  if (ec) return;
-  for (; it != end && count < max_songs; it.increment(ec)) {
-    if (ec) break;
-    const fs::directory_entry& ent = *it;
+  for (; !ec && it != end; it.increment(ec)) {
     std::error_code e2;
-    const bool isdir = ent.is_directory(e2);
-    const std::string name = ent.path().filename().u8string();
-    const std::string path = ent.path().u8string();
-    if (name == "." || name == "..") continue;
-    if (isdir) {
-      const char* g = (depth == 0) ? name.c_str() : genre;
-      scan_dir_host(path, depth + 1, g, out, count, max_songs);
-    } else if (ends_with_tja(name)) {
-      std::string text = read_file_all(path.c_str());
-      if (!text.empty() && fill_entry_from_text(text, path.c_str(), -1, &out[count], genre)) {
-        ++count;
-      }
+    const std::string name = it->path().filename().u8string();
+    if (it->is_directory(e2)) dirs->push_back(name);
+    else if (ends_with_tja(name)) files->push_back(name);
+  }
+#endif
+  std::sort(dirs->begin(), dirs->end());
+  std::sort(files->begin(), files->end());
+}
+
+// LocalSongScanner.ReadBoxDef: "#KEY:value" lines, the last of a key winning. The port's texts are
+// Simplified Chinese, so #TITLEZHHANS is its localized title.
+OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
+  std::string title, localized, genre, collection;
+  bool has_genre = false;
+  std::string text = read_file_all(path.c_str());
+  if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
+  for (size_t at = 0; at < text.size();) {
+    size_t end = text.find('\n', at);
+    if (end == std::string::npos) end = text.size();
+    const std::string line = trimmed(text.substr(at, end - at));
+    at = end + 1;
+    const size_t colon = line.find(':');
+    if (line.empty() || line[0] != '#' || colon == std::string::npos) continue;
+    const std::string key = trimmed(line.substr(0, colon)), value = trimmed(line.substr(colon + 1));
+    if (key == "#TITLE") title = value;
+    else if (key == "#TITLEZHHANS") localized = value;
+    else if (key == "#GENRE") { genre = value; has_genre = true; }
+    else if (key == "#COLLECTION") collection = value;
+  }
+  OtpvFolder f = {};
+  if (!localized.empty()) title = localized;
+  copy_str(f.title, sizeof f.title, title.empty() ? dir_name : title);
+  f.genre = genre_frame(has_genre ? genre : collection);
+  return f;
+}
+
+struct Library {
+  OtpvSongEntry* songs;
+  int count, max;
+  std::vector<OtpvFolder> folders;
+  std::vector<std::string> tops;  // each song's first directory under the root
+};
+
+// LocalSongScanner.Collect: a directory with a box.def is a folder read on its own; one without
+// lists its charts and folders where it is itself.
+void collect(Library* lib, const std::string& dir, int folder, const std::string& top, int depth) {
+  std::vector<std::string> dirs, files;
+  list_dir(dir, &dirs, &files);
+  std::string base = dir;
+  if (!base.empty() && base.back() != '/' && base.back() != ':') base.push_back('/');
+  for (const std::string& name : files) {
+    if (lib->count >= lib->max) return;
+    const std::string path = base + name, text = read_file_all(path.c_str());
+    if (text.empty() || !fill_entry_from_text(text, path.c_str(), -1, &lib->songs[lib->count])) continue;
+    lib->songs[lib->count++].folder = folder;
+    lib->tops.push_back(top);
+  }
+  if (depth >= 8) return;
+  for (const std::string& name : dirs) {
+    const std::string child = base + name, box = child + "/box.def";
+    int inside = folder;
+    if (file_exists(box.c_str()) && (int)lib->folders.size() < OTPV_MAX_FOLDERS) {
+      inside = (int)lib->folders.size();
+      lib->folders.push_back(read_box_def(box, name));
+      lib->folders.back().parent = folder;
     }
+    collect(lib, child, inside, depth == 0 ? name : top, depth + 1);
   }
 }
-#endif
+
+// A library with no box.def at all keeps its first directories as folders. Upstream would list it
+// flat; the port's own libraries have always been read this way.
+void folders_from_directories(Library* lib) {
+  if (lib->folders.size() > 1) return;
+  for (int i = 0; i < lib->count; ++i) {
+    const std::string& top = lib->tops[i];
+    if (top.empty()) continue;
+    size_t f = 1;
+    for (; f < lib->folders.size(); ++f)
+      if (top == lib->folders[f].title) break;
+    if (f == lib->folders.size()) {
+      if (f >= OTPV_MAX_FOLDERS) continue;
+      OtpvFolder made = {};
+      copy_str(made.title, sizeof made.title, top);
+      const size_t name = top.find_first_not_of("0123456789 ._-");
+      made.genre = genre_frame(name == std::string::npos ? top : top.substr(name));
+      made.parent = 0;
+      lib->folders.push_back(made);
+    }
+    lib->songs[i].folder = (int)f;
+  }
+}
+
+// A folder with no chart anywhere beneath it is left out.
+void drop_empty_folders(Library* lib) {
+  const int n = (int)lib->folders.size();
+  std::vector<int> songs(n, 0), index(n, 0);
+  for (int i = 0; i < lib->count; ++i)
+    for (int f = lib->songs[i].folder; f >= 0; f = lib->folders[f].parent) ++songs[f];
+  std::vector<OtpvFolder> kept;
+  for (int f = 0; f < n; ++f) {
+    if (f && !songs[f]) continue;
+    index[f] = (int)kept.size();
+    kept.push_back(lib->folders[f]);
+    if (f) kept.back().parent = index[lib->folders[f].parent];
+  }
+  for (int i = 0; i < lib->count; ++i) lib->songs[i].folder = index[lib->songs[i].folder];
+  lib->folders = kept;
+}
 
 // A parsed list as a C array.
 template <class S, class D, class F>
@@ -333,34 +414,53 @@ struct ScoreRec {
   int32_t pad;
 };
 
+struct CountRec {
+  uint64_t key;
+  int32_t counts[4];
+};
+std::string counts_path(const char* scores) { return std::string(scores) + ".counts"; }
+
+std::vector<CountRec> read_counts(const char* scores) {
+  std::vector<CountRec> recs;
+  if (FILE* f = std::fopen(counts_path(scores).c_str(), "rb")) {
+    CountRec r;
+    while (std::fread(&r, sizeof r, 1, f) == 1) recs.push_back(r);
+    std::fclose(f);
+  }
+  return recs;
+}
+
 }  // namespace
 
 extern "C" {
 
-int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs) {
-  int count = 0;
+int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvFolder* folders,
+                 int* folder_count) {
+  Library lib = {out, 0, max_songs, {}, {}};
+  OtpvFolder local = {};
+  copy_str(local.title, sizeof local.title, "本地谱面");  // select.local
+  local.parent = -1;
+  lib.folders.push_back(local);
+  if (songs_dir && *songs_dir) collect(&lib, songs_dir, 0, "", 0);
+  folders_from_directories(&lib);
 #ifdef __vita__
-  if (songs_dir && *songs_dir) {
-    scan_dir_vita(songs_dir, 0, NULL, out, count, max_songs);
-  }
   // Also check single-file fallback ux0:data/ourtaiko/chart.tja
-  if (count < max_songs && file_exists("ux0:data/ourtaiko/chart.tja")) {
+  if (lib.count < max_songs && file_exists("ux0:data/ourtaiko/chart.tja")) {
     std::string text = read_file_all("ux0:data/ourtaiko/chart.tja");
-    if (!text.empty() && fill_entry_from_text(text, "ux0:data/ourtaiko/chart.tja", -1, &out[count], NULL)) {
-      ++count;
-    }
+    if (!text.empty() && fill_entry_from_text(text, "ux0:data/ourtaiko/chart.tja", -1, &out[lib.count]))
+      ++lib.count;
   }
-#else
-  if (songs_dir && *songs_dir) scan_dir_host(songs_dir, 0, NULL, out, count, max_songs);
 #endif
-
   // Always add built-in charts so the app is immediately playable out of the box.
-  for (int i = 0; i < NUM_BUILTINS && count < max_songs; ++i) {
-    if (fill_entry_from_text(BUILTINS[i], "", i, &out[count], "Namco Original")) {
-      ++count;
-    }
-  }
-  return count;
+  for (int i = 0; i < NUM_BUILTINS && lib.count < max_songs; ++i)
+    if (fill_entry_from_text(BUILTINS[i], "", i, &out[lib.count])) ++lib.count;
+  drop_empty_folders(&lib);
+  // A song wears its folder's genre when the folder has one, else its own.
+  for (int i = 0; i < lib.count; ++i)
+    if (lib.folders[out[i].folder].genre) out[i].genre_frame = lib.folders[out[i].folder].genre;
+  *folder_count = (int)lib.folders.size();
+  for (int f = 0; f < *folder_count; ++f) folders[f] = lib.folders[f];
+  return lib.count;
 }
 
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out) {
@@ -543,12 +643,26 @@ void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
     }
   }
   std::fclose(f);
+  for (const CountRec& r : read_counts(path))
+    for (int i = 0; i < count; ++i)
+      for (int c = 0; c < songs[i].num_courses; ++c) {
+        OtpvCourseInfo& ci = songs[i].courses[c];
+        if (ci.score_key != r.key) continue;
+        std::memcpy(ci.best_counts, r.counts, sizeof r.counts);
+        ci.has_counts = 1;
+      }
 }
 
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
-                        int score, int crown, int rank) {
+                        int score, int crown, int rank, const int counts[4]) {
   if (!entry || course_slot < 0 || course_slot >= entry->num_courses) return;
   OtpvCourseInfo& ci = entry->courses[course_slot];
+  // ScoreStore: the counts are the best score's own.
+  const bool higher = score > ci.best_score || (!ci.has_counts && score == ci.best_score);
+  if (higher && counts) {
+    std::memcpy(ci.best_counts, counts, sizeof ci.best_counts);
+    ci.has_counts = 1;
+  }
   if (score > ci.best_score) ci.best_score = score;
   if (crown > ci.best_crown) ci.best_crown = crown;
   if (rank > ci.best_rank) ci.best_rank = rank;
@@ -587,6 +701,17 @@ void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
   std::fclose(wf);
   std::remove(path);
   std::rename(tmp.c_str(), path);
+  if (!higher || !counts) return;
+  std::vector<CountRec> kept = read_counts(path);
+  CountRec mine = {ci.score_key, {counts[0], counts[1], counts[2], counts[3]}};
+  bool found = false;
+  for (CountRec& r : kept)
+    if (r.key == mine.key) { r = mine; found = true; }
+  if (!found) kept.push_back(mine);
+  if (FILE* cf = std::fopen(counts_path(path).c_str(), "wb")) {
+    std::fwrite(kept.data(), sizeof(CountRec), kept.size(), cf);
+    std::fclose(cf);
+  }
 }
 
 }  // extern "C"
