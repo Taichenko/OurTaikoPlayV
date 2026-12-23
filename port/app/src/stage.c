@@ -11,8 +11,9 @@
 static char g_dir[256] = "";
 static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
 static int g_picture_on = 1;
-static int g_practice = 0;  // the preset PRACTICE: a header, a scene and nothing else
+static const char* g_preset = NULL;  // the preset PRACTICE or DAN, by its set: a header, a scene and nothing else
 static Otanim* g_header = NULL;
+static int g_header_layers = 1;  // its clips named normal and normal_*, back to front (StageBandView.AddLayers)
 static Otanim* g_header_clear = NULL;
 static Otanim* g_scene = NULL;
 static Otanim* g_scene_clear_clip = NULL;
@@ -66,7 +67,7 @@ static void renda_load(void) {
 }
 
 void stage_renda_hit(void) {
-  if (!g_dir[0] || g_practice || g_renda_last == g_renda_now) return;  // at most one a frame
+  if (!g_dir[0] || g_preset || g_renda_last == g_renda_now) return;  // at most one a frame
   g_renda_last = g_renda_now;
   if (!g_renda_tried) renda_load();
   int pick = -1;
@@ -253,10 +254,27 @@ void stage_shutdown(void) {
   stage_restart();
 }
 
-void stage_use_practice(int on) {
-  if (on == g_practice) return;
+void stage_use_preset(const char* set) {
+  if (set == g_preset || (set && g_preset && !strcmp(set, g_preset))) return;
   stage_shutdown();
-  g_practice = on;
+  g_preset = set;
+}
+
+static Otanim* load_band(const char* part, const char* clip) {
+  char name[48];
+  snprintf(name, sizeof name, "%s/%s", part, g_preset ? g_preset : "common_0");
+  return otanim_load(g_dir, name, clip);
+}
+
+static void load_header(void) {
+  static const char* const DOJO[] = {"normal_back", "normal_mid_b", "normal_mid_c", "normal_petals", "normal_front"};
+  g_header_layers = 1;
+  if (!g_preset || strcmp(g_preset, "dojo")) {
+    g_header = load_band("header", "normal");
+    return;
+  }
+  g_header_layers = (int)(sizeof DOJO / sizeof *DOJO);
+  g_header = otanim_load_clips(g_dir, "header/dojo", DOJO, g_header_layers);
 }
 
 void stage_restart(void) {
@@ -271,15 +289,15 @@ void stage_restart(void) {
 int stage_load_step(void) {
   if (!g_dir[0]) return 0;
   if (!g_tried_header) {
-    g_header = otanim_load(g_dir, g_practice ? "header/practice" : "header/common_0", "normal");
+    load_header();
     g_tried_header = 1;
   } else if (!g_tried_header_clear) {
-    g_header_clear = otanim_load(g_dir, g_practice ? "header/practice" : "header/common_0", "clear");
+    if (g_header_layers == 1) g_header_clear = load_band("header", "clear");  // the dojo has none
     g_tried_header_clear = 1;
   } else if (!g_tried_scene) {
-    g_scene = otanim_load(g_dir, g_practice ? "scene/practice" : "scene/common_0", "normal");
+    g_scene = load_band("scene", "normal");
     g_tried_scene = 1;
-  } else if (g_practice) {
+  } else if (g_preset) {
     return 0;
   } else if (!g_tried_scene_clear) {
     g_scene_clear_clip = otanim_load(g_dir, "clear/common_0", "clear");
@@ -320,8 +338,9 @@ void stage_draw(const StageView* v) {
 
   // Header band (1920x276 design = screen 0,2 960x138). Its set common_0 is syncClear (catalog.json): the
   // clear clip runs along with the normal one, which goes once the other covers it (StageBandView.Show).
-  if (!picture && g_header && (clear_alpha < 1.0f || g_practice))
-    otanim_draw(g_header, v->now, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f, v->header_shade);
+  if (!picture && g_header && (clear_alpha < 1.0f || g_preset))
+    for (int i = 0; i < g_header_layers; ++i)
+      otanim_draw_clip(g_header, i, v->now, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f, v->header_shade, NULL, 0);
   if (!picture && g_header_clear && clear_alpha > 0.0f)
     otanim_draw(g_header_clear, v->now, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha, v->header_shade);
 
@@ -332,7 +351,7 @@ void stage_draw(const StageView* v) {
     g_scene_clear_t0 = v->now;
   }
   if (!v->is_clear && clear_alpha <= 0.0f) g_scene_clear = 0;
-  if (!picture && g_scene && (clear_alpha < 1.0f || g_practice))
+  if (!picture && g_scene && (clear_alpha < 1.0f || g_preset))
     otanim_draw(g_scene, v->now, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f, 1.0f);
   if (!picture && g_scene_clear_clip && g_scene_clear && clear_alpha > 0.0f)
     otanim_draw(g_scene_clear_clip, v->now - g_scene_clear_t0, 0.0f, 272.0f, 960.0f, 270.0f, clear_alpha, 1.0f);

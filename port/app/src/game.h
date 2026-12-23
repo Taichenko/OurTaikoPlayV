@@ -14,7 +14,7 @@
 #include "pause_menu.h"
 #include "practice.h"
 
-typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT } OtpvMusic;
+typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT, OTPV_MUSIC_DAN_SELECT, OTPV_MUSIC_DAN_RESULT } OtpvMusic;
 
 #ifdef __cplusplus
 extern "C" {
@@ -26,6 +26,9 @@ typedef enum {
   OTPV_SCREEN_PLAY = 2,
   OTPV_SCREEN_RESULT = 3,
   OTPV_SCREEN_LOADING = 4,
+  OTPV_SCREEN_DAN_SELECT = 5,
+  OTPV_SCREEN_DAN_LOADING = 6,
+  OTPV_SCREEN_DAN_RESULT = 7,
 } OtpvScreen;
 
 // Edge-triggered button mask for the current frame.
@@ -101,6 +104,34 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_RESULT_NEAR,
   OTPV_ACT_SFX_VOICE_RESULT_SUCCESS,
   OTPV_ACT_SFX_VOICE_RESULT_PERFECT,
+  OTPV_ACT_SFX_VOICE_DAN_ENTER,
+  OTPV_ACT_SFX_DAN_CONFIRM_BOX,
+  OTPV_ACT_SFX_VOICE_DAN_CONFIRM,
+  OTPV_ACT_SFX_DAN_INTRO,
+  OTPV_ACT_SFX_DAN_FAILED,
+  OTPV_ACT_SFX_DAN_DOORS_CLOSE,
+  OTPV_ACT_SFX_DAN_DOORS_OPEN,
+  OTPV_ACT_SFX_VOICE_DAN_ANNOUNCE,
+  OTPV_ACT_SFX_DAN_PARTIAL_INTRO,
+  OTPV_ACT_SFX_DAN_PARTIAL_PLATE,
+  OTPV_ACT_SFX_DAN_TOTAL_INTRO,
+  OTPV_ACT_SFX_DAN_COUNT_UP,
+  OTPV_ACT_SFX_DAN_ACHIEVE_SOUL,
+  OTPV_ACT_SFX_DAN_GAUGE_UP,
+  OTPV_ACT_SFX_DAN_GAUGE_DOWN,
+  OTPV_ACT_SFX_DAN_GAUGE_JUDGEMENT,
+  OTPV_ACT_SFX_DAN_STAMP_CLEAR,
+  OTPV_ACT_SFX_DAN_STAMP_GOLD,
+  OTPV_ACT_SFX_DAN_STAMP_FAIL,
+  OTPV_ACT_SFX_DAN_ATMOS,
+  OTPV_ACT_SFX_VOICE_DAN_CLEAR,
+  OTPV_ACT_SFX_VOICE_DAN_GOLD,
+  OTPV_ACT_SFX_VOICE_DAN_FAIL,
+  OTPV_ACT_SFX_DAN_ADVANCE_INTRO,
+  OTPV_ACT_SFX_VOICE_DAN_ADVANCE,
+  OTPV_ACT_SFX_DAN_ADVANCE_SHOGO,
+  OTPV_ACT_SFX_VOICE_DAN_GLAD,
+  OTPV_ACT_SFX_DAN_POPUP,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
@@ -125,7 +156,8 @@ typedef struct {
   unsigned roll;
 } OtpvPlayOptions;
 
-typedef enum { OTPV_DON_NONE, OTPV_DON_LOGIN, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT } OtpvDonScene;
+typedef enum { OTPV_DON_NONE, OTPV_DON_LOGIN, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT,
+               OTPV_DON_DAN_SELECT, OTPV_DON_DAN_RESULT, OTPV_DON_DAN_PASSED } OtpvDonScene;
 
 typedef struct {
   OtpvScreen screen;
@@ -138,7 +170,7 @@ typedef struct {
   int folder_count, local_folders;
   int* local_lists;
   OnlineLibrary* online;
-  char scores_path[256], settings_path[256];
+  char songs_dir[256], scores_path[256], settings_path[256], dan_path[272];
 
   OtpvSettings settings;
   int sel_song;       // the song whose courses were last opened
@@ -181,7 +213,7 @@ typedef struct {
   } pointer;
 
   // Entry menu
-  int entry_focus;         // the board in focus: 0 plays, 1 lets AUTO play, 2 practises, 3 the settings
+  int entry_focus;         // the board in focus: 0 plays, 1 lets AUTO play, 2 段位道場, 3 practises, 4 the settings
   int entry_auto_mode;
   LoginPanel login;
   SettingsPanel settings_panel;
@@ -198,7 +230,7 @@ typedef struct {
     float from[2], to[2];  // its slide between list slots
     double slide_at, open_at;
     int opening;
-  } entry_board[4];
+  } entry_board[5];
 
   // SceneSwitcher's cover between scenes: 0 none, 1 closing, 2 opening. No input while it is up.
   int cover;
@@ -244,6 +276,13 @@ typedef struct {
     struct { int timed, missed; float offset_ms; } * review;
     int reviewed;
   } practice;
+
+  // 段位道場 (dan_*.c). The play of its songs is this one: each is a chart of its own, but the gauge, the
+  // counts and the combo go on from one to the next.
+  int dan_mode;
+  struct DanScenes* dan;
+  int combo_carried;       // of `combo`, what the songs before left, until it breaks
+  int combo_top;           // the longest combo shown in this song
 
   // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
   int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
@@ -403,6 +442,8 @@ typedef struct {
   // Set by the caller before each game_update: the buttons held down, and whether the voice of
   // Entry's join or of a decided song still plays.
   uint32_t held;
+  int saved_counts[4];  // 良 可 不可 連打 of the play that OTPV_ACT_SAVE_SCORE is about
+  int music_over;  // the song has played to its end, or there is none; the caller's to say
   int voice_playing;
 
   // Callbacks

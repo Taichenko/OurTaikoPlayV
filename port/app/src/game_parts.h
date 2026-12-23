@@ -1,0 +1,150 @@
+// What game.c shares with the scenes of 段位道場 (dan_*.c), and those scenes' own state.
+#ifndef OTPV_GAME_PARTS_H
+#define OTPV_GAME_PARTS_H
+
+#include "dan.h"
+#include "game.h"
+
+// ---- game.c ----
+void emit(OtpvGame* g, OtpvActionType act, const char* ogg, double off, OtpvSongEntry* song, int slot, int score,
+          int crown, int rank);
+void sfx(OtpvGame* g, OtpvActionType act);
+void switch_scene(OtpvGame* g, OtpvScreen to);  // under the cover
+void start_song(OtpvGame* g);
+void set_rules(OtpvGame* g);                      // of g->chart
+int score_rank_from_kiwami(int score, int kiwami);
+int preload_play(OtpvGame* g);                    // one thing for the play screen; 0 when all is in
+void preload_for_chart(const OtpvGame* g);
+void render_play(const OtpvGame* g);
+void player_tag(const OtpvGame* g, float x, float y, float alpha);
+const char* visible_subtitle(const char* s);
+// PlayOptions' panel.
+void reset_options(OtpvGame* g);
+void open_options(OtpvGame* g);
+void close_options(OtpvGame* g);
+void run_options(OtpvGame* g, float dt_sec);
+void option_input(OtpvGame* g, uint32_t pressed);
+void option_tap(OtpvGame* g, int x, int y);
+void draw_option_panel(const OtpvGame* g);
+// The play at hand as online_submit wants it, with arrays of its own for free_play.
+OnlinePlay make_play(const OtpvGame* g, int crown);
+void free_play(OnlinePlay* play);
+
+// ---- the scenes ----
+typedef struct {
+  int score, crown, rank;  // PlayResult's, for the song's own best
+  int counts[4];
+  OnlinePlay play;         // for its server
+} DanSongResult;
+
+struct DanScenes {
+  DanPages pages;
+  DanCourse* course;       // the one chosen last: the select opens on it again
+  char* found;             // the course a code brought last, as it came
+
+  // CourseSelect.Dan, on g->sel_ms
+  int page, lists_version, left;
+  int rank_max;            // the highest rank its pages listed
+  DanSelect flow;
+  double slid_from, slid_to, slid_at;  // the first course shown, before and after the ribbon's last slide
+  int risen;               // the chip that goes back into line
+  int shown;               // the course on the board, and since when
+  double shown_at;
+  DanExamBests bests;      // its
+  int intro_full, intro_over, intro_sounded, music;
+  double intro_at;         // -1 until the cover has opened
+  struct {
+    int open, asking;
+    char text[8], asked[8], message[208];
+  } code;
+
+  // SongLoadingScene.LoadDan under DanLoadingCover
+  double load_ms;
+  int load_over_play;      // it closes over the play it starts again
+  int load_song;           // the one at hand, the course's count once all are here
+  int load_files;          // of which the files are on their way
+  int load_closed;
+  double load_failed_at;   // load_ms, -1 for no failure
+  char load_status[192];
+  int load_picture;
+  OtpvLoadedChart charts[DAN_SONGS];
+  int has_chart[DAN_SONGS];
+  char lyrics[DAN_SONGS][256];
+  float open_sec;          // the cover fades away over the play, from 0 on
+
+  // Play.Dan
+  int song;
+  double gauge_inc[3][3];
+  DanProgress progress;
+  DanStats carry;          // what the songs before counted
+  int song_over;
+  double play_ms, song_over_ms;  // real time without the pauses
+  double doors_ms;         // since they started, -1 before
+  int doors_opened, failed_out, auto_used;
+  struct {
+    double gauge, rank_changed_ms;
+    int combo, rank;
+  } kept;                  // at the end of the song before, beside `carry`
+  DanSongResult results[DAN_SONGS];
+  int result_count;
+
+  // Result.Dan
+  int verdict, recorded, result_started;
+  DanBest best;            // of the attempts before
+  double gauge_points, result_ms;
+  DanStats total;
+  DanView views[DAN_EXAMS];
+  DanResult result;
+  int plates_heard;
+  unsigned cues, judged, filled;  // which sounds were played
+  char total_text[7][12];  // 良 可 不可 連打 max combo, hits, the score
+};
+typedef struct DanScenes DanScenes;
+
+// dan_select.c
+void dan_enter_select(OtpvGame* g, int from_entry);
+void dan_leave_select(OtpvGame* g);
+void dan_update_select(OtpvGame* g, float dt_sec, uint32_t pressed);
+void dan_tap_select(OtpvGame* g, int x, int y);
+#define DAN_SWIPE_PX 96                         // of a finger, for every course the ribbon moves by
+int dan_swipes_select(const OtpvGame* g, int y);
+void dan_swipe_select(OtpvGame* g, int direction);
+void dan_typed(OtpvGame* g, const char* text);
+void dan_draw_select(const OtpvGame* g);
+void dan_free(OtpvGame* g);
+// A name top to bottom, `pitch` ems a line, as large as fits `height` and `width` between two sizes.
+void dan_draw_vertical(float cx, float cy, float width, float height, float largest, float smallest, float pitch,
+                       uint32_t color, int outline, const char* s);
+float dan_line_pitch(const char* s);  // of the face that has them
+// One line of `size` in black outlines. `side`: 0 begins at x, 1 stands about it, 2 ends there. `y` is that of
+// its box as TextMesh Pro's vertical alignments take it: the top, the middle, the middle for what is inked, the bottom.
+typedef enum { DAN_TEXT_TOP, DAN_TEXT_MIDDLE, DAN_TEXT_INK, DAN_TEXT_BOTTOM } DanTextAt;
+void dan_text(float x, int side, float y, DanTextAt at, float size, float max_w, uint32_t color, const char* s);
+void dan_digits(const char* folder, const char* digits, float left, float y, float pitch, float w, float h, uint32_t tint);
+
+// dan_play.c
+void dan_begin(OtpvGame* g, int over_play);         // the course chosen, from its first song
+void dan_update_loading(OtpvGame* g, float dt_sec, uint32_t pressed);
+void dan_draw_loading(const OtpvGame* g);
+OtpvSongEntry* dan_song_entry(const OtpvGame* g);
+int dan_song_slot(const OtpvGame* g);
+void dan_song_started(OtpvGame* g);                 // by start_song, before the chart's clock is set
+int dan_covered(const OtpvGame* g);
+void dan_run_covered(OtpvGame* g, float dt_sec);
+int dan_accepts_hits(const OtpvGame* g);
+void dan_run(OtpvGame* g, float dt_sec);            // after a frame's judgments
+void dan_draw_exams(const OtpvGame* g);             // the half of the screen under the lane
+void dan_draw_gauge_border(const OtpvGame* g);
+void dan_draw_doors(const OtpvGame* g);
+void dan_draw_cover(const OtpvGame* g);
+void dan_draw_ending_text(const OtpvGame* g);
+int dan_border_cell(const OtpvGame* g);             // where the gauge turns gold
+void dan_drop_songs(OtpvGame* g);                   // charts and records that nobody will come back to
+
+// dan_result.c
+void dan_enter_result(OtpvGame* g);
+void dan_update_result(OtpvGame* g, float dt_sec, uint32_t pressed);
+void dan_tap_result(OtpvGame* g, int x, int y);
+void dan_draw_result(const OtpvGame* g);
+
+#endif  // OTPV_GAME_PARTS_H

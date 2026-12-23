@@ -140,9 +140,9 @@ std::string lower(std::string s) {
   return s;
 }
 
-bool ends_with_tja(const std::string& name) {
-  if (name.size() < 4) return false;
-  return lower(name.substr(name.size() - 4)) == ".tja";
+bool ends_with(const std::string& name, const char* suffix) {
+  const size_t n = strlen(suffix);
+  return name.size() >= n && lower(name.substr(name.size() - n)) == suffix;
 }
 
 std::string trimmed(const std::string& s) {
@@ -286,9 +286,9 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
   return nc > 0;
 }
 
-// A directory's sub-directories and .tja files, each in ordinal order (LocalSongScanner.Files,
-// Directories).
-void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vector<std::string>* files) {
+// A directory's sub-directories and the files with that ending, each in ordinal order
+// (LocalSongScanner.Files, Directories).
+void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vector<std::string>* files, const char* suffix = ".tja") {
 #ifdef __vita__
   SceUID dfd = sceIoDopen(dir.c_str());
   if (dfd < 0) return;
@@ -299,7 +299,7 @@ void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vecto
     const std::string name = ent.d_name;
     if (name == "." || name == "..") continue;
     if (SCE_S_ISDIR(ent.d_stat.st_mode)) dirs->push_back(name);
-    else if (ends_with_tja(name)) files->push_back(name);
+    else if (ends_with(name, suffix)) files->push_back(name);
   }
   sceIoDclose(dfd);
 #else
@@ -310,7 +310,7 @@ void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vecto
     std::error_code e2;
     const std::string name = it->path().filename().u8string();
     if (it->is_directory(e2)) dirs->push_back(name);
-    else if (ends_with_tja(name)) files->push_back(name);
+    else if (ends_with(name, suffix)) files->push_back(name);
   }
 #endif
   std::sort(dirs->begin(), dirs->end());
@@ -451,7 +451,24 @@ std::vector<CountRec> read_counts(const char* scores) {
   return recs;
 }
 
+void files_under(const std::string& dir, const char* suffix, int depth, std::vector<std::string>* out) {
+  std::vector<std::string> dirs, files;
+  list_dir(dir, &dirs, &files, suffix);
+  for (const std::string& name : files) out->push_back(dir + "/" + name);
+  for (const std::string& name : dirs)
+    if (depth < 8) files_under(dir + "/" + name, suffix, depth + 1, out);
+}
+
 }  // namespace
+
+std::vector<std::string> songlib_files(const std::string& dir, const char* suffix) {
+  std::vector<std::string> out;
+  files_under(dir, suffix, 0, &out);
+  std::sort(out.begin(), out.end());
+  return out;
+}
+std::string songlib_text(const std::string& path) { return read_text(path.c_str()); }
+uint64_t songlib_hash(const std::string& text) { return fnv1a_64(text); }
 
 extern "C" {
 

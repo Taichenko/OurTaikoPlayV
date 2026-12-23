@@ -187,3 +187,26 @@ std::string json_quote(const std::string& text) {
   }
   return out + "\"";
 }
+
+std::string json_text(const Json& v) {
+  switch (v.type) {
+    case Json::BOOL: return v.number != 0 ? "true" : "false";
+    case Json::NUMBER: {
+      char number[40];
+      snprintf(number, sizeof number, "%.17g", v.number);
+      return number;
+    }
+    case Json::STRING: return json_quote(v.text);
+    case Json::ARRAY: {
+      std::string out = "[";
+      for (size_t i = 0; i < v.items.size(); ++i) out += (i ? "," : "") + json_text(v.items[i]);
+      return out + "]";
+    }
+    case Json::OBJECT: {
+      std::string out = "{";
+      for (size_t i = 0; i < v.fields.size(); ++i) out += (i ? "," : "") + json_quote(v.fields[i].first) + ":" + json_text(v.fields[i].second);
+      return out + "}";
+    }
+    default: return "null";
+  }
+}

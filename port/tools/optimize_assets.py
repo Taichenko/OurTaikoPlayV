@@ -12,6 +12,7 @@ usage:
 import argparse
 import io
 import os
+import re
 import shutil
 import struct
 import sys
@@ -31,6 +32,7 @@ SKIN_DIRS = [
     "result",
     "global/course_guide", "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
     "rating", "multi",
+    "dan_select", "dan_loading", "dan_result", "game/dan_info", "game/gauge_dan", "song_select/dan_transition",
 ]
 # Of multi/ (the online rooms' art) only what ChartRatingPrompt is drawn with.
 MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png"]
@@ -43,6 +45,7 @@ HALF_PNG_SUFFIXES = [
     "entry/background/bg.png",
     "entry/mode_select/box/0.png", "entry/mode_select/box/1.png",
     "entry/mode_select/box/2.png", "entry/mode_select/box/3.png",
+    "entry/mode_select/box/6.png", "entry/mode_select/box/7.png",
     "entry/mode_select/box/9.png", "entry/mode_select/box/10.png",
     "entry/mode_select/box_highlight_center.png",
     "entry/side_select/credit_pill.png",
@@ -71,6 +74,9 @@ HALF_PNG_PREFIXES = [
     "result/bottom/",
     "result/crown/crown_",
     "result/crown/message/",
+    # 段位道場: every picture is drawn whole, each digit is one of its own
+    "dan_select/", "dan_loading/", "dan_result/", "game/dan_info/", "game/gauge_dan/", "game/lane/dan_",
+    "song_select/dan_transition/",
 ]
 
 # The 26-layer Ending clips reference these frames (port/tools/ending_bake.py writes the
@@ -84,6 +90,10 @@ ENDING_FILES = [
     "fullcombo_s1.png", "fullcombo_s21.png", "fullcombo_s41.png",
     "fullcombo_s61.png", "fullcombo_s81.png",
 ]
+# EndingView.BeginDan's texts, in place of the clips' own.
+DAN_ENDING_FILES = [
+    "dan_fail.png", "dan_fail_drop.png", "dan_pass.png", "dan_pass_white.png", "dan_pass_0.png", "dan_pass_1.png",
+]
 
 
 def stage_ending(skin_root: str, out_root: str) -> None:
@@ -94,6 +104,7 @@ def stage_ending(skin_root: str, out_root: str) -> None:
     if os.path.exists(ENDING_MANIFEST):
         with open(ENDING_MANIFEST, encoding="utf-8") as f:
             names = [line.strip() for line in f if line.strip()]
+    names = names + DAN_ENDING_FILES
     for name in names:
         src = os.path.join(src_dir, name)
         if not os.path.exists(src):
@@ -109,7 +120,7 @@ def stage_ending(skin_root: str, out_root: str) -> None:
 
 
 OTANIM_FILES = [
-    "header/practice", "scene/practice",
+    "header/practice", "scene/practice", "header/dojo", "scene/dojo",
     "header/common_0", "scene/common_0", "clear/common_0", "footer/common_0",
     "renda/common_0",
     "dancers/common_0_0", "dancers/common_0_1", "dancers/common_0_2",
@@ -122,6 +133,11 @@ def want_half(rel: str) -> bool:
     if rel in HALF_PNG_SUFFIXES:
         return True
     return any(rel.startswith(p) for p in HALF_PNG_PREFIXES)
+
+
+# The other languages' texts, which DanResultScene.BindCelebration never shows.
+def unused(rel: str) -> bool:
+    return bool(re.match(r"dan_result/congrats/text_0\d/[1-9]", rel))
 
 
 def downscale_png(data: bytes, factor: float = 0.5) -> bytes:
@@ -144,7 +160,7 @@ def stage_skin(skin_root: str, out_root: str) -> None:
                     continue
                 full = os.path.join(dp, name)
                 rel_actual = os.path.relpath(full, skin_root).replace("\\", "/")
-                if rel_actual in SKIP_FILES or (rel_actual.startswith("multi/") and rel_actual not in MULTI_FILES):
+                if rel_actual in SKIP_FILES or unused(rel_actual) or (rel_actual.startswith("multi/") and rel_actual not in MULTI_FILES):
                     continue
                 dst_full = os.path.join(out_root, "skin", rel_actual)
                 os.makedirs(os.path.dirname(dst_full), exist_ok=True)

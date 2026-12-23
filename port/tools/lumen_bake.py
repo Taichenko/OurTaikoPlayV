@@ -17,7 +17,7 @@ The source (ResultBoard.cs) samples these with `frame = first + (ms - cue) * 0.0
   entry_bg / credit_row / credit_fade / mode_board         Entry
   loading_song                                             the loading curtain
 
-Output: port/app/src/result_clips.h, select_clips.h, menu_clips.h
+Output: port/app/src/result_clips.h, select_clips.h, menu_clips.h, dan_clips.h
 """
 import os
 import re
@@ -158,6 +158,20 @@ MENU_LABELS = [("credit_row.txt", "CREDIT_CHOOSE", "choose"),
                ("mode_board.txt", "MODE_OFF", "select_off"),
                ("mode_board.txt", "MODE_IN", "in"),
                ("mode_board.txt", "MODE_CHOOSE", "choose")]
+# 段位道場: the doors over the course select (DanIntroView) and between songs (DanBetween)
+DAN_OUT = os.path.join(APP_SRC, "dan_clips.h")
+DAN_WANTS = [
+    ("dani_intro.txt", "#3@0", "sx", "DAN_DOJO_S"),
+    ("dani_intro.txt", "#3@0", "a", "DAN_DOJO_A"),
+    ("dani_intro.txt", "#5@1", "tx", "DAN_DOOR_R_TX"),
+    ("dani_intro.txt", "#5@1", "ty", "DAN_DOOR_TY"),
+    ("dani_intro.txt", "#5@1", "sx", "DAN_DOOR_SX"),
+    ("dani_intro.txt", "#5@2", "tx", "DAN_DOOR_L_TX"),
+    ("dani_intro.txt", "#1@3", "a", "DAN_SCRIM_A"),
+] + [("dani_intro.txt", track, field, "DAN_KANJI%d_%s" % (i, field[-2:].upper()))
+     for i, track in enumerate(("#7@4", "#9@5", "#11@6", "#13@7")) for field in ("tx", "ty", "sx", "a")] + [
+    ("dani_between.txt", "fusuma_r", "tx", "DAN_FUSUMA_TX"),
+]
 # crown_loop windows: (track, gleam frame)
 LOOP_WINDOWS = [("crown_loop.txt", "#65@1", 0), ("crown_loop.txt", "#67@1", 1),
                 ("crown_loop.txt", "#69@1", 2)]
@@ -247,6 +261,7 @@ def main():
     bake(OUT, "OTPV_RESULT_CLIPS_H", WANTS, LABELS, True)
     bake(SELECT_OUT, "OTPV_SELECT_CLIPS_H", SELECT_WANTS, SELECT_LABELS, False)
     bake(MENU_OUT, "OTPV_MENU_CLIPS_H", MENU_WANTS, MENU_LABELS, False)
+    bake(DAN_OUT, "OTPV_DAN_CLIPS_H", DAN_WANTS, [], False)
 
 
 if __name__ == "__main__":

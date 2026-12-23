@@ -1295,7 +1295,7 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 停顿（Vita3K，帧时间超过 8 ms 才记录）：选曲、换分类、进出难度面板、连续滚动都没有慢帧，只剩启动和换画面时遮幕下的读取，以及遮幕刚打开的一两帧（9–17 ms）。
 - VPK：**64,553,483 字节，SHA-256 `05c8673c3dbdf94f0d0c890b960c4f7ef8c538bac13e43cc20efdc912c1b3f78`**。已装进 Vita3K，`eboot.bin` 的 SHA-256 一致
   （`e82f47529cd70f41ee12949888fe088c71e43d5c76a77a797200dec2f21cf610`），入口画面约 60 帧。
-  Vita3K 启动时在终端打印两行 `Unhandled EXC_BAD_ACCESS`，之后运行正常；没有查明原因，也没有和上一版比较过。
+  Vita3K 启动时在终端打印两行 `Unhandled EXC_BAD_ACCESS`，之后运行正常；当时没有查明原因，见下一节。
 
 ### 没有验证
 - 没有向真实服务器发送过成绩和投票，也没有用真实账号取过最高分；只用假服务器核对，字段和地址来自上游源码。
@@ -1307,3 +1307,60 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 谱面有分歧又开了随机时，不附带回放（成绩照常上传）：上游的排序会改变同一时刻音符的编号，移植版对不上。
 - 离线时打的成绩要等上传成功才算进账号的最高分（与上游相同）。账号自己的歌单、排行榜、段位成绩没有做。
 - 不做：背景影片。
+
+## Vita3K 的报错、分歧谱面的回放、账号歌单、段位道场（2026-12-23 11:5x，macOS）
+
+### Vita3K 启动时的两行 `Unhandled EXC_BAD_ACCESS`
+不是移植版的错误，不用改。用拦截信号和 `mprotect` 的办法记下调用栈，跑了三次，每次都是同样两处：
+1. Vita3K（v0.2.1-4715）把一张贴图交给 GPU 后，用 `mprotect` 把它的内存设成只读（`TextureCache::cache_and_bind_texture` → `add_protect`），好知道内容何时变了。
+2. 移植版接着往文字图集里写两个新字形（19 和 13 像素宽）。这次写入触发了保护。
+3. macOS 先把异常交给 Vita3K 的 CPU 模拟部分（dynarmic）。它不认识这个地址，打印这一行，再往下传。
+4. Vita3K 自己的处理程序恢复写权限、标记贴图已改，写入重新执行。数据没有丢，也不会崩溃。
+真机没有这套机制。
+
+### 上游依据
+- 回放的音符编号：`List.Sort`（.NET 的内省排序，不稳定）决定同一时刻音符的先后。
+- 段位：`Core/DanCourse.cs`、`Core/DanResultFlow.cs`，`Scenes/DanSelectScene.cs`、`DanSelectWidgets.cs`、`DanLoadingCover.cs`、`DanResultScene.cs`，`Play/DanPlayScene.cs`，
+  场景 `CourseSelect.Dan`、`Play.Dan`、`Result.Dan`；流程对照 `Tests/Finished/PlayMode/Dan*FlowTests.cs`。
+- 排行榜：上游单人模式**没有**排行榜。`ranking` 只出现在联机房间（`MultiRoomScene`、`MultiAvatars`），所以没有东西可以还原；旧待办里的这一条是错的。
+
+### 改动
+- 分歧谱面开随机也附带回放（`tja.cpp`、`game.c`）：照搬 .NET 的排序，音符编号与上游一致。
+- 账号自己的歌单（`online.cpp`）：登录后显示在选曲画面，打完一首回来时更新。
+- 段位道场（新文件 `dan.cpp`、`dan_select.c`、`dan_play.c`、`dan_result.c`、`dan_clips.h`、`game_parts.h`）：
+  - 入口多一块「段位道场」；拉门开场、三个分页（本地 / Fanmade / Database）、段位条、曲目与合格条件、确认框、演奏选项、外传代码输入。
+  - 三首连打：加载画面、每首前的门、共用的魂槽、条件条（含彩虹和「達成失敗」）、合格 / 不合格演出，暂停只有继续、重来、返回。
+  - 结算两页、印章、升段演出（名牌升段特效现在用上了）、祝贺画面。
+  - 本机记录存在 `dan_attempts.txt`；登录账号打的服务器段位连同三首成绩一起上传，断网时排队重发，服务器授予段位后重新读取名牌。
+  - 本地段位：把 `.otdan.json` 放进 `songs/Dan/`。用过自动演奏的挑战不记录（画面有提示）。
+
+### 验证
+- 主机：内置谱面 `build/verify61` `score=1005500 good=131 ok=0 bad=0 rolls=99 max_combo=131`；文件夹曲库 `build/verify62` `score=1000230 good=77 max_combo=77`；
+  都是 `Result -> wheel OK`、`practice OK`。两条基准没变。与 `verify59`、`verify60` 逐像素比较：只有入口、登录、设置和加载封面的截图不同（入口多了一块板），
+  另有 `swipe.png`（两组都有）和 `wheel_motion.png`（只在内置谱面那组）差 1 级。
+- 新测试 `dan_play_test`：选段位 → 合格 → 结算与升段 → 第二首失败 → 重来 → 自动演奏 → 回到入口，全过（ASan）；`dan_test` 156、`online_test` 135 全过。
+  `online_test` 的 ThreadSanitizer 起初报 8 处，都是测试自己没加锁读 `dan_keys`，改正后没有报告。
+  `branch_test`、`practice_test`、`note_kinds_test`、`lyrics_test`、`don_scene_test`、`wheel_test`、`result_seq_test`、`song_clock_test`、`ui_font_test`、`text_test` 全过。
+- 音符编号：28 个服务器谱面的 36 个单人段落里，35 个算出的 `chartHash` 与服务器一致（其中 32 个用稳定排序会不同）。
+- Vita3K：本地段位自动演奏三首打完并走到结算；服务器的「2026三段」下载、演奏、不输入而失败、结算、返回选段位，记录写入了文件。
+  约 60 帧，剩余内存最低 94,371,840 字节。截图与主机一致。
+- VPK：**77,047,788 字节，SHA-256 `65f3f87595b4eb48cb7dc6e2a3653b1efed39abaf06fa685512fd054ab06f2ee`**（多出的约 12.5 MB 是段位的图片和声音）。
+  已装进 Vita3K，`eboot.bin` 的 SHA-256 一致（`7025efd461c86c245eed37a765f1a8789e2a5eb57adb04fd71e2d868968f8f78`）。
+
+### 没有验证
+- 段位成绩、账号歌单、授予段位后的名牌都只用假服务器核对过，没有用真实账号。
+- Vita3K 里没有走过合格后的升段演出和祝贺画面（自动演奏不触发），只在主机上看过。
+- 真机没有测过；段位的声音没有用耳朵听过。
+
+### 未知
+- 「Black Widow (新版)」魔王（Fanmade，`04f5fe32fbe82a8ee726374b14d36f29`）算出的 `chartHash` 与服务器不同，原因不明。
+
+### 与上游相同、看起来像错误的地方
+- 段名偏长时（如「2026三段」）会超出木牌：上游的 `horiName` 固定 36 / 52 px、不缩小，竖排名字最小 36 px。移植版只在超过 200 / 240 px 时等比缩小。
+- 结算的「叩けた数」把不可也算进去，条件里的不算（`DanResultScene.cs` 341）。
+
+### 仍存差异
+- 段位指定双人谱面的某一侧（P1 / P2）时显示「没有…谱面」：移植版不读双人段落。
+- 外传代码用 Vita 的系统键盘输入，提示文字是移植版自己写的。
+- 在线段位列表晚到时会重建分页；段位里的歌曲仍会下载背景图，但不显示；结算第二页完全不透明后不再画下面的曲目板。
+- 不做：背景影片、双人。

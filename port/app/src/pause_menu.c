@@ -313,6 +313,7 @@ static void draw_row(const PauseMenu* m, PauseRow row, float y, float h) {
   static const char* const ROUTES[3] = {"普通", "玄人", "达人"};
   const char* label = row == PAUSE_MODE     ? (m->practice ? "切换到普通演奏" : "切换到练习模式")
                       : row == PAUSE_RESUME && m->practice ? "开始练习"
+                      : row == PAUSE_BACK && m->back       ? m->back
                                                            : LABELS[row];
   const float cy = y + h * 0.5f, right = WIDTH - PAD - EDGE, x = PAD + PAD;
   const uint32_t back = row == m->focus ? (m->adjusting ? with_alpha(AMBER, 0.14f) : OTPV_RGBA(79, 217, 235, 26))

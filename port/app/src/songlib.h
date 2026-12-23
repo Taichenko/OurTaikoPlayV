@@ -136,6 +136,7 @@ typedef struct {
   uint64_t score_key;
   int has_branch;     // chart has #BRANCHSTART
   int side;           // an online chart's: 0 for one player, 1 or 2 one side of two
+  uint64_t block;     // tells an online chart's notes from those of its other versions, 0 for a local one
 } OtpvCourseInfo;
 
 #define OTPV_MAX_COURSES 5
@@ -229,6 +230,14 @@ void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
 
 #ifdef __cplusplus
 }
+
+#include <string>
+#include <vector>
+// The files under a directory whose names end so, in ordinal order of their paths.
+std::vector<std::string> songlib_files(const std::string& dir, const char* suffix);
+// A file's text as UTF-8, "" when there is none.
+std::string songlib_text(const std::string& path);
+uint64_t songlib_hash(const std::string& text);
 #endif
 
 #endif  // OTPV_SONGLIB_H

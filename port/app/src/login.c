@@ -317,7 +317,7 @@ static void draw_code(const LoginPanel* p, float a) {
     }
     if (!pass) width = x - (RIGHT_X + RIGHT_W * 0.5f) - 8;
   }
-  panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, 740, 24, RIGHT_W, with_alpha(GLASS_MUTED, a),
+  panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, 740, 24, RIGHT_W, with_alpha(GLASS_MUTED, a), 0,
                   "扫码后请确认页面显示相同的验证码，然后确认授权。");
 }
 
@@ -364,7 +364,7 @@ void login_draw(const LoginPanel* p) {
     label(RIGHT_X + 30, LIST_TOP + 16, 36, 560, ink, "扫码登录");
     label(RIGHT_X + 30, LIST_TOP + 72, 24, 560, muted, "用手机扫描二维码授权");
     if (p->message[0])
-      panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, LIST_TOP + 140, 26, RIGHT_W, with_alpha(GLASS_WARN, a), p->message);
+      panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, LIST_TOP + 140, 26, RIGHT_W, with_alpha(GLASS_WARN, a), 0, p->message);
   }
   sel_text_fit(960, 856 + 26 * 0.8f, 26, 1228, muted, 0, "咔：切换      咚：确认");
 }

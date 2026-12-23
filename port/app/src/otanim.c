@@ -323,9 +323,13 @@ static Otanim* load(const char* path, const char* const* names, int n, int keep)
 }
 
 Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
+  return otanim_load_clips(dir, name, &clip_name, 1);
+}
+
+Otanim* otanim_load_clips(const char* dir, const char* name, const char* const* clips, int n) {
   char path[512];
   snprintf(path, sizeof path, "%s/%s.otanim", dir, name);
-  return load(path, &clip_name, 1, 0);
+  return n > 0 && n <= OTANIM_CLIPS ? load(path, clips, n, 0) : NULL;
 }
 
 Otanim* otanim_open(const char* path, const char* const* clips, int n) {

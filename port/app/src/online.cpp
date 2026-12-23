@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <mutex>
 #include <string>
@@ -66,6 +67,7 @@ struct Upload {
   std::string key, account, song, chart, audio;
   int server = 0;
   long long order = 0;
+  long long dan = 0;  // when a 段位 attempt was made (PendingDanAttempt), whose course `song` is; 0 for a play
 };
 
 // The account's best on a course (OnlineScore).
@@ -109,6 +111,11 @@ struct State {
   int bests_version = 0;
   Playlists own_lists;                 // that account's
   bool relist_wanted = false;          // they changed
+  std::string dans[3];                 // by server: its 段位 courses as it lists them
+  int dans_version = 0;
+  bool dan_wanted = false;             // the course of a code
+  int dan_server = 0, dan_state = 0;   // online_found_dan's
+  std::string dan_code, dan_found;
   std::mutex publishing;               // the song list is made of catalog.json.gz, or that file is replaced
 
   int stars = -1;
@@ -219,6 +226,8 @@ struct Catalog {
   int genre = 0;
   std::vector<Listing> categories, playlists;
   std::vector<Chart> charts;
+  int dan_version = 0;
+  Json dans;
 };
 
 int course_of(const std::string& name) {
@@ -257,6 +266,7 @@ void read_courses(const Json& list, const std::string& key, OtpvSongEntry* entry
     songlib_set_course(c, course, (*chosen[course])["level"].number, (key + "|" + (*chosen[course])["course"].text).c_str());
     c->has_branch = (*chosen[course])["branching"].number != 0;
     c->side = side_of[course];
+    c->block = songlib_hash((*chosen[course])["chartHash"].text);
   }
 }
 
@@ -354,15 +364,17 @@ bool read_catalogs(const std::string& path, std::vector<Catalog>* out) {
           (key == "id" ? c->id : c->name) = v.text;
           return true;
         }
+        if (key == "dans") return in.value(&c->dans);
         if (key != "catalog") return in.value(nullptr);
         return in.object([&](const std::string& part) {
           if (part == "charts") return in.array([&] { return read_chart(in, c); });
           if (part == "categories") return read_listings(in, &c->categories);
           if (part == "playlists") return read_listings(in, &c->playlists);
-          if (part != "genreFrame") return in.value(nullptr);
+          if (part != "genreFrame" && part != "danVersion") return in.value(nullptr);
           Json frame;
           if (!in.value(&frame)) return false;
-          if (frame.number >= 0 && frame.number <= 12) c->genre = (int)frame.number;
+          if (part == "danVersion") c->dan_version = (int)frame.number;
+          else if (frame.number >= 0 && frame.number <= 12) c->genre = (int)frame.number;
           return true;
         });
       });
@@ -474,6 +486,8 @@ bool publish_catalog(const std::string& path) {
     Lock lock(g.mutex);
     g.relist_wanted = false;
     for (Catalog& c : catalogs) {
+      const int server = server_number(c.id);
+      if (server) g.dans[server] = c.dan_version == 1 ? json_text(c.dans) : "";
       const auto own = g.own_lists.find(c.id);
       if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
     }
@@ -484,6 +498,7 @@ bool publish_catalog(const std::string& path) {
     return false;
   }
   Lock lock(g.mutex);
+  ++g.dans_version;
   std::swap(library, g.library);
   lock.unlock();
   online_free_library(library);
@@ -524,7 +539,7 @@ void* catalog_main(void*) {
     if (!file) return nullptr;
     size_t size = 0;
     NetRequest request;
-    request.url = std::string(SITE) + "/api/v2/game/sources?parts=catalog";
+    request.url = std::string(SITE) + "/api/v2/game/sources?parts=catalog,dans";
     request.timeout_sec = 120;
     request.gzip_as_is = true;
     request.sink = [&](const char* data, size_t n) { return (size += n) <= (32u << 20) && fwrite(data, 1, n, file) == n; };
@@ -1239,6 +1254,7 @@ void load_uploads() {
     u.audio = v["audio"].text;
     u.server = v["server"].number == 1 ? 1 : 2;
     u.order = (long long)v["order"].number;
+    u.dan = (long long)v["dan"].number;
     bool twice = false;
     for (const Upload& other : g.uploads) twice = twice || other.key == u.key;
     if (!twice) g.uploads.push_back(u);
@@ -1368,8 +1384,48 @@ void finish_upload(const std::string& key, bool rejected) {
   g.uploads.erase(std::remove_if(g.uploads.begin(), g.uploads.end(), [&](const Upload& u) { return u.key == key; }), g.uploads.end());
 }
 
+const long long AWARD_RETRY = 7 * 24 * 3600;  // OnlineClient.DanAwardRetryPeriod
+
+// OnlineClient.DrainDansAsync: sends one 段位 attempt with the scores of its songs.
+int upload_dan(NetClient& net, const Upload& u, const std::string& player) {
+  Json body;
+  if (!json_parse(read_file(upload_path(u.key)), &body) || body["body"].text.empty()) {
+    finish_upload(u.key, true);
+    return 1;
+  }
+  NetRequest request;
+  request.url = source_url(u.server) + "/game/dan-results";
+  request.method = "POST";
+  request.body = body["body"].text;
+  request.key = u.key;
+  const Answer answer = authorized(net, request, player);
+  if (answer.outcome == OK) {
+    const Json& profile = answer.json["profile"];
+    const long long age = (long long)time(nullptr) - u.dan;
+    {
+      Lock lock(g.mutex);
+      if (g.current.id == player) {
+        if (g.bests_ready && !answer.json["scores"].items.empty()) {
+          for (const Json& score : answer.json["scores"].items)
+            if (score.type == Json::OBJECT) add_best(u.server, score, &g.bests);
+          ++g.bests_version;
+        }
+        if (profile["granted"].type == Json::OBJECT) g.plate_wanted = true;  // DanResultScene.RefreshNameplateOnAward
+      }
+    }
+    // The server has the attempt, but the account centre did not say what it gives. The same attempt asks it again.
+    if (profile.type != Json::OBJECT && !answer.json["profileError"].text.empty() && age >= 0 && age < AWARD_RETRY) return 1;
+    finish_upload(u.key, false);
+    return 1;
+  }
+  if (answer.status < 400 || answer.status >= 500 || answer.status == 401 || answer.status == 408 || answer.status == 429) return 0;
+  finish_upload(u.key, true);
+  return 1;
+}
+
 // Sends one play. Returns 1 when it is done with, 0 when its server is to be tried again later.
 int upload(NetClient& net, const Upload& u, const std::string& player) {
+  if (u.dan) return upload_dan(net, u, player);
   // A score belongs to the block it was played on and to the audio; if either changed since, it is kept aside.
   if (u.chart.empty() || !is_hex(u.audio, 64)) {
     finish_upload(u.key, true);
@@ -1423,7 +1479,7 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
 // With the mutex held.
 bool wants_worker() {
   return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || !g.votes.empty() || g.vote_ask_wanted ||
-         !g.logouts.empty() || g.relist_wanted || g.preview_wanted || g.cover_wanted || g.stars_wanted;
+         !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.preview_wanted || g.cover_wanted || g.stars_wanted;
 }
 
 // OnlineClient.DrainScoresAsync, which lets go when something else is wanted.
@@ -1488,6 +1544,18 @@ void* work_main(void*) {
       lock.unlock();
       if (job == State::AUTHORIZE) authorize(net);
       else sign_in(net, account, save);
+    } else if (g.dan_wanted) {
+      g.dan_wanted = false;
+      const std::string code = g.dan_code, url = source_url(g.dan_server) + "/game/dans/" + code;
+      lock.unlock();
+      const Answer answer = call(net, url, g.stop);
+      lock.lock();
+      if (g.dan_code != code || g.dan_state) continue;
+      g.dan_state = answer.outcome == OK ? 1 : answer.status == 404 ? -1 : -2;
+      const std::string& message = answer.json["message"].text;
+      g.dan_found = answer.outcome == OK                      ? json_text(answer.json)
+                    : answer.outcome == OFFLINE               ? "网络错误"
+                    : message.empty() ? "HTTP " + std::to_string(answer.status) : message;
     } else if (g.plate_wanted) {
       g.plate_wanted = false;
       g.plate_cancel = false;
@@ -1547,6 +1615,61 @@ void* work_main(void*) {
   }
 }
 
+// OnlineClient.ScoreBody, without its closing brace. No score: the servers work it out from the counts.
+std::string score_body(const Record& r, const OnlinePlay* play) {
+  std::string body = "{\"difficultyId\":" + std::to_string(r.blocks[play->course].id);
+  auto number = [&](const char* name, int value) { body += std::string(",\"") + name + "\":" + std::to_string(value); };
+  number("good", play->good);
+  number("ok", play->ok);
+  number("bad", play->bad);
+  number("drumroll", play->rolls);
+  number("max_combo", play->max_combo);
+  number("ClearStatus", play->crown);
+  if (play->adlib_good > 0 || play->adlib_ok > 0)
+    body += ",\"adlib\":[" + std::to_string(play->adlib_good) + "," + std::to_string(play->adlib_ok) + "]";
+  if (play->mines > 0) number("mines", play->mines);
+  body += ",\"replay_data\":";
+  // PlayRecord.ToJson
+  bool recorded = play->inputs && play->input_count <= ONLINE_MAX_INPUTS && play->flipped_count <= ONLINE_MAX_INPUTS;
+  for (int i = 0; recorded && i < play->input_count; ++i) recorded = fabs(play->inputs[i].ms) <= 86400000.0;  // no NaN either
+  if (recorded) {
+    body += "{\"version\":2";
+    number("audio_offset_ms", play->audio_offset_ms);
+    number("visual_offset_ms", play->visual_offset_ms);
+    body += ",\"inputs\":[";
+    for (int i = 0; i < play->input_count; ++i) {
+      char pair[48];
+      snprintf(pair, sizeof pair, "%s[%.15g,%d]", i ? "," : "", play->inputs[i].ms, play->inputs[i].type);
+      body += pair;
+    }
+    body += "],\"options\":{\"speed\":" + std::to_string(play->speed) + ",\"inverse\":" + (play->inverse ? "true" : "false") +
+            ",\"display\":" + (play->display ? "true" : "false") + ",\"random\":" + std::to_string(play->random) + ",\"flipped\":[";
+    for (int i = 0; i < play->flipped_count; ++i) body += (i ? "," : "") + std::to_string(play->flipped[i]);
+    body += "]}}";
+  } else {
+    body += "null";
+  }
+  return body;
+}
+
+// Takes its place at the end of the queue, and is kept in a file until the server has it.
+int keep_upload(Upload* made, const std::string& body) {
+  Upload& u = *made;
+  {
+    Lock lock(g.mutex);
+    u.order = g.uploads.empty() ? 1 : g.uploads.back().order + 1;  // the Vita's clock may be wrong
+  }
+  const std::string text = "{\"order\":" + std::to_string(u.order) + ",\"account\":" + json_quote(u.account) + ",\"server\":" + std::to_string(u.server) +
+                           ",\"song\":" + json_quote(u.song) + ",\"chart\":" + json_quote(u.chart) + ",\"audio\":" + json_quote(u.audio) + (u.dan ? ",\"dan\":" + std::to_string(u.dan) : "") +
+                           ",\"body\":" + json_quote(body) + "}";
+  if (!write_file(upload_path(u.key), text)) return 0;
+  Lock lock(g.mutex);
+  g.uploads.push_back(u);
+  g.upload_at = std::chrono::steady_clock::now();
+  g.wake.notify_all();
+  return 1;
+}
+
 bool start_thread(pthread_t* thread, void* (*run)(void*)) {
   pthread_attr_t attr;
   pthread_attr_init(&attr);
@@ -1582,7 +1705,7 @@ int online_start(const char* data_dir, const char* ca_file, const char* secret) 
   load_uploads();
   g.bests.clear();
   g.own_lists.clear();
-  g.bests_wanted = g.bests_ready = g.relist_wanted = false;
+  g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = false;
   g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
   g.plate_wanted = true;
   if (!start_thread(&g.work_thread, work_main)) return 0;
@@ -1750,39 +1873,7 @@ int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   }
   Record r;
   if (player.empty() || !read_record(*song, &r) || r.blocks[play->course].id <= 0) return 0;
-  // OnlineClient.ScoreBody: no score, the servers work it out from the counts.
-  std::string body = "{\"difficultyId\":" + std::to_string(r.blocks[play->course].id);
-  auto number = [&](const char* name, int value) { body += std::string(",\"") + name + "\":" + std::to_string(value); };
-  number("good", play->good);
-  number("ok", play->ok);
-  number("bad", play->bad);
-  number("drumroll", play->rolls);
-  number("max_combo", play->max_combo);
-  number("ClearStatus", play->crown);
-  if (play->adlib_good > 0 || play->adlib_ok > 0)
-    body += ",\"adlib\":[" + std::to_string(play->adlib_good) + "," + std::to_string(play->adlib_ok) + "]";
-  if (play->mines > 0) number("mines", play->mines);
-  body += ",\"replay_data\":";
-  // PlayRecord.ToJson
-  bool recorded = play->inputs && play->input_count <= ONLINE_MAX_INPUTS && play->flipped_count <= ONLINE_MAX_INPUTS;
-  for (int i = 0; recorded && i < play->input_count; ++i) recorded = fabs(play->inputs[i].ms) <= 86400000.0;  // no NaN either
-  if (recorded) {
-    body += "{\"version\":2";
-    number("audio_offset_ms", play->audio_offset_ms);
-    number("visual_offset_ms", play->visual_offset_ms);
-    body += ",\"inputs\":[";
-    for (int i = 0; i < play->input_count; ++i) {
-      char pair[48];
-      snprintf(pair, sizeof pair, "%s[%.15g,%d]", i ? "," : "", play->inputs[i].ms, play->inputs[i].type);
-      body += pair;
-    }
-    body += "],\"options\":{\"speed\":" + std::to_string(play->speed) + ",\"inverse\":" + (play->inverse ? "true" : "false") +
-            ",\"display\":" + (play->display ? "true" : "false") + ",\"random\":" + std::to_string(play->random) + ",\"flipped\":[";
-    for (int i = 0; i < play->flipped_count; ++i) body += (i ? "," : "") + std::to_string(play->flipped[i]);
-    body += "]}}}";
-  } else {
-    body += "null}";
-  }
+  const std::string body = score_body(r, play) + "}";
   Upload u;
   // The key is the play's for good, so a play sent twice is still one score.
   u.key = hex(sha256(net_random(32)));
@@ -1791,19 +1882,61 @@ int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   u.chart = r.blocks[play->course].hash;
   u.audio = r.audio.hash;
   u.server = song->server == 1 ? 1 : 2;
+  return keep_upload(&u, body);
+}
+
+int online_submit_dan(int server, const char* course, int verdict, int count, const OtpvSongEntry* const* songs, const OnlinePlay* plays) {
+  std::string player;
   {
     Lock lock(g.mutex);
-    u.order = g.uploads.empty() ? 1 : g.uploads.back().order + 1;  // the Vita's clock may be wrong
+    if (!g.started || !g.connected) return 0;
+    player = g.current.id;
   }
-  const std::string text = "{\"order\":" + std::to_string(u.order) + ",\"account\":" + json_quote(u.account) + ",\"server\":" + std::to_string(u.server) +
-                           ",\"song\":" + json_quote(u.song) + ",\"chart\":" + json_quote(u.chart) + ",\"audio\":" + json_quote(u.audio) +
-                           ",\"body\":" + json_quote(body) + "}";
-  if (!write_file(upload_path(u.key), text)) return 0;
+  if (player.empty() || !is_id(course)) return 0;
+  std::string body = "{\"courseId\":" + json_quote(course) + ",\"verdict\":" + std::to_string(verdict) + ",\"scores\":[";
+  for (int i = 0; i < count; ++i) {
+    // OnlineClient.DanAttemptScore: the score as it goes up alone, and what else the server checks then.
+    Record r;
+    const OnlinePlay& play = plays[i];
+    const bool known = songs[i]->server == server && play.course >= 0 && play.course < OTPV_MAX_COURSES && read_record(*songs[i], &r) && r.blocks[play.course].id > 0;
+    body += i ? "," : "";
+    body += known ? score_body(r, &play) + ",\"chartHash\":" + json_quote(r.blocks[play.course].hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
+  }
+  Upload u;
+  u.key = hex(sha256(net_random(32)));
+  u.account = queue_account(server, player);
+  u.song = course;
+  u.server = server;
+  u.dan = std::max(1LL, (long long)time(nullptr));
+  return keep_upload(&u, body + "]}");
+}
+
+char* online_dans(int server) {
   Lock lock(g.mutex);
-  g.uploads.push_back(u);
-  g.upload_at = std::chrono::steady_clock::now();
+  const std::string& list = g.dans[server == 1 ? 1 : 2];
+  return list.empty() ? nullptr : strdup(list.c_str());
+}
+
+int online_dans_version(void) {
+  Lock lock(g.mutex);
+  return g.dans_version;
+}
+
+int online_find_dan(int server, const char* code) {
+  Lock lock(g.mutex);
+  if (!g.started || !g.connected) return 0;
+  g.dan_server = server;
+  g.dan_code = code;
+  g.dan_state = 0;
+  g.dan_wanted = true;
   g.wake.notify_all();
   return 1;
+}
+
+int online_found_dan(char** text) {
+  Lock lock(g.mutex);
+  *text = g.dan_state ? strdup(g.dan_found.c_str()) : nullptr;
+  return g.dan_state;
 }
 
 int online_bests(OtpvSongEntry* songs, int count) {

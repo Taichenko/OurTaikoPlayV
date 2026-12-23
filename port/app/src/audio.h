@@ -56,6 +56,34 @@ typedef enum {
   SFX_VOICE_RESULT_NEAR,
   SFX_VOICE_RESULT_SUCCESS,
   SFX_VOICE_RESULT_PERFECT,
+  SFX_VOICE_DAN_ENTER,
+  SFX_DAN_CONFIRM_BOX,
+  SFX_VOICE_DAN_CONFIRM,
+  SFX_DAN_INTRO,
+  SFX_DAN_FAILED,
+  SFX_DAN_DOORS_CLOSE,
+  SFX_DAN_DOORS_OPEN,
+  SFX_VOICE_DAN_ANNOUNCE,
+  SFX_DAN_PARTIAL_INTRO,
+  SFX_DAN_PARTIAL_PLATE,
+  SFX_DAN_TOTAL_INTRO,
+  SFX_DAN_COUNT_UP,
+  SFX_DAN_ACHIEVE_SOUL,
+  SFX_DAN_GAUGE_UP,
+  SFX_DAN_GAUGE_DOWN,
+  SFX_DAN_GAUGE_JUDGEMENT,
+  SFX_DAN_STAMP_CLEAR,
+  SFX_DAN_STAMP_GOLD,
+  SFX_DAN_STAMP_FAIL,
+  SFX_DAN_ATMOS,
+  SFX_VOICE_DAN_CLEAR,
+  SFX_VOICE_DAN_GOLD,
+  SFX_VOICE_DAN_FAIL,
+  SFX_DAN_ADVANCE_INTRO,
+  SFX_VOICE_DAN_ADVANCE,
+  SFX_DAN_ADVANCE_SHOGO,
+  SFX_VOICE_DAN_GLAD,
+  SFX_DAN_POPUP,
   SFX_KINDS
 } OtSfxKind;
 
@@ -80,6 +108,7 @@ void audio_song_seek(double chart_ms, double rate);
 void audio_song_set_fade(float fade);
 double audio_song_time_ms(void);
 int audio_song_has_bgm(void);
+int audio_song_over(void);  // it has been played to its end, or there is none
 
 // The menus' music, looping; NULL stops it. It opens in the background.
 void audio_music_play(const char* ogg_path);

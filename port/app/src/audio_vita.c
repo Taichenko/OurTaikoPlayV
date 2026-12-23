@@ -796,6 +796,10 @@ double audio_song_time_ms(void) {
   return ms * g_song_rate + g_song_from_ms;
 }
 
+int audio_song_over(void) {
+  return !g_song || audio_song_time_ms() >= g_song_offset_ms + 1000.0 * stream_length(g_song);
+}
+
 int audio_song_has_bgm(void) {
   return g_has_bgm;
 }
@@ -905,6 +909,34 @@ static const struct { const char* file; int kind, flags; } SKIN_SOUNDS[] = {
     {"result/fail_voice_1p.ogg", SFX_VOICE_RESULT_NEAR, IS_VOICE},
     {"result/clear_voice_1p.ogg", SFX_VOICE_RESULT_SUCCESS, IS_VOICE},
     {"result/max_clear_voice_1p.ogg", SFX_VOICE_RESULT_PERFECT, IS_VOICE},
+    {"dan_select/dan_select.ogg", SFX_VOICE_DAN_ENTER, IS_VOICE},
+    {"dan_select/confirm_box.ogg", SFX_DAN_CONFIRM_BOX, 0},
+    {"dan_select/dan_confirm.ogg", SFX_VOICE_DAN_CONFIRM, IS_VOICE},
+    {"song_select/dan_intro.ogg", SFX_DAN_INTRO, 0},
+    {"game/dan_failed.ogg", SFX_DAN_FAILED, 0},
+    {"game/fusuma_close.ogg", SFX_DAN_DOORS_CLOSE, 0},
+    {"game/fusuma_open.ogg", SFX_DAN_DOORS_OPEN, 0},
+    {"dan_result/announce.ogg", SFX_VOICE_DAN_ANNOUNCE, IS_VOICE},
+    {"dan_result/partial_intro.ogg", SFX_DAN_PARTIAL_INTRO, 0},
+    {"dan_result/partial_plate.ogg", SFX_DAN_PARTIAL_PLATE, 0},
+    {"dan_result/total_intro.ogg", SFX_DAN_TOTAL_INTRO, 0},
+    {"dan_result/count_up_loop.ogg", SFX_DAN_COUNT_UP, 0},
+    {"dan_result/achieve_tamashii.ogg", SFX_DAN_ACHIEVE_SOUL, 0},
+    {"dan_result/gauge_up_loop.ogg", SFX_DAN_GAUGE_UP, 0},
+    {"dan_result/gauge_down_loop.ogg", SFX_DAN_GAUGE_DOWN, 0},
+    {"dan_result/gauge_judgement.ogg", SFX_DAN_GAUGE_JUDGEMENT, 0},
+    {"dan_result/stamp_clear_normal.ogg", SFX_DAN_STAMP_CLEAR, 0},
+    {"dan_result/stamp_clear_upper.ogg", SFX_DAN_STAMP_GOLD, 0},
+    {"dan_result/stamp_notclear.ogg", SFX_DAN_STAMP_FAIL, 0},
+    {"dan_result/atmos_clear.ogg", SFX_DAN_ATMOS, 0},
+    {"dan_result/voice_clear_normal.ogg", SFX_VOICE_DAN_CLEAR, IS_VOICE},
+    {"dan_result/voice_clear_upper.ogg", SFX_VOICE_DAN_GOLD, IS_VOICE},
+    {"dan_result/voice_notclear.ogg", SFX_VOICE_DAN_FAIL, IS_VOICE},
+    {"dan_result/advance_intro.ogg", SFX_DAN_ADVANCE_INTRO, 0},
+    {"dan_result/voice_advance.ogg", SFX_VOICE_DAN_ADVANCE, IS_VOICE},
+    {"dan_result/advance_shogo.ogg", SFX_DAN_ADVANCE_SHOGO, 0},
+    {"dan_result/voice_glad.ogg", SFX_VOICE_DAN_GLAD, IS_VOICE},
+    {"dan_result/popup_superlative.ogg", SFX_DAN_POPUP, 0},
 };
 #define SKIN_SOUND_COUNT ((int)(sizeof SKIN_SOUNDS / sizeof SKIN_SOUNDS[0]))
 

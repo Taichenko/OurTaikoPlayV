@@ -59,6 +59,9 @@ add_executable(${PROJECT_NAME}
   src/audio_vita.c
   src/mp3_file.c
   src/game.c
+  src/dan_select.c
+  src/dan_play.c
+  src/dan_result.c
   src/song_clock.c
   src/practice.c
   src/pause_menu.c
@@ -87,6 +90,7 @@ add_executable(${PROJECT_NAME}
   src/charset.cpp
   src/lyric_track.cpp
   src/lyrics.cpp
+  src/dan.cpp
   src/online.cpp
   src/plate_set.cpp
   src/pictures.cpp
@@ -179,7 +183,18 @@ foreach(s
   result/scorerank_c.ogg result/crown_silver_c.ogg result/crown_gold_c.ogg
   result/crown_rainbow_c.ogg result/high_score_voice_1p.ogg result/full_combo_voice_1p.ogg
   result/max_fail_voice_1p.ogg result/fail_voice_1p.ogg result/clear_voice_1p.ogg
-  result/max_clear_voice_1p.ogg entry/bgm.ogg song_select/bgm.ogg result/bgm.ogg)
+  result/max_clear_voice_1p.ogg entry/bgm.ogg song_select/bgm.ogg result/bgm.ogg
+  dan_select/bgm.ogg dan_result/bgm.ogg
+  dan_select/dan_select.ogg dan_select/confirm_box.ogg dan_select/dan_confirm.ogg
+  song_select/dan_intro.ogg game/dan_failed.ogg game/fusuma_close.ogg
+  game/fusuma_open.ogg dan_result/announce.ogg dan_result/partial_intro.ogg
+  dan_result/partial_plate.ogg dan_result/total_intro.ogg dan_result/count_up_loop.ogg
+  dan_result/achieve_tamashii.ogg dan_result/gauge_up_loop.ogg dan_result/gauge_down_loop.ogg
+  dan_result/gauge_judgement.ogg dan_result/stamp_clear_normal.ogg dan_result/stamp_clear_upper.ogg
+  dan_result/stamp_notclear.ogg dan_result/atmos_clear.ogg dan_result/voice_clear_normal.ogg
+  dan_result/voice_clear_upper.ogg dan_result/voice_notclear.ogg dan_result/advance_intro.ogg
+  dan_result/voice_advance.ogg dan_result/advance_shogo.ogg dan_result/voice_glad.ogg
+  dan_result/popup_superlative.ogg)
   if(EXISTS "${OTPV_SOUND_DIR}/${s}")
     list(APPEND SOUND_ARGS FILE "${OTPV_SOUND_DIR}/${s}" "data/sound/${s}")
   endif()

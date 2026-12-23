@@ -49,5 +49,6 @@ class JsonReader {
 
 bool json_parse(const std::string& text, Json* out);
 std::string json_quote(const std::string& text);
+std::string json_text(const Json& value);
 
 #endif  // OTPV_JSON_H

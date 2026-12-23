@@ -181,10 +181,13 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_DOWN);
   if (game.entry_focus != 2) return 11;
   run(40);
+  shot("entry_dan.png");
+  press(OTPV_BTN_DOWN);
+  run(40);
   shot("entry_practice.png");
   press(OTPV_BTN_DOWN);
   press(OTPV_BTN_DOWN);  // the end of the list
-  if (game.entry_focus != 3) return 11;
+  if (game.entry_focus != 4) return 11;
   run(40);
   shot("entry_settings.png");
   press(OTPV_BTN_CIRCLE);
@@ -241,7 +244,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE);
   run(20);
   if (game.page_card.visible) return 11;
-  for (int i = 0; i < 3; ++i) press(OTPV_BTN_UP);
+  for (int i = 0; i < 4; ++i) press(OTPV_BTN_UP);
   if (game.entry_focus) return 11;
   run(40);
 

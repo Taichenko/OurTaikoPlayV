@@ -86,16 +86,16 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       break;
     case OTPV_ACT_SAVE_SCORE:
       songlib_save_score(SCORES_PATH, song, slot, score, crown, rank,
-                         (const int[4]){g_game.good, g_game.ok, g_game.bad, g_game.rolls});
+                         g_game.saved_counts);
       break;
     case OTPV_ACT_TYPE_KEYWORD:
-      if (!keyboard_open("歌曲搜索", ogg_path)) game_typed(&g_game, NULL);
+      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? "输入段位代码" : "歌曲搜索", ogg_path)) game_typed(&g_game, NULL);
       break;
     case OTPV_ACT_STOP_COUNT_LOOP:
       audio_stop_sfx(SFX_COUNT_LOOP);
       break;
     default:
-      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_VOICE_RESULT_PERFECT)
+      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_DAN_POPUP)
         audio_play_sfx((OtSfxKind)(SFX_SKIP + (act - OTPV_ACT_SFX_SKIP)));
       break;
   }
@@ -123,7 +123,8 @@ static uint32_t map_buttons(uint32_t edge) {
 static void play_menu_music(void) {
   static const char* const MUSIC[] = {NULL, "app0:/data/sound/entry/bgm.ogg",
                                       "app0:/data/sound/song_select/bgm.ogg",
-                                      "app0:/data/sound/result/bgm.ogg"};
+                                      "app0:/data/sound/result/bgm.ogg", "app0:/data/sound/dan_select/bgm.ogg",
+                                      "app0:/data/sound/dan_result/bgm.ogg"};
   static int music = OTPV_MUSIC_NONE, preview = -1;
   audio_music_set_volume(g_game.music_muted ? 0.0f : 1.0f);
   if (g_game.preview_song != preview) {
@@ -260,6 +261,7 @@ int main(void) {
       const double heard = audio_song_time_ms() / rate - (double)(sceKernelGetProcessTimeWide() - now_us) / 1000.0;
       song_ms = 1000.0 * rate * song_clock_tick(&clock, (double)now_us / 1e6, heard / 1000.0);
     }
+    g_game.music_over = audio_song_over();
     game_update(&g_game, dt, song_ms, clock_runs, map_buttons(edge));
     if (g_game.screen == OTPV_SCREEN_PLAY && g_game.song_running && !g_game.paused && !clock_runs) {
       // Until the music has begun half of the silence before it is there to meet it.

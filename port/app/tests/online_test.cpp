@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../src/curtain.h"
+#include "../src/dan.h"
 #include "../src/game.h"
 #include "../src/json.h"
 #include "../src/net.h"
@@ -33,7 +34,9 @@ static std::mutex site_mutex;
 static std::map<std::string, std::string> pages, files;
 static std::vector<std::string> asked;  // "METHOD url [token] body"
 static std::atomic<bool> down{false}, expired{false}, denied{false};
-static std::atomic<int> polls{0}, hold_ms{0}, break_files{0}, score_status{200};
+static std::atomic<int> polls{0}, hold_ms{0}, break_files{0}, score_status{200}, dan_status{200};
+static std::atomic<bool> dan_silent{true};
+static std::vector<std::string> dan_keys;
 static std::string sent_key;
 static std::vector<std::string> sent_keys;
 static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b');
@@ -67,6 +70,12 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
     else if (score_status != 200) out.status = score_status, out.body = "{}";
     else out.body = "{\"id\":\"s9\",\"songId\":\"" + std::string(32, '1') + "\",\"course\":\"Oni\",\"side\":\"p1\",\"score\":777770,\"good\":3,\"ok\":1,\"bad\":0,"
                     "\"drumroll\":0,\"max_combo\":4,\"ClearStatus\":2,\"scoreRank\":4,\"isLatest\":true}";
+  } else if (r.url == "https://net.ourtaiko.org/api/v2/sources/fanmade/game/dan-results") {
+    dan_keys.push_back(r.key);
+    if (r.bearer != SESSION) out.status = 401, out.body = "{}";
+    else if (dan_status != 200) out.status = dan_status, out.body = "{}";
+    else out.body = "{\"scores\":[{\"id\":\"s10\",\"songId\":\"" + std::string(32, '1') + "\",\"course\":\"Oni\",\"side\":\"p1\",\"score\":888880,\"ClearStatus\":3,\"isLatest\":true},null],"
+                    + (dan_silent ? "\"profile\":null,\"profileError\":\"timeout\"}" : "\"profile\":{\"granted\":{\"dan\":12}},\"profileError\":null}");
   } else if (r.url == "https://net.ourtaiko.org/api/v2/game/sources?parts=scores,playlists") {
     if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
     else out.body = pages[r.url];
@@ -132,7 +141,7 @@ static int files_in(const std::string& folder, const std::string& end = "") {
   return n;
 }
 
-static const std::string SITE = "https://net.ourtaiko.org", CATALOG = SITE + "/api/v2/game/sources?parts=catalog";
+static const std::string SITE = "https://net.ourtaiko.org", CATALOG = SITE + "/api/v2/game/sources?parts=catalog,dans";
 
 static std::string resource(const char* extension, const std::string& data, const char* type) {
   const std::string path = "fanmade/" + sha(data) + extension;
@@ -185,6 +194,16 @@ static const std::string FIRST(32, '1'), SECOND(32, '2'), THIRD(32, '3');
 static const std::string OWN = "{\"id\":\"mine\",\"title\":\"Mine\",\"titleTranslations\":{},\"genre\":\"VOCALOID\",\"kind\":\"owned\",\"chartIds\":[\"" +
     std::string(SECOND) + "\",\"gone\",\"" + SECOND + "\",\"" + FIRST + "\"]},{\"id\":\"bare\",\"title\":\"Bare\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"gone\"]}";
 
+static std::vector<std::string> keys_of_dans() {
+  std::lock_guard<std::mutex> lock(site_mutex);
+  return dan_keys;
+}
+
+static std::string dan(const char* id, bool official) {
+  return std::string("{\"format\":1,\"id\":\"") + id + "\",\"title\":{\"zh\":\"段 \\\"" + id + "\\\"\"},\"official\":" + (official ? "true" : "false") +
+         ",\"songs\":[{\"chart\":{\"id\":\"" + FIRST + "\",\"course\":\"Oni\"}}],\"exams\":[{\"type\":\"gauge\",\"range\":\"more\",\"value\":[80,100]}],\"rewards\":{\"dan\":12}}";
+}
+
 static void build_site() {
   std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two", "audio/mpeg") + "," +
                        chart(THIRD, "Three", "pop", "audio three", "audio/flac");
@@ -192,7 +211,8 @@ static void build_site() {
       "{\"id\":\"vocaloid\",\"title\":\"Vocaloid\",\"titleTranslations\":{},\"genre\":\"VOCALOID\"},{\"id\":\"empty\",\"title\":\"Empty\",\"titleTranslations\":{},\"genre\":\"GAME\"}]";
   pages[CATALOG] = gzip("{\"sources\":[{\"id\":\"fanmade\",\"name\":\"Fanmade\",\"catalog\":{" + lists + ",\"charts\":[" + charts +
                         "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
-                        FIRST + "\"]}],\"genreFrame\":10,\"future\":{\"a\":[1,2.5e3,null,true]}}}]}");
+                        FIRST + "\"]}],\"genreFrame\":10,\"danVersion\":1,\"future\":{\"a\":[1,2.5e3,null,true]}},\"dans\":{\"dans\":[" + dan("course1", true) + "],\"danVersion\":1}}]}");
+  pages[SITE + "/api/v2/sources/fanmade/game/dans/AB12CD"] = dan("course2", false);
   const std::string score = "{\"id\":\"s\",\"songId\":\"" + FIRST + "\",\"course\":\"Oni\",\"side\":\"p1\",\"good\":2,\"ok\":1,\"bad\":1,\"drumroll\":5,\"max_combo\":2,";
   pages[SITE + "/api/v2/game/sources?parts=scores,playlists"] = gzip("{\"sources\":[{\"scores\":{\"scores\":[" + score + "\"score\":900000,\"ClearStatus\":3,\"scoreRank\":6,\"isLatest\":false}," +
       score + "\"score\":500000,\"ClearStatus\":1,\"scoreRank\":2}," + score + "\"score\":400000,\"ClearStatus\":1}]},\"playlists\":{\"playlists\":[" + OWN + "]},\"id\":\"fanmade\"},{\"id\":\"official\",\"playlists\":null,\"scores\":{\"scores\":[]}}]}");
@@ -399,6 +419,43 @@ int main(int argc, char** argv) {
                     "\"options\":{\"speed\":12,\"inverse\":false,\"display\":true,\"random\":2,\"flipped\":[1,3]}}}") == 1);
   const std::string first_key = sent_key;
   CHECK(first_key.size() == 64 && wait_until([&] { return files_in(dir + "/online/scores") == 0; }));
+  // 段位道場: the courses the server lists, one by its code, and an attempt with the scores of its songs
+  {
+    char* list = online_dans(1);
+    CHECK(list && !online_dans(2) && online_dans_version() > 0);
+    const char* lists[3] = {nullptr, list, nullptr};
+    DanPages pages_of;
+    dan_build_pages(&pages_of, nullptr, lists, lib->songs, lib->song_count);
+    CHECK(pages_of.pages[1].count == 2 && !strcmp(pages_of.pages[1].courses[0]->title, "段 \"course1\"") && !pages_of.pages[1].courses[0]->error[0] && pages_of.rank_max == 12);
+    char* found = nullptr;
+    CHECK(online_find_dan(1, "AB12CD") && wait_until([&] { return online_found_dan(&found) != 0; }) && found);
+    CHECK(online_found_dan(&found) == 1 && dan_insert(&pages_of, 1, found, lib->songs, lib->song_count) == 1);
+    CHECK(online_find_dan(1, "ZZZZZZ") && wait_until([&] { return online_found_dan(&found) != 0; }) && online_found_dan(&found) == -1);
+    const DanCourse* c = pages_of.pages[1].courses[1];
+    CHECK(!strcmp(c->id, "course2") && !c->error[0] && c->songs[0].song.courses[c->songs[0].slot].block);
+    const std::string RESULTS = "POST https://net.ourtaiko.org/api/v2/sources/fanmade/game/dan-results b ";
+    const std::string score = "{\"difficultyId\":1,\"good\":3,\"ok\":1,\"bad\":0,\"drumroll\":0,\"max_combo\":4,\"ClearStatus\":2,\"adlib\":[0,1],\"replay_data\":"
+        "{\"version\":2,\"audio_offset_ms\":15,\"visual_offset_ms\":-5,\"inputs\":[[-12.25,1],[250.125,2],[500,0],[1000,3]],\"options\":{\"speed\":12,\"inverse\":false,"
+        "\"display\":true,\"random\":2,\"flipped\":[1,3]}},\"chartHash\":\"v2:" + std::string(64, 'e') + "\",\"audioHash\":\"" + sha("audio one") + "\"}";
+    const OtpvSongEntry* played[2] = {&c->songs[0].song, &two};
+    const OnlinePlay plays[2] = {play, play};
+    const int version = online_bests_version();
+    CHECK(online_submit_dan(1, c->id, 4, 2, played, plays));
+    CHECK(wait_until([&] { return online_bests_version() != version; }) && online_bests(songs, 2) && songs[0].courses[1].best_score == 888880);
+    CHECK(times_asked(RESULTS + "{\"courseId\":\"course2\",\"verdict\":4,\"scores\":[" + score + ",null]}") == 1);
+    // the account centre has not answered: the same attempt goes again with the next, and both are done with
+    usleep(50000);
+    CHECK(files_in(dir + "/online/scores", ".json") == 1);
+    dan_silent = false;
+    CHECK(online_submit_dan(1, c->id, 0, 0, played, plays) && wait_until([&] { return files_in(dir + "/online/scores") == 0; }));
+    const std::vector<std::string> keys = keys_of_dans();
+    CHECK(keys.size() == 3 && keys[0] == keys[1] && keys[1] != keys[2] && keys[2].size() == 64);
+    CHECK(times_asked(RESULTS + "{\"courseId\":\"course2\",\"verdict\":0,\"scores\":[]}") == 1);
+    dan_status = 400;
+    CHECK(online_submit_dan(1, c->id, 0, 0, played, plays) && wait_until([&] { return files_in(dir + "/online/scores", ".rejected") == 1; }));
+    remove((dir + "/online/scores/" + keys_of_dans().back() + ".rejected").c_str());
+    dan_free_pages(&pages_of);
+  }
   // refused for good: kept aside, and not sent again; a chart never played here is not queued
   score_status = 409;
   play.inputs = nullptr;

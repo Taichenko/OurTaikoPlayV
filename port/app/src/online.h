@@ -89,6 +89,18 @@ typedef struct {
 // Queues a finished play for the account that plays. It is kept in a file until the server has it. Returns 0
 // when nothing is queued: for a guest, and for a chart that never was here.
 int online_submit(const OtpvSongEntry* song, const OnlinePlay* play);
+// ---- 段位道場 (OnlineClient.Dans, SubmitDanAttempt) ----
+// The courses a server lists, as JSON for dan_build_pages; for free(). NULL for none.
+char* online_dans(int server);
+int online_dans_version(void);  // another one once they changed
+// Asks for the course of a code. Returns 0 when the server cannot be asked.
+int online_find_dan(int server, const char* code);
+// 0 not yet, 1 `*text` is the course, -1 there is none, -2 `*text` says what went wrong. For free().
+int online_found_dan(char** text);
+// Queues an attempt at a server's course with the scores of the `count` songs that were played, as online_submit
+// does a single one. Returns 0 when nothing is queued: the songs' scores are then to go up alone.
+int online_submit_dan(int server, const char* course, int verdict, int count, const OtpvSongEntry* const* songs, const OnlinePlay* plays);
+
 // The account's own bests take the place of what the servers' songs among these say. Returns 0 when there
 // are none to go by: a guest, or they have not come yet.
 int online_bests(OtpvSongEntry* songs, int count);

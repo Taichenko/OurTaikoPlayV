@@ -26,6 +26,7 @@ typedef struct {
   // What the caller sets: the rows there are, and what they say.
   int practice, has_route, has_picture;
   int mode_offered;            // else the switch stands greyed
+  const char* back;            // another place it leads back to than 选曲, or NULL
   const char* song;
   char value[PAUSE_ROWS][24];  // of the rows with arrows
   char detail[64];             // the line under Start

@@ -126,7 +126,7 @@ void panel_text_left(float x, float cy, float size, float max_w, uint32_t col, c
   sel_text_c(x + w * 0.5f, cy, size, col, 0, s);
 }
 
-int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, const char* s) {
+int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, int outline, const char* s) {
   const float pitch = size * 81.75f / 64.0f;  // PangWa SDF's line height
   char line[256];
   int used = 0, lines = 0;
@@ -141,7 +141,7 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
     const float w = text_width_in(face, size, one);
     if (*s == '\n' || (used && width + w > max_w) || used + n >= (int)sizeof line) {
       line[used] = 0;
-      sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, 0, line);
+      sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, outline, line);
       ++lines;
       used = 0;
       width = 0;
@@ -154,7 +154,7 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
   }
   if (used) {
     line[used] = 0;
-    sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, 0, line);
+    sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, outline, line);
     ++lines;
   }
   return lines;

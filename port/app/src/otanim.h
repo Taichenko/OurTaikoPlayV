@@ -16,6 +16,8 @@ typedef struct Otanim Otanim;
 // `dir` is the folder containing the .otanim files, `name` the file stem (e.g. "header/common_0").
 // Returns NULL when the file cannot be read or the clip is missing.
 Otanim* otanim_load(const char* dir, const char* name, const char* clip_name);
+// The same with `n` clips.
+Otanim* otanim_load_clips(const char* dir, const char* name, const char* const* clips, int n);
 // Several clips of one file (up to OTANIM_CLIPS). It may be called on any thread: the texture is made as it is
 // first drawn, and until then otanim_cover can be asked.
 // A NULL name is the file's first clip.

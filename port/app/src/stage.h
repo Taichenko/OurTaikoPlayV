@@ -12,8 +12,9 @@ void stage_set_root(const char* dir);
 const char* stage_root(void);
 void stage_shutdown(void);
 
-// StageCatalog's preset PRACTICE, or the festival's set: a change drops the files of the other.
-void stage_use_practice(int on);
+// StageCatalog's preset whose header and scene are `set` ("practice", "dojo"; a literal), or with NULL the
+// festival's: a change drops the files of the other.
+void stage_use_preset(const char* set);
 
 // ChartBackdropView: the chart's BGIMAGE, which takes the place of the header band and the scene and
 // covers the play area; the dancers, the drumroll effect and the footer stay over it.
