@@ -90,7 +90,9 @@ static int g_face_count = 12;
 // motion state (Chara3D)
 static int g_cur = DON_ANIM_NORMAL, g_requested = DON_ANIM_NORMAL, g_prev = DON_ANIM_NORMAL;
 static int g_looping = 1, g_holding = 0, g_frame = 0;
-static double g_last_ms = 0.0, g_bpm = 120.0, g_beat = 0.0;
+// Chara3D.lastFrameMs of a motion that has just started: long ago, so its first update steps one frame.
+#define JUST_STARTED -1e9
+static double g_last_ms = JUST_STARTED, g_bpm = 120.0, g_beat = 0.0;
 static int g_beat_adv = 0;
 static int g_face = 0;
 // Chara3D.SetTint (DonLaneDriver.Update): none, black at 0.35 for a miss streak, or the full
@@ -190,7 +192,7 @@ void don3d_set_anim(int anim_id) {
   g_requested = anim_id;
   g_frame = 0;
   g_holding = 0;
-  g_last_ms = 0.0;
+  g_last_ms = JUST_STARTED;
   apply_frame_face();
 }
 
@@ -382,7 +384,7 @@ void don3d_reset(void) {
   g_looping = 1;
   g_holding = 0;
   g_frame = 0;
-  g_last_ms = 0.0;
+  g_last_ms = JUST_STARTED;
   g_gogo = g_full = g_clear = 0;
   g_tint_streak = g_tint_rainbow = 0;
   g_balloon = g_balloon_idle = 0;
@@ -399,6 +401,10 @@ void don3d_reset(void) {
 void don3d_move(float x, float y) {
   g_spot_x = x;
   g_spot_y = y;
+}
+
+void don3d_scale(float scale) {
+  if (scale != g_scale) set_pose(scale, g_rot_y);
 }
 
 void don3d_place(float x, float y, float scale, int anim_id) {
@@ -922,7 +928,7 @@ void don3d_draw_at(float dx, float alpha) {
   if (gfx_model_ready()) {
     float x, y;
     area_origin(&x, &y);
-    if (s_shown_ready) gfx_model_show((int)floorf(x) + (int)roundf(dx * 0.5f), (int)floorf(y), alpha);
+    if (s_shown_ready) gfx_model_show(floorf(x) + dx * 0.5f, floorf(y), alpha);
     return;
   }
   draw_painter(dx, alpha);

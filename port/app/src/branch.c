@@ -107,10 +107,15 @@ int branch_display_at(const OtpvLoadedChart* c, double ms) {
   return OTPV_ROUTE_NORMAL;
 }
 
-int branch_gogo_at(const OtpvLoadedChart* c, double ms) {
+int branch_gogo_at(const OtpvLoadedChart* c, double ms, double* start_ms) {
   int on = 0;
-  for (int i = 0; i < c->gogo_count && c->gogos[i].time_ms <= ms; ++i)
-    if (branch_active(c, c->gogos[i].branch, c->gogos[i].route)) on = c->gogos[i].on;
+  double start = -1e12;
+  for (int i = 0; i < c->gogo_count && c->gogos[i].time_ms <= ms; ++i) {
+    if (!branch_active(c, c->gogos[i].branch, c->gogos[i].route)) continue;
+    on = c->gogos[i].on;
+    if (on) start = c->gogos[i].time_ms;
+  }
+  if (start_ms) *start_ms = start;
   return on;
 }
 

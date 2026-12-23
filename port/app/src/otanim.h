@@ -19,10 +19,10 @@ void otanim_free(Otanim* a);
 float otanim_fps(const Otanim* a);
 int otanim_frame_count(const Otanim* a);
 
-// Draws the clip at `seconds` into `area` (screen pixels). `alpha` scales every part's opacity.
-// Non-upright (rotated) parts are not drawn; the stage files are mostly upright quads.
+// Draws the clip at `seconds` into `area` (screen pixels). `alpha` scales every part's opacity, `shade` its
+// brightness.
 void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float area_w,
-                 float area_h, float alpha);
+                 float area_h, float alpha, float shade);
 
 #ifdef __cplusplus
 }

@@ -1,71 +1,47 @@
 #include "gfx.h"
+#include "gfx_blur.h"
+#include "gfx_settle.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t g_fb[OTPV_SCREEN_W * OTPV_SCREEN_H];
-static int g_clip_on = 0;
-static int g_cx0 = 0, g_cy0 = 0, g_cx1 = OTPV_SCREEN_W, g_cy1 = OTPV_SCREEN_H;
+// The screen, as light (gfx.h).
+static float g_fb[OTPV_SCREEN_W * OTPV_SCREEN_H][3];
 static int g_blend = GFX_BLEND_ALPHA;
 
 void gfx_set_blend(int mode) { g_blend = mode; }
 
+static float light_of(uint32_t value) {
+  static float table[256];
+  if (table[255] == 0)
+    for (int i = 0; i < 256; ++i) {
+      const float v = (float)i / 255.0f;
+      table[i] = v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
+    }
+  return table[value & 0xFF];
+}
+static unsigned char value_of(float light) {
+  const float v = light <= 0.0031308f ? light * 12.92f : 1.055f * powf(light, 1.0f / 2.4f) - 0.055f;
+  return (unsigned char)(fminf(1.0f, fmaxf(0.0f, v)) * 255.0f + 0.5f);
+}
+
 void gfx_soft_clear(uint32_t color) {
-  for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i) g_fb[i] = color;
+  for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)
+    for (int c = 0; c < 3; ++c) g_fb[i][c] = light_of(color >> (8 * c));
 }
 
-static inline void blend_px(int x, int y, uint32_t src) {
+static inline void blend(int x, int y, const float rgb[3], float a) {
+  float* d = g_fb[y * OTPV_SCREEN_W + x];
+  const float keep = g_blend == GFX_BLEND_ALPHA ? 1.0f - a : 1.0f;
+  for (int c = 0; c < 3; ++c) d[c] = fminf(1.0f, rgb[c] * a + d[c] * keep);
+}
+
+static void blend_px(int x, int y, uint32_t src) {
   if (x < 0 || y < 0 || x >= OTPV_SCREEN_W || y >= OTPV_SCREEN_H) return;
-  if (g_clip_on && (x < g_cx0 || y < g_cy0 || x >= g_cx1 || y >= g_cy1)) return;
-  const uint32_t sa = (src >> 24) & 0xFF;
-  if (sa == 0) return;
-  uint32_t* p = &g_fb[y * OTPV_SCREEN_W + x];
-  const uint32_t sr = src & 0xFF, sg = (src >> 8) & 0xFF, sb = (src >> 16) & 0xFF;
-  if (g_blend == GFX_BLEND_ADD) {
-    const uint32_t d = *p;
-    uint32_t r = (d & 0xFF) + (sr * sa) / 255u;
-    uint32_t g = ((d >> 8) & 0xFF) + (sg * sa) / 255u;
-    uint32_t b = ((d >> 16) & 0xFF) + (sb * sa) / 255u;
-    if (r > 255u) r = 255u;
-    if (g > 255u) g = 255u;
-    if (b > 255u) b = 255u;
-    *p = OTPV_RGB(r, g, b);
-    return;
-  }
-  if (sa == 255 && g_blend == GFX_BLEND_ALPHA) { *p = src; return; }
-  const uint32_t d = *p;
-  const uint32_t dr = d & 0xFF, dg = (d >> 8) & 0xFF, db = (d >> 16) & 0xFF;
-  const uint32_t inv = 255u - sa;
-  if (g_blend == GFX_BLEND_MULTIPLY) {
-    const uint32_t r = ((sr * dr / 255u) * sa + dr * inv) / 255u;
-    const uint32_t g = ((sg * dg / 255u) * sa + dg * inv) / 255u;
-    const uint32_t b = ((sb * db / 255u) * sa + db * inv) / 255u;
-    *p = OTPV_RGB(r, g, b);
-    return;
-  }
-  if (g_blend == GFX_BLEND_SCREEN) {
-    const uint32_t mr = 255u - ((255u - sr) * (255u - dr)) / 255u;
-    const uint32_t mg = 255u - ((255u - sg) * (255u - dg)) / 255u;
-    const uint32_t mb = 255u - ((255u - sb) * (255u - db)) / 255u;
-    *p = OTPV_RGB((mr * sa + dr * inv) / 255u, (mg * sa + dg * inv) / 255u,
-                  (mb * sa + db * inv) / 255u);
-    return;
-  }
-  const uint32_t r = (sr * sa + dr * inv) / 255u;
-  const uint32_t g = (sg * sa + dg * inv) / 255u;
-  const uint32_t b = (sb * sa + db * inv) / 255u;
-  *p = OTPV_RGB(r, g, b);
-}
-
-static uint32_t lerp_color(uint32_t a, uint32_t b, float t) {
-  const float ar = (float)(a & 0xFF), ag = (float)((a >> 8) & 0xFF);
-  const float ab = (float)((a >> 16) & 0xFF), aa = (float)((a >> 24) & 0xFF);
-  const float br = (float)(b & 0xFF), bg = (float)((b >> 8) & 0xFF);
-  const float bb = (float)((b >> 16) & 0xFF), ba = (float)((b >> 24) & 0xFF);
-  return OTPV_RGBA((uint32_t)(ar + (br - ar) * t), (uint32_t)(ag + (bg - ag) * t),
-                   (uint32_t)(ab + (bb - ab) * t), (uint32_t)(aa + (ba - aa) * t));
+  const float rgb[3] = {light_of(src), light_of(src >> 8), light_of(src >> 16)};
+  blend(x, y, rgb, (float)(src >> 24) / 255.0f);
 }
 
 void gfx_rect(float x, float y, float w, float h, uint32_t color) {
@@ -77,13 +53,6 @@ void gfx_rect(float x, float y, float w, float h, uint32_t color) {
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
   for (int py = y0; py < y1; ++py)
     for (int px = x0; px < x1; ++px) blend_px(px, py, color);
-}
-
-void gfx_rect_outline(float x, float y, float w, float h, float thick, uint32_t color) {
-  gfx_rect(x, y, w, thick, color);
-  gfx_rect(x, y + h - thick, w, thick, color);
-  gfx_rect(x, y + thick, thick, h - thick * 2.0f, color);
-  gfx_rect(x + w - thick, y + thick, thick, h - thick * 2.0f, color);
 }
 
 void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color) {
@@ -129,326 +98,48 @@ void gfx_circle(float cx, float cy, float r, uint32_t color) {
   }
 }
 
-void gfx_circle_outline(float cx, float cy, float r, float thick, uint32_t color) {
-  if (r <= 0.0f || thick <= 0.0f) return;
-  const float outer = r, inner = (r - thick > 0.0f) ? (r - thick) : 0.0f;
-  const float o2 = outer * outer, i2 = inner * inner;
-  int x0 = (int)floorf(cx - outer), y0 = (int)floorf(cy - outer);
-  int x1 = (int)ceilf(cx + outer), y1 = (int)ceilf(cy + outer);
-  if (x0 < 0) x0 = 0;
-  if (y0 < 0) y0 = 0;
-  if (x1 > OTPV_SCREEN_W) x1 = OTPV_SCREEN_W;
-  if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
-  for (int py = y0; py < y1; ++py) {
-    const float dy = (float)py + 0.5f - cy;
-    for (int px = x0; px < x1; ++px) {
-      const float dx = (float)px + 0.5f - cx;
-      const float d2 = dx * dx + dy * dy;
-      if (d2 <= o2 && d2 >= i2) blend_px(px, py, color);
-    }
-  }
-}
-
-void gfx_grad_v(float x, float y, float w, float h, uint32_t top, uint32_t bot, int bands) {
-  if (bands < 1) bands = 1;
-  const float bh = h / (float)bands;
-  for (int i = 0; i < bands; ++i) {
-    const float t = (bands == 1) ? 0.0f : (float)i / (float)(bands - 1);
-    gfx_rect(x, y + bh * (float)i, w, bh + 1.0f, lerp_color(top, bot, t));
-  }
-}
-
-void gfx_clip(int on, float x, float y, float w, float h) {
-  g_clip_on = on;
-  if (!on) return;
-  g_cx0 = (int)x; g_cy0 = (int)y; g_cx1 = (int)(x + w); g_cy1 = (int)(y + h);
-  if (g_cx0 < 0) g_cx0 = 0;
-  if (g_cy0 < 0) g_cy0 = 0;
-  if (g_cx1 > OTPV_SCREEN_W) g_cx1 = OTPV_SCREEN_W;
-  if (g_cy1 > OTPV_SCREEN_H) g_cy1 = OTPV_SCREEN_H;
-}
-
-// ---------------------------------------------------------------- compact 5x7 ASCII font
-static const uint8_t FONT5X7[][5] = {
-  {0x00,0x00,0x00,0x00,0x00}, // ' '
-  {0x00,0x00,0x5F,0x00,0x00}, // !
-  {0x00,0x07,0x00,0x07,0x00}, // "
-  {0x14,0x7F,0x14,0x7F,0x14}, // #
-  {0x24,0x2A,0x7F,0x2A,0x12}, // $
-  {0x23,0x13,0x08,0x64,0x62}, // %
-  {0x36,0x49,0x55,0x22,0x50}, // &
-  {0x00,0x05,0x03,0x00,0x00}, // '
-  {0x00,0x1C,0x22,0x41,0x00}, // (
-  {0x00,0x41,0x22,0x1C,0x00}, // )
-  {0x14,0x08,0x3E,0x08,0x14}, // *
-  {0x08,0x08,0x3E,0x08,0x08}, // +
-  {0x00,0x50,0x30,0x00,0x00}, // ,
-  {0x08,0x08,0x08,0x08,0x08}, // -
-  {0x00,0x60,0x60,0x00,0x00}, // .
-  {0x20,0x10,0x08,0x04,0x02}, // /
-  {0x3E,0x51,0x49,0x45,0x3E}, // 0
-  {0x00,0x42,0x7F,0x40,0x00}, // 1
-  {0x42,0x61,0x51,0x49,0x46}, // 2
-  {0x21,0x41,0x45,0x4B,0x31}, // 3
-  {0x18,0x14,0x12,0x7F,0x10}, // 4
-  {0x27,0x45,0x45,0x45,0x39}, // 5
-  {0x3C,0x4A,0x49,0x49,0x30}, // 6
-  {0x01,0x71,0x09,0x05,0x03}, // 7
-  {0x36,0x49,0x49,0x49,0x36}, // 8
-  {0x06,0x49,0x49,0x29,0x1E}, // 9
-  {0x00,0x36,0x36,0x00,0x00}, // :
-  {0x00,0x56,0x36,0x00,0x00}, // ;
-  {0x08,0x14,0x22,0x41,0x00}, // <
-  {0x14,0x14,0x14,0x14,0x14}, // =
-  {0x00,0x41,0x22,0x14,0x08}, // >
-  {0x02,0x01,0x51,0x09,0x06}, // ?
-  {0x32,0x49,0x79,0x41,0x3E}, // @
-  {0x7E,0x11,0x11,0x11,0x7E}, // A
-  {0x7F,0x49,0x49,0x49,0x36}, // B
-  {0x3E,0x41,0x41,0x41,0x22}, // C
-  {0x7F,0x41,0x41,0x22,0x1C}, // D
-  {0x7F,0x49,0x49,0x49,0x41}, // E
-  {0x7F,0x09,0x09,0x09,0x01}, // F
-  {0x3E,0x41,0x49,0x49,0x7A}, // G
-  {0x7F,0x08,0x08,0x08,0x7F}, // H
-  {0x00,0x41,0x7F,0x41,0x00}, // I
-  {0x20,0x40,0x41,0x3F,0x01}, // J
-  {0x7F,0x08,0x14,0x22,0x41}, // K
-  {0x7F,0x40,0x40,0x40,0x40}, // L
-  {0x7F,0x02,0x0C,0x02,0x7F}, // M
-  {0x7F,0x04,0x08,0x10,0x7F}, // N
-  {0x3E,0x41,0x41,0x41,0x3E}, // O
-  {0x7F,0x09,0x09,0x09,0x06}, // P
-  {0x3E,0x41,0x51,0x21,0x5E}, // Q
-  {0x7F,0x09,0x19,0x29,0x46}, // R
-  {0x46,0x49,0x49,0x49,0x31}, // S
-  {0x01,0x01,0x7F,0x01,0x01}, // T
-  {0x3F,0x40,0x40,0x40,0x3F}, // U
-  {0x1F,0x20,0x40,0x20,0x1F}, // V
-  {0x3F,0x40,0x38,0x40,0x3F}, // W
-  {0x63,0x14,0x08,0x14,0x63}, // X
-  {0x07,0x08,0x70,0x08,0x07}, // Y
-  {0x61,0x51,0x49,0x45,0x43}, // Z
-  {0x00,0x7F,0x41,0x41,0x00}, // [
-  {0x02,0x04,0x08,0x10,0x20}, // backslash
-  {0x00,0x41,0x41,0x7F,0x00}, // ]
-  {0x04,0x02,0x01,0x02,0x04}, // ^
-  {0x40,0x40,0x40,0x40,0x40}, // _
-  {0x00,0x01,0x02,0x04,0x00}, // `
-  {0x20,0x54,0x54,0x54,0x78}, // a
-  {0x7F,0x48,0x44,0x44,0x38}, // b
-  {0x38,0x44,0x44,0x44,0x20}, // c
-  {0x38,0x44,0x44,0x48,0x7F}, // d
-  {0x38,0x54,0x54,0x54,0x18}, // e
-  {0x08,0x7E,0x09,0x01,0x02}, // f
-  {0x0C,0x52,0x52,0x52,0x3E}, // g
-  {0x7F,0x08,0x04,0x04,0x78}, // h
-  {0x00,0x44,0x7D,0x40,0x00}, // i
-  {0x20,0x40,0x44,0x3D,0x00}, // j
-  {0x7F,0x10,0x28,0x44,0x00}, // k
-  {0x00,0x41,0x7F,0x40,0x00}, // l
-  {0x7C,0x04,0x18,0x04,0x78}, // m
-  {0x7C,0x08,0x04,0x04,0x78}, // n
-  {0x38,0x44,0x44,0x44,0x38}, // o
-  {0x7C,0x14,0x14,0x14,0x08}, // p
-  {0x08,0x14,0x14,0x18,0x7C}, // q
-  {0x7C,0x08,0x04,0x04,0x08}, // r
-  {0x48,0x54,0x54,0x54,0x20}, // s
-  {0x04,0x3F,0x44,0x40,0x20}, // t
-  {0x3C,0x40,0x40,0x20,0x7C}, // u
-  {0x1C,0x20,0x40,0x20,0x1C}, // v
-  {0x3C,0x40,0x30,0x40,0x3C}, // w
-  {0x44,0x28,0x10,0x28,0x44}, // x
-  {0x0C,0x50,0x50,0x50,0x3C}, // y
-  {0x44,0x64,0x54,0x4C,0x44}, // z
-  {0x00,0x08,0x36,0x41,0x00}, // {
-  {0x00,0x00,0x7F,0x00,0x00}, // |
-  {0x00,0x41,0x36,0x08,0x00}, // }
-  {0x10,0x08,0x08,0x10,0x08}, // ~
-};
-
-static int utf8_next(const char** s, uint32_t* out) {
-  const unsigned char* p = (const unsigned char*)*s;
-  if (!*p) return 0;
-  if (*p < 0x80) { *out = *p; *s += 1; return 1; }
-  if ((*p & 0xE0) == 0xC0 && p[1]) {
-    *out = ((uint32_t)(p[0] & 0x1F) << 6) | (p[1] & 0x3F);
-    *s += 2; return 1;
-  }
-  if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) {
-    *out = ((uint32_t)(p[0] & 0x0F) << 12) | ((uint32_t)(p[1] & 0x3F) << 6) | (p[2] & 0x3F);
-    *s += 3; return 1;
-  }
-  if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) {
-    *out = ((uint32_t)(p[0] & 0x07) << 18) | ((uint32_t)(p[1] & 0x3F) << 12) |
-           ((uint32_t)(p[2] & 0x3F) << 6) | (p[3] & 0x3F);
-    *s += 4; return 1;
-  }
-  *out = '?'; *s += 1; return 1;
-}
-
-
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "third_party/stb_truetype.h"
 
-typedef struct {
+static struct {
   unsigned char* data;
   stbtt_fontinfo info;
   int ready;
-} HostFont;
-
-static HostFont g_hfonts[GFX_FONT_FACES];
-static int g_hcur_face = 0;
+} g_fonts[GFX_FONT_FACES];
 
 void gfx_font_load(int face, const char* path) {
-  if (face < 0 || face >= GFX_FONT_FACES || !path) return;
   FILE* f = fopen(path, "rb");
-  if (!f) { fprintf(stderr, "font: cannot open %s\\n", path); return; }
+  if (!f) { fprintf(stderr, "font: cannot open %s\n", path); return; }
   fseek(f, 0, SEEK_END);
-  long n = ftell(f);
+  const long n = ftell(f);
   fseek(f, 0, SEEK_SET);
-  if (n <= 0) { fclose(f); return; }
-  unsigned char* data = (unsigned char*)malloc((size_t)n);
-  if (!data) { fclose(f); return; }
-  if (fread(data, 1, (size_t)n, f) != (size_t)n) { free(data); fclose(f); return; }
+  unsigned char* data = n > 0 ? (unsigned char*)malloc((size_t)n) : NULL;
+  const int whole = data && fread(data, 1, (size_t)n, f) == (size_t)n;
   fclose(f);
-  if (g_hfonts[face].data) free(g_hfonts[face].data);
-  memset(&g_hfonts[face], 0, sizeof g_hfonts[face]);
-  if (!stbtt_InitFont(&g_hfonts[face].info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
+  free(g_fonts[face].data);
+  memset(&g_fonts[face], 0, sizeof g_fonts[face]);
+  if (!whole || !stbtt_InitFont(&g_fonts[face].info, data, stbtt_GetFontOffsetForIndex(data, 0))) {
     free(data);
-    fprintf(stderr, "font: not a usable TrueType %s\\n", path);
+    fprintf(stderr, "font: not a usable TrueType %s\n", path);
     return;
   }
-  g_hfonts[face].data = data;
-  g_hfonts[face].ready = 1;
+  g_fonts[face].data = data;
+  g_fonts[face].ready = 1;
 }
 
-void gfx_set_font(int face) { if (face >= 0 && face < GFX_FONT_FACES) g_hcur_face = face; }
-int gfx_font_loaded(int face) { return (face >= 0 && face < GFX_FONT_FACES && g_hfonts[face].ready) ? 1 : 0; }
-
-float gfx_text_width(float scale, const char* utf8) {
-  if (!utf8 || !*utf8) return 0.0f;
-  HostFont* hf = &g_hfonts[g_hcur_face];
-  if (hf->ready) {
-    const float px = scale * 18.0f;
-    const float s = stbtt_ScaleForMappingEmToPixels(&hf->info, px < 4.0f ? 4.0f : px);
-    float w = 0.0f;
-    int prev = 0;
-    const char* p = utf8; uint32_t cp;
-    while (utf8_next(&p, &cp)) {
-      if (prev) w += stbtt_GetCodepointKernAdvance(&hf->info, prev, (int)cp) * s;
-      int adv = 0, lsb = 0;
-      stbtt_GetCodepointHMetrics(&hf->info, (int)cp, &adv, &lsb);
-      w += (float)adv * s;
-      prev = (int)cp;
-    }
-    return w;
-  }
-  const float cw = 10.5f * scale;
-  float w = 0.0f;
-  const char* p = utf8;
-  uint32_t cp;
-  while (utf8_next(&p, &cp)) w += (cp < 0x80) ? cw : cw * 1.45f;
-  return w;
-}
-
-void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8) {
-  if (!utf8 || !*utf8) return;
-  HostFont* hf = &g_hfonts[g_hcur_face];
-  if (hf->ready) {
-    const float px = scale * 18.0f;
-    const float s = stbtt_ScaleForMappingEmToPixels(&hf->info, px < 4.0f ? 4.0f : px);
-    const float baseline = y + px * GFX_FONT_BASELINE(g_hcur_face);
-    float pen = x;
-    int prev = 0;
-    const char* p = utf8; uint32_t cp;
-    const uint32_t cr = color & 0xFF, cg = (color >> 8) & 0xFF, cb = (color >> 16) & 0xFF, ca = (color >> 24) & 0xFF;
-    while (utf8_next(&p, &cp)) {
-      if (prev) pen += stbtt_GetCodepointKernAdvance(&hf->info, prev, (int)cp) * s;
-      int adv = 0, lsb = 0;
-      stbtt_GetCodepointHMetrics(&hf->info, (int)cp, &adv, &lsb);
-      int gw = 0, gh = 0, gx = 0, gy = 0;
-      unsigned char* bmp = stbtt_GetCodepointBitmap(&hf->info, s, s, (int)cp, &gw, &gh, &gx, &gy);
-      if (bmp) {
-        for (int j = 0; j < gh; ++j) {
-          for (int i = 0; i < gw; ++i) {
-            const unsigned char cov = bmp[j * gw + i];
-            if (!cov) continue;
-            const int pxp = (int)(pen + (float)gx + (float)i + 0.5f);
-            const int pyp = (int)(baseline + (float)gy + (float)j + 0.5f);
-            blend_px(pxp, pyp, OTPV_RGBA(cr, cg, cb, (uint32_t)cov * ca / 255u));
-          }
-        }
-        stbtt_FreeBitmap(bmp, NULL);
-      }
-      pen += (float)adv * s;
-      prev = (int)cp;
-    }
-    return;
-  }
-  const float px_s = 1.75f * scale;
-  const float cw = 10.5f * scale;
-  float cx = x;
-  const char* p = utf8;
-  uint32_t cp;
-  while (utf8_next(&p, &cp)) {
-    if (cp >= 32 && cp <= 126) {
-      const uint8_t* col = FONT5X7[cp - 32];
-      for (int i = 0; i < 5; ++i) {
-        for (int j = 0; j < 7; ++j) {
-          if (col[i] & (1 << j)) {
-            gfx_rect(cx + (float)i * px_s, y + (float)j * px_s + 2.0f * scale, px_s + 0.3f, px_s + 0.3f, color);
-          }
-        }
-      }
-      cx += cw;
-    } else {
-      gfx_rect_outline(cx + 1.0f, y + 2.0f * scale, cw * 1.25f, 7.0f * px_s, 1.0f, color);
-      cx += cw * 1.45f;
-    }
-  }
-}
-
-int gfx_glyph(uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
+int gfx_glyph(int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
   memset(out, 0, sizeof *out);
-  HostFont* f = &g_hfonts[g_hcur_face];
-  if (!f->ready) return 0;
-  const float s = stbtt_ScaleForMappingEmToPixels(&f->info, px);
-  int advance = 0, bearing = 0;
-  stbtt_GetCodepointHMetrics(&f->info, (int)c, &advance, &bearing);
-  out->advance = (float)advance * s;
-  out->cover = stbtt_GetCodepointBitmapSubpixel(&f->info, s, s, fx, fy, (int)c, &out->w, &out->h, &out->left, &out->top);
+  if (!g_fonts[face].ready) return 0;
+  const float s = stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, px);
+  out->cover = stbtt_GetCodepointBitmapSubpixel(&g_fonts[face].info, s, s, fx, fy, (int)c, &out->w, &out->h, &out->left, &out->top);
   return 1;
 }
 
-float gfx_glyph_advance(uint32_t c, float px) {
-  HostFont* f = &g_hfonts[g_hcur_face];
+float gfx_glyph_advance(int face, uint32_t c) {
   int advance = 0, bearing = 0;
-  if (f->ready) stbtt_GetCodepointHMetrics(&f->info, (int)c, &advance, &bearing);
-  return f->ready ? (float)advance * stbtt_ScaleForMappingEmToPixels(&f->info, px) : 0;
-}
-
-void gfx_glyph_done(void) {}
-
-void gfx_text_ring(float x, float y, float r, uint32_t color, float scale, const char* utf8) {
-  for (int i = 0; i < 8; ++i) {
-    const float a = i * 0.78539816f;
-    gfx_text(x + r * cosf(a), y + r * sinf(a), color, scale, utf8);
-  }
-}
-
-void gfx_text_shadow(float x, float y, uint32_t color, uint32_t shadow, float scale, const char* utf8) {
-  const float off = (scale > 1.2f) ? 2.0f : 1.0f;
-  gfx_text(x + off, y + off, shadow, scale, utf8);
-  gfx_text(x, y, color, scale, utf8);
-}
-
-void gfx_text_center(float cx, float y, uint32_t color, float scale, const char* utf8) {
-  gfx_text(cx - gfx_text_width(scale, utf8) * 0.5f, y, color, scale, utf8);
-}
-
-void gfx_text_center_shadow(float cx, float y, uint32_t color, uint32_t shadow, float scale, const char* utf8) {
-  gfx_text_shadow(cx - gfx_text_width(scale, utf8) * 0.5f, y, color, shadow, scale, utf8);
+  if (!g_fonts[face].ready) return 0;
+  stbtt_GetCodepointHMetrics(&g_fonts[face].info, (int)c, &advance, &bearing);
+  return (float)advance * stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, 1);
 }
 
 // ---------------------------------------------------------------- stored-deflate PNG writer
@@ -513,10 +204,7 @@ int gfx_soft_save_png(const char* path) {
     unsigned char* row = raw + (size_t)y * stride;
     row[0] = 0;
     for (int x = 0; x < OTPV_SCREEN_W; ++x) {
-      const uint32_t p = g_fb[y * OTPV_SCREEN_W + x];
-      row[1 + x * 4 + 0] = (unsigned char)(p & 0xFF);
-      row[1 + x * 4 + 1] = (unsigned char)((p >> 8) & 0xFF);
-      row[1 + x * 4 + 2] = (unsigned char)((p >> 16) & 0xFF);
+      for (int c = 0; c < 3; ++c) row[1 + x * 4 + c] = value_of(g_fb[y * OTPV_SCREEN_W + x][c]);
       row[1 + x * 4 + 3] = 255;
     }
   }
@@ -555,81 +243,43 @@ struct GfxTexture {
   uint32_t* px;
   int w;
   int h;
-  int smooth;
 };
-
-void gfx_texture_smooth(GfxTexture* tex) { if (tex) tex->smooth = 1; }
 
 GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   GfxTexture* t = (GfxTexture*)calloc(1, sizeof *t);
   if (!t) return NULL;
-  t->px = (uint32_t*)malloc((size_t)w * (size_t)h * 4);
+  t->px = (uint32_t*)calloc((size_t)w * (size_t)h, 4);
   if (!t->px) { free(t); return NULL; }
-  memcpy(t->px, px, (size_t)w * (size_t)h * 4);
+  if (px) memcpy(t->px, px, (size_t)w * (size_t)h * 4);
   t->w = w;
   t->h = h;
   return t;
 }
 
-// ---- linear light: as the console's GPU does it, 8 bits of light a channel in between ----
-static uint8_t g_light[OTPV_SCREEN_W * OTPV_SCREEN_H][3];
-static int g_linear, g_linear_kept;
-
-static float light_of(float v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); }
-static float value_of(float v) { return v <= 0.0031308f ? v * 12.92f : 1.055f * powf(v, 1.0f / 2.4f) - 0.055f; }
-
-int gfx_linear_ready(void) { return 1; }
-
-void gfx_linear_begin(int keep) {
-  g_linear = 1;
-  g_linear_kept = keep;
-  for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)
-    for (int k = 0; k < 3; ++k)
-      g_light[i][k] = keep ? (uint8_t)(light_of((float)(g_fb[i] >> (8 * k) & 0xFF) / 255.0f) * 255.0f + 0.5f) : 0;
+void gfx_texture_write(GfxTexture* t, int x, int y, int w, int h, const uint32_t* px) {
+  for (int j = 0; j < h; ++j) memcpy(t->px + (y + j) * t->w + x, px + j * w, (size_t)w * 4);
 }
 
-void gfx_linear_end(void) {
-  g_linear = 0;
-  for (int y = 0; y < OTPV_SCREEN_H; ++y)
-    for (int x = 0; x < OTPV_SCREEN_W; ++x) {
-      uint32_t c[3] = {0, 0, 0};
-      for (int k = 0; (g_linear_kept || (y >= 2 && y < OTPV_SCREEN_H - 2)) && k < 3; ++k)
-        c[k] = (uint32_t)(value_of((float)g_light[y * OTPV_SCREEN_W + x][k] / 255.0f) * 255.0f + 0.5f);
-      g_fb[y * OTPV_SCREEN_W + x] = OTPV_RGB(c[0], c[1], c[2]);
-    }
-}
-
-// Bilinear, clamped: into g_light, or over the values of g_fb.
-static void draw_uv_smooth(const GfxTexture* t, float sx, float sy, float sw, float sh, float dx, float dy, float dw,
-                           float dh, float alpha) {
-  static float light[256];
-  if (light[255] == 0) for (int i = 0; i < 256; ++i) light[i] = light_of((float)i / 255.0f);
-  for (int y = (int)fmaxf(0, ceilf(dy - 0.5f)); y < OTPV_SCREEN_H && (float)y + 0.5f < dy + dh; ++y)
-    for (int x = (int)fmaxf(0, ceilf(dx - 0.5f)); x < OTPV_SCREEN_W && (float)x + 0.5f < dx + dw; ++x) {
-      const float u = sx + ((float)x + 0.5f - dx) / dw * sw - 0.5f, v = sy + ((float)y + 0.5f - dy) / dh * sh - 0.5f;
-      const int iu = (int)floorf(u), iv = (int)floorf(v);
-      const float fu = u - (float)iu, fv = v - (float)iv;
-      float c[4] = {0, 0, 0, 0};
-      for (int k = 0; k < 4; ++k) {
-        int tx = iu + (k & 1), ty = iv + (k >> 1);
-        tx = tx < 0 ? 0 : tx >= t->w ? t->w - 1 : tx;
-        ty = ty < 0 ? 0 : ty >= t->h ? t->h - 1 : ty;
-        const uint32_t p = t->px[ty * t->w + tx];
-        const float share = (k & 1 ? fu : 1 - fu) * (k >> 1 ? fv : 1 - fv);
-        for (int i = 0; i < 3; ++i) c[i] += share * (g_linear ? light[p >> (8 * i) & 0xFF] : (float)(p >> (8 * i) & 0xFF) / 255.0f);
-        c[3] += share * (float)(p >> 24) / 255.0f;
-      }
-      const float a = c[3] * alpha, keep = g_blend == GFX_BLEND_ADD ? 1.0f : 1.0f - a;
-      uint32_t* fb = &g_fb[y * OTPV_SCREEN_W + x];
-      uint32_t o[3];
-      for (int i = 0; i < 3; ++i) {
-        uint8_t* l = &g_light[y * OTPV_SCREEN_W + x][i];
-        const float under = (float)(g_linear ? *l : *fb >> (8 * i) & 0xFF);
-        o[i] = (uint32_t)fminf(255.0f, c[i] * a * 255.0f + under * keep + 0.5f);
-        if (g_linear) *l = (uint8_t)o[i];
-      }
-      if (!g_linear) *fb = OTPV_RGB(o[0], o[1], o[2]);
-    }
+// One pixel out of the texture at texel (u, v): bilinear, clamped.
+static void draw_texel(const GfxTexture* t, int x, int y, float u, float v, const float tint[4]) {
+  u -= 0.5f;
+  v -= 0.5f;
+  const int iu = (int)floorf(u), iv = (int)floorf(v);
+  const float fu = u - (float)iu, fv = v - (float)iv;
+  float c[3] = {0, 0, 0}, a = 0;
+  for (int k = 0; k < 4; ++k) {
+    const float share = (k & 1 ? fu : 1 - fu) * (k >> 1 ? fv : 1 - fv);
+    if (share <= 0) continue;
+    int tx = iu + (k & 1), ty = iv + (k >> 1);
+    tx = tx < 0 ? 0 : tx >= t->w ? t->w - 1 : tx;
+    ty = ty < 0 ? 0 : ty >= t->h ? t->h - 1 : ty;
+    const uint32_t p = t->px[ty * t->w + tx];
+    for (int i = 0; i < 3; ++i) c[i] += share * light_of(p >> (8 * i));
+    a += share * (float)(p >> 24) / 255.0f;
+  }
+  if (a <= 0) return;
+  for (int i = 0; i < 3; ++i) c[i] *= tint[i];
+  blend(x, y, c, a * tint[3]);
 }
 
 GfxTexture* gfx_texture_load(const char* path) {
@@ -698,74 +348,25 @@ GfxTexture* gfx_texture_load_mem(const void* data, int size) {
 int gfx_texture_width(const GfxTexture* tex) { return tex ? tex->w : 0; }
 int gfx_texture_height(const GfxTexture* tex) { return tex ? tex->h : 0; }
 
+static void draw_piece(const GfxTexture* tex, const GfxPiece* p, const float k[4]) {
+  for (int y = (int)fmaxf(0, ceilf(p->dy - 0.5f)); y < OTPV_SCREEN_H && (float)y + 0.5f < p->dy + p->dh; ++y)
+    for (int x = (int)fmaxf(0, ceilf(p->dx - 0.5f)); x < OTPV_SCREEN_W && (float)x + 0.5f < p->dx + p->dw; ++x)
+      draw_texel(tex, x, y, p->sx + ((float)x + 0.5f - p->dx) / p->dw * p->sw, p->sy + ((float)y + 0.5f - p->dy) / p->dh * p->sh, k);
+}
+
+void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, uint32_t tint) {
+  if (!tex || !(tint >> 24)) return;
+  const float k[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
+  for (; n > 0; --n) draw_piece(tex, p++, k);
+}
+
 void gfx_texture_draw_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh,
                          float dx, float dy, float dw, float dh, uint32_t tint) {
-  if (!tex || sw == 0.0f || sh <= 0.0f || dw <= 0.0f || dh <= 0.0f) return;
-  if (g_linear || tex->smooth) {
-    draw_uv_smooth(tex, sx, sy, sw, sh, dx, dy, dw, dh, (float)(tint >> 24) / 255.0f);
-    return;
-  }
-  const int x0 = (int)floorf(dx + 0.5f), y0 = (int)floorf(dy + 0.5f);
-  const int x1 = (int)floorf(dx + dw + 0.5f), y1 = (int)floorf(dy + dh + 0.5f);
-  const float tr = (float)(tint & 0xFF) / 255.0f;
-  const float tg = (float)((tint >> 8) & 0xFF) / 255.0f;
-  const float tb = (float)((tint >> 16) & 0xFF) / 255.0f;
-  const float ta = (float)((tint >> 24) & 0xFF) / 255.0f;
-  for (int py = y0; py < y1; ++py) {
-    if (py < 0 || py >= OTPV_SCREEN_H) continue;
-    if (g_clip_on && (py < g_cy0 || py >= g_cy1)) continue;
-    const float v = sy + ((float)py + 0.5f - dy) / dh * sh;
-    int ty = (int)v;
-    if (ty < 0) ty = 0;
-    if (ty >= tex->h) ty = tex->h - 1;
-    for (int px = x0; px < x1; ++px) {
-      if (px < 0 || px >= OTPV_SCREEN_W) continue;
-      if (g_clip_on && (px < g_cx0 || px >= g_cx1)) continue;
-      const float u = sx + ((float)px + 0.5f - dx) / dw * sw;
-      int tx = (int)u;
-      if (tx < 0) tx = 0;
-      if (tx >= tex->w) tx = tex->w - 1;
-      const uint32_t s = tex->px[ty * tex->w + tx];
-      const float sa = (float)((s >> 24) & 0xFF) / 255.0f * ta;
-      if (sa <= 0.0f) continue;
-      uint32_t* d = &g_fb[py * OTPV_SCREEN_W + px];
-      const uint32_t sr = (uint32_t)((s & 0xFF) * tr);
-      const uint32_t sg = (uint32_t)(((s >> 8) & 0xFF) * tg);
-      const uint32_t sb = (uint32_t)(((s >> 16) & 0xFF) * tb);
-      if (g_blend == GFX_BLEND_ADD) {
-        uint32_t r = (*d & 0xFF) + (uint32_t)(sr * sa);
-        uint32_t g = ((*d >> 8) & 0xFF) + (uint32_t)(sg * sa);
-        uint32_t b = ((*d >> 16) & 0xFF) + (uint32_t)(sb * sa);
-        if (r > 255u) r = 255u;
-        if (g > 255u) g = 255u;
-        if (b > 255u) b = 255u;
-        *d = OTPV_RGB(r, g, b);
-      } else if (g_blend == GFX_BLEND_MULTIPLY) {
-        const uint32_t dr = *d & 0xFF, dg = (*d >> 8) & 0xFF, db = (*d >> 16) & 0xFF;
-        const float inv = 1.0f - sa;
-        *d = OTPV_RGB((uint32_t)((sr * dr / 255.0f) * sa + dr * inv),
-                      (uint32_t)((sg * dg / 255.0f) * sa + dg * inv),
-                      (uint32_t)((sb * db / 255.0f) * sa + db * inv));
-      } else if (g_blend == GFX_BLEND_SCREEN) {
-        const uint32_t dr = *d & 0xFF, dg = (*d >> 8) & 0xFF, db = (*d >> 16) & 0xFF;
-        const float inv = 1.0f - sa;
-        const float mr = 255.0f - (255.0f - sr) * (255.0f - dr) / 255.0f;
-        const float mg = 255.0f - (255.0f - sg) * (255.0f - dg) / 255.0f;
-        const float mb = 255.0f - (255.0f - sb) * (255.0f - db) / 255.0f;
-        *d = OTPV_RGB((uint32_t)(mr * sa + dr * inv),
-                      (uint32_t)(mg * sa + dg * inv),
-                      (uint32_t)(mb * sa + db * inv));
-      } else if (sa >= 0.999f) {
-        *d = OTPV_RGBA(sr, sg, sb, 255);
-      } else {
-        const uint32_t dr = *d & 0xFF, dg = (*d >> 8) & 0xFF, db = (*d >> 16) & 0xFF;
-        const uint32_t r = (uint32_t)(sr * sa + dr * (1.0f - sa));
-        const uint32_t g = (uint32_t)(sg * sa + dg * (1.0f - sa));
-        const uint32_t b = (uint32_t)(sb * sa + db * (1.0f - sa));
-        *d = OTPV_RGB(r, g, b);
-      }
-    }
-  }
+  if (sw == 0.0f || sh == 0.0f || dw <= 0.0f || dh <= 0.0f) return;
+  gfx_settle(&dx, &dw, sw);
+  gfx_settle(&dy, &dh, sh);
+  const GfxPiece p = {sx, sy, sw, sh, dx, dy, dw, dh};
+  gfx_texture_draw_pieces(tex, &p, 1, tint);
 }
 
 void gfx_texture_draw(const GfxTexture* tex, float dx, float dy, float dw, float dh, uint32_t tint) {
@@ -773,102 +374,54 @@ void gfx_texture_draw(const GfxTexture* tex, float dx, float dy, float dw, float
   gfx_texture_draw_uv(tex, 0.0f, 0.0f, (float)tex->w, (float)tex->h, dx, dy, dw, dh, tint);
 }
 
-static void draw_tri_tex(const GfxTexture* tex, float x0, float y0, float u0, float v0,
-                         float x1, float y1, float u1, float v1,
-                         float x2, float y2, float u2, float v2, uint32_t tint) {
-  const float den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-  if (fabsf(den) < 1e-4f) return;
-  int minx = (int)floorf(fminf(x0, fminf(x1, x2)));
-  int maxx = (int)ceilf(fmaxf(x0, fmaxf(x1, x2)));
-  int miny = (int)floorf(fminf(y0, fminf(y1, y2)));
-  int maxy = (int)ceilf(fmaxf(y0, fmaxf(y1, y2)));
-  if (minx < 0) minx = 0;
-  if (miny < 0) miny = 0;
-  if (maxx > OTPV_SCREEN_W) maxx = OTPV_SCREEN_W;
-  if (maxy > OTPV_SCREEN_H) maxy = OTPV_SCREEN_H;
-  if (g_clip_on) {
-    if (minx < g_cx0) minx = g_cx0;
-    if (miny < g_cy0) miny = g_cy0;
-    if (maxx > g_cx1) maxx = g_cx1;
-    if (maxy > g_cy1) maxy = g_cy1;
+// Whether the pixel's middle is in the triangle, and its weights; an edge shared by two is only in one.
+static int in_triangle(const float t[6], float fx, float fy, double w[3]) {
+  const double den = ((double)t[2] - t[0]) * ((double)t[5] - t[1]) - ((double)t[4] - t[0]) * ((double)t[3] - t[1]);
+  if (fabs(den) < 1e-6) return 0;
+  for (int k = 0; k < 3; ++k) {
+    const float *a = &t[2 * ((k + 1) % 3)], *b = &t[2 * ((k + 2) % 3)];
+    double e = ((double)b[0] - a[0]) * ((double)fy - a[1]) - ((double)b[1] - a[1]) * ((double)fx - a[0]);
+    double ux = (double)b[0] - a[0], uy = (double)b[1] - a[1];
+    if (den < 0) { e = -e; ux = -ux; uy = -uy; }
+    if (e < 0 || (e == 0 && !(uy < 0 || (uy == 0 && ux > 0)))) return 0;
+    w[k] = e / fabs(den);
   }
-  const float tr = (float)(tint & 0xFF) / 255.0f;
-  const float tg = (float)((tint >> 8) & 0xFF) / 255.0f;
-  const float tb = (float)((tint >> 16) & 0xFF) / 255.0f;
-  const float ta = (float)((tint >> 24) & 0xFF) / 255.0f;
-  const float inv = 1.0f / den;
-  for (int py = miny; py < maxy; ++py) {
-    const float fy = (float)py + 0.5f;
-    for (int px = minx; px < maxx; ++px) {
-      const float fx = (float)px + 0.5f;
-      const float w0 = ((y1 - y2) * (fx - x2) + (x2 - x1) * (fy - y2)) * inv;
-      const float w1 = ((y2 - y0) * (fx - x2) + (x0 - x2) * (fy - y2)) * inv;
-      const float w2 = 1.0f - w0 - w1;
-      if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue;
-      int tx = (int)(w0 * u0 + w1 * u1 + w2 * u2);
-      int ty = (int)(w0 * v0 + w1 * v1 + w2 * v2);
-      if (tx < 0) tx = 0; else if (tx >= tex->w) tx = tex->w - 1;
-      if (ty < 0) ty = 0; else if (ty >= tex->h) ty = tex->h - 1;
-      const uint32_t s = tex->px[ty * tex->w + tx];
-      const uint32_t sa_i = (uint32_t)(((s >> 24) & 0xFF) * ta);
-      if (sa_i == 0) continue;
-      const uint32_t sr = (uint32_t)((s & 0xFF) * tr);
-      const uint32_t sg = (uint32_t)(((s >> 8) & 0xFF) * tg);
-      const uint32_t sb = (uint32_t)(((s >> 16) & 0xFF) * tb);
-      blend_px(px, py, OTPV_RGBA(sr, sg, sb, sa_i));
+  return 1;
+}
+
+static void draw_tri(const GfxTexture* tex, const float t[6], const float uv[6], uint32_t tint) {
+  const float k[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
+  const int x0 = (int)fmaxf(0, floorf(fminf(t[0], fminf(t[2], t[4])))), y0 = (int)fmaxf(0, floorf(fminf(t[1], fminf(t[3], t[5]))));
+  const int x1 = (int)fminf(OTPV_SCREEN_W, ceilf(fmaxf(t[0], fmaxf(t[2], t[4])))), y1 = (int)fminf(OTPV_SCREEN_H, ceilf(fmaxf(t[1], fmaxf(t[3], t[5]))));
+  for (int y = y0; y < y1; ++y)
+    for (int x = x0; x < x1; ++x) {
+      double w[3];
+      if (!in_triangle(t, (float)x + 0.5f, (float)y + 0.5f, w)) continue;
+      if (!tex) { blend(x, y, k, k[3]); continue; }
+      draw_texel(tex, x, y, (float)(w[0] * uv[0] + w[1] * uv[2] + w[2] * uv[4]), (float)(w[0] * uv[1] + w[1] * uv[3] + w[2] * uv[5]), k);
     }
-  }
 }
 
-void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float uv[8],
-                           uint32_t tint) {
-  if (!tex || !xy || !uv) return;
-  draw_tri_tex(tex, xy[0], xy[1], uv[0], uv[1], xy[2], xy[3], uv[2], uv[3],
-               xy[4], xy[5], uv[4], uv[5], tint);
-  draw_tri_tex(tex, xy[0], xy[1], uv[0], uv[1], xy[4], xy[5], uv[4], uv[5],
-               xy[6], xy[7], uv[6], uv[7], tint);
-}
-
-void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts,
-                           uint32_t tint) {
-  if (!tex || !xy || !uv) return;
-  for (int i = 0; i + 2 < nverts; i += 3)
-    draw_tri_tex(tex, xy[2 * i], xy[2 * i + 1], uv[2 * i], uv[2 * i + 1],
-                 xy[2 * i + 2], xy[2 * i + 3], uv[2 * i + 2], uv[2 * i + 3],
-                 xy[2 * i + 4], xy[2 * i + 5], uv[2 * i + 4], uv[2 * i + 5], tint);
-}
-
-static void draw_tri_col(float x0, float y0, float x1, float y1, float x2, float y2,
-                         uint32_t color) {
-  const float den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2);
-  if (fabsf(den) < 1e-4f) return;
-  int minx = (int)floorf(fminf(x0, fminf(x1, x2)));
-  int maxx = (int)ceilf(fmaxf(x0, fmaxf(x1, x2)));
-  int miny = (int)floorf(fminf(y0, fminf(y1, y2)));
-  int maxy = (int)ceilf(fmaxf(y0, fmaxf(y1, y2)));
-  if (minx < 0) minx = 0;
-  if (miny < 0) miny = 0;
-  if (maxx > OTPV_SCREEN_W) maxx = OTPV_SCREEN_W;
-  if (maxy > OTPV_SCREEN_H) maxy = OTPV_SCREEN_H;
-  const float inv = 1.0f / den;
-  for (int py = miny; py < maxy; ++py) {
-    const float fy = (float)py + 0.5f;
-    for (int px = minx; px < maxx; ++px) {
-      const float fx = (float)px + 0.5f;
-      const float w0 = ((y1 - y2) * (fx - x2) + (x2 - x1) * (fy - y2)) * inv;
-      const float w1 = ((y2 - y0) * (fx - x2) + (x0 - x2) * (fy - y2)) * inv;
-      const float w2 = 1.0f - w0 - w1;
-      if (w0 < -0.001f || w1 < -0.001f || w2 < -0.001f) continue;
-      blend_px(px, py, color);
+void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float uv[8], uint32_t tint) {
+  if (!tex) return;
+  for (int k = 0; k < 2; ++k) {
+    const int c[3] = {0, k + 1, k + 2};
+    float t[6], v[6];
+    for (int i = 0; i < 6; ++i) {
+      t[i] = xy[2 * c[i / 2] + i % 2];
+      v[i] = uv[2 * c[i / 2] + i % 2];
     }
+    draw_tri(tex, t, v, tint);
   }
+}
+
+void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts, uint32_t tint) {
+  if (!tex) return;
+  for (int i = 0; i + 2 < nverts; i += 3) draw_tri(tex, &xy[2 * i], &uv[2 * i], tint);
 }
 
 void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
-  if (!xy) return;
-  for (int i = 0; i + 2 < nverts; i += 3)
-    draw_tri_col(xy[2 * i], xy[2 * i + 1], xy[2 * i + 2], xy[2 * i + 3], xy[2 * i + 4],
-                 xy[2 * i + 5], color);
+  for (int i = 0; i + 2 < nverts; i += 3) draw_tri(NULL, &xy[2 * i], NULL, color);
 }
 
 // ---------------------------------------------------------------- model target (3D Don)
@@ -1014,20 +567,81 @@ void gfx_model_end(float thickness, float fx, float fy) {
   }
 }
 
-void gfx_model_show(int x, int y, float alpha) {
-  for (int j = 0; j < MODEL_COMP; ++j) {
-    for (int i = 0; i < MODEL_COMP; ++i) {
-      const int px = x + i, py = y + j;
-      const uint32_t s = g_mcomp[j * MODEL_COMP + i];
-      if (px < 0 || py < 0 || px >= OTPV_SCREEN_W || py >= OTPV_SCREEN_H || !(s >> 24)) continue;
-      if (g_clip_on && (px < g_cx0 || py < g_cy0 || px >= g_cx1 || py >= g_cy1)) continue;
-      uint32_t* d = &g_fb[py * OTPV_SCREEN_W + px];
-      const float inv = 1.0f - (float)(s >> 24) / 255.0f * alpha;
-      float o[4];
-      for (int c = 0; c < 4; ++c)
-        o[c] = (float)((s >> (8 * c)) & 0xFF) * alpha + (float)((*d >> (8 * c)) & 0xFF) * inv;
-      o[3] = 255.0f;
-      *d = pack4(o);
+void gfx_model_show(float x, float y, float alpha) {
+  const int left = (int)floorf(x), top = (int)floorf(y);
+  const float fx = x - (float)left, fy = y - (float)top;
+  for (int j = 0; j <= MODEL_COMP; ++j)
+    for (int i = 0; i <= MODEL_COMP; ++i) {
+      const int px = left + i, py = top + j;
+      if (px < 0 || py < 0 || px >= OTPV_SCREEN_W || py >= OTPV_SCREEN_H) continue;
+      float s[4] = {0, 0, 0, 0};  // premultiplied light and coverage between the texels
+      for (int k = 0; k < 4; ++k) {
+        const int tx = i - (k & 1), ty = j - (k >> 1);
+        const float share = (k & 1 ? fx : 1.0f - fx) * (k >> 1 ? fy : 1.0f - fy);
+        if (share <= 0.0f || tx < 0 || ty < 0 || tx >= MODEL_COMP || ty >= MODEL_COMP) continue;
+        const uint32_t p = g_mcomp[ty * MODEL_COMP + tx];
+        for (int c = 0; c < 3; ++c) s[c] += share * light_of(p >> (8 * c));
+        s[3] += share * (float)(p >> 24) / 255.0f;
+      }
+      if (s[3] <= 0.0f) continue;
+      float* d = g_fb[py * OTPV_SCREEN_W + px];
+      for (int c = 0; c < 3; ++c) d[c] = fminf(1.0f, s[c] * alpha + d[c] * (1.0f - s[3] * alpha));
     }
+}
+
+// ---------------------------------------------------------------- frosted glass (GlassBlur.shader)
+typedef struct { int w, h; float (*px)[3]; } Light;
+
+static void light_tap(const Light* from, float u, float v, float weight, float out[3]) {
+  const float x = u * (float)from->w - 0.5f, y = v * (float)from->h - 0.5f;
+  const int ix = (int)floorf(x), iy = (int)floorf(y);
+  for (int k = 0; k < 4; ++k) {
+    int tx = ix + (k & 1), ty = iy + (k >> 1);
+    const float share = (k & 1 ? x - (float)ix : 1.0f - x + (float)ix) * (k >> 1 ? y - (float)iy : 1.0f - y + (float)iy);
+    tx = tx < 0 ? 0 : tx >= from->w ? from->w - 1 : tx;
+    ty = ty < 0 ? 0 : ty >= from->h ? from->h - 1 : ty;
+    for (int c = 0; c < 3; ++c) out[c] += weight * share * from->px[ty * from->w + tx][c];
   }
+}
+
+static Light light_pass(const Light* from, int w, int h, const GfxBlurTap* taps, int n) {
+  Light to = {w, h, calloc((size_t)(w * h), sizeof(float[3]))};
+  if (to.px && from->px)
+    for (int i = 0; i < w * h; ++i)
+      for (int t = 0; t < n; ++t)
+        light_tap(from, ((float)(i % w) + 0.5f) / (float)w + taps[t].x / (float)from->w,
+                  ((float)(i / w) + 0.5f) / (float)h + taps[t].y / (float)from->h, taps[t].weight, to.px[i]);
+  return to;
+}
+
+static GfxTexture* g_glass;
+static int g_glass_taken;
+
+int gfx_glass_ready(void) {
+  if (g_glass_taken) return 1;
+  g_glass_taken = 1;
+  Light at = {OTPV_SCREEN_W, OTPV_SCREEN_H, g_fb};
+  for (int i = 0; i < GFX_BLUR_PASSES; ++i) {
+    const int down = i < GFX_BLUR_DOWN, level = down ? i + 1 : 2 * GFX_BLUR_DOWN - 1 - i;
+    const Light next = light_pass(&at, OTPV_SCREEN_W >> level, OTPV_SCREEN_H >> level, down ? k_blur_down : k_blur_up,
+                                  down ? GFX_BLUR_DOWN_TAPS : GFX_BLUR_UP_TAPS);
+    if (at.px != g_fb) free(at.px);
+    at = next;
+  }
+  uint32_t* px = at.px ? malloc((size_t)(at.w * at.h) * sizeof *px) : NULL;
+  if (px) {
+    for (int i = 0; i < at.w * at.h; ++i) px[i] = OTPV_RGB(value_of(at.px[i][0]), value_of(at.px[i][1]), value_of(at.px[i][2]));
+    g_glass = gfx_texture_create(px, at.w, at.h);
+  }
+  free(px);
+  free(at.px);
+  return 0;
+}
+
+const GfxTexture* gfx_glass(void) { return g_glass; }
+
+void gfx_glass_release(void) {
+  if (g_glass) gfx_texture_free(g_glass);
+  g_glass = NULL;
+  g_glass_taken = 0;
 }

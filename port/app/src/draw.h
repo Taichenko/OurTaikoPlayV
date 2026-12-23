@@ -27,6 +27,7 @@ void sel_nineslice(const char* rel, float x, float y, float w, float h, float bo
 // One line about (cx, cy). A text wider than `max_w` is drawn smaller, in proportion.
 void sel_text_c(float cx, float cy, float size, uint32_t col, int outline, const char* s);
 void sel_text_fit(float cx, float cy, float size, float max_w, uint32_t col, int outline, const char* s);
+float sel_text_width(float size, const char* s);
 
 // ---- panel.c ----
 // GlassPalette

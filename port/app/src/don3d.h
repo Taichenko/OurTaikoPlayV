@@ -53,6 +53,7 @@ void don3d_reset(void);
 // Chara3D's default pose (27.5 degrees) and tempo (100).
 void don3d_place(float x, float y, float scale, int anim_id);
 void don3d_move(float x, float y);
+void don3d_scale(float scale);
 void don3d_set_anim(int anim_id);
 // DonLaneDriver.React: a reaction that does not interrupt a balloon or kusudama motion.
 void don3d_react(int anim_id);

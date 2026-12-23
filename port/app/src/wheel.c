@@ -119,7 +119,7 @@ static void add_contents(Wheel* w, int folder) {
   for (int i = 0; i < w->folders[folder].song_count; ++i) {
     const int song = w->folders[folder].songs[i];
     BEFORE_BOARD();
-    add_board(w, WHEEL_SONG, folder, 0, song, w->songs[song].genre_frame);
+    add_board(w, WHEEL_SONG, folder, 0, song, genre ? genre : w->songs[song].genre_frame);
   }
   if (placed % BACK_EVERY == 0) BEFORE_BOARD();  // the loop runs once past the last board
 #undef BEFORE_BOARD
@@ -326,8 +326,13 @@ static void loaded(Wheel* w, double now) {
   w->reserve_from = w->reserve_to = 1;
   w->closing_until = 0;
   w->updated_at = now;
-  w->genre = w->previous_genre = w->boards[w->focused].genre;
-  w->genre_at = w->scrolled_at = now - 10000;
+  change_genre(w, now);
+  if (!w->shown) {
+    w->previous_genre = w->genre;
+    w->genre_at = now - 10000;
+  }
+  w->shown = 1;
+  w->scrolled_at = now - 10000;
   set_positions(w, 1, 0, now);
   open_focused(w, 0, now);
   wheel_update(w, now);
@@ -471,7 +476,7 @@ void wheel_close_folder(Wheel* w, double now) {
   place_added(w, anchor.position, anchor.cross, now);
   set_positions(w, 0, MOVE_MS, now);
   open_focused(w, 0, now);
-  // The backdrop keeps the folder's genre, which is its board's too.
+  // The backdrop stays as it was (SongSelectScene.OnFocusChanged leaves it alone for FolderClosed).
 }
 
 void wheel_enter_courses(Wheel* w, double now) {

@@ -69,6 +69,7 @@ typedef struct {
   int choosing;         // the course panel is up: the focused board is hidden
   double chosen_at;
   int genre, previous_genre;
+  int shown;            // song select has a backdrop up: another wheel's fades in over it
   double genre_at, scrolled_at;
 } Wheel;
 

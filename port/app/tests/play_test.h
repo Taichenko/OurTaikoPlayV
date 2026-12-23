@@ -17,6 +17,13 @@ static void want(const char* what, double got, double expected) {
   s_fail |= !ok;
 }
 
+// Past the cover the program opens with; the song's clock starts with the first frame after it.
+static void begin(void) {
+  g.cover = 0;
+  start_song(&g);
+  game_update(&g, 0, 0, 0, 0);
+}
+
 // The chart upstream's tests parse, ready to be played.
 static void open_chart(const char* headers, const char* body, int automatic) {
   char path[600];
@@ -30,5 +37,5 @@ static void open_chart(const char* headers, const char* body, int automatic) {
   game_init(&g, s_dir, NULL, NULL, cb);
   g.sel_song = g.sel_course = 0;
   g.auto_play = automatic;
-  start_song(&g);
+  begin();
 }

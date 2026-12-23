@@ -313,7 +313,7 @@ int main(int argc, char** argv) {
   // ---- the game: a guest first, then signed in through the panel; a play, and the question after it
   OtpvCallbacks cb = {action, nullptr};
   game_init(&game, nullptr, nullptr, nullptr, cb);
-  press(0, 30);
+  settle();  // the cover it opens with
   press(OTPV_BTN_CIRCLE);
   CHECK(game.login.open && !game.entry_joined);
   press(OTPV_BTN_CROSS);

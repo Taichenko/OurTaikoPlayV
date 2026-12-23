@@ -24,6 +24,9 @@
 static int ring_count(const LoginPanel* p) { return LOGIN_ACCOUNTS + p->account_count; }
 static int on_ring(const LoginPanel* p) { return p->cursor < ring_count(p); }
 
+// LoginPanelFlow.Front: past the ring, the new account it leads on from faces the player.
+static int front(const LoginPanel* p) { return on_ring(p) ? p->cursor : LOGIN_NEW; }
+
 static void read_accounts(LoginPanel* p) { p->account_count = online_accounts(p->accounts, ONLINE_MAX_ACCOUNTS); }
 
 void login_open(LoginPanel* p) {
@@ -58,8 +61,8 @@ static void back_to_choose(LoginPanel* p, const char* message) {
 
 LoginAct login_update(LoginPanel* p, float dt_sec) {
   p->shown_sec += dt_sec;
-  if (on_ring(p) && !p->dragging) {
-    const float left = ahead(p, (float)p->cursor);
+  if (!p->dragging) {
+    const float left = ahead(p, (float)front(p));
     p->turned += fabsf(left) < 0.002f ? left : left * (1.0f - expf(-14.0f * dt_sec));
   }
   if (p->stage == LOGIN_CHOOSE) return LOGIN_NOTHING;
@@ -83,7 +86,7 @@ LoginAct login_update(LoginPanel* p, float dt_sec) {
 static LoginAct cancel(LoginPanel* p) {
   online_login_cancel();
   back_to_choose(p, "");
-  return LOGIN_DON;
+  return LOGIN_KA;
 }
 
 static LoginAct move(LoginPanel* p, int delta) {
@@ -105,7 +108,7 @@ static LoginAct confirm(LoginPanel* p) {
   p->message[0] = 0;
   if (p->cursor == LOGIN_GUEST) {
     online_use_guest();
-    return LOGIN_JOINED;
+    return LOGIN_GUEST_JOINED;
   }
   if (p->cursor == LOGIN_NEW) {
     p->cursor = ring_count(p);
@@ -123,8 +126,9 @@ static LoginAct confirm(LoginPanel* p) {
 
 LoginAct login_input(LoginPanel* p, uint32_t pressed) {
   if (pressed & OTPV_BTN_CROSS) {
-    if (p->stage == LOGIN_WORKING) return LOGIN_NOTHING;
-    if (p->stage != LOGIN_CHOOSE) return cancel(p);
+    // LoginPanelFlow.Back: a sign-in under way and the question after one are not left this way.
+    if (p->stage == LOGIN_WAITING) return cancel(p);
+    if (p->stage != LOGIN_CHOOSE) return LOGIN_NOTHING;
     p->open = 0;
     return LOGIN_CLOSED;
   }
@@ -158,7 +162,7 @@ static void by_depth(const LoginPanel* p, int order[LOGIN_ACCOUNTS + ONLINE_MAX_
 }
 
 LoginAct login_tap(LoginPanel* p, int x, int y) {
-  if (panel_hit(x, y, 1514, 192, 60, 60)) return login_input(p, OTPV_BTN_CROSS);
+  if (p->stage == LOGIN_CHOOSE && panel_hit(x, y, 1514, 192, 60, 60)) return login_input(p, OTPV_BTN_CROSS);
   if (p->stage == LOGIN_WAITING && panel_hit(x, y, RIGHT_X, 836, RIGHT_W, 64)) return cancel(p);
   if (p->stage == LOGIN_ASK_SAVE)
     for (int i = 0; i < 2; ++i)
@@ -190,26 +194,43 @@ LoginAct login_tap(LoginPanel* p, int x, int y) {
   return LOGIN_KA;
 }
 
-void login_drag(LoginPanel* p, float dx, float dt_sec) {
-  if (p->stage != LOGIN_CHOOSE) return;
+// LoginPanel.DragRing: the cursor follows the pedestal nearest the front as they pass.
+LoginAct login_drag(LoginPanel* p, float dx, float dt_sec) {
+  if (p->stage != LOGIN_CHOOSE) {
+    p->dragging = 0;
+    return LOGIN_NOTHING;
+  }
   if (!p->dragging) {
     p->dragging = 1;
     p->drag_speed = 0;
   }
-  p->turned -= dx / SWIPE_PX;
-  p->drag_speed += (-dx / SWIPE_PX / dt_sec - p->drag_speed) * 0.35f;
+  const float n = (float)ring_count(p), turned = -dx / SWIPE_PX;
+  p->turned = fmodf(fmodf(p->turned + turned, n) + n, n);
+  p->drag_speed += (turned / fmaxf(dt_sec, 0.001f) - p->drag_speed) * 0.5f;
+  const int nearest = (int)lroundf(p->turned) % ring_count(p);
+  if (nearest == front(p)) return LOGIN_NOTHING;
+  p->cursor = nearest;
+  return LOGIN_KA;
 }
 
+// LoginPanel.ReleaseRing: flicked on while it was already leaving the cursor's pedestal, it goes to the next.
 LoginAct login_drag_end(LoginPanel* p) {
   if (!p->dragging) return LOGIN_NOTHING;
-  const int n = ring_count(p);
-  float target = roundf(p->turned);
-  if (fabsf(p->drag_speed) >= FLICK && fabsf(target - p->turned) < 0.5f)
-    target = p->drag_speed > 0 ? ceilf(p->turned) : floorf(p->turned);
-  const int item = (((int)target % n) + n) % n, moved = item != p->cursor;
   p->dragging = 0;
-  p->cursor = item;
-  return moved ? LOGIN_KA : LOGIN_NOTHING;
+  if (p->stage != LOGIN_CHOOSE) return LOGIN_NOTHING;
+  const float past = -ahead(p, (float)front(p));
+  if (fabsf(p->drag_speed) < FLICK || past * p->drag_speed <= 0) return LOGIN_NOTHING;
+  p->cursor = (front(p) + (p->drag_speed > 0 ? 1 : -1) + ring_count(p)) % ring_count(p);
+  return LOGIN_KA;
+}
+
+int login_leaves_ring(const LoginPanel* p, float* x, float* y, float* scale) {
+  if (!on_ring(p) || p->cursor == LOGIN_NEW) return 0;
+  const Pedestal at = pedestal(p, p->cursor);
+  *x = at.x;
+  *y = at.y;
+  *scale = at.scale;
+  return 1;
 }
 
 // ---------------------------------------------------------------- drawing
@@ -246,9 +267,9 @@ static void draw_ring(const LoginPanel* p, float a) {
     const int item = order[k];
     const Pedestal at = pedestal(p, item);
     const float s = at.scale, alpha = a * (0.4f + 0.6f * at.near), cy = at.y - 120 * s;
-    const int front = item == p->cursor;
-    panel_dot(at.x, at.y, 190 * s, 54 * s, with_alpha(front ? GLASS_LIT : GLASS_FAINT, alpha));
-    if (front) panel_ring(at.x, at.y, 198 * s, 60 * s, with_alpha(GLASS_ACCENT, alpha));
+    const int faces = item == front(p);
+    panel_dot(at.x, at.y, 190 * s, 54 * s, with_alpha(faces ? GLASS_LIT : GLASS_FAINT, alpha));
+    if (faces) panel_ring(at.x, at.y, 198 * s, 60 * s, with_alpha(GLASS_ACCENT, alpha));
     if (item == LOGIN_NEW) {
       panel_dot(at.x, cy, 150 * s, 150 * s, with_alpha(GLASS_FAINT, alpha));
       panel_ring(at.x, cy, 150 * s, 150 * s, with_alpha(GLASS_ACCENT, alpha));
@@ -258,7 +279,7 @@ static void draw_ring(const LoginPanel* p, float a) {
       emblem(at.x, cy, 160 * s, item == LOGIN_GUEST ? "客" : p->accounts[item - LOGIN_ACCOUNTS].nickname, alpha);
     }
   }
-  const int shown = on_ring(p) ? p->cursor : LOGIN_NEW;
+  const int shown = front(p);
   char note[80] = "";
   const char* name = shown == LOGIN_GUEST ? "游客游玩" : "登录其他账号";
   if (shown == LOGIN_GUEST) snprintf(note, sizeof note, "仅本次");
@@ -268,8 +289,8 @@ static void draw_ring(const LoginPanel* p, float a) {
   }
   sel_text_fit(RING_X, 694 + 36 * 0.8f, 36, 370, with_alpha(GLASS_INK, a), 0, name);
   sel_text_fit(RING_X, 752 + 22 * 0.8f, 22, 370, with_alpha(GLASS_MUTED, a), 0, note);
-  for (int side = -1; side <= 1; side += 2) {
-    const float cx = side < 0 ? 382 : 850, tip = cx + 6 * (float)side;
+  for (int side = -1; side <= 1 && p->stage == LOGIN_CHOOSE; side += 2) {
+    const float cx = side < 0 ? 382 : 850, tip = cx + 7 * (float)side;
     panel_box(cx - 28, 696, 56, 56, 18, with_alpha(GLASS_FAINT, a));
     panel_stroke(tip, 724, 18, 3, side < 0 ? 45 : 135, with_alpha(GLASS_MUTED, a));
     panel_stroke(tip, 724, 18, 3, side < 0 ? -45 : -135, with_alpha(GLASS_MUTED, a));
@@ -300,8 +321,7 @@ static void draw_code(const LoginPanel* p, float a) {
     x = RIGHT_X + RIGHT_W * 0.5f - width * 0.5f;
     for (int i = 0; i < n; ++i) {
       const char one[2] = {code[i], 0};
-      gfx_set_font(ui_font_pick(code));
-      const float w = code[i] == ' ' ? 20 : gfx_text_width(64 / 36.0f, one) * 2;
+      const float w = code[i] == ' ' ? 20 : sel_text_width(64, one);
       if (pass) sel_text_c(x + w * 0.5f, 644 + 64 * 0.8f, 64, ink, 0, one);
       x += w + 8;
     }
@@ -318,8 +338,8 @@ void login_draw(const LoginPanel* p) {
   label(LEFT_X, 198, 48, 1100, ink, "1P：选择游玩账号");
   label(LEFT_X, 282, 26, 540, muted, "本机账号");
   gfx_rect(DSX(917), DSY(290), DSW(2), DSH(530), with_alpha(GLASS_LINE, a));
-  panel_box(1514, 192, 60, 60, 18, with_alpha(GLASS_FAINT, a));
-  for (int i = -1; i <= 1; i += 2) {
+  if (p->stage == LOGIN_CHOOSE) panel_box(1514, 192, 60, 60, 18, with_alpha(GLASS_FAINT, a));
+  for (int i = -1; i <= 1 && p->stage == LOGIN_CHOOSE; i += 2) {
     const float d = 14 * 0.70710678f;
     panel_stroke(1544 - d, 222 - d * (float)i, 28, 3, 45 * (float)i, muted);
   }

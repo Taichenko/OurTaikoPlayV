@@ -31,15 +31,19 @@ typedef struct {
   QrCode qr;
 } LoginPanel;
 
-typedef enum { LOGIN_NOTHING, LOGIN_KA, LOGIN_DON, LOGIN_CLOSED, LOGIN_JOINED } LoginAct;
+// LOGIN_GUEST_JOINED: at once, on the press.
+typedef enum { LOGIN_NOTHING, LOGIN_KA, LOGIN_DON, LOGIN_CLOSED, LOGIN_JOINED, LOGIN_GUEST_JOINED } LoginAct;
 
 void login_open(LoginPanel* p);
 // Each frame; LOGIN_JOINED once somebody plays.
 LoginAct login_update(LoginPanel* p, float dt_sec);
 LoginAct login_input(LoginPanel* p, uint32_t pressed);
 LoginAct login_tap(LoginPanel* p, int x, int y);
-void login_drag(LoginPanel* p, float dx, float dt_sec);
+LoginAct login_drag(LoginPanel* p, float dx, float dt_sec);
 LoginAct login_drag_end(LoginPanel* p);
+// LoginPanel.LeavePedestal: where the Don of whoever just joined stood, and how large; 0 when it was not one
+// of the ring's.
+int login_leaves_ring(const LoginPanel* p, float* x, float* y, float* scale);
 void login_draw(const LoginPanel* p);
 
 #ifdef __cplusplus

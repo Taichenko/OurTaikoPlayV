@@ -1,17 +1,29 @@
 # OurTaikoPlayV 当前待办清单
 
-更新时间：2026-12-23 06:0x（macOS）
-当前快照：`build/vita/OurTaikoPlayV.vpk`，64,562,717 字节，SHA-256 `9cb5cbb8808ef53a082903cdabd2045fc023b64a82539fc1d2f82e4863809197`
+更新时间：2026-12-23 06:5x（macOS）
+当前快照：`build/vita/OurTaikoPlayV.vpk`，64,552,568 字节，SHA-256 `d2761ff3d5ca28faf7ed8ba5091d4762f034abb871639c514906bd42063ae248`
 （macOS 构建，已在 Vita3K 里启动；未上真机）
 
 决定：不做双人界面；过长文字保持等比缩小。
+
+自动回归基准：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
+
+## 第二十二轮：线性光、描边、各画面逐帧核对（2026-12-23 06:5x，见 pc28/README.md 同名小节）
+
+- [x] 所有画面按线性光混合，文字描边与上游同宽，按字号缓存字形
+- [x] 入口、选曲、难度、演奏、暂停、结算的动画逐帧核对并修正
+- [x] 登录 / 搜索面板的毛玻璃；设置面板的上游底色
+- [x] 图片在遮幕下预读，难度面板和结算演出不再停顿
+- [ ] 真机：伽马表面、毛玻璃、读图停顿、帧率
+- [ ] 分类背景第一次出现、面板文字第一次生成时的停顿
+- [ ] 名牌动画图层；在线封面与 JPEG 封面；登录过期提示；练习模式的暂停选项；账号圈上的咚酱静止像
 
 ## 第二十一轮：选曲背景条纹、加载过场逐帧还原（2026-12-23 06:0x，见 pc28/README.md 同名小节）
 
 - [x] 选曲背景滚动到接缝时的横条纹
 - [x] 加载过场：左右幕布、线性光混合、描边、右侧角色曲线、图片预读；66 帧与计算出的上游基准对比
 - [x] 歌曲倒计时改为幕布完全打开后两秒
-- [ ] 其他画面的半透明混合（线性光）和大字描边宽度
+- [x] 其他画面的半透明混合（线性光）和大字描边宽度（第二十二轮）
 - [ ] 真机：GPU 伽马表面（日志 `OTPV_LINEAR`）、过场帧率
 - [ ] 有 Unity 许可证后，用真正的 Unity 画面替换计算出的基准
 
@@ -24,7 +36,7 @@
 - [x] 每帧 CPU：Don 蒙皮、文字合批、图片查找
 - [ ] 用真实账号授权一次，确认登录、账号保存和投票
 - [ ] 真机：帧率、下载速度、键盘、`account.dat` 与本机绑定
-- [ ] 剩余停顿：结尾图片、选曲分类首次显示、难度面板、进入选曲 / 入口的第一帧
+- [x] 剩余停顿：难度面板、结算（第二十二轮）；其余见第二十二轮
 - [ ] MP3 歌曲、封面、歌词、成绩上传
 
 ## 第十九轮：选曲、难度、过场、结算、菜单音乐、入口（2026-12-23 02:3x，见 pc28/README.md 同名小节）
@@ -34,14 +46,14 @@
 - [x] 菜单与结算 BGM、选曲试听；入口加入与模式板（仅已有功能）
 - [x] 文字按上游规则选字体（zh.ttf、faces.bin）
 - [ ] 真机：新的流式音频引擎、`refresh_fonts` 重开字体时的停顿、三个字体的内存
-- [ ] 按字号缓存字形，替代 vita2d_font（现在小字放大后发虚）
+- [x] 按字号缓存字形，替代 vita2d_font（第二十二轮）
 - [x] 音频 / 判定偏移设置，以及结算页的校准按钮（第二十轮）
 
 ## 第十八轮：Mine / AdLib / Kadon 与音符表情（2026-12-23 01:4x，见 pc28/README.md 同名小节）
 
 - [x] Mine `C`、AdLib `F`、Kadon `G` 的解析、判定、绘制和音效
 - [x] 大音符张嘴 / 闭嘴方向、气球音符表情；漏掉的音符不显示不可；大玉自己的破裂音效
-- [ ] 纵向 `#SCROLL` 时连打条转向尾部（NoteLaneRenderer.RollTurn）
+- [x] 纵向 `#SCROLL` 时连打条转向尾部（第二十二轮）
 - [ ] 同一帧内两色按键的真实先后
 
 ## 第十七轮：谱面分歧、#LANE_ALPHA、BGIMAGE、车道层级（2026-12-23 01:4x，见 pc28/README.md 同名小节）
@@ -52,7 +64,7 @@
 - [x] 判定改为咚 / 咔分队列；漏掉的音符继续滚出车道；音符文字按 NoteMoji
 - [x] 车道不再裁剪，判定光圈在封面之上；ModifierBadges 与 prefab 一致
 - [ ] BGMOVIE；暂停菜单的背景图开关；WebP
-- [ ] 自动演奏连打 30 次 / 秒（会改变基线 rolls）
+- [x] 自动演奏连打 30 次 / 秒（第二十二轮，基线 rolls 已更新）
 - [ ] 连打计分的精确时长（TJAParser ScoreDuration）
 - [ ] 真机：BGIMAGE 解码与缩小、去掉车道裁剪后的画面
 
@@ -61,7 +73,7 @@
 - [x] 入口 EntryIn → EntryLoop 与跃入轨迹、名牌；选曲 SelectLoop 与选项 PanelUp / PanelDown
 - [x] 结算 Normal / MissNormal → Miss6，0.865 倍；去掉没有依据的跳动和底图交替
 - [x] 结尾 FullCombo（DonLaneDriver.OnEnding），结尾期间继续驱动动作
-- [ ] 入口名牌 200 ms 淡入；登录面板的 DonEntrance
+- [x] 入口名牌 200 ms 淡入；登录面板的 DonEntrance（第二十二轮）
 - [ ] 真机：菜单里 don3d_prepare 的开销
 
 ## 第十五轮：3D Don 逐像素深度与 DonComposite（2026-12-23 01:2x，见 pc28/README.md 同名小节）
@@ -109,7 +121,7 @@
 
 ## 第十一轮：演奏界面保真（2026-12-23 05:1x，见 pc28/README.md 05:1x 小节）
 
-- [x] crowd 不可见根因：otanim 坐标为视图中心基准，改为围绕下带中心绘制（满槽 gauge>=10000）
+- [x] （已作废：上游把 crowd 画在屏幕外，第二十二轮移除）crowd 不可见根因：otanim 坐标为视图中心基准，改为围绕下带中心绘制（满槽 gauge>=10000）
 - [x] 魂槽 pending CellFade（1p_bar_fade/bar_clear_fade/bar_clear_transition_fade，450 ms，solid 隐藏新格）
 - [x] 彩虹按 SoulRainbow*.anim 精确 A/B 帧与 alpha（0.6 s 入场 + 0.6 s 循环、75 ms/帧）
 - [x] DrumrollCounter 生命周期 2.698 s、alpha 2.532→2.698；爆气球计数显示 0
@@ -126,7 +138,7 @@
 
 - [x] ending_bake 曲线 n 改为去重后数量（832/1352 条此前越界读相邻数组 → 抽搐）；烘焙自检 0 不匹配
 - [x] Ending 全通道按原版 Infinity 切线做 step 采样（源数据为常量插值）
-- [x] 演奏界面补 crowd/common_0 full/release（满槽按拍数播放、离满槽播 release）
+- [x] （已作废，同上）演奏界面补 crowd/common_0 full/release（满槽按拍数播放、离满槽播 release）
 - [ ] 演奏界面继续核对：HUD 逐 prefab、renda 连打角色、GOGO/烟花、气球/连打计数位置等
 
 ## 第九轮：按源码消除“猜”的公式与数据（2026-12-23 04:2x，见 pc28/README.md 04:2x 小节）
@@ -140,7 +152,7 @@
 - [x] BALLOON 缺省 5、显式 0 保留（tja.cpp/songlib.cpp）
 - [x] （第十九轮）选曲轮盘/光标 CubicOut 动画、CourseFade 400/483ms、UraChange 1500/450ms
 - [ ] 结算魂槽美术比例、TimingPage 直方图、Don 弹跳；演奏 HUD 逐 prefab 核对
-- [ ] Stage crowd/renda；TJA 分支路线计数影响魂槽/计分
+- [x] Stage renda（第十二轮）；crowd 上游不显示（第二十二轮）；TJA 分支（第十七轮）
 
 ## 第八轮：未吹完气球永久停留修复（2026-12-23 04:0x，见 pc28/README.md 04:0x 小节）
 

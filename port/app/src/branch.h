@@ -47,7 +47,9 @@ int branch_gauge_route(const OtpvBranchPlay* p, const OtpvNote* n);
 // PlaySession.DisplayBranchAt: the lane label's route; common measures show Normal.
 int branch_display_at(const OtpvLoadedChart* c, double ms);
 
-int branch_gogo_at(const OtpvLoadedChart* c, double ms);
+// PlaySession.GogoStateAt: whether GOGO is on, and in `start_ms` (may be NULL) when it last started, also once
+// it is over; far in the past when it never has.
+int branch_gogo_at(const OtpvLoadedChart* c, double ms, double* start_ms);
 double branch_bpm_at(const OtpvLoadedChart* c, double ms);
 double branch_beat_at(const OtpvLoadedChart* c, double ms);
 // LaneAlpha.At on the routes played: 0..1.

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Bake the play-HUD clips whose values the port samples directly from OurTaikoPlay's Unity
 curve data (Generated/Clips): PlayScoreRank's rank badge drift (m_Alpha and
-m_AnchoredPosition.y on the prefab's ScoreRank image, 60 fps keys for 2.6833 s).
+m_AnchoredPosition.y on the prefab's ScoreRank image, 60 fps stepped keys for 2.6833 s, and its
+scale).
 
 Output: port/app/src/play_clips.h
 """
@@ -16,11 +17,19 @@ OUT = os.path.join(APP_SRC, "play_clips.h")
 WANT = [
     ("otpv_play_rank_alpha", "PlayScoreRank", "ScoreRank", "m_Alpha"),
     ("otpv_play_rank_y", "PlayScoreRank", "ScoreRank", "m_AnchoredPosition.y"),
+    ("otpv_play_rank_scale", "PlayScoreRank", "ScoreRank", "scale.x"),
 ]
 
 
 def curve(clip, path, attr):
     t = open(os.path.join(CLIPS, clip + ".anim"), encoding="utf-8", errors="replace").read()
+    if attr == "scale.x":
+        i = t.index("  m_ScaleCurves:")
+        body = t[i:t.index("\n  m_", i + 8)]
+        for blk in re.split(r"\n  - curve:", body)[1:]:
+            if ("path: " + path + "\n") in blk + "\n":
+                ks = re.findall(r"time: ([-\d.eE+]+)\n\s*value: \{x: ([-\d.eE+]+)", blk)
+                return [(float(a), float(b)) for a, b in ks]
     for sec in ("m_FloatCurves", "m_EditorCurves"):
         i = t.find("  " + sec + ":")
         if i < 0:

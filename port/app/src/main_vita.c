@@ -18,6 +18,7 @@
 #include "online.h"
 #include "skin.h"
 #include "stage.h"
+#include "text.h"
 #include "ui_font.h"
 #include "don3d.h"
 
@@ -67,7 +68,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       if (!audio_song_has_bgm()) audio_play_sfx(SFX_TICK_BAR);
       break;
     case OTPV_ACT_START_SONG:
-      audio_song_load(ogg_path, offset_ms);
+      audio_song_load(ogg_path, offset_ms, score);
       break;
     case OTPV_ACT_STOP_SONG:
       audio_song_stop();
@@ -238,7 +239,7 @@ int main(void) {
     if (keyboard_up()) edge = 0;
     edge |= bench_input(&g_game, &prev_btn);
 
-    const int use_audio_clk = (g_game.screen == OTPV_SCREEN_PLAY && !g_game.paused);
+    const int use_audio_clk = (g_game.screen == OTPV_SCREEN_PLAY && !g_game.paused && g_game.song_running);
     g_game.held = map_buttons(prev_btn);
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     const uint64_t frame_us = sceKernelGetProcessTimeWide();
@@ -259,6 +260,7 @@ int main(void) {
     const uint64_t prepare_us = sceKernelGetProcessTimeWide();
     game_prepare(&g_game);
     const uint64_t draw_us = sceKernelGetProcessTimeWide();
+    text_frame();
     gfx_vita_begin();
     game_render(&g_game);
     const uint64_t done_us = sceKernelGetProcessTimeWide();
@@ -278,6 +280,7 @@ int main(void) {
   game_fini(&g_game);
   stage_shutdown();
   don3d_shutdown();
+  text_free();
   gfx_vita_fini();
   audio_fini();
   sceKernelExitProcess(0);

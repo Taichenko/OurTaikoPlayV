@@ -6,13 +6,15 @@
 #include "../src/curtain.h"
 #include "../src/gfx.h"
 #include "../src/skin.h"
+#include "../src/text.h"
 #include "../src/ui_font.h"
 
 void gfx_soft_clear(uint32_t color);
 int gfx_soft_save_png(const char* path);
 
-// draw.h: game.c has it, which is not in this test.
-uint32_t white_a(float a) { return OTPV_RGBA(255, 255, 255, (uint32_t)(a * 255.0f + 0.5f)); }
+// draw.h: game.c has them, which is not in this test.
+uint32_t with_alpha(uint32_t c, float a) { return (c & 0xFFFFFFu) | (uint32_t)((float)(c >> 24) * a + 0.5f) << 24; }
+uint32_t white_a(float a) { return with_alpha(0xFFFFFFFFu, a); }
 
 int main(int argc, char** argv) {
   if (argc < 6) return 2;
@@ -31,11 +33,13 @@ int main(int argc, char** argv) {
   for (int opening = 0; opening < 2; ++opening)
     for (int i = 0; i <= 32; ++i) {
       gfx_soft_clear(OTPV_RGB(60, 120, 200));
+      text_frame();
       curtain_draw((float)i / 60.0f, opening);
       snprintf(path, sizeof path, "%s/%s%02d.png", argv[1], opening ? "open" : "close", i);
       failed |= !gfx_soft_save_png(path);
     }
   curtain_free();
+  text_free();
   skin_shutdown();
   return failed;
 }

@@ -183,7 +183,7 @@ static void kadons(const char* iroha) {
     g.sel_song = 0;
     g.auto_play = automatic;
     for (int i = 0; i < g.songs[0].num_courses; ++i) if (g.songs[0].courses[i].course_id == 3) g.sel_course = i;
-    start_song(&g);
+    begin();
     int kadon = 0;
     for (int i = 0; i < g.chart.note_count; ++i) kadon += g.chart.notes[i].kind == OTPV_NOTE_KADON;
     want("IrohaUta: Kadons", kadon, 4);

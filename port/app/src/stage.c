@@ -12,33 +12,29 @@ static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
 static Otanim* g_header = NULL;
 static Otanim* g_header_clear = NULL;
 static Otanim* g_scene = NULL;
-static Otanim* g_scene_clear = NULL;
+static Otanim* g_scene_clear_clip = NULL;
 static Otanim* g_footer = NULL;
-static Otanim* g_crowd_full = NULL;
-static Otanim* g_crowd_release = NULL;
 static Otanim* g_dancers[5] = {NULL, NULL, NULL, NULL, NULL};
 static int g_tried_header = 0, g_tried_scene = 0, g_tried_footer = 0, g_tried_header_clear = 0;
 static int g_tried_scene_clear = 0;
-static double g_scene_clear_t0 = 0.0;  // song seconds the current clear scene started at
-static float g_clear_prev = 0.0f;      // previous frame's clear alpha (rising-edge detection)
-// Crowd (StageBandView: ClearClip "full", release clip "release"): shown while the gauge is full,
-// its beats count since the full state changed (Bpm), release plays out while beats <= its length.
-static int g_crowd_tried = 0, g_crowd_was_full = 0, g_crowd_showing = 0;
-static double g_crowd_beats = 0.0, g_crowd_prev_s = NAN;
+static double g_scene_clear_t0 = 0.0;  // when on the frames' clock the clear scene started
+static int g_scene_clear = 0;
 
 // ---- StageRendaView.cs: what a drumroll hit throws -----------------------------------------
 // renda/common_0 has six one-shot clips hit_0..hit_5 (60 fps, 1.72..2.23 s). Each hit plays a
 // random clip once over the whole 1920x1080 play area at a random offset within the catalog's
-// hit spread (common_0: [375, 15]); any number can be out at once, the newest on top.
+// hit spread (common_0: [375, 15]); any number can be out at once, the newest on top:
+// an autoplayed drumroll throws 30 a second.
 #define RENDA_CLIPS 6
-#define RENDA_SLOTS 24
+#define RENDA_SLOTS 72
 static Otanim* g_renda[RENDA_CLIPS];
 static int g_renda_tried = 0;
 static double g_renda_start[RENDA_SLOTS];
 static int g_renda_clip[RENDA_SLOTS];
 static float g_renda_dx[RENDA_SLOTS], g_renda_dy[RENDA_SLOTS];
-static int g_renda_next = 0;
+static int g_renda_next = 0;  // the slots go round, so from here on they are in the order thrown
 static double g_renda_now = 0.0;
+static double g_renda_last = -1.0;
 static unsigned int g_renda_seed = 0x9E3779B9u;
 
 static unsigned int renda_rand(void) {
@@ -67,7 +63,8 @@ static void renda_load(void) {
 }
 
 void stage_renda_hit(void) {
-  if (!g_dir[0]) return;
+  if (!g_dir[0] || g_renda_last == g_renda_now) return;  // at most one a frame
+  g_renda_last = g_renda_now;
   if (!g_renda_tried) renda_load();
   int pick = -1;
   const int first = (int)(renda_rand() % (unsigned)RENDA_CLIPS);
@@ -105,7 +102,6 @@ static int g_dn_members = 0;
 static int g_dn_least = 3;  // leadFirst false: DancerTroupe.MinDancers
 static int g_dn_active = 0;
 static double g_dn_now = NAN, g_dn_clock = 0.0, g_dn_frame = 0.0, g_dn_rate = 0.0;
-static double g_dn_shown = NAN;
 static int g_dn_frames[DN_MAX];
 static int g_dn_ready = 0;
 
@@ -151,7 +147,6 @@ static void dn_restart(void) {
   g_dn_frame = 0.0;
   g_dn_rate = 0.0;
   g_dn_active = 0;
-  g_dn_shown = NAN;
   dn_assemble(g_dn_least);
 }
 static void dn_advance(double time, double bpm) {
@@ -235,18 +230,10 @@ void stage_shutdown(void) {
   otanim_free(g_header); g_header = NULL; g_tried_header = 0;
   otanim_free(g_header_clear); g_header_clear = NULL; g_tried_header_clear = 0;
   otanim_free(g_scene); g_scene = NULL; g_tried_scene = 0;
-  otanim_free(g_scene_clear); g_scene_clear = NULL; g_tried_scene_clear = 0;
-  g_scene_clear_t0 = 0.0; g_clear_prev = 0.0f;
+  otanim_free(g_scene_clear_clip); g_scene_clear_clip = NULL; g_tried_scene_clear = 0;
   otanim_free(g_footer); g_footer = NULL; g_tried_footer = 0;
-  otanim_free(g_crowd_full); g_crowd_full = NULL;
-  otanim_free(g_crowd_release); g_crowd_release = NULL;
-  g_crowd_tried = 0; g_crowd_was_full = 0; g_crowd_showing = 0;
-  g_crowd_beats = 0.0; g_crowd_prev_s = NAN;
   for (int i = 0; i < RENDA_CLIPS; ++i) { otanim_free(g_renda[i]); g_renda[i] = NULL; }
   g_renda_tried = 0;
-  g_renda_next = 0;
-  g_renda_now = 0.0;
-  for (int i = 0; i < RENDA_SLOTS; ++i) g_renda_start[i] = -1e12;
   for (int i = 0; i < 5; ++i) {
     otanim_free(g_dancers[i]);
     g_dancers[i] = NULL;
@@ -254,7 +241,16 @@ void stage_shutdown(void) {
   }
   g_dn_ready = 0;
   g_dn_members = 0;
-  g_dn_active = 0;
+  stage_restart();
+}
+
+void stage_restart(void) {
+  g_scene_clear = 0;
+  for (int i = 0; i < RENDA_SLOTS; ++i) g_renda_start[i] = -1e12;
+  g_renda_next = 0;
+  g_renda_now = 0.0;
+  g_renda_last = -1.0;
+  dn_restart();
 }
 
 int stage_load_step(void) {
@@ -269,17 +265,13 @@ int stage_load_step(void) {
     g_scene = otanim_load(g_dir, "scene/common_0", "normal");
     g_tried_scene = 1;
   } else if (!g_tried_scene_clear) {
-    g_scene_clear = otanim_load(g_dir, "clear/common_0", "clear");
+    g_scene_clear_clip = otanim_load(g_dir, "clear/common_0", "clear");
     g_tried_scene_clear = 1;
   } else if (!g_dn_ready) {
     dn_load_rigs();
   } else if (!g_tried_footer) {
     g_footer = otanim_load(g_dir, "footer/common_0", "normal");
     g_tried_footer = 1;
-  } else if (!g_crowd_tried) {
-    g_crowd_full = otanim_load(g_dir, "crowd/common_0", "full");
-    g_crowd_release = otanim_load(g_dir, "crowd/common_0", "release");
-    g_crowd_tried = 1;
   } else if (!g_renda_tried) {
     renda_load();
   } else {
@@ -288,16 +280,15 @@ int stage_load_step(void) {
   return 1;
 }
 
-void stage_draw(double seconds, double bpm, double gauge_ratio) {
-  stage_draw_ex(seconds, bpm, gauge_ratio, 0.0f, 0, 0);
+// One-shot clips stay for all their frames, the last one held to its end.
+static double held_end(const Otanim* a, double seconds) {
+  return fmin(seconds, (otanim_frame_count(a) - 1) / (double)otanim_fps(a));
 }
 
-void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_alpha, int is_clear,
-                   int is_full) {
+void stage_draw(const StageView* v) {
   if (!g_dir[0]) return;
-  if (clear_alpha < 0.0f) clear_alpha = 0.0f;
-  if (clear_alpha > 1.0f) clear_alpha = 1.0f;
-  g_renda_now = seconds;
+  const float clear_alpha = fminf(1.0f, fmaxf(0.0f, v->clear_alpha));
+  g_renda_now = v->now;
   while (stage_load_step()) {}  // the loading screen has usually done it
 
   // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
@@ -309,94 +300,52 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
                         OTPV_RGBA(255, 255, 255, 255));
   }
 
-  // Header band (1920x276 design = screen 0,2 960x138). StageBandView.cs keeps the normal layers
-  // and the clear overlay resident from Use(): stage_load_step has loaded both clips of
-  // header/common_0, so crossing the clear line never parses a file mid-frame.
-  // StageBandView: the header set common_0 is syncClear=true (catalog.json), so its clear clip
-  // stays in phase with the normal layers -- both sample at Seconds, not from the clear start.
-  // The normal layers hide once the clear overlay is fully opaque.
-  if (clear_alpha > 0.0f && g_clear_prev <= 0.0f) g_scene_clear_t0 = seconds;
-  g_clear_prev = clear_alpha;
+  // Header band (1920x276 design = screen 0,2 960x138). Its set common_0 is syncClear (catalog.json): the
+  // clear clip runs along with the normal one, which goes once the other covers it (StageBandView.Show).
   if (!g_picture && g_header && clear_alpha < 1.0f)
-    otanim_draw(g_header, seconds, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f);
+    otanim_draw(g_header, v->now, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f, v->header_shade);
   if (!g_picture && g_header_clear && clear_alpha > 0.0f)
-    otanim_draw(g_header_clear, seconds, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha);
+    otanim_draw(g_header_clear, v->now, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha, v->header_shade);
 
-  // Festival scene (LOWER: design y 540..1080 = screen y 272..542). StageView sets scene.Cleared
-  // with the player's clear flag; StageBandView replaces the normal clip with the clear file's
-  // "clear" clip (clear/common_0.otanim) over the same 0.25 s fade. common_0 has no syncClear,
-  // so the clear clip runs from its own start (ClearSeconds) and restarts after a full fade-out.
+  // Festival scene (LOWER: design y 540..1080 = screen y 272..542). clear/common_0 is not syncClear: its
+  // clip runs from the moment the line was crossed, and starts over once it has faded out.
+  if (v->is_clear && !g_scene_clear) {
+    g_scene_clear = 1;
+    g_scene_clear_t0 = v->now;
+  }
+  if (!v->is_clear && clear_alpha <= 0.0f) g_scene_clear = 0;
   if (!g_picture && g_scene && clear_alpha < 1.0f)
-    otanim_draw(g_scene, seconds, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f);
-  if (!g_picture && g_scene_clear && clear_alpha > 0.0f)
-    otanim_draw(g_scene_clear, fmax(0.0, seconds - g_scene_clear_t0), 0.0f, 272.0f, 960.0f, 270.0f,
-                clear_alpha);
+    otanim_draw(g_scene, v->now, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f, 1.0f);
+  if (!g_picture && g_scene_clear_clip && g_scene_clear && clear_alpha > 0.0f)
+    otanim_draw(g_scene_clear_clip, v->now - g_scene_clear_t0, 0.0f, 272.0f, 960.0f, 270.0f, clear_alpha, 1.0f);
 
   // Drumroll hits (StageRendaView): each active one-shot clip plays from its own start over the
   // full 1920x1080 play area; anchoredPosition (dx,dy) moves it right/up in design units.
-  if (g_renda_tried) {
-    for (int i = 0; i < RENDA_SLOTS; ++i) {
-      Otanim* a = g_renda[g_renda_clip[i]];
-      if (!a) continue;
-      const double age = seconds - g_renda_start[i];
-      if (age < 0.0) continue;
-      const float fps = otanim_fps(a);
-      const double dur = fps > 0.0f ? (double)(otanim_frame_count(a) - 1) / (double)fps : 0.0;
-      if (age >= dur) continue;
-      otanim_draw(a, age, g_renda_dx[i] * 0.5f, 2.0f - g_renda_dy[i] * 0.5f, 960.0f, 540.0f, 1.0f);
-    }
+  for (int k = 0; k < RENDA_SLOTS && g_renda_tried; ++k) {
+    const int i = (g_renda_next + k) % RENDA_SLOTS;
+    Otanim* a = g_renda[g_renda_clip[i]];
+    if (!a) continue;
+    const double age = v->now - g_renda_start[i];
+    if (age < 0.0 || age > otanim_frame_count(a) / (double)otanim_fps(a)) continue;
+    otanim_draw(a, held_end(a, age), g_renda_dx[i] * 0.5f, 2.0f - g_renda_dy[i] * 0.5f, 960.0f, 540.0f, 1.0f, 1.0f);
   }
 
-  // Dancers (DancerTroupeView.cs): CountFor(gauge relative to the clear line, clear). The
-  // troupe's own clock only runs forward; a song restart (seconds jumps back) builds it anew.
-  if (g_dn_members > 0) {
-    const float g = (float)gauge_ratio;
-    const int want = is_clear ? 5
-        : (int)fmax(3.0f, fmin(5.0f, floorf(2.0f * g + 3.0f)));
-    if (!isnan(g_dn_shown) && seconds < g_dn_shown - 1e-6) dn_restart();
-    g_dn_shown = seconds;
-    dn_advance(seconds, bpm);
+  // Dancers (DancerTroupeView.cs): CountFor(gauge relative to the clear line, clear). They come with the
+  // chart's clock and go by it. The first to come is drawn last, over the others.
+  if (g_dn_members > 0 && v->running) {
+    const int want = v->is_clear ? 5 : (int)fmax(3.0, fmin(5.0, floor(2.0 * v->gauge_ratio + 3.0)));
+    dn_advance(v->song, v->bpm);
     dn_assemble(want);
-    for (int i = 0; i < g_dn_active; ++i) {
+    for (int i = g_dn_members - 1; i >= 0; --i) {
       const int frame = dn_frame_of(i);
       if (frame < 0 || !g_dancers[i]) continue;
-      const float fps = otanim_fps(g_dancers[i]);
-      const double t = fps > 0.0f ? (double)frame / (double)fps : 0.0;
-      otanim_draw(g_dancers[i], t, 0.0f, 2.0f, 960.0f, 540.0f, 1.0f);
+      otanim_draw(g_dancers[i], (frame + 0.5) / otanim_fps(g_dancers[i]), 0.0f, 2.0f, 960.0f, 540.0f, 1.0f, 1.0f);
     }
   }
 
   // Footer sparkles over the scene (LOWER)
-  if (g_footer) otanim_draw(g_footer, seconds, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f);
+  if (g_footer) otanim_draw(g_footer, v->now, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f, 1.0f);
 
-  // Crowd (StageView: crowd.Cleared = GaugeFull; Bpm = bpm>0?bpm:120; StageBandView's release
-  // path): the full clip plays on the beat count while the gauge is full; leaving full resets the
-  // beats and plays "release" while the beat counter has not passed the release clip's length.
-  {
-    double delta = 0.0;
-    if (!isnan(g_crowd_prev_s) && seconds > g_crowd_prev_s) delta = seconds - g_crowd_prev_s;
-    g_crowd_prev_s = seconds;
-    const int full = is_full ? 1 : 0;
-    if (full != g_crowd_was_full) g_crowd_beats = 0.0;
-    else g_crowd_beats += delta * (bpm > 0.0 ? bpm : 120.0) / 60.0;
-    if (full && !g_crowd_was_full) g_crowd_showing = 1;
-    double release_len = 0.0;
-    if (g_crowd_release) {
-      const float fps = otanim_fps(g_crowd_release);
-      release_len = fps > 0.0f ? (double)otanim_frame_count(g_crowd_release) / (double)fps : 0.0;
-    }
-    if (!full) {
-      if (g_crowd_showing && (g_crowd_release == NULL || g_crowd_beats > release_len))
-        g_crowd_showing = 0;
-    }
-    if (g_crowd_showing) {
-      Otanim* clip = full ? g_crowd_full : g_crowd_release;
-      // The bundled crowd/common_0.otanim was baked with its fever_anim coordinates relative
-      // to the view's centre (Otanim.Sample expects view-relative points: 0,0 is the view's
-      // top-left). Drawing it around the band's centre restores the crowd the source draws
-      // (with the view box 0,0,1920,540 the points all fall off the left edge and never show).
-      if (clip) otanim_draw(clip, g_crowd_beats, 480.0f, 137.0f, 960.0f, 270.0f, 1.0f);
-    }
-    g_crowd_was_full = full;
-  }
+  // crowd/common_0 is never seen upstream: its clip "full" keeps to x -530..-395 of a view that begins at 0,
+  // and "release" is clear all through.
 }

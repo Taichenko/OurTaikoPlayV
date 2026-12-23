@@ -70,7 +70,7 @@ int audio_sfx_playing(OtSfxKind kind);
 void audio_load_skin_sounds(const char* sounds_dir);
 
 // Starts/stops song BGM from an .ogg path (NULL/missing -> silent/metronome mode).
-int audio_song_load(const char* ogg_path, double start_offset_ms);
+int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms);
 void audio_song_stop(void);
 void audio_song_pause(int paused);
 // SongEnd.Fade: the music's volume (1 to 0) while the ending plays.

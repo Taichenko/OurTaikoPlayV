@@ -22,40 +22,30 @@ void gfx_vita_end(void);
 #define OTPV_SCREEN_W 960
 #define OTPV_SCREEN_H 544
 
+// ---- colour ----
+// Upstream is a project in Unity's Linear colour space: what is see-through there mixes as light, not
+// as the values stored. So does everything here: colours and textures are given as values, read as
+// light, blended, and stored as values again.
+
 void gfx_rect(float x, float y, float w, float h, uint32_t color);
-void gfx_rect_outline(float x, float y, float w, float h, float thick, uint32_t color);
 void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color);
 void gfx_circle(float cx, float cy, float r, uint32_t color);
-void gfx_circle_outline(float cx, float cy, float r, float thick, uint32_t color);
-void gfx_grad_v(float x, float y, float w, float h, uint32_t top, uint32_t bot, int bands);
-void gfx_clip(int on, float x, float y, float w, float h);
 
-// Blend modes (matching Otanim.Blend and Unity UI Additive).
-enum {
-  GFX_BLEND_ALPHA = 0,
-  GFX_BLEND_ADD = 1,
-  GFX_BLEND_MULTIPLY = 2,
-  GFX_BLEND_SCREEN = 3,
-};
+enum { GFX_BLEND_ALPHA = 0, GFX_BLEND_ADD = 1 };
 void gfx_set_blend(int mode);
 
-// Font faces: the UI face (ResourceHanRoundedCN) and the song-title face (大江户勘亭流).
+// Font faces: the UI face (ResourceHanRoundedCN), the song-title face (大江户勘亭流) and 方正胖娃.
 enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };
-// The baseline below gfx_text's y, in ems: y is half an em above the line's middle, which lies halfway
-// between the face's ascent and descent as TextMesh Pro centres it (UiFonts/*SDF.asset).
-#define GFX_FONT_BASELINE(face) (0.5f + ((face) == GFX_FONT_UI ? 0.436f : (face) == GFX_FONT_TITLE ? 0.38f : 0.385f))
 void gfx_font_load(int face, const char* path);
-void gfx_set_font(int face);
-int gfx_font_loaded(int face);
 
-// Text drawing: UTF-8 string. `scale` 1.0 ~= 18px em tall.
-void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8);
-// The text eight times over, on a circle of radius r about (x, y): an outline for gfx_text to go on.
-void gfx_text_ring(float x, float y, float r, uint32_t color, float scale, const char* utf8);
-void gfx_text_shadow(float x, float y, uint32_t color, uint32_t shadow, float scale, const char* utf8);
-float gfx_text_width(float scale, const char* utf8);
-void gfx_text_center(float cx, float y, uint32_t color, float scale, const char* utf8);
-void gfx_text_center_shadow(float cx, float y, uint32_t color, uint32_t shadow, float scale, const char* utf8);
+// One character, `px` pixels to the em, its origin (fx, fy) into a pixel.
+typedef struct {
+  uint8_t* cover;  // w x h, 0..255, malloc'd; NULL for a blank
+  int left, top;   // of the first of them from the origin's pixel, down
+  int w, h;
+} GfxGlyph;
+int gfx_glyph(int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out);
+float gfx_glyph_advance(int face, uint32_t c);  // in ems
 
 // ---- textures (real skin PNGs) ----
 typedef struct GfxTexture GfxTexture;
@@ -67,7 +57,9 @@ GfxTexture* gfx_texture_load_mem(const void* png_data, int png_size);
 void gfx_texture_free(GfxTexture* tex);
 int gfx_texture_width(const GfxTexture* tex);
 int gfx_texture_height(const GfxTexture* tex);
-// Draw a sub-rectangle of the texture (source in texels) into a destination rectangle.
+// Draw a sub-rectangle of the texture (source in texels) into a destination rectangle. Textures are read
+// bilinearly, as upstream's. A piece shown texel for pixel that stands exactly between two pixels is put
+// on the one before, which keeps it as sharp as upstream has it from the picture at full size.
 // `tint` multiplies the texture colour (OTPV_RGB(255,255,255) = untouched; alpha in the top byte).
 void gfx_texture_draw_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh,
                          float dx, float dy, float dw, float dh, uint32_t tint);
@@ -79,30 +71,21 @@ void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float
 // uv = texture coordinates in texels (0..width, 0..height, v down); nverts is a multiple of 3.
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts,
                            uint32_t tint);
-// Reads the texture bilinearly from now on, for a picture that stretches or stops between pixels.
-void gfx_texture_smooth(GfxTexture* tex);
-// A texture of `w` x `h` colours, row by row.
+// A texture of `w` x `h` colours, row by row; `px` may be NULL for a clear one.
 GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h);
+// Writes into a part of it that nothing drawn so far has used.
+void gfx_texture_write(GfxTexture* tex, int x, int y, int w, int h, const uint32_t* px);
+// Upright pieces of one texture, together: a text.
+typedef struct { float sx, sy, sw, sh, dx, dy, dw, dh; } GfxPiece;
+void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, uint32_t tint);
 
-// One character of the current font, `px` pixels to the em, its origin (fx, fy) into a pixel.
-typedef struct {
-  uint8_t* cover;  // w x h, 0..255, malloc'd; NULL for a blank
-  int left, top;   // of the first of them from the origin's pixel, down
-  int w, h;
-  float advance;
-} GfxGlyph;
-int gfx_glyph(uint32_t c, float px, float fx, float fy, GfxGlyph* out);
-float gfx_glyph_advance(uint32_t c, float px);
-void gfx_glyph_done(void);  // lets go of what the calls keep open
-
-// ---- linear light (the song curtain) ----
-// Upstream is a project in Unity's Linear colour space: what is see-through there mixes as light, not
-// as the values stored. From begin to end, textures (white tint, any alpha) are drawn that way and
-// bilinearly into a screen of their own, which end puts in place of what was drawn before. That starts
-// as what was drawn before (`keep`), or as black, which then stays above and below the 960x540 picture.
-int gfx_linear_ready(void);  // makes that screen, between frames; 0: begin and end do nothing
-void gfx_linear_begin(int keep);
-void gfx_linear_end(void);
+// ---- frosted glass (GlassBackdrop.cs) ----
+// Asks for the picture behind a plate: the frame in which this is first called, once it is drawn, and
+// blurred. 0 in that frame, and the plate must stay out of it; 1 from the next one on.
+int gfx_glass_ready(void);
+// The picture, all of the screen at half its size; NULL where there is none (the plate is its tint).
+const GfxTexture* gfx_glass(void);
+void gfx_glass_release(void);  // no plate is up: the next one takes a new picture
 
 // Solid-colour triangles (the 3D Don's outline pass), one colour for the whole batch.
 void gfx_solid_tris(const float* xy, int nverts, uint32_t color);
@@ -131,7 +114,7 @@ void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, i
 // pixel the area begins (0..1).
 void gfx_model_end(float thickness, float fx, float fy);
 // Shows the composite with its first texel at screen (x, y), premultiplied, faded by alpha.
-void gfx_model_show(int x, int y, float alpha);
+void gfx_model_show(float x, float y, float alpha);
 
 #ifdef __cplusplus
 }

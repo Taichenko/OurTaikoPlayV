@@ -7,6 +7,7 @@
 #include "gfx.h"
 #include "skin.h"
 #include "stage.h"
+#include "text.h"
 #include "ui_font.h"
 #include "don3d.h"
 
@@ -22,8 +23,11 @@ static int noop_action(void* user, OtpvActionType act, const char* ogg, double o
 
 static void save_frame(const OtpvGame* g, const char* path) {
   game_prepare(g);
-  gfx_soft_clear(OTPV_RGB(18, 22, 42));
-  game_render(g);
+  for (int i = 0; i < 2; ++i) {  // texts settle where they are (text.c)
+    gfx_soft_clear(OTPV_RGB(0, 0, 0));
+    text_frame();
+    game_render(g);
+  }
   if (gfx_soft_save_png(path)) printf("wrote %s\n", path);
   else fprintf(stderr, "failed to write %s\n", path);
 }
@@ -81,9 +85,10 @@ int main(int argc, char** argv) {
 
   // 1) Entry: the credit rows, the join, the mode list
   press(OTPV_BTN_CIRCLE);
-  if (game.entry_joined) return 12;  // not in the first 120 ms
+  if (game.entry_joined) return 12;  // not under the cover
   run(4);
-  shot("credit_open.png");
+  shot("credit_open.png");  // under the opening cover
+  while (game.cover) run(1);
   run(20);
   shot("credit.png");
   press(OTPV_BTN_CIRCLE);
@@ -125,6 +130,7 @@ int main(int argc, char** argv) {
   if (game.settings.audio_offset_ms || game.settings.judge_offset_ms) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
   press(OTPV_BTN_CROSS);
   if (game.settings_panel.open) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  run(20);  // it fades
   // The login panel as a player with two accounts sees it; the network stays out of this program.
   game.login.open = 1;
   game.login.account_count = 2;

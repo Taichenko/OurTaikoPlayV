@@ -2,13 +2,11 @@
 
 #include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "draw.h"
 #include "menu_clips.h"
 #include "skin.h"
-#include "ui_font.h"
+#include "text.h"
 
 #define PICTURE(name) "global/rainbow_transition/" name ".png"
 // curtain_bake.py: each star in a cell of its own, and where the hint is written
@@ -27,137 +25,23 @@ static const float STARS[11][3] = {
 
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
-// ---------------------------------------------------------------- texts
-// TextMesh Pro's mobile SDF shader with the UI faces' outline material (UiFonts/*SDF Outline.mat): the
-// glyph in its colour, black for SkinUi.OutlineWidth of an em around it, both edges 1 / 0.7071 pixels
-// soft. A text is one picture, so that its outline does not show through its letters as it fades.
-#define OUTLINE_EM 0.125f
-#define EDGE 0.70710678f
-
-typedef struct {
+static struct Line {
   char text[256];
+  float cy, size, max_w;
   int error;
-  GfxTexture* tex;
-  int x, y;  // on the screen
-} TextPicture;
-static TextPicture g_title, g_subtitle, g_status;
+} g_title = {.cy = 382, .size = 64, .max_w = 1920}, g_subtitle = {.cy = 462, .size = 40, .max_w = 1920},
+  g_status = {.cy = 524, .size = 34, .max_w = 1600};
 
-static uint32_t next_char(const char** at) {
-  const uint8_t* p = (const uint8_t*)*at;
-  uint32_t c = *p++;
-  if (c >= 0xC0) {
-    c &= c < 0xE0 ? 0x1F : c < 0xF0 ? 0x0F : 0x07;
-    while ((*p & 0xC0) == 0x80) c = c << 6 | (*p++ & 0x3Fu);
-  }
-  *at = (const char*)p;
-  return c;
+static void line_set(struct Line* l, const char* text, int error) {
+  snprintf(l->text, sizeof l->text, "%s", text ? text : "");
+  l->error = error;
 }
 
-// Lays one glyph over what `ink` holds: how much of the text's own colour, and how much of anything.
-static void lay_glyph(const GfxGlyph* g, int gx, int gy, float outline, float (*ink)[2], int w, int h) {
-  const int m = (int)ceilf(outline + 1.5f), bw = g->w + 2 * m, bh = g->h + 2 * m;
-  const int side = 2 * m + 1;
-  float* far = (float*)malloc((size_t)(bw * bh + side * side) * sizeof *far);  // pixels outside the glyph's edge
-  if (!far) return;
-  float* reach = far + bw * bh;  // from one pixel to those about it
-  for (int i = 0; i < side * side; ++i) reach[i] = sqrtf((float)((i % side - m) * (i % side - m) + (i / side - m) * (i / side - m)));
-  for (int i = 0; i < bw * bh; ++i) far[i] = 1e9f;
-#define COVER(x, y) ((x) < 0 || (y) < 0 || (x) >= g->w || (y) >= g->h ? 0.0f : (float)g->cover[(y) * g->w + (x)] / 255.0f)
-  for (int y = 0; y < g->h; ++y)
-    for (int x = 0; x < g->w; ++x) {
-      const float c = COVER(x, y);
-      if (c <= 0) continue;
-      float* own = &far[(y + m) * bw + x + m];
-      if (c < 1) {
-        *own = 0.5f - c;
-      } else {
-        float in = 2;
-        int bare = 0;  // clear pixels about it; with none, one of the partly covered is nearer to any
-        for (int k = 0; k < 9; ++k) {
-          const float n = COVER(x + k % 3 - 1, y + k / 3 - 1);
-          bare |= n <= 0;
-          if (n < 1) in = fminf(in, (k & 1 ? 1.0f : 1.41421356f) + n - 0.5f);
-        }
-        *own = -in;
-        if (!bare) continue;
-      }
-      for (int j = 0; j < side; ++j)
-        for (int i = 0; i < side; ++i) {
-          float* at = &far[(y + j) * bw + x + i];
-          const float d = reach[j * side + i] + 0.5f - c;
-          if (d < *at && COVER(x + i - m, y + j - m) <= 0) *at = d;
-        }
-    }
-#undef COVER
-  for (int y = 0; y < bh; ++y)
-    for (int x = 0; x < bw; ++x) {
-      const int tx = gx + g->left - m + x, ty = gy + g->top - m + y;
-      if (tx < 0 || ty < 0 || tx >= w || ty >= h) continue;
-      const float all = clamp01(0.5f + EDGE * (outline - far[y * bw + x])), own = clamp01(0.5f - EDGE * far[y * bw + x]);
-      float* o = ink[ty * w + tx];
-      o[0] = own * all + o[0] * (1 - all);
-      o[1] = all + o[1] * (1 - all);
-    }
-  free(far);
-}
-
-static void text_free(TextPicture* t) {
-  gfx_texture_free(t->tex);
-  memset(t, 0, sizeof *t);
-}
-
-// Writes `text` about (cx, cy); a text wider than `max_w` is smaller, in proportion.
-static void text_make(TextPicture* t, const char* text, int error, float cx, float cy, float size, float max_w) {
-  if (!text) text = "";
-  if (!strncmp(t->text, text, sizeof t->text - 1) && t->error == error) return;
-  text_free(t);
-  snprintf(t->text, sizeof t->text, "%s", text);
-  t->error = error;
-  gfx_set_font(ui_font_pick(t->text));
-  float px = size * 0.5f, width = 0;
-  GfxGlyph g;
-  for (const char* p = t->text; *p;) width += gfx_glyph_advance(next_char(&p), px);
-  if (width <= 0) return;
-  const float fit = fminf(1, DSW(max_w) / width);
-  px *= fit;
-  width *= fit;
-  const float outline = OUTLINE_EM * px, left = DSX(cx) - width * 0.5f;
-  // the middle of the line lies halfway between the face's ascent and descent
-  const int face = ui_font_pick(t->text);
-  const float base = DSY(cy) + px * (GFX_FONT_BASELINE(face) - 0.5f);
-  const int margin = (int)ceilf(outline + px * 0.5f) + 2;
-  t->x = (int)floorf(left) - margin;
-  t->y = (int)floorf(base - px * 1.2f) - margin;
-  const int w = (int)ceilf(width) + 2 * margin + 1, h = (int)ceilf(px * 1.7f) + 2 * margin;
-  float(*ink)[2] = (float(*)[2])calloc((size_t)(w * h), sizeof *ink);
-  uint32_t* px32 = (uint32_t*)malloc((size_t)(w * h) * 4);
-  float pen = left;
-  for (const char* p = t->text; ink && px32 && *p;) {
-    const float ox = floorf(pen), oy = floorf(base);
-    if (gfx_glyph(next_char(&p), px, pen - ox, base - oy, &g)) {
-      if (g.cover) lay_glyph(&g, (int)ox - t->x, (int)oy - t->y, outline, ink, w, h);
-      pen += g.advance;
-    }
-    free(g.cover);
-  }
-  if (ink && px32) {
-    // SongLoadingScene: Color(1, 0.35, 0.35) for an error
-    const float light = error ? 0.100481f : 1.0f;  // 0.35 as light
-    for (int i = 0; i < w * h; ++i) {
-      const float a = ink[i][1], own = a > 0 ? ink[i][0] / a : 0;
-      float v[2] = {own, own * light};
-      for (int k = 0; k < 2; ++k) v[k] = v[k] <= 0.0031308f ? v[k] * 12.92f : 1.055f * powf(v[k], 1 / 2.4f) - 0.055f;
-      const uint32_t r = (uint32_t)(v[0] * 255 + 0.5f), o = (uint32_t)(v[1] * 255 + 0.5f);
-      px32[i] = OTPV_RGBA(r, o, o, (uint32_t)(a * 255 + 0.5f));
-    }
-    t->tex = gfx_texture_create(px32, w, h);
-  }
-  free(px32);
-  free(ink);
-}
-
-static void text_draw(const TextPicture* t, float alpha) {
-  if (t->tex) gfx_texture_draw(t->tex, (float)t->x, (float)t->y, (float)gfx_texture_width(t->tex), (float)gfx_texture_height(t->tex), white_a(alpha));
+// About x 960; a text wider than its room is smaller, in proportion. SongLoadingScene: Color(1, 0.35, 0.35)
+// for an error.
+static void line_draw(const struct Line* l, float alpha) {
+  const float width = text_width(l->size, l->text), px = l->size * 0.5f * fminf(1, l->max_w / fmaxf(1, width));
+  text_draw(DSX(960) - text_width(px, l->text) * 0.5f, DSY(l->cy), px, with_alpha(l->error ? OTPV_RGB(255, 89, 89) : WHITE, alpha), 1, l->text);
 }
 
 int curtain_load(const char* title, const char* subtitle) {
@@ -167,9 +51,9 @@ int curtain_load(const char* title, const char* subtitle) {
   const int pictures = (int)(sizeof PICTURES / sizeof *PICTURES);
   if (step == 0) curtain_status("", 0);
   if (step < pictures) skin_get(PICTURES[step]);
-  else if (step == pictures) text_make(&g_title, title, 0, 960, 382, 64, 1920);
-  else if (step == pictures + 1) text_make(&g_subtitle, subtitle, 0, 960, 462, 40, 1920);
   else {
+    line_set(&g_title, title, 0);
+    line_set(&g_subtitle, subtitle, 0);
     step = 0;
     return 0;
   }
@@ -177,15 +61,14 @@ int curtain_load(const char* title, const char* subtitle) {
   return 1;
 }
 
-void curtain_status(const char* text, int error) { text_make(&g_status, text, error, 960, 524, 34, 1600); }
+void curtain_status(const char* text, int error) { line_set(&g_status, text, error); }
 
 const char* curtain_status_text(void) { return g_status.text; }
 
 void curtain_free(void) {
-  text_free(&g_title);
-  text_free(&g_subtitle);
-  text_free(&g_status);
-  gfx_glyph_done();
+  line_set(&g_title, "", 0);
+  line_set(&g_subtitle, "", 0);
+  line_set(&g_status, "", 0);
   skin_evict(PICTURE(""));
 }
 
@@ -208,7 +91,6 @@ static void picture(const char* rel, float x, float y, float alpha) {
 
 static void half(float left, float cx, float sx) {
   GfxTexture* t = skin_get(PICTURE("rainbow_bg_top"));
-  gfx_texture_smooth(t);
   gfx_texture_draw_uv(t, left, 0, 480, 540, DSX(cx - 480 * sx), DSY(0), DSW(960 * sx), 540, WHITE);
 }
 
@@ -221,10 +103,9 @@ void curtain_draw(float t, int opening) {
   if (!covers) {
     half(0, lumen_sample(&otpv_load_left_tx, f, 0), lumen_sample(&otpv_load_left_sx, f, 0));
     half(480, lumen_sample(&otpv_load_right_tx, f, 0), lumen_sample(&otpv_load_right_sx, f, 0));
-    if (info <= 0.002f && don <= 0.002f && katsu <= 0.002f && !g_status.tex) return;
+  } else {
+    picture(PICTURE("rainbow_bg"), 0, DSY(0), 1);
   }
-  gfx_linear_begin(!covers);
-  if (covers) picture(PICTURE("rainbow_bg"), 0, DSY(0), 1);
   gfx_set_blend(GFX_BLEND_ADD);
   picture(PICTURE("glow"), 0, DSY(568), lumen_sample(&otpv_load_glow_a, f, 0));
   gfx_set_blend(GFX_BLEND_ALPHA);
@@ -245,9 +126,12 @@ void curtain_draw(float t, int opening) {
     GfxTexture* band = skin_get(PICTURE("band"));
     if (band) gfx_texture_draw(band, DSX(960 - w * 0.5f), DSY(400 - h * 0.5f), DSW(w), DSH(h), white_a(info));
     picture(PICTURE("hint"), HINT_X, DSY(568) + HINT_Y, info);
-    text_draw(&g_title, info);
-    text_draw(&g_subtitle, info);
+    line_draw(&g_title, info);
+    line_draw(&g_subtitle, info);
   }
-  text_draw(&g_status, 1);  // it does not fade
-  gfx_linear_end();
+  line_draw(&g_status, 1);  // it does not fade
+  if (covers) {
+    gfx_rect(0, 0, OTPV_SCREEN_W, DSY(0), OTPV_RGB(0, 0, 0));
+    gfx_rect(0, DSY(1080), OTPV_SCREEN_W, DSY(0), OTPV_RGB(0, 0, 0));
+  }
 }

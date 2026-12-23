@@ -322,7 +322,7 @@ float otanim_fps(const Otanim* a) { return a ? a->clip.fps : 0.0f; }
 int otanim_frame_count(const Otanim* a) { return a ? (int)a->clip.frame_count : 0; }
 
 void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float area_w,
-                 float area_h, float alpha) {
+                 float area_h, float alpha, float shade) {
   if (!a || alpha <= 0.0f) return;
   OtClip* c = &a->clip;
   if (c->frame_count == 0) return;
@@ -352,6 +352,7 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
 
   const float vw = a->vx1 - a->vx0, vh = a->vy1 - a->vy0;
   if (vw <= 0.0f || vh <= 0.0f) return;
+  const uint32_t grey = (uint32_t)(shade * 255.0f + 0.5f);
   const float sx = area_w / vw, sy = area_h / vh;
   const unsigned char* draws = c->data + c->frames[frame];
   const unsigned char* later = next >= 0 && toward > 0.0f ? c->data + c->frames[next] : NULL;
@@ -394,7 +395,7 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
       }
       if (right > left && bottom > top) {
         gfx_texture_draw_uv(a->tex, p->x0, p->y0, p->x1 - p->x0, p->y1 - p->y0, left, top,
-                            right - left, bottom - top, OTPV_RGBA(255, 255, 255, opa));
+                            right - left, bottom - top, OTPV_RGBA(grey, grey, grey, opa));
       }
     } else {
       float xy[8], uv[8];
@@ -404,7 +405,7 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
         uv[2 * k] = p->u[k];
         uv[2 * k + 1] = p->v[k];
       }
-      gfx_texture_draw_quad(a->tex, xy, uv, OTPV_RGBA(255, 255, 255, opa));
+      gfx_texture_draw_quad(a->tex, xy, uv, OTPV_RGBA(grey, grey, grey, opa));
     }
     if (p->blend) gfx_set_blend(GFX_BLEND_ALPHA);
   }

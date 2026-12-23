@@ -12,7 +12,7 @@ void stage_set_root(const char* dir);
 void stage_shutdown(void);
 
 // ChartBackdropView: the chart's BGIMAGE, which takes the place of the header band and the scene and
-// covers the play area; the dancers, the drumroll effect, the footer and the crowd stay over it.
+// covers the play area; the dancers, the drumroll effect and the footer stay over it.
 // The stage keeps it until the next call or stage_shutdown. NULL, a missing file or one that is no
 // picture leaves the stage. Returns whether there is a picture.
 int stage_use_picture(const char* path);
@@ -25,14 +25,20 @@ int stage_load_step(void);
 // random offset inside the catalog's hit spread (±375, ±15 design px for common_0).
 void stage_renda_hit(void);
 
-// `seconds` is the song clock, `bpm` the current tempo, `gauge_ratio` the soul gauge relative to
-// the clear line (GaugePoints / ClearPoints, as StageView.Show), `is_clear` the current
-// SoulGauge.IsClear (StageView's scene/header/dancer Cleared state).
-void stage_draw(double seconds, double bpm, double gauge_ratio);
-// `clear_alpha` (0..1) is the StageBandView crossfade toward the clear clips; header, scene and
-// clear files stay resident so crossing the clear line never loads a file mid-frame.
-void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_alpha, int is_clear,
-                   int is_full);
+// The stage as at a song's start: the dancers come anew and nothing is thrown.
+void stage_restart(void);
+
+typedef struct {
+  double now;          // seconds on the frames' clock, which the bands run on, in the pause menu too
+  double song;         // on the chart's, which the dancers run on
+  int running;         // the chart's clock has started: no dancers before
+  double bpm;
+  double gauge_ratio;  // the soul gauge relative to the clear line
+  int is_clear;        // SoulGauge.IsClear
+  float clear_alpha;   // how far the bands have turned to their clear clips
+  float header_shade;  // how bright the header band is
+} StageView;
+void stage_draw(const StageView* view);
 
 #ifdef __cplusplus
 }

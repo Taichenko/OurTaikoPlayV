@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
   const OtpvCallbacks cb = {act, NULL};
   game_init(&g, NULL, NULL, NULL, cb);
 
-  run(10);
+  until_screen(OTPV_SCREEN_ENTRY);  // the cover it opens with
   if (g.don_scene != OTPV_DON_NONE) s_fail |= printf("FAIL a Don before anyone joined\n") > 0;
   step(OTPV_BTN_CIRCLE);
   expect("Entry, joined", DON_ANIM_ENTRY_IN);

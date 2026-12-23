@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "draw.h"
+#include "text.h"
 #include "ui_font.h"
 
 #define CORNER_STEPS 10
@@ -86,16 +87,38 @@ void panel_stroke(float x, float y, float length, float thick, float degrees, ui
 
 void panel_glass(float x, float y, float w, float h, float alpha) {
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, with_alpha(OTPV_RGBA(3, 5, 13, 87), alpha));
+  // Glass.shader: the blurred screen under nine tenths of the tint. The tint alone at that share goes over
+  // the picture, whose own share makes the two together as opaque as `alpha`.
+  const GfxTexture* behind = gfx_glass();
+  if (behind) {
+    enum { POINTS = 4 * (CORNER_STEPS + 1) };
+    const float r = DSW(GLASS_CORNER), left = DSX(x), top = DSY(y), right = DSX(x + w), bottom = DSY(y + h);
+    const float cx[4] = {right - r, left + r, left + r, right - r}, cy[4] = {bottom - r, bottom - r, top + r, top + r};
+    const float ku = (float)gfx_texture_width(behind) / OTPV_SCREEN_W, kv = (float)gfx_texture_height(behind) / OTPV_SCREEN_H;
+    float edge[2 * POINTS], xy[6 * POINTS], uv[6 * POINTS];
+    for (int i = 0; i < POINTS; ++i) {
+      const int c = i / (CORNER_STEPS + 1);
+      const float a = 1.5707963f * ((float)c + (float)(i % (CORNER_STEPS + 1)) / CORNER_STEPS);
+      edge[2 * i] = cx[c] + cosf(a) * r;
+      edge[2 * i + 1] = cy[c] + sinf(a) * r;
+    }
+    for (int i = 0; i < POINTS; ++i) {
+      const int k = (i + 1) % POINTS;
+      const float tri[6] = {(left + right) * 0.5f, (top + bottom) * 0.5f, edge[2 * i], edge[2 * i + 1], edge[2 * k], edge[2 * k + 1]};
+      for (int j = 0; j < 6; ++j) {
+        xy[6 * i + j] = tri[j];
+        uv[6 * i + j] = tri[j] * (j & 1 ? kv : ku);
+      }
+    }
+    gfx_texture_draw_tris(behind, xy, uv, 3 * POINTS, white_a(0.1f * alpha / (1.0f - 0.9f * alpha)));
+  }
   panel_box(x, y, w, h, GLASS_CORNER, with_alpha(OTPV_RGBA(20, 26, 43, 230), alpha));
   panel_rim(x, y, w, h, GLASS_CORNER, with_alpha(GLASS_RIM, alpha));
 }
 
-static float text_width(float size, const char* s) { return gfx_text_width(size / 36.0f, s) * 2.0f; }
-
 void panel_text_left(float x, float cy, float size, float max_w, uint32_t col, const char* s) {
   if (!s || !*s) return;
-  gfx_set_font(ui_font_pick(s));
-  float w = text_width(size, s);
+  float w = sel_text_width(size, s);
   if (max_w > 0 && w > max_w) {
     size *= max_w / w;
     w = max_w;
@@ -115,8 +138,7 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
     while ((s[n] & 0xC0) == 0x80) ++n;
     char one[8] = {0};
     memcpy(one, s, (size_t)(n < 7 ? n : 7));
-    gfx_set_font(face);
-    const float w = text_width(size, one);
+    const float w = text_width_in(face, size, one);
     if (*s == '\n' || (used && width + w > max_w) || used + n >= (int)sizeof line) {
       line[used] = 0;
       sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, 0, line);

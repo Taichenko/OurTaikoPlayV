@@ -111,7 +111,7 @@ typedef struct {
   int active;
   int kind;    // 1..4 note kind
   float age;   // seconds since hit (0..0.5001)
-  float shift;
+  float from[2];  // where #JPOSSCROLL had the judge
 } OtpvFlyNote;
 
 typedef enum { OTPV_DON_NONE, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT } OtpvDonScene;
@@ -160,6 +160,7 @@ typedef struct {
   struct {
     int down, dragging, spent;  // spent: this touch stopped the wheel and is no tap
     int start_x, start_y, x, y;
+    int pending;                  // of a swipe over Entry's boards
   } pointer;
 
   // Entry menu
@@ -171,6 +172,8 @@ typedef struct {
   int entry_joined;
   double entry_ms;         // the scene's clock; the times below are on it, -1 before they come
   double entry_joined_at, entry_shown_at, entry_selected_at;
+  int entry_leaps;        // the Don comes from the login panel's pedestal: its place and scale there
+  float entry_leap[3];
   int entry_announced;
   struct {
     float from[2], to[2];  // its slide between list slots
@@ -187,15 +190,24 @@ typedef struct {
   int don_scene;         // OtpvDonScene it was placed for
   double don_ms;         // since it was placed
   int don_option_open;   // SelectPanelUp / SelectPanelDown follow the option panel
+  int don_option_down;    // the panel was closed on purpose, not walked through to its end
   int don_result_miss;   // ResultBoard.donMissLoop
 
   // Active play
   OtpvLoadedChart chart;
   int has_chart;
   int auto_play;
+  // PauseMenuView: the clock stands from its opening until it has closed, or until the scene is left.
   int paused;
   int pause_sel;
-  float paused_t;      // seconds since pause opened (PauseMenuView.OpenDuration 0.18)
+  int pause_closing;   // the row that closed it, plus one
+  float pause_t;       // seconds since it began to open or to close
+  float pause_alpha, pause_slide;            // now
+  float pause_alpha_from, pause_slide_from;  // when it began to close
+  float pause_ring[2];  // the focus ring's top and height, which run after the row's
+  int pause_ring_placed;
+  float pause_bump_t;  // since the ring bumped at an end of the list
+  int pause_bump_dir;
   int practice_mode;   // pause menu mode switch (visual/basic)
 
   // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
@@ -226,6 +238,10 @@ typedef struct {
   float ending_duration;
   int ending_crown;
   double song_ms;
+  double real_ms;        // GameTimeline.FrameTime: goes on under the pause menu
+  float frame_sec;       // the last frame's length
+  double paused_ms;      // how long the menu has been up: what only the lane shows catches up after it
+  int song_running;      // SongClock.Started: once the curtain or the cover has opened
   double end_timer;
   int last_beat_idx;
   int gogo_active;
@@ -258,10 +274,11 @@ typedef struct {
   int lane_animating;
   double lane_changed_ms;
   int play_rank;             // PlayScoreRankView: ScoreRankUtil.FromScore of the live score
-  double play_rank_changed_ms;  // song clock at which the rank last changed
+  double play_rank_changed_ms;  // real_ms at which the rank last changed
   int miss_streak;           // PlayerLane.MissStreak: consecutive Bad judgments (tints the Don)
   // NoteArcView trails: every big note hit starts a 0.7 s run of firework sparks along its arc.
   double trail_start_ms[16];
+  float trail_from[16][2];  // where #JPOSSCROLL had the judge
   int trail_next;
   // ScoreAdditionView pool: every score increase runs its own 0.4467 s row (several overlap).
   struct { double start_ms; int points; } score_adds[16];
@@ -272,6 +289,7 @@ typedef struct {
   float combo_pop;
   int last_judge;      // 0 none, 1 good, 2 ok, 3 bad
   float judge_timer;
+  double timing_ms;    // real_ms of the press whose offset is shown (TimingFeedbackView), -1e12 for none
   float last_offset_ms;
   float ring_timer;
   int ring_kind;       // 1 good, 2 ok, 3 bad
@@ -286,6 +304,9 @@ typedef struct {
   // OurTaikoPlay play-screen animation feedback
   int last_hit_kind;   // 1..4 note kind of the most recent good/ok hit
   float hit_timer;     // counts down from 0.35s (hit flash + outer ring)
+  int hit_judge;       // 1 good, 2 ok: what they show, whatever was judged since
+  double ray_ms;       // song_ms of the last large hit, whose rays outlive a small one's ring
+  int ray_good;
   float gogo_timer;    // seconds since GOGO started (fireworks + lane open)
   int prev_gogo;
   float full_gauge_sec;
@@ -304,6 +325,7 @@ typedef struct {
   float drum_squeeze_timer;  // unused: the lane drum is static (NoteLane.prefab); DrumPad's
                              // squeeze is the bottom touch pad, not this one
   float stage_clear_alpha;   // StageBandView crossfade 0..1 toward the clear header (fade 0.25s)
+  float stage_shade;         // StageBandView.Shade of the header: 0.55 in a streak of misses
   double expr_open_start, expr_fast_start, expr_angry_start;  // NoteExpression tier beats (NaN = not reached)
   int auto_flash_right;      // AUTO drum-flash hand alternation (PlayerLane.nextAutoRight)
 
@@ -334,6 +356,7 @@ typedef struct {
   int music;           // OtpvMusic
   int music_muted;
   int preview_song;    // a song, or -1
+  int preview_of;      // the song whose excerpt was started, until the focus leaves it
   char preview_path[256];
   double preview_start;
 

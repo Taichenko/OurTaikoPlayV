@@ -69,6 +69,7 @@ add_executable(${PROJECT_NAME}
   src/lumen.c
   src/panel.c
   src/curtain.c
+  src/text.c
   src/search.c
   src/settings.c
   src/prompts.c
@@ -99,8 +100,7 @@ endif()
 
 # libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
 # pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
-target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton
-    -Wl,--wrap=vita2d_draw_texture_tint_part_scale)
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton)
 
 target_link_libraries(${PROJECT_NAME}
   curl

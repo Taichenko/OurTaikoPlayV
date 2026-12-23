@@ -43,10 +43,10 @@ static volatile int g_song_active = 0;
 static volatile int g_song_paused = 0;
 static volatile uint64_t g_song_samples = 0;
 static double g_song_offset_ms = 0.0;
-// The chart's clock runs for LEAD_IN_MS before the audio starts (OurTaikoPlay player.rs LEAD_IN).
+// The chart's clock runs for the countdown (lead_in_ms in game.c) before the audio starts.
 // Positive TJA OFFSET moves the chart earlier relative to the audio, so it is added to the clock,
 // not to the pre-roll.
-#define SONG_LEAD_MS 2582
+static int g_song_lead_ms = 2000;
 static volatile int g_song_started = 0;
 static volatile float g_song_fade = 1.0f;
 static int g_has_bgm = 0;
@@ -417,7 +417,7 @@ static int audio_thread(SceSize args, void* argp) {
 
   while (g_running) {
     if (g_song_active && !g_song_paused && !g_song_started) {
-      const uint64_t lead_samples = (uint64_t)SONG_LEAD_MS * (uint64_t)AUDIO_SR / 1000ULL;
+      const uint64_t lead_samples = (uint64_t)g_song_lead_ms * (uint64_t)AUDIO_SR / 1000ULL;
       if (g_song_samples >= lead_samples) g_song_started = 1;
     }
     // Drain SFX queue
@@ -550,11 +550,12 @@ static void set_song(Stream* s) {
   stream_close(old);
 }
 
-int audio_song_load(const char* ogg_path, double start_offset_ms) {
+int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms) {
   g_song_active = 0;
   set_song(ogg_path && *ogg_path ? stream_open(ogg_path) : NULL);
   g_song_samples = 0;
   g_song_offset_ms = start_offset_ms;
+  g_song_lead_ms = lead_ms;
   g_song_started = 0;
   g_song_paused = 0;
   g_song_fade = 1.0f;
@@ -583,7 +584,7 @@ void audio_song_set_fade(float fade) {
 double audio_song_time_ms(void) {
   // Same stream for silence and song: the position counts through the lead-in, then the music
   // begins at chart time 0. Positive OFFSET moves the chart earlier (chart clock += offset).
-  return ((double)g_song_samples * 1000.0 / (double)AUDIO_SR) - (double)SONG_LEAD_MS + g_song_offset_ms;
+  return ((double)g_song_samples * 1000.0 / (double)AUDIO_SR) - (double)g_song_lead_ms + g_song_offset_ms;
 }
 
 int audio_song_has_bgm(void) {
