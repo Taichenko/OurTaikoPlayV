@@ -106,8 +106,10 @@ NoteKind kind_of(char c) {
     case '9': return NoteKind::Kusudama;
     case 'A': return NoteKind::BigDon;   // big note with partner (TJAParser A)
     case 'B': return NoteKind::BigKa;
-    case 'G': return NoteKind::BigDon;   // Kadon: playable big note (purple badge not rendered yet)
-    default: return NoteKind::None;      // '0', 'C' mine, 'F' ad-lib, 'E' and anything else
+    case 'C': return NoteKind::Mine;
+    case 'F': return NoteKind::AdLib;
+    case 'G': return NoteKind::Kadon;
+    default: return NoteKind::None;      // '0', 'E' and anything else
   }
 }
 
@@ -222,7 +224,7 @@ void split_blanks(const std::string& s, std::vector<std::string>& out) {
 
 // ---------------------------------------------------------------- NoteMoji.cs: the text under each note
 enum { kDon = 0, kDonShort = 1, kKo = 2, kKa = 3, kKaShort = 4, kBigDon = 5, kBigKa = 6,
-       kRoll = 7, kBigRoll = 8, kBalloon = 9, kKusudama = 11 };
+       kRoll = 7, kBigRoll = 8, kBalloon = 9, kKusudama = 11, kKadon = 12 };
 
 static double moji_gap(const std::vector<Note*>& n, int i) { return n[i + 1]->beat - n[i]->beat; }
 static bool moji_eighth(const std::vector<Note*>& n, int i) {
@@ -242,6 +244,8 @@ static int moji_base(NoteKind k) {
     case NoteKind::BigRoll: return kBigRoll;
     case NoteKind::Balloon: return kBalloon;
     case NoteKind::Kusudama: return kKusudama;
+    case NoteKind::Kadon: return kKadon;
+    case NoteKind::Mine: return -1;  // drawn bare, but in its place in a stream
     default: return kDon;
   }
 }
@@ -503,7 +507,7 @@ struct Parser {
       const int open = open_rolls(heads);
       if (kind == NoteKind::LongEnd) {
         for (int h = 0; h < open; ++h) close_roll(heads[h]);
-      } else if (kind != NoteKind::None || ch == 'C' || ch == 'E' || ch == 'F') {
+      } else if (kind != NoteKind::None || ch == 'E') {
         // A long note's head while one is open is a blank; any other note ends the open one.
         bool blank = kind == NoteKind::None;
         for (int h = 0; h < open; ++h) {
@@ -613,6 +617,7 @@ struct Parser {
         case NoteKind::Ka: ++c.ka; break;
         case NoteKind::BigDon: ++c.big_don; break;
         case NoteKind::BigKa: ++c.big_ka; break;
+        case NoteKind::Kadon: ++c.kadon; break;
         case NoteKind::Roll: case NoteKind::BigRoll: ++c.roll; break;
         case NoteKind::Balloon: ++c.balloon; break;
         case NoteKind::Kusudama: ++c.kusudama; break;
@@ -855,7 +860,10 @@ struct Parser {
 // The common notes, then each route of each branch, every list alone and in the order written.
 void assign_moji(std::vector<Note>& notes, std::size_t branch_count) {
   std::vector<std::vector<Note*>> lists(1 + 3 * branch_count);
-  for (Note& n : notes) lists[n.branch < 0 ? 0 : (std::size_t)(1 + 3 * n.branch + n.route)].push_back(&n);
+  for (Note& n : notes) {
+    if (n.kind == NoteKind::AdLib) { n.moji = -1; continue; }  // hidden: the streams go past it
+    lists[n.branch < 0 ? 0 : (std::size_t)(1 + 3 * n.branch + n.route)].push_back(&n);
+  }
   for (const std::vector<Note*>& n : lists) {
     for (int start = 0, end; start < (int)n.size(); start = end + 1) {
       end = start;

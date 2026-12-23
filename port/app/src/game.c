@@ -171,6 +171,12 @@ static double gauge_apply(double gauge_points, double inc_percent) {
   return rint(pct * 100.0 * 1000.0) / 1000.0;
 }
 
+static int note_is_long(const OtpvNote* n) { return n->kind >= OTPV_NOTE_ROLL && n->kind <= OTPV_NOTE_KUSUDAMA; }
+// The big hit effects and arc; a Kadon has them too (PlayerLane.OnJudged, SpawnArc).
+static int note_is_big(int kind) {
+  return kind == OTPV_NOTE_BIG_DON || kind == OTPV_NOTE_BIG_KA || kind == OTPV_NOTE_KADON;
+}
+
 static void start_song(OtpvGame* g) {
   if (g->song_count <= 0) return;
   skin_jacket(NULL);
@@ -242,7 +248,8 @@ static void start_song(OtpvGame* g) {
     double roll_ms = 0.0;
     for (int i = 0; i < g->chart.note_count; ++i) {
       const OtpvNote* nt = &g->chart.notes[i];
-      const int judged = nt->kind >= 1 && nt->kind <= 4;
+      if (nt->kind == OTPV_NOTE_MINE || nt->kind == OTPV_NOTE_ADLIB) continue;  // ShinuchiScoring.IsJudgeable
+      const int judged = !note_is_long(nt);
       if (judged)
         for (int r = 0; r < 3; ++r) route_notes[r] += branch_on_route(&g->chart, nt->branch, nt->route, r);
       // N, B and T count the common notes and each branch's Master route.
@@ -287,6 +294,8 @@ static void start_song(OtpvGame* g) {
   g->rolls = 0;
   g->gauge = 0.0;
   branch_reset(&g->branch, &g->chart);
+  g->adlib_good = g->adlib_ok = g->mines = 0;
+  g->kadon_waiting = -1;
   g->lane_route = g->lane_prev_route = OTPV_ROUTE_NORMAL;
   g->lane_animating = 0;
   g->lane_changed_ms = 0.0;
@@ -381,8 +390,8 @@ static void finish_song(OtpvGame* g) {
   // Free the stage animations (header/scene/dancers) before the result screen loads its own.
   stage_shutdown();
   g->res_clear = g->gauge >= clear_cells(g)*200;
-  if (g->res_clear && g->bad == 0 && g->ok == 0 && g->good > 0) g->res_crown = 3;
-  else if (g->res_clear && g->bad == 0 && g->good + g->ok > 0) g->res_crown = 2;
+  if (g->res_clear && g->bad == 0 && g->mines == 0 && g->ok == 0 && g->good > 0) g->res_crown = 3;
+  else if (g->res_clear && g->bad == 0 && g->mines == 0 && g->good + g->ok > 0) g->res_crown = 2;
   else if (g->res_clear) g->res_crown = 1;
   else g->res_crown = 0;
 
@@ -433,10 +442,15 @@ static void score_add_push(OtpvGame* g, int points) {
 }
 
 static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
+  const int note_kind = g->chart.notes[note_idx].kind;
+  const int mine = note_kind == OTPV_NOTE_MINE;  // PlaySession.Explode, shown as 不可
   g->chart.notes[note_idx].state = kind;
-  g->last_judge = kind;
-  g->last_offset_ms = (float)offset_ms;
-  g->judge_timer = 0.45f;
+  // PlayerLane.OnJudged: a note nobody hit says nothing; 不可 is drawn for a press only.
+  if (!g->chart.notes[note_idx].missed) {
+    g->last_judge = kind;
+    g->last_offset_ms = (float)offset_ms;
+    g->judge_timer = 0.45f;
+  }
   g->ring_kind = kind;
   g->ring_timer = 0.25f;
 
@@ -452,7 +466,7 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
   }
   const double prev_points = g->gauge;
   if (kind == 1) {
-    g->good++;
+    if (note_kind == OTPV_NOTE_ADLIB) g->adlib_good++; else g->good++;
     g->combo++;
     add_score = g->base_good_score;
     g->gauge = gauge_apply(g->gauge, gauge_inc[0]);
@@ -460,7 +474,7 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
     g->offset_count++;
     note_expression_capture(g, &g->chart.notes[note_idx]);
   } else if (kind == 2) {
-    g->ok++;
+    if (note_kind == OTPV_NOTE_ADLIB) g->adlib_ok++; else g->ok++;
     g->combo++;
     add_score = g->base_ok_score;
     g->gauge = gauge_apply(g->gauge, gauge_inc[1]);
@@ -468,11 +482,11 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
     g->offset_count++;
     note_expression_capture(g, &g->chart.notes[note_idx]);
   } else {
-    g->bad++;
+    if (mine) g->mines++; else g->bad++;
     g->combo = 0;
-    g->gauge = gauge_apply(g->gauge, gauge_inc[2]);
+    g->gauge = gauge_apply(g->gauge, mine ? -4.0 : gauge_inc[2]);  // SoulGauge.MineDamage
   }
-  branch_count_judge(&g->branch, &g->chart.notes[note_idx], kind, add_score);
+  if (!mine) branch_count_judge(&g->branch, &g->chart.notes[note_idx], kind, add_score);
   // SoulGaugeView.SetPoints: previousPoints is the value before this judgment and a rise marks
   // cellChangedAt = time; any other change (a miss, or a judgment that raises nothing) puts it
   // out of reach, so a cell that was fading in becomes solid.
@@ -490,7 +504,7 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
   }
   // NoteArcView.Spawn: a big note hit leaves a trail of firework sparks along its arc.
   if ((kind == 1 || kind == 2) &&
-      (g->chart.notes[note_idx].kind == 3 || g->chart.notes[note_idx].kind == 4)) {
+      note_is_big(note_kind)) {
     g->trail_start_ms[g->trail_next] = g->song_ms;
     g->trail_next = (g->trail_next + 1) % 16;
   }
@@ -514,8 +528,10 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
     if (!g->gogo_active && g->combo > 0 && g->combo % 10 == 0) don3d_react(DON_ANIM_COMBO);
   }
   if (kind == 1 || kind == 2) {
-    g->last_hit_kind = (int)g->chart.notes[note_idx].kind;
-    launch_note(g, g->last_hit_kind);
+    g->last_hit_kind = note_kind;
+    // SpawnArc: an Ad-Lib flies as the small note of the struck drum, autoplay's as a don.
+    launch_note(g, note_kind != OTPV_NOTE_ADLIB ? note_kind : g->struck_ka && !g->auto_play ? OTPV_NOTE_KA : OTPV_NOTE_DON);
+    if (note_kind == OTPV_NOTE_ADLIB) emit(g, OTPV_ACT_SFX_ADLIB, NULL, 0, NULL, 0, 0, 0, 0);
     g->hit_timer = 0.35f;
   }
   if (g->combo == 50 || (g->combo >= 100 && g->combo % 100 == 0)) {
@@ -546,7 +562,8 @@ static int note_pending(const OtpvGame* g, const OtpvNote* n) {
   return n->state == 0 && branch_active(&g->chart, n->branch, n->route);
 }
 static int note_is_ka(const OtpvNote* n) { return n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA; }
-static int note_is_long(const OtpvNote* n) { return n->kind >= OTPV_NOTE_ROLL; }
+// The notes OpenTaiko judges from the nearest, whatever the colour.
+static int note_is_loose(const OtpvNote* n) { return n->kind == OTPV_NOTE_ADLIB || n->kind == OTPV_NOTE_MINE; }
 
 // PlaySession.HitLong and the views it feeds: one hit on a drumroll, balloon or kusudama.
 static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
@@ -602,7 +619,7 @@ static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
       g->kusudama_popped_s = now_s;
     }
     n->state = 4;
-    if (!g->opt_mute) emit(g, OTPV_ACT_SFX_BALLOON, NULL, 0, NULL, 0, 0, 0, 0);
+    if (!g->opt_mute) emit(g, n->kind == OTPV_NOTE_BALLOON ? OTPV_ACT_SFX_BALLOON : OTPV_ACT_SFX_KUSUDAMA, NULL, 0, NULL, 0, 0, 0, 0);
   }
   // DonLaneDriver: BalloonHit on every balloon hit (first hit brings the loop, the popping
   // hit ends with BalloonSuccess); KusudamaHit starts the pump, breaks into the failure.
@@ -622,19 +639,54 @@ static void drum_feedback(OtpvGame* g, int is_ka, int is_right) {
   }
 }
 
-// PlaySession.NextInLane: the earliest pending don or ka note from `start` on.
+// PlaySession.NextInLane: the earliest pending don or ka note from `start` on; a Kadon is in both lanes.
 static int next_in_lane(const OtpvGame* g, int ka, int start) {
   for (int i = start; i < g->chart.note_count; ++i) {
     const OtpvNote* n = &g->chart.notes[i];
-    if (!note_is_long(n) && note_is_ka(n) == ka && note_pending(g, n)) return i;
+    if (note_is_long(n) || note_is_loose(n) || !note_pending(g, n)) continue;
+    if (note_is_ka(n) == ka || n->kind == OTPV_NOTE_KADON) return i;
   }
   return -1;
+}
+
+// PlaySession.KadonWaits: the first colour of Kadon `i` came less than KadonWait (50 ms) ago.
+static int kadon_waits(const OtpvGame* g, int i) {
+  return i >= 0 && g->kadon_waiting == i && note_pending(g, &g->chart.notes[i]) &&
+         g->song_ms - g->kadon_first_ms < 50.0;
+}
+
+// PlaySession.NearestTarget: an Ad-Lib or mine takes a press of either colour within 可. The latest
+// past one hides the older notes; a past note after it within 可 comes first; past and future then go
+// to the nearer when the past one is an Ad-Lib or mine, else to the past note unless only it is 不可.
+// -1 when the press goes to `target`.
+static int nearest_target(const OtpvGame* g, int target, double ok_ms, double bad_ms) {
+  const double now = g->song_ms;
+  int past = -1, future = -1;
+  for (int i = 0; i < g->chart.note_count && g->chart.notes[i].time_ms <= now + ok_ms; ++i) {
+    const OtpvNote* n = &g->chart.notes[i];
+    if (!note_is_loose(n) || !note_pending(g, n) || now - n->time_ms > ok_ms) continue;
+    if (n->time_ms <= now) past = i;
+    else if (future < 0) future = i;
+  }
+  if (past < 0 && future < 0) return -1;
+  const double offset = target >= 0 ? g->chart.notes[target].time_ms - now : 1e30;
+  const int note = fabs(offset) <= bad_ms;
+  if (note && offset <= 0.0 && fabs(offset) <= ok_ms &&
+      (past < 0 || g->chart.notes[target].time_ms > g->chart.notes[past].time_ms))
+    return -1;
+  const int note_first = note && offset > 0.0 &&
+                         (future < 0 || g->chart.notes[target].time_ms < g->chart.notes[future].time_ms);
+  if (past < 0) return note_first ? -1 : future;
+  if (!note_first && future < 0) return past;
+  const double ahead = note_first ? offset : g->chart.notes[future].time_ms - now;
+  return ahead < now - g->chart.notes[past].time_ms ? (note_first ? -1 : future) : past;
 }
 
 // PlaySession.Hit: don and ka are separate lanes, so a press judges the front of its own colour's
 // lane whatever waits in the other; a press no note takes counts for a long note under it.
 static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
   if (!g->has_chart) return;
+  g->struck_ka = is_ka;
   drum_feedback(g, is_ka, is_right);
   double good_ms, ok_ms, bad_ms;
   play_windows(g, &good_ms, &ok_ms, &bad_ms);
@@ -650,10 +702,32 @@ static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
       if (!between) target = next;
     }
   }
+  // The other colour within the wait completes a Kadon, judged at its first hit.
+  const int completes = kadon_waits(g, target) && g->kadon_first_ka != is_ka;
+  const int nearest = completes ? -1 : nearest_target(g, target, ok_ms, bad_ms);
+  if (nearest >= 0) {
+    const double d = now - g->chart.notes[nearest].time_ms;
+    const int mine = g->chart.notes[nearest].kind == OTPV_NOTE_MINE;
+    apply_judge(g, mine ? 3 : fabs(d) <= good_ms ? 1 : 2, mine ? 0.0 : d, nearest);
+    return;
+  }
   if (target >= 0) {
-    const double d = now - g->chart.notes[target].time_ms;
+    const double d = (completes ? g->kadon_first_ms : now) - g->chart.notes[target].time_ms;
     if (fabs(d) <= bad_ms) {
-      apply_judge(g, fabs(d) <= good_ms ? 1 : fabs(d) <= ok_ms ? 2 : 3, d, target);
+      const int result = fabs(d) <= good_ms ? 1 : fabs(d) <= ok_ms ? 2 : 3;
+      if (g->chart.notes[target].kind == OTPV_NOTE_KADON && !completes &&
+          (result != 3 || kadon_waits(g, target))) {
+        // A 良 or 可 first hit waits; the same colour again is an empty hit. A wait that ran out
+        // starts over, and the note is missed once its window passes.
+        if (!kadon_waits(g, target)) {
+          g->kadon_waiting = target;
+          g->kadon_first_ms = now;
+          g->kadon_first_ka = is_ka;
+        }
+        return;
+      }
+      if (g->kadon_waiting == target) g->kadon_waiting = -1;
+      apply_judge(g, result, d, target);
       return;
     }
   }
@@ -684,7 +758,7 @@ static void advance_notes(OtpvGame* g, double ms) {
     OtpvNote* n = &g->chart.notes[i];
     if (!note_pending(g, n)) continue;
     if (!note_is_long(n)) {
-      if (g->auto_play) {
+      if (g->auto_play && n->kind != OTPV_NOTE_MINE) {
         // PlayerLane.OnJudged (AutoPlay): Feedback alternates the actual striking hands
         // (nextAutoRight), not the note index parity.
         const int ka = note_is_ka(n);
@@ -695,8 +769,18 @@ static void advance_notes(OtpvGame* g, double ms) {
           if (g->auto_flash_right) g->flash_r_don = 0.12f; else g->flash_l_don = 0.12f;
           emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);
         }
+        if (n->kind == OTPV_NOTE_KADON) {  // don and ka together, with opposite hands
+          if (g->auto_flash_right) g->flash_l_ka = 0.12f; else g->flash_r_ka = 0.12f;
+          emit(g, OTPV_ACT_SFX_KA, NULL, 0, NULL, 0, 0, 0, 0);
+        }
         g->auto_flash_right = !g->auto_flash_right;
         apply_judge(g, 1, 0.0, i);
+      } else if (note_is_loose(n)) {
+        // Nobody hit it: it just goes, never 不可 and never a miss. A mine scrolls on.
+        if (ms - n->time_ms > ok_ms) {
+          n->state = 4;
+          n->missed = n->kind == OTPV_NOTE_MINE;
+        }
       } else if (ms - n->time_ms > bad_ms) {
         n->missed = 1;
         apply_judge(g, 3, bad_ms, i);
@@ -1445,12 +1529,17 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   // Drum input (Type A Taiko V Version style: L/R/UP/TRI = Ka, LEFT/DOWN/RIGHT/SQ/X/O = Don).
   // PlayerLane.HitFirstDrumPress: a frame judges one press, later ones in it are dropped.
   if (!g->auto_play) {
-    if (pressed & OTPV_BTN_L) handle_drum_hit(g, 1, 0);
-    else if (pressed & OTPV_BTN_UP) handle_drum_hit(g, 1, 0);
-    else if (pressed & OTPV_BTN_R) handle_drum_hit(g, 1, 1);
-    else if (pressed & OTPV_BTN_TRI) handle_drum_hit(g, 1, 1);
-    else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_DOWN | OTPV_BTN_RIGHT)) handle_drum_hit(g, 0, 0);
-    else if (pressed & (OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_CIRCLE)) handle_drum_hit(g, 0, 1);
+    // The exception is the other colour when the first left a Kadon waiting for it.
+    const unsigned ka_l = OTPV_BTN_L | OTPV_BTN_UP, ka_r = OTPV_BTN_R | OTPV_BTN_TRI;
+    const unsigned don_l = OTPV_BTN_LEFT | OTPV_BTN_DOWN | OTPV_BTN_RIGHT;
+    const unsigned don_r = OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_CIRCLE;
+    if (pressed & (ka_l | ka_r)) {
+      handle_drum_hit(g, 1, !(pressed & ka_l));
+      if ((pressed & (don_l | don_r)) && kadon_waits(g, g->kadon_waiting) && g->kadon_first_ka)
+        handle_drum_hit(g, 0, !(pressed & don_l));
+    } else if (pressed & (don_l | don_r)) {
+      handle_drum_hit(g, 0, !(pressed & don_l));
+    }
   } else {
     // Autoplay rolls at ~15/s
     static double auto_roll_acc = 0.0;
@@ -1470,8 +1559,8 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   // SongEnd (SongEnd.Of): last note/roll end + 2 s, then EndingView's clip precedes Result.
   if (g->song_ms > g->chart.duration_ms + 2000.0) {
     g->res_clear = g->gauge >= clear_cells(g) * 200;
-    if (g->res_clear && g->bad == 0 && g->ok == 0 && g->good > 0) g->res_crown = 3;
-    else if (g->res_clear && g->bad == 0 && g->good + g->ok > 0) g->res_crown = 2;
+    if (g->res_clear && g->bad == 0 && g->mines == 0 && g->ok == 0 && g->good > 0) g->res_crown = 3;
+    else if (g->res_clear && g->bad == 0 && g->mines == 0 && g->good + g->ok > 0) g->res_crown = 2;
     else if (g->res_clear) g->res_crown = 1;
     else g->res_crown = 0;
     g->res_rank = score_rank_from_kiwami(g->score, g->kiwami_threshold);
@@ -1589,7 +1678,8 @@ static const SpriteRect NOTE_SPRITES[] = {
     {"Note1Alternate", 192, 200, 192, 192}, {"Note2Alternate", 192, 392, 192, 192},
     {"Note3Alternate", 192, 584, 192, 192}, {"Note4Alternate", 192, 776, 192, 192},
     {"Note5Alternate", 192, 968, 192, 192}, {"Note6Alternate", 192, 1160, 192, 192},
-    {"Note7Alternate", 192, 1352, 192, 192},
+    {"Note7Alternate", 192, 1352, 192, 192}, {"Note12Alternate", 384, 1544, 192, 192},
+    {"Note16Alternate", 384, 776, 192, 192},
     {"Note1Angry", 384, 200, 192, 192}, {"Note2Angry", 384, 392, 192, 192},
     {"Note5Angry", 384, 968, 192, 192}, {"Note7Angry", 384, 1352, 192, 192},
 };
@@ -1598,9 +1688,14 @@ static const SpriteRect* note_sprite(const char* name);
 
 // NoteLaneRenderer.HeadSprite: Rest and Closed both draw the kind's base sprite; Open draws the
 // alternate; Angry draws the angry face, falling back to the alternate when the kind has none.
-static const char* face_sprite(const char* base, int face, int big) {
+// The big notes and the Kadon rest open-mouthed (RestsOpen): only Closed draws their alternate.
+static const char* face_sprite(const char* base, int face, int rests_open) {
   static char buf[40];
-  (void)big;
+  if (rests_open) {
+    if (face != 3) return base;
+    snprintf(buf, sizeof buf, "%sAlternate", base);
+    return note_sprite(buf) ? buf : base;
+  }
   if (face == 2) {
     snprintf(buf, sizeof buf, "%sAngry", base);
     if (note_sprite(buf)) return buf;
@@ -2605,9 +2700,10 @@ static void draw_soul_gauge(const OtpvGame* g, float lane_top) {
 }
 
 // NoteLaneRenderer.RenderMoji: the text under a note, 123 design px below it. Moji0..11 occupy rows
-// 1..12 of the atlas; a drumroll has a strip from its head to its tail and the tail's own text.
+// 1..12 of the atlas, the Kadon's Moji12 row 0; a drumroll has a strip from its head to its tail and the tail's own text.
 static void draw_moji(int moji, float x, float y) {
-  dtex_uv("game/notes/moji.png", 0, (moji + 1) * 48, 256, 48, x - 128, y + 123 - 24, 256, 48, WHITE);
+  if (moji < 0) return;
+  dtex_uv("game/notes/moji.png", 0, moji == 12 ? 0 : (moji + 1) * 48, 256, 48, x - 128, y + 123 - 24, 256, 48, WHITE);
 }
 static void note_caption(const OtpvNote* n, float x, float y, float tail_x, float tail_y) {
   const int drumroll = n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL;
@@ -2630,8 +2726,12 @@ static void note_arc_pos(double t, double* ox, double* oy) {
   *oy = (u*u*u + a) * 110.0 + a * (-474.8) + (b + t*t*t) * (-30.0) + b * (-419.3);
 }
 
+static const char* arc_sprite(int kind) {
+  static const char* const small[] = {"Note1", "Note2", "Note3", "Note4"};
+  return kind == OTPV_NOTE_KADON ? "Note16" : kind >= 1 && kind <= 4 ? small[kind - 1] : NULL;
+}
+
 static void draw_flights(const OtpvGame* g) {
-  const char* sprites[] = {"Note1", "Note2", "Note3", "Note4"};
   // NoteArcView.ShowTrails: a big note's trail lives 5 + 8*3 + 13 frames (60 fps, ~0.7 s); at
   // frames 5 + 3 j (j = 0..8) it leaves a firework burst at the arc point the note reached at
   // frame 2.58 + 3.085 j, each burst cycling the thirteen 256 px frames of firework.png.
@@ -2655,13 +2755,15 @@ static void draw_flights(const OtpvGame* g) {
   // NoteArcView.Spawn: the flying note head along NoteArcPath.
   for (int i=0; i<FLY_COUNT(g); ++i) {
     const OtpvFlyNote* f = &g->fly_notes[(g->fly_next+i)%FLY_COUNT(g)];
-    if (!f->active || f->kind<1 || f->kind>4) continue;
+    const char* sprite = arc_sprite(f->kind);
+    if (!f->active || !sprite) continue;
     const double t = fminf(1.0, f->age / ARC_SECONDS);
     double fx, fy;
     note_arc_pos(t, &fx, &fy);
-    atlas_sprite(NOTES_ATLAS,sprites[f->kind-1],(float)fx-96,(float)(276.0+fy)-96,WHITE);
+    atlas_sprite(NOTES_ATLAS,sprite,(float)fx-96,(float)(276.0+fy)-96,WHITE);
   }
-  if (g->landed_timer<=0 || g->landed_kind<1 || g->landed_kind>4) return;
+  const char* landed = arc_sprite(g->landed_kind);
+  if (g->landed_timer<=0 || !landed) return;
   float t = .383f-g->landed_timer;
   float size = 185.6f+162.4f*fminf(1,fmaxf(0,(t-.1167f)/.266f));
   int cel = t<.0333f ? 0 : t<.0666f ? 1 : 2;
@@ -2674,7 +2776,7 @@ static void draw_flights(const OtpvGame* g) {
   gfx_set_blend(GFX_BLEND_ADD);
   dtex_uv("game/gauge/hit_effect.png",232*cel,0,232,232,1834-size/2,246-size/2,size,size,burst_tint);
   gfx_set_blend(GFX_BLEND_ALPHA);
-  atlas_sprite(NOTES_ATLAS,sprites[g->landed_kind-1],1738,150,OTPV_RGBA(255,255,255,oa));
+  atlas_sprite(NOTES_ATLAS,landed,1738,150,OTPV_RGBA(255,255,255,oa));
 }
 
 static float anim_curve(const float (*pts)[2], int count, float t) {
@@ -2741,7 +2843,7 @@ static void note_place(const LaneClock* k, const OtpvNote* n, float* x, float* y
 // NoteLaneRenderer.Render's `alive`: the route shown, #SUDDEN's appearance, and only a hit removes a
 // note: a drumroll resolved at its tail and a note missed by timeout scroll on out of the lane.
 static int note_alive(const OtpvGame* g, const OtpvNote* n) {
-  if (g->opt_display) return 0;  // ドロン: notes are hidden, bars stay visible
+  if (g->opt_display || n->kind == OTPV_NOTE_ADLIB) return 0;  // ドロン hides the notes, not the bars
   const int drumroll = n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL;
   if (n->state != 0 && !n->missed && !drumroll) return 0;
   // ChartNote.SuddenHidesRoll: an appearance without a move time hides long notes.
@@ -3137,7 +3239,7 @@ static void render_play(const OtpvGame* g) {
   const float note_speed = (g->opt_speed > 0) ? (float)g->opt_speed / 10.0f : 1.0f;
   if (g->hit_timer > 0.0f && (g->last_judge == 1 || g->last_judge == 2)) {
     const float t = 0.35f - g->hit_timer;
-    const int big = (g->last_hit_kind == 3 || g->last_hit_kind == 4);
+    const int big = note_is_big(g->last_hit_kind);
     const char* f = (g->last_judge == 1)
                         ? (big ? "game/hit_effect/hit_effect_good_big.png" : "game/hit_effect/hit_effect_good.png")
                         : (big ? "game/hit_effect/hit_effect_ok_big.png" : "game/hit_effect/hit_effect_ok.png");
@@ -3178,6 +3280,8 @@ static void render_play(const OtpvGame* g) {
         case OTPV_NOTE_KA: head = "Note2"; break;
         case OTPV_NOTE_BIG_DON: head = "Note3"; break;
         case OTPV_NOTE_BIG_KA: head = "Note4"; break;
+        case OTPV_NOTE_MINE: head = "Note12"; break;
+        case OTPV_NOTE_KADON: head = "Note16"; break;
         default: break;
       }
       const double leftmost = head ? x : (x < tail_x ? x : tail_x);
@@ -3191,12 +3295,11 @@ static void render_play(const OtpvGame* g) {
           atlas_sprite(NOTES_ATLAS,"BalloonTail",cx+NOTE*.5f-shift,ny-NOTE*.5f,WHITE);
         }
         if (shift || !n->roll_hits)
-          atlas_sprite(NOTES_ATLAS,shift ? "Note7" : "Note9",cx-NOTE*.5f-shift,ny-NOTE*.5f,WHITE);
+          atlas_sprite(NOTES_ATLAS,face_sprite(shift ? "Note7" : "Note9", face, 0),cx-NOTE*.5f-shift,ny-NOTE*.5f,WHITE);
         continue;
       }
       if (head) {
-        const int big = (n->kind == OTPV_NOTE_BIG_DON || n->kind == OTPV_NOTE_BIG_KA);
-        atlas_sprite(NOTES_ATLAS, face_sprite(head, face, big), (float)x - NOTE * 0.5f,
+        atlas_sprite(NOTES_ATLAS, face_sprite(head, face, note_is_big(n->kind)), (float)x - NOTE * 0.5f,
                      ny - NOTE * 0.5f, WHITE);
         continue;
       }
@@ -3277,7 +3380,7 @@ static void render_play(const OtpvGame* g) {
   // Outer hit ring, over the cover and under the drum (LaneForeground; HitRing.prefab uses UI Additive.mat): 4 cels of 336x336, first 0.2 s.
   if (g->hit_timer > 0.0f && (g->last_judge == 1 || g->last_judge == 2)) {
     const float t = 0.35f - g->hit_timer;
-    const int big = (g->last_hit_kind == 3 || g->last_hit_kind == 4);
+    const int big = note_is_big(g->last_hit_kind);
     // HitRingGood/Ok: 0.2 s clip, cels at 0/0.0545/0.0727/0.0909, alpha 1 to 0.1667 then to 0.
     // HitRingGoodBig/OkBig: 0.25 s clip, cels at 0/0.04/0.06/0.08, alpha 1 to 0.15 then to 0.
     const float ring_dur = big ? 0.25f : 0.2f;

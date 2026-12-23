@@ -247,7 +247,7 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
     ci.course_id = (int)c->course;
     copy_str(ci.course_name, sizeof ci.course_name, ot::tja::course_name(c->course));
     ci.level = c->level;
-    ci.total_hittable = c->don + c->ka + c->big_don + c->big_ka;
+    ci.total_hittable = c->don + c->ka + c->big_don + c->big_ka + c->kadon;
     ci.has_branch = c->has_branch ? 1 : 0;
     ci.balloon_total = c->balloon_total;
     ci.duration_ms = c->duration_ms;
@@ -395,7 +395,7 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
   out->duration_ms = found->duration_ms;
   out->level = found->level;
   out->course_id = (int)found->course;
-  out->total_hittable = found->don + found->ka + found->big_don + found->big_ka;
+  out->total_hittable = found->don + found->ka + found->big_don + found->big_ka + found->kadon;
   out->balloon_total = found->balloon_total;
   out->has_branch = found->has_branch ? 1 : 0;
 

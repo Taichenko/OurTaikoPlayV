@@ -33,6 +33,9 @@ static const char* kind_name(ot::tja::NoteKind k) {
     case NoteKind::BigRoll: return "BigRoll";
     case NoteKind::Balloon: return "Balloon";
     case NoteKind::Kusudama: return "Kusudama";
+    case NoteKind::Mine: return "Mine";
+    case NoteKind::AdLib: return "AdLib";
+    case NoteKind::Kadon: return "Kadon";
     default: return "?";
   }
 }
@@ -98,7 +101,7 @@ int main(int argc, char** argv) {
   std::printf("courses     : %zu\n", r.song.courses.size());
 
   for (const ot::tja::CourseChart& c : r.song.courses) {
-    const int hittable = c.don + c.ka + c.big_don + c.big_ka;
+    const int hittable = c.don + c.ka + c.big_don + c.big_ka + c.kadon;
     std::printf(
         "  [%-6s] level=%-5g notes=%-4d (don=%d ka=%d bigDon=%d bigKa=%d) roll=%d "
         "balloon=%d kusudama=%d balloons=%d dur=%.1fms\n",

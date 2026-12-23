@@ -39,6 +39,8 @@ typedef enum {
   OTPV_ACT_SFX_BIG_DON,
   OTPV_ACT_SFX_BIG_KA,
   OTPV_ACT_SFX_BALLOON,
+  OTPV_ACT_SFX_KUSUDAMA,
+  OTPV_ACT_SFX_ADLIB,
   OTPV_ACT_SFX_MOVE,
   OTPV_ACT_SFX_OK,
   OTPV_ACT_SFX_TICK,
@@ -168,6 +170,12 @@ typedef struct {
   int rolls;
   double gauge;        // 0..10000 (SoulGauge.Points; clear >= ClearPoints)
   double gauge_inc[3][3];  // SoulGauge.Increment: percent per 良 / 可 / 不可 on each route
+  int adlib_good, adlib_ok;  // bonus notes, not counted as 良 / 可
+  int mines;                 // hit mines: no 不可, but no full combo either
+  int kadon_waiting;         // the Kadon whose other colour is awaited, -1 for none
+  int kadon_first_ka;
+  int struck_ka;             // the colour of the last press
+  double kadon_first_ms;
   OtpvBranchPlay branch;   // which routes are played, and what their conditions count
   // BranchLaneView: the route the lane shows, the one it came from, and the change between them.
   int lane_route, lane_prev_route;

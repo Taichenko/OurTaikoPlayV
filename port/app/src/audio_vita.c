@@ -488,6 +488,8 @@ void audio_load_skin_sounds(const char* sounds_dir) {
       {"ka.ogg", SFX_BIG_KA},
       {"ka.ogg", SFX_MENU_MOVE},
       {"balloon_pop.ogg", SFX_BALLOON},
+      {"kusudama_pop.ogg", SFX_KUSUDAMA},
+      {"adlib.ogg", SFX_ADLIB},
       {"entry/select_mode.ogg", SFX_ENTRY_SELECT},
       {"song_select/ura_switch.ogg", SFX_URA_SWITCH},
       {"song_select/cancel.ogg", SFX_CANCEL},

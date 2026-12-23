@@ -1,8 +1,15 @@
 # OurTaikoPlayV 当前待办清单
 
 更新时间：2026-12-23 01:4x（macOS）
-当前快照：`build/vita/OurTaikoPlayV.vpk`，52,538,139 字节，SHA-256 `b449cde465baf1b566f55ac80243f525e5be87d470f3cf246cf18ee9002d2038`
+当前快照：`build/vita/OurTaikoPlayV.vpk`，52,539,330 字节，SHA-256 `e4b06828ece36f5dad2d30cbbbcc5a3136e933160c037230fb1726f679cff2d7`
 （macOS 构建，未部署到 Vita3K / 真机）
+
+## 第十八轮：Mine / AdLib / Kadon 与音符表情（2026-12-23 01:4x，见 pc28/README.md 同名小节）
+
+- [x] Mine `C`、AdLib `F`、Kadon `G` 的解析、判定、绘制和音效
+- [x] 大音符张嘴 / 闭嘴方向、气球音符表情；漏掉的音符不显示不可；大玉自己的破裂音效
+- [ ] 纵向 `#SCROLL` 时连打条转向尾部（NoteLaneRenderer.RollTurn）
+- [ ] 同一帧内两色按键的真实先后
 
 ## 第十七轮：谱面分歧、#LANE_ALPHA、BGIMAGE、车道层级（2026-12-23 01:4x，见 pc28/README.md 同名小节）
 
@@ -197,9 +204,9 @@
   - `#SECTION`、`#LEVELHOLD`、`#BRANCHEND`
   - 分支条件判定、`branch/level_up` / `level_down` 演出
 - [x] `#LANE_ALPHA` 轨道透明度时间线（第十七轮）
-- [ ] Mine 音符 `C`：解析、绘制、误击扣分
-- [ ] AdLib 音符 `F`：隐藏奖励音符语义
-- [ ] Kadon 音符 `G`：Note16 紫色外观与特殊规则
+- [x] （第十八轮）Mine 音符 `C`：解析、绘制、误击扣分
+- [x] （第十八轮）AdLib 音符 `F`：隐藏奖励音符语义
+- [x] （第十八轮）Kadon 音符 `G`：Note16 紫色外观与特殊规则
 - [ ] `#LYRIC` 歌词显示
 - [ ] `#SUDDEN` 对 BarLine 等对象的完整覆盖
 - [ ] 练习模式完整设置：measure / speed / route / 练习段落循环

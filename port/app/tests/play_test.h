@@ -1,0 +1,34 @@
+// What the play tests share: the game with its statics, and a chart written to a folder and opened.
+#include "../src/game.c"
+
+static OtpvGame g;
+static int s_fail = 0;
+static const char* s_dir;
+
+static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc,
+               int cr, int r) {
+  (void)u; (void)a; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
+  return 0;
+}
+static void want(const char* what, double got, double expected) {
+  const int ok = fabs(got - expected) < 1e-6;
+  printf("%s %-58s %g%s", ok ? "ok  " : "FAIL", what, got, ok ? "\n" : "");
+  if (!ok) printf(" (want %g)\n", expected);
+  s_fail |= !ok;
+}
+
+// The chart upstream's tests parse, ready to be played.
+static void open_chart(const char* headers, const char* body, int automatic) {
+  char path[600];
+  snprintf(path, sizeof path, "%s/branch.tja", s_dir);
+  FILE* f = fopen(path, "wb");
+  if (!f) { printf("cannot write %s\n", path); exit(2); }
+  fprintf(f, "TITLE:Branch Test\nBPM:120\n%sCOURSE:Oni\n#START\n%s\n#END\n", headers, body);
+  fclose(f);
+  const OtpvCallbacks cb = {act, NULL};
+  game_fini(&g);
+  game_init(&g, s_dir, NULL, cb);
+  g.sel_song = g.sel_course = 0;
+  g.auto_play = automatic;
+  start_song(&g);
+}

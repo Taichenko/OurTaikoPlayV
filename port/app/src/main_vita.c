@@ -27,6 +27,8 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_SFX_BIG_DON:  audio_play_sfx(SFX_BIG_DON); break;
     case OTPV_ACT_SFX_BIG_KA:   audio_play_sfx(SFX_BIG_KA); break;
     case OTPV_ACT_SFX_BALLOON:  audio_play_sfx(SFX_BALLOON); break;
+    case OTPV_ACT_SFX_KUSUDAMA: audio_play_sfx(SFX_KUSUDAMA); break;
+    case OTPV_ACT_SFX_ADLIB:    audio_play_sfx(SFX_ADLIB); break;
     case OTPV_ACT_SFX_MOVE:     audio_play_sfx(SFX_MENU_MOVE); break;
     case OTPV_ACT_SFX_OK:       audio_play_sfx(SFX_MENU_OK); break;
     case OTPV_ACT_SFX_ENTRY_SELECT: audio_play_sfx(SFX_ENTRY_SELECT); break;

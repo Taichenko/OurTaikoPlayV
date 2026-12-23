@@ -958,3 +958,32 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 连打计分用时长的长度，上游对不在拍上的 `8` 用精确分数加尾部补偿，可能差一点分。
 - BGIMAGE：不支持 WebP；PNG 边长上限是 GXM 的 4096（上游 8192）；暂停菜单里没有开关。Vita 上的解码和缩小没有实跑。
 - BGMOVIE 没有做。
+
+## Mine / AdLib / Kadon 音符与音符表情（2026-12-23 01:4x，macOS）
+
+同样没有 Vita3K / 真机：画面来自主机渲染器，VPK 只做了打包检查。
+
+### 上游依据
+- `Core/PlaySession.cs`：`Hit` 492、`NearestTarget`、`KadonWaits`（`KadonWait` 50 ms，37）、`Explode`、`Resolve`；自动演奏不碰 Mine（439）。
+- `Core/SoulGauge.cs` `MineDamage` 4%（94）；`Core/PlayResult.cs` `FullCombo` 要求没有踩雷（51）。
+- `Play/PlayerLane.cs`：`HitFirstDrumPress` 332、`OnJudged`、`SpawnArc`；`Play/NoteLaneRenderer.cs`：`RestsOpen` 88、`HeadSprite`。
+- `Play.Single.unity`：`mineHit` 没有指定音效，所以踩雷没有专门的声音；AdLib 用 `adlib.ogg`，大玉用 `kusudama_pop.ogg`。
+
+### 改动
+- 谱面字符 `C` / `F` / `G` 读成 Mine / AdLib / Kadon（原来 `G` 当大咚，`C`、`F` 丢弃）。
+- Mine：可内按任意颜色即爆，断连、魂槽 −4%、显示不可但不计入不可；不能再拿全连。放过没有代价。
+- AdLib：不显示，按中算连击、分数和魂槽，另外计数，不进良 / 可；飞出的是所打颜色的小音符。
+- Kadon：50 ms 内咚、咔各一下，按第一下判定；同一帧同时按两色也算；紫色音符、カドン文字和大音符特效。
+- 顺带改正的旧错误：大音符平时应张嘴、只在合拍时闭嘴（原来反了）；气球音符也跟着变表情；
+  超时漏掉的音符不再显示不可；大玉破裂改用自己的音效。
+
+### 验证
+- `port/app/tests/note_kinds_test.c`：用例与期望值取自上游 `MineTests.cs`、`AdLibTests.cs`、`KadonTests.cs`，75 项全过，
+  AddressSanitizer 无报错。其中真实谱面 IrohaUta（4 个 Kadon、1321 个音符）按键和自动两种方式都是全连。
+- `branch_test` 66 项、`tja_golden.py` 6 / 6 仍通过。
+- AUTO 回归不变：`score=1000900 good=131 ... rolls=53 max_combo=131`；`score=1000230 good=77 ... max_combo=77`；`Result -> wheel OK`。
+- VPK：**52,539,330 字节，SHA-256 `e4b06828ece36f5dad2d30cbbbcc5a3136e933160c037230fb1726f679cff2d7`**，663 条目，`unzip -t` 全过。未部署，未做 eboot 对比。
+
+### 仍存差异
+- 按键没有先后时间：一帧内同时按两色时，总是先算咔。
+- 谱面有纵向 `#SCROLL` 时，上游会把连打条转向尾部，这里仍是水平的。

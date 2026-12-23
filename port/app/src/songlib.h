@@ -16,6 +16,9 @@ typedef enum {
   OTPV_NOTE_BIG_ROLL = 6,
   OTPV_NOTE_BALLOON = 7,
   OTPV_NOTE_KUSUDAMA = 9,
+  OTPV_NOTE_MINE = 12,   // C: not to be hit
+  OTPV_NOTE_ADLIB = 15,  // F: a hidden bonus note
+  OTPV_NOTE_KADON = 16,  // G: one don and one ka together
 } OtpvNoteKind;
 
 typedef struct {
@@ -33,10 +36,10 @@ typedef struct {
   int balloon_hits;
   int gogo;
   int state;       // 0 pending, 1 good, 2 ok, 3 bad, 4 roll-done
-  int missed;      // its window passed without a hit: it scrolls on (PlaySession.Missed)
+  int missed;      // its window passed without a hit, or a mine was left alone: it scrolls on
   int roll_hits;
   double beat;     // quarter notes from #START
-  int moji;        // NoteMoji frame of the text under it
+  int moji;        // NoteMoji frame of the text under it, -1 for none
   int branch;      // the branch it stands in, -1 for the common part
   int route;       // 0 Normal, 1 Expert, 2 Master
 } OtpvNote;

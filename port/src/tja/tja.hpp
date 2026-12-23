@@ -42,6 +42,9 @@ enum class NoteKind : uint8_t {
   Balloon = 7,
   LongEnd = 8,
   Kusudama = 9,
+  Mine = 12,   // C: not to be hit
+  AdLib = 15,  // F: a hidden bonus note
+  Kadon = 16,  // G: one don and one ka together
 };
 
 inline bool is_long_start(NoteKind k) {
@@ -158,7 +161,7 @@ struct CourseChart {
   std::vector<double> level_holds;   // #LEVELHOLD outside a route
   std::vector<JudgeMove> judge_moves;
   // Counted on the common notes and each branch's Master route (ShinuchiScoring).
-  int don = 0, ka = 0, big_don = 0, big_ka = 0, roll = 0, balloon = 0, kusudama = 0;
+  int don = 0, ka = 0, big_don = 0, big_ka = 0, kadon = 0, roll = 0, balloon = 0, kusudama = 0;
   double duration_ms = 0.0;  // the last note's end, or end_ms without notes (SongEnd.Of)
   double end_ms = 0.0;       // where the last measure ends
   int measures = 0;
