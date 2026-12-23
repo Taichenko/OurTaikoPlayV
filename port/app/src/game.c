@@ -184,6 +184,7 @@ static void start_song(OtpvGame* g) {
   const OtpvSongEntry* s = &g->songs[g->sel_song];
   if (!songlib_load_chart(s, g->sel_course, &g->chart)) return;
   g->has_chart = 1;
+  stage_use_picture(g->chart.background);
 
   // PlayOptions/ChartModifiers: あべこべ first, then 気まぐれ / でたらめ colour flips.
   // (ドロン and speed are applied in the renderer, as in OurTaikoPlay.)
@@ -210,6 +211,7 @@ static void start_song(OtpvGame* g) {
         }
       }
     }
+    songlib_assign_moji(&g->chart);
   }
 
   g->screen = OTPV_SCREEN_PLAY;
@@ -232,6 +234,7 @@ static void start_song(OtpvGame* g) {
   // budget ceil(9*floor(c*t)/8); balloons and kusudamas count min(BalloonHits, reserve(their
   // length)); A = 100*(B + H); 良 = max(10, 10*ceil((1e6 - A)/(10N))); 可 = 良/2 rounded down to
   // 10; kiwami line = max(1e6, N*良 + A). No judged notes: 良 = 1,000,000.
+  int route_notes[3] = {0, 0, 0};  // ShinuchiScoring.RouteNotes
   {
     const int cid = g->chart.course_id;
     const double rate = cid == 0 ? 6.0 : cid == 1 ? 7.5 : cid == 2 ? 10.0 : 15.0;
@@ -239,7 +242,12 @@ static void start_song(OtpvGame* g) {
     double roll_ms = 0.0;
     for (int i = 0; i < g->chart.note_count; ++i) {
       const OtpvNote* nt = &g->chart.notes[i];
-      if (nt->kind >= 1 && nt->kind <= 4) { ++judgeable; continue; }
+      const int judged = nt->kind >= 1 && nt->kind <= 4;
+      if (judged)
+        for (int r = 0; r < 3; ++r) route_notes[r] += branch_on_route(&g->chart, nt->branch, nt->route, r);
+      // N, B and T count the common notes and each branch's Master route.
+      if (!branch_on_route(&g->chart, nt->branch, nt->route, OTPV_ROUTE_MASTER)) continue;
+      if (judged) { ++judgeable; continue; }
       const double dur = nt->end_ms - nt->time_ms;
       if (nt->kind == OTPV_NOTE_BALLOON || nt->kind == OTPV_NOTE_KUSUDAMA) {
         long long hits = nt->balloon_hits > 0 ? nt->balloon_hits : 0;
@@ -265,7 +273,6 @@ static void start_song(OtpvGame* g) {
     g->base_ok_score = (int)ok;
     g->kiwami_threshold = (int)kiwami;
   }
-  const int n = g->chart.total_hittable;
 
   g->score = 0;
   g->score_pop = 0;
@@ -279,6 +286,10 @@ static void start_song(OtpvGame* g) {
   g->bad = 0;
   g->rolls = 0;
   g->gauge = 0.0;
+  branch_reset(&g->branch, &g->chart);
+  g->lane_route = g->lane_prev_route = OTPV_ROUTE_NORMAL;
+  g->lane_animating = 0;
+  g->lane_changed_ms = 0.0;
   g->play_rank = 0;
   g->play_rank_changed_ms = 0.0;
   for (int i = 0; i < 16; ++i) {
@@ -299,28 +310,24 @@ static void start_song(OtpvGame* g) {
   // SoulGaugeRules.ForChart(course, level) + SoulGauge's increments (OpenTaiko CAct演奏ゲージ共通):
   // GaugeRate/DamageRate by stars (0..7 70.7% / .625; 8 70% / .625; 9+ 75% / 2.0), per-route
   // increments volume {1, .5, -damage} from 10000 / (N*GaugeRate/100) / 100, truncated to four
-  // decimals (float, as MathF.Truncate in SoulGauge). Without branch routes N is the whole chart.
+  // decimals (float, as MathF.Truncate in SoulGauge); N is the route's own note count.
   {
     const int level = (int)floor(g->chart.level);
     const float gauge_rate = level <= 7 ? 70.7f : level == 8 ? 70.0f : 75.0f;
     const float damage_rate = level <= 7 ? 0.625f : level == 8 ? 0.625f : 2.0f;
     const float volume[3] = {1.0f, 0.5f, -fabsf(damage_rate)};
     float finite = 0.4f;
-    float inc[3][3];
     for (int route = 0; route < 3; ++route) {
-      const float maxCombo = (float)n * (gauge_rate / 100.0f);
+      const float maxCombo = (float)route_notes[route] * (gauge_rate / 100.0f);
       const double rank = maxCombo > 0.0f ? 10000.0 / (double)maxCombo : (double)INFINITY;
       const double rank100 = rank / 100.0;
       const int infinite = isinf(rank100) != 0;
       if (!infinite) finite = (float)rank100;
       for (int j = 0; j < 3; ++j) {
         const float v = infinite ? finite * volume[j] * 3.0f : finite * volume[j];
-        inc[route][j] = truncf(v * 10000.0f) / 10000.0f;
+        g->gauge_inc[route][j] = truncf(v * 10000.0f) / 10000.0f;
       }
     }
-    g->gauge_inc_good = inc[0][0];
-    g->gauge_inc_ok = inc[0][1];
-    g->gauge_inc_bad = inc[0][2];
   }
 
   g->flash_l_don = g->flash_r_don = g->flash_l_ka = g->flash_r_ka = 0.0f;
@@ -401,14 +408,10 @@ static void finish_song(OtpvGame* g) {
 
 #define FLY_COUNT(g) ((int)(sizeof (g)->fly_notes / sizeof (g)->fly_notes[0]))
 
-static double chart_clock16_at(const OtpvLoadedChart* c, double time_ms);  // defined below
-
-// NoteExpression.cs tier capture (PlaySession.cs:695-697): when the combo first reaches a tier,
-// the threshold note's beat rounded up starts that tier's open/close alternation.
-static void note_expression_capture(OtpvGame* g) {
-  const double beat = ceil(chart_clock16_at(&g->chart, g->song_ms) / 4.0);
-  // PlaySession re-captures every time the combo lands exactly on a threshold (a miss and a
-  // rebuild restart the tier's phase).
+// NoteExpression.cs tier capture (PlaySession.Resolve): when the combo lands on a tier, the note's
+// own beat rounded up starts that tier's open/close alternation. A miss and a rebuild restart it.
+static void note_expression_capture(OtpvGame* g, const OtpvNote* n) {
+  const double beat = ceil(n->beat - 1e-7);
   if (g->combo == 10) g->expr_open_start = beat;
   if (g->combo == 50) g->expr_fast_start = beat;
   if (g->combo == 100) g->expr_angry_start = beat;
@@ -438,6 +441,7 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
   g->ring_timer = 0.25f;
 
   int add_score = 0;
+  const double* gauge_inc = g->gauge_inc[branch_gauge_route(&g->branch, &g->chart.notes[note_idx])];
   if (kind == 1 || kind == 2) {
     if (!g->auto_play) {
       if (g->hit_offset_count < 4096) g->hit_offsets[g->hit_offset_count++] = (float)offset_ms;
@@ -451,23 +455,24 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
     g->good++;
     g->combo++;
     add_score = g->base_good_score;
-    g->gauge = gauge_apply(g->gauge, g->gauge_inc_good);
+    g->gauge = gauge_apply(g->gauge, gauge_inc[0]);
     g->offset_sum += offset_ms;
     g->offset_count++;
-    note_expression_capture(g);
+    note_expression_capture(g, &g->chart.notes[note_idx]);
   } else if (kind == 2) {
     g->ok++;
     g->combo++;
     add_score = g->base_ok_score;
-    g->gauge = gauge_apply(g->gauge, g->gauge_inc_ok);
+    g->gauge = gauge_apply(g->gauge, gauge_inc[1]);
     g->offset_sum += offset_ms;
     g->offset_count++;
-    note_expression_capture(g);
+    note_expression_capture(g, &g->chart.notes[note_idx]);
   } else {
     g->bad++;
     g->combo = 0;
-    g->gauge = gauge_apply(g->gauge, g->gauge_inc_bad);
+    g->gauge = gauge_apply(g->gauge, gauge_inc[2]);
   }
+  branch_count_judge(&g->branch, &g->chart.notes[note_idx], kind, add_score);
   // SoulGaugeView.SetPoints: previousPoints is the value before this judgment and a rise marks
   // cellChangedAt = time; any other change (a miss, or a judgment that raises nothing) puts it
   // out of reach, so a cell that was fading in becomes solid.
@@ -536,8 +541,76 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
   }
 }
 
-static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
-  if (!g->has_chart) return;
+// PlaySession.Pending: not resolved yet, and on a route that is played.
+static int note_pending(const OtpvGame* g, const OtpvNote* n) {
+  return n->state == 0 && branch_active(&g->chart, n->branch, n->route);
+}
+static int note_is_ka(const OtpvNote* n) { return n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA; }
+static int note_is_long(const OtpvNote* n) { return n->kind >= OTPV_NOTE_ROLL; }
+
+// PlaySession.HitLong and the views it feeds: one hit on a drumroll, balloon or kusudama.
+static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
+  n->roll_hits++;
+  g->rolls++;
+  g->score += 100;
+  score_add_push(g, 100);
+  g->score_pop = 100;
+  g->score_pop_timer = 0.45f;
+  branch_count_long(&g->branch, n, 100);
+  if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
+    g->roll_counter = n->roll_hits;
+    stage_renda_hit();
+    // DrumrollCounterView: the clip (DrumrollCounter.anim) runs 2.698 s from the last hit;
+    // the counter goes away when it has run out, and its last 166 ms fade the bubble.
+    g->roll_counter_timer = 2.698f;
+    g->is_balloon_active = 0;
+    g->ring_kind = 1;
+    g->ring_timer = 0.14f;
+    launch_note(g, (n->kind == OTPV_NOTE_BIG_ROLL ? 3 : 1) + !!is_ka);
+    return;
+  }
+  const double now_s = g->song_ms * 0.001;
+  if (n->kind == OTPV_NOTE_KUSUDAMA) {
+    if (!g->kusudama_active) {
+      g->kusudama_active = 1;
+      g->kusudama_popped = 0;
+      g->kusudama_first_s = now_s;
+    }
+    g->kusudama_last_s = now_s;
+    g->kusudama_rem = n->balloon_hits - n->roll_hits;
+    if (g->kusudama_rem < 0) g->kusudama_rem = 0;
+  } else {
+    // BalloonCounterView.RecordHit: total, remaining and the stretch clip restart; the
+    // drumroll counter is a different view (PlayerLane sends rolls there only).
+    g->is_balloon_active = 1;
+    g->active_balloon_total = n->balloon_hits;
+    g->active_balloon_rem = n->balloon_hits - n->roll_hits;
+    if (g->active_balloon_rem < 0) g->active_balloon_rem = 0;
+    g->balloon_timer = 0.65f;
+  }
+  g->ring_kind = 1;
+  g->ring_timer = 0.16f;
+  // BalloonCounterView.IsPopped = total > 0 && hits >= total: a BALLOON 0 never pops.
+  const int popped = n->balloon_hits > 0 && n->roll_hits >= n->balloon_hits;
+  if (popped) {
+    if (n->kind == OTPV_NOTE_BALLOON) {
+      launch_note(g, OTPV_NOTE_BIG_DON);
+      g->is_balloon_active = 0;
+      g->balloon_pop_timer = 0.166f;
+    } else {
+      g->kusudama_popped = 1;
+      g->kusudama_popped_s = now_s;
+    }
+    n->state = 4;
+    if (!g->opt_mute) emit(g, OTPV_ACT_SFX_BALLOON, NULL, 0, NULL, 0, 0, 0, 0);
+  }
+  // DonLaneDriver: BalloonHit on every balloon hit (first hit brings the loop, the popping
+  // hit ends with BalloonSuccess); KusudamaHit starts the pump, breaks into the failure.
+  if (n->kind == OTPV_NOTE_BALLOON) don3d_balloon_hit(g->song_ms, n->roll_hits, n->balloon_hits, popped);
+  else don3d_kusu_hit(g->song_ms, g->kusudama_popped ? 1 : 0);
+}
+
+static void drum_feedback(OtpvGame* g, int is_ka, int is_right) {
   // DrumFlash.anim: the overlay is enabled for 0.12 s from its own hit, then off. The lane drum
   // itself never scales (it is the bottom touch DrumPad that squeezes, and that is not drawn here).
   if (is_ka) {
@@ -547,114 +620,129 @@ static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
     if (is_right) g->flash_r_don = 0.12f; else g->flash_l_don = 0.12f;
     if (!g->opt_mute) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);
   }
+}
 
-  // First check active roll/balloon covering song_ms
-  for (int i = 0; i < g->chart.note_count; ++i) {
-    OtpvNote* n = &g->chart.notes[i];
-    if (n->state != 0) continue;
-    if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
-      if (g->song_ms >= n->time_ms && g->song_ms <= n->end_ms) {
-        n->roll_hits++;
-        g->rolls++;
-        g->score += 100;
-        score_add_push(g, 100);
-        g->score_pop = 100;
-        g->score_pop_timer = 0.45f;
-        g->roll_counter = n->roll_hits;
-        stage_renda_hit();
-        // DrumrollCounterView: the clip (DrumrollCounter.anim) runs 2.698 s from the last hit;
-        // the counter goes away when it has run out, and its last 166 ms fade the bubble.
-        g->roll_counter_timer = 2.698f;
-        g->is_balloon_active = 0;
-        g->ring_kind = 1;
-        g->ring_timer = 0.14f;
-        launch_note(g, (n->kind == OTPV_NOTE_BIG_ROLL ? 3 : 1) + !!is_ka);
-        return;
-      }
-    } else if (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA) {
-      if (!is_ka && g->song_ms >= n->time_ms && g->song_ms <= n->end_ms) {
-        const double now_s = g->song_ms * 0.001;
-        n->roll_hits++;
-        g->rolls++;
-        g->score += 100;
-        score_add_push(g, 100);
-        g->score_pop = 100;
-        g->score_pop_timer = 0.45f;
-        if (n->kind == OTPV_NOTE_KUSUDAMA) {
-          if (!g->kusudama_active) {
-            g->kusudama_active = 1;
-            g->kusudama_popped = 0;
-            g->kusudama_first_s = now_s;
-          }
-          g->kusudama_last_s = now_s;
-          g->kusudama_rem = n->balloon_hits - n->roll_hits;
-          if (g->kusudama_rem < 0) g->kusudama_rem = 0;
-        } else {
-          // BalloonCounterView.RecordHit: total, remaining and the stretch clip restart; the
-          // drumroll counter is a different view (PlayerLane sends rolls there only).
-          g->is_balloon_active = 1;
-          g->active_balloon_total = n->balloon_hits;
-          g->active_balloon_rem = n->balloon_hits - n->roll_hits;
-          if (g->active_balloon_rem < 0) g->active_balloon_rem = 0;
-          g->balloon_timer = 0.65f;
-        }
-        g->ring_kind = 1;
-        g->ring_timer = 0.16f;
-        // BalloonCounterView.IsPopped = total > 0 && hits >= total: a BALLOON 0 never pops.
-        if (n->balloon_hits > 0 && n->roll_hits >= n->balloon_hits) {
-          if (n->kind == OTPV_NOTE_BALLOON) {
-            launch_note(g, OTPV_NOTE_BIG_DON);
-            g->is_balloon_active = 0;
-            g->balloon_pop_timer = 0.166f;
-          } else {
-            g->kusudama_popped = 1;
-            g->kusudama_popped_s = now_s;
-          }
-          n->state = 4;
-          if (!g->opt_mute) emit(g, OTPV_ACT_SFX_BALLOON, NULL, 0, NULL, 0, 0, 0, 0);
-        }
-        // DonLaneDriver: BalloonHit on every balloon hit (first hit brings the loop, the popping
-        // hit ends with BalloonSuccess); KusudamaHit starts the pump, breaks into the failure.
-        if (n->kind == OTPV_NOTE_BALLOON) {
-          const int popped = (n->balloon_hits > 0 && n->roll_hits >= n->balloon_hits) ? 1 : 0;
-          don3d_balloon_hit(g->song_ms, n->roll_hits, n->balloon_hits, popped);
-        } else {
-          don3d_kusu_hit(g->song_ms, g->kusudama_popped ? 1 : 0);
-        }
-        return;
-      }
-    }
+// PlaySession.NextInLane: the earliest pending don or ka note from `start` on.
+static int next_in_lane(const OtpvGame* g, int ka, int start) {
+  for (int i = start; i < g->chart.note_count; ++i) {
+    const OtpvNote* n = &g->chart.notes[i];
+    if (!note_is_long(n) && note_is_ka(n) == ka && note_pending(g, n)) return i;
   }
+  return -1;
+}
 
-  // Otherwise find nearest hittable note within the course's BAD window
+// PlaySession.Hit: don and ka are separate lanes, so a press judges the front of its own colour's
+// lane whatever waits in the other; a press no note takes counts for a long note under it.
+static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
+  if (!g->has_chart) return;
+  drum_feedback(g, is_ka, is_right);
   double good_ms, ok_ms, bad_ms;
   play_windows(g, &good_ms, &ok_ms, &bad_ms);
-  int best = -1;
-  double best_abs = 1e9;
-  for (int i = 0; i < g->chart.note_count; ++i) {
-    OtpvNote* n = &g->chart.notes[i];
-    if (n->state != 0) continue;
-    if (n->kind < 1 || n->kind > 4) continue;
-    double d = g->song_ms - n->time_ms;
-    if (d < -bad_ms) break;
-    if (fabs(d) <= bad_ms && fabs(d) < best_abs) {
-      best = i;
-      best_abs = fabs(d);
+  const double now = g->song_ms;
+  int target = next_in_lane(g, is_ka, 0);
+  if (target >= 0 && now > g->chart.notes[target].time_ms + ok_ms) {
+    // A front note already past 可 yields to the next one of its lane once that one is within 可,
+    // unless any other pending note lies between them.
+    const int next = next_in_lane(g, is_ka, target + 1);
+    if (next >= 0 && now > g->chart.notes[next].time_ms - ok_ms) {
+      int between = 0;
+      for (int i = target + 1; i < next; ++i) between |= note_pending(g, &g->chart.notes[i]);
+      if (!between) target = next;
     }
   }
-  if (best < 0) return;
-
-  const OtpvNote* n = &g->chart.notes[best];
-  const int note_ka = (n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA);
-  const double d = g->song_ms - n->time_ms;
-  if (note_ka != is_ka) {
-    // Wrong side within window counts as Bad (ignoring accidental distant presses)
-    if (fabs(d) <= ok_ms) apply_judge(g, 3, d, best);
+  if (target >= 0) {
+    const double d = now - g->chart.notes[target].time_ms;
+    if (fabs(d) <= bad_ms) {
+      apply_judge(g, fabs(d) <= good_ms ? 1 : fabs(d) <= ok_ms ? 2 : 3, d, target);
+      return;
+    }
+  }
+  for (int i = 0; i < g->chart.note_count && g->chart.notes[i].time_ms <= now; ++i) {
+    OtpvNote* n = &g->chart.notes[i];
+    if (!note_is_long(n) || now > n->end_ms || !note_pending(g, n)) continue;
+    if (is_ka && (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA)) continue;
+    hit_long(g, n, is_ka);
     return;
   }
-  if (fabs(d) <= good_ms) apply_judge(g, 1, d, best);
-  else if (fabs(d) <= ok_ms) apply_judge(g, 2, d, best);
-  else apply_judge(g, 3, d, best);
+}
+
+// Whether another long note of this kind is still being rolled.
+static int long_running(const OtpvGame* g, int kind) {
+  for (int j = 0; j < g->chart.note_count; ++j) {
+    const OtpvNote* m = &g->chart.notes[j];
+    if (m->kind == kind && note_pending(g, m) && g->song_ms >= m->time_ms && g->song_ms <= m->end_ms) return 1;
+  }
+  return 0;
+}
+
+// PlaySession.AdvanceNotes: autoplay strikes the notes reached by `ms`, a window that passed
+// makes a miss, and a long note is resolved the moment its end passes.
+static void advance_notes(OtpvGame* g, double ms) {
+  double good_ms, ok_ms, bad_ms;
+  play_windows(g, &good_ms, &ok_ms, &bad_ms);
+  for (int i = 0; i < g->chart.note_count && g->chart.notes[i].time_ms <= ms; ++i) {
+    OtpvNote* n = &g->chart.notes[i];
+    if (!note_pending(g, n)) continue;
+    if (!note_is_long(n)) {
+      if (g->auto_play) {
+        // PlayerLane.OnJudged (AutoPlay): Feedback alternates the actual striking hands
+        // (nextAutoRight), not the note index parity.
+        const int ka = note_is_ka(n);
+        if (ka) {
+          if (g->auto_flash_right) g->flash_r_ka = 0.12f; else g->flash_l_ka = 0.12f;
+          emit(g, OTPV_ACT_SFX_KA, NULL, 0, NULL, 0, 0, 0, 0);
+        } else {
+          if (g->auto_flash_right) g->flash_r_don = 0.12f; else g->flash_l_don = 0.12f;
+          emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);
+        }
+        g->auto_flash_right = !g->auto_flash_right;
+        apply_judge(g, 1, 0.0, i);
+      } else if (ms - n->time_ms > bad_ms) {
+        n->missed = 1;
+        apply_judge(g, 3, bad_ms, i);
+      }
+      continue;
+    }
+    if (ms <= n->end_ms) continue;
+    n->state = 4;
+    // BalloonCounterView.ShowTime: an unpopped balloon's counter goes away at once at
+    // `time > endTime` (only a popped one fades for PopFadeSeconds 166 ms).
+    if (n->kind == OTPV_NOTE_BALLOON && g->is_balloon_active && !long_running(g, OTPV_NOTE_BALLOON)) {
+      g->is_balloon_active = 0;
+      g->active_balloon_rem = 0;
+    }
+    // KusudamaView.ShowTime: an unbroken ball goes away once no member is rolling any more
+    // (Kusudama.IsRolling requires time >= Time && !Resolved; EndTime resolves it).
+    if (n->kind == OTPV_NOTE_KUSUDAMA && g->kusudama_active && !g->kusudama_popped &&
+        !long_running(g, OTPV_NOTE_KUSUDAMA)) {
+      g->kusudama_active = 0;
+      g->kusudama_rem = 0;
+    }
+  }
+}
+
+// PlaySession.Advance: a long frame is split at each #LEVELHOLD, branch decision and #SECTION;
+// the notes due by then are judged first.
+static void play_advance(OtpvGame* g) {
+  while (g->branch.next_event < g->chart.event_count &&
+         g->chart.events[g->branch.next_event].time_ms <= g->song_ms) {
+    advance_notes(g, g->chart.events[g->branch.next_event].time_ms);
+    branch_apply_event(&g->branch, &g->chart);
+  }
+  advance_notes(g, g->song_ms);
+}
+
+// BranchLaneView.Select / ShowTime: BranchChange.anim runs 1.392 s from a change of the route shown.
+#define BRANCH_CHANGE_MS 1392.0
+static void drive_branch_lane(OtpvGame* g) {
+  const int next = branch_display_at(&g->chart, g->song_ms);
+  if (next != g->lane_route) {
+    g->lane_prev_route = g->lane_route;
+    g->lane_route = next;
+    g->lane_changed_ms = g->song_ms;
+    g->lane_animating = 1;
+  }
+  if (g->song_ms - g->lane_changed_ms >= BRANCH_CHANGE_MS) g->lane_animating = 0;
 }
 
 void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, OtpvCallbacks cb) {
@@ -819,10 +907,10 @@ static float settle(float x, float dt) {
 }
 
 // 3D Don (DonLaneDriver.Update): BPM/beat drive the motion, the gauge/gogo/clear/miss states
-// pick it. Chart beat is clock16 / 4 (PlaySession.BeatAt).
+// pick it. The beat is PlaySession.BeatAt.
 static void drive_play_don(OtpvGame* g) {
   if (!g->has_chart) return;
-  const double don_beat = chart_clock16_at(&g->chart, g->song_ms) / 4.0;
+  const double don_beat = branch_beat_at(&g->chart, g->song_ms);
   const double clear_points = (double)clear_cells(g) * 200.0;
   don3d_drive(g->song_ms, g->cur_bpm, don_beat, g->gogo_active, g->gauge >= 10000.0,
               g->gauge >= clear_points, g->miss_streak,
@@ -1322,17 +1410,8 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   }
 
   // Track current BPM & GOGO state
-  g->gogo_active = 0;
-  for (int i = 0; i < g->chart.gogo_count; ++i) {
-    if (g->song_ms >= g->chart.gogos[i].start_ms && g->song_ms < g->chart.gogos[i].end_ms) {
-      g->gogo_active = 1;
-      break;
-    }
-  }
-  for (int i = 0; i < g->chart.bar_count; ++i) {
-    if (g->chart.bars[i].time_ms <= g->song_ms) g->cur_bpm = g->chart.bars[i].bpm;
-    else break;
-  }
+  g->gogo_active = branch_gogo_at(&g->chart, g->song_ms);
+  g->cur_bpm = branch_bpm_at(&g->chart, g->song_ms);
   if (g->gogo_active && !g->prev_gogo) g->gogo_timer = 0.0f;
   if (g->gogo_timer >= 0.0f) g->gogo_timer += dt_sec;  // let entry fireworks finish
   g->prev_gogo = g->gogo_active;
@@ -1361,90 +1440,32 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     }
   }
 
-  // Drum input (Type A Taiko V Version style: L/R/UP/TRI = Ka, LEFT/DOWN/RIGHT/SQ/X/O = Don)
+  play_advance(g);
+
+  // Drum input (Type A Taiko V Version style: L/R/UP/TRI = Ka, LEFT/DOWN/RIGHT/SQ/X/O = Don).
+  // PlayerLane.HitFirstDrumPress: a frame judges one press, later ones in it are dropped.
   if (!g->auto_play) {
-    if (pressed & OTPV_BTN_L)   handle_drum_hit(g, 1, 0);
-    if (pressed & OTPV_BTN_UP)  handle_drum_hit(g, 1, 0);
-    if (pressed & OTPV_BTN_R)   handle_drum_hit(g, 1, 1);
-    if (pressed & OTPV_BTN_TRI) handle_drum_hit(g, 1, 1);
-    if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_DOWN | OTPV_BTN_RIGHT)) handle_drum_hit(g, 0, 0);
-    if (pressed & (OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_CIRCLE)) handle_drum_hit(g, 0, 1);
+    if (pressed & OTPV_BTN_L) handle_drum_hit(g, 1, 0);
+    else if (pressed & OTPV_BTN_UP) handle_drum_hit(g, 1, 0);
+    else if (pressed & OTPV_BTN_R) handle_drum_hit(g, 1, 1);
+    else if (pressed & OTPV_BTN_TRI) handle_drum_hit(g, 1, 1);
+    else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_DOWN | OTPV_BTN_RIGHT)) handle_drum_hit(g, 0, 0);
+    else if (pressed & (OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_CIRCLE)) handle_drum_hit(g, 0, 1);
   } else {
-    // Autoplay hits notes cleanly on time + rolls at ~15/s
+    // Autoplay rolls at ~15/s
     static double auto_roll_acc = 0.0;
     auto_roll_acc += dt_sec;
-    for (int i = 0; i < g->chart.note_count; ++i) {
+    for (int i = 0; i < g->chart.note_count && g->chart.notes[i].time_ms <= g->song_ms; ++i) {
       OtpvNote* n = &g->chart.notes[i];
-      if (n->state != 0) continue;
-      if (n->kind >= 1 && n->kind <= 4) {
-        if (g->song_ms >= n->time_ms) {
-          const int is_ka = (n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA);
-          // PlayerLane.OnJudged (AutoPlay): Feedback alternates the actual striking hands
-          // (nextAutoRight), not the note index parity.
-          if (is_ka) {
-            if (g->auto_flash_right) g->flash_r_ka = 0.12f; else g->flash_l_ka = 0.12f;
-            emit(g, OTPV_ACT_SFX_KA, NULL, 0, NULL, 0, 0, 0, 0);
-          } else {
-            if (g->auto_flash_right) g->flash_r_don = 0.12f; else g->flash_l_don = 0.12f;
-            emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);
-          }
-          g->auto_flash_right = !g->auto_flash_right;
-          apply_judge(g, 1, 0.0, i);
-        }
-      } else if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
-        if (g->song_ms >= n->time_ms && g->song_ms <= n->end_ms && auto_roll_acc >= 0.065) {
-          auto_roll_acc = 0.0;
-          handle_drum_hit(g, 0, (n->roll_hits & 1));
-        }
-      } else if (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA) {
-        if (g->song_ms >= n->time_ms && g->song_ms <= n->end_ms && auto_roll_acc >= 0.055) {
-          auto_roll_acc = 0.0;
-          handle_drum_hit(g, 0, (n->roll_hits & 1));
-        }
-      }
+      if (!note_is_long(n) || g->song_ms > n->end_ms || !note_pending(g, n)) continue;
+      const int balloon = n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA;
+      if (auto_roll_acc < (balloon ? 0.055 : 0.065)) continue;
+      auto_roll_acc = 0.0;
+      drum_feedback(g, 0, n->roll_hits & 1);
+      hit_long(g, n, 0);
     }
   }
-
-  // Miss expired notes (the course's BAD window; Easy/Normal are wider)
-  {
-    double good_ms, ok_ms, bad_ms;
-    play_windows(g, &good_ms, &ok_ms, &bad_ms);
-    for (int i = 0; i < g->chart.note_count; ++i) {
-      OtpvNote* n = &g->chart.notes[i];
-      if (n->state != 0) continue;
-      if (n->kind >= 1 && n->kind <= 4) {
-        if (g->song_ms - n->time_ms > bad_ms) {
-          apply_judge(g, 3, bad_ms, i);
-        }
-      } else if (g->song_ms > n->end_ms) {
-        // PlaySession.Advance: a long note (roll, balloon, kusudama) is resolved the moment its
-        // EndTime passes -- a balloon left unfinished is not kept on the lane.
-        n->state = 4;
-        // BalloonCounterView.ShowTime: an unpopped balloon's counter goes away at once at
-        // `time > endTime` (only a popped one fades for PopFadeSeconds 166 ms).
-        if (n->kind == OTPV_NOTE_BALLOON && g->is_balloon_active) {
-          int other = 0;
-          for (int j = 0; j < g->chart.note_count; ++j) {
-            const OtpvNote* m = &g->chart.notes[j];
-            if (m->kind == OTPV_NOTE_BALLOON && m->state == 0 &&
-                g->song_ms >= m->time_ms && g->song_ms <= m->end_ms) { other = 1; break; }
-          }
-          if (!other) { g->is_balloon_active = 0; g->active_balloon_rem = 0; }
-        }
-        // KusudamaView.ShowTime: an unbroken ball goes away once no member is rolling any more
-        // (Kusudama.IsRolling requires time >= Time && !Resolved; EndTime resolves it).
-        if (n->kind == OTPV_NOTE_KUSUDAMA && g->kusudama_active && !g->kusudama_popped) {
-          int other = 0;
-          for (int j = 0; j < g->chart.note_count; ++j) {
-            const OtpvNote* m = &g->chart.notes[j];
-            if (m->kind == OTPV_NOTE_KUSUDAMA && m->state == 0 &&
-                g->song_ms >= m->time_ms && g->song_ms <= m->end_ms) { other = 1; break; }
-          }
-          if (!other) { g->kusudama_active = 0; g->kusudama_rem = 0; }
-        }
-      }
-    }
-  }
+  drive_branch_lane(g);
 
   // SongEnd (SongEnd.Of): last note/roll end + 2 s, then EndingView's clip precedes Result.
   if (g->song_ms > g->chart.duration_ms + 2000.0) {
@@ -2583,28 +2604,19 @@ static void draw_soul_gauge(const OtpvGame* g, float lane_top) {
   }
 }
 
-// Unity Moji0..11 occupy rows 1..12; Moji12 is at the top of the atlas.
-static void note_caption(const OtpvGame* g, int i, float x, float judge_y) {
-  const OtpvNote* n = &g->chart.notes[i];
-  if (x < 370 || x > 2048) return;
-  int row;
-  double dx = 999;
-  if (i+1 < g->chart.note_count) {
-    const OtpvNote* next = n+1;
-    dx = fabs((next->time_ms-n->time_ms)*n->scroll*n->bpm*1440/240000);
-  }
-  switch (n->kind) {
-    case OTPV_NOTE_DON: row = dx < 150 ? 2 : 1; break;
-    case OTPV_NOTE_KA: row = dx < 150 ? 5 : 4; break;
-    case OTPV_NOTE_BIG_DON: row = 6; break;
-    case OTPV_NOTE_BIG_KA: row = 7; break;
-    case OTPV_NOTE_ROLL: row = 8; break;
-    case OTPV_NOTE_BIG_ROLL: row = 9; break;
-    case OTPV_NOTE_BALLOON: row = 10; break;
-    case OTPV_NOTE_KUSUDAMA: row = 12; break;
-    default: return;
-  }
-  dtex_uv("game/notes/moji.png",0,row*48,256,48,x-128,judge_y+123-24,256,48,WHITE);
+// NoteLaneRenderer.RenderMoji: the text under a note, 123 design px below it. Moji0..11 occupy rows
+// 1..12 of the atlas; a drumroll has a strip from its head to its tail and the tail's own text.
+static void draw_moji(int moji, float x, float y) {
+  dtex_uv("game/notes/moji.png", 0, (moji + 1) * 48, 256, 48, x - 128, y + 123 - 24, 256, 48, WHITE);
+}
+static void note_caption(const OtpvNote* n, float x, float y, float tail_x, float tail_y) {
+  const int drumroll = n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL;
+  const float right = drumroll && tail_x > x ? tail_x : x;
+  if (right < 370 || x > 2048) return;
+  if (drumroll && tail_x > x)
+    dtex_uv("game/notes/moji_drumroll_mid.png", 0, 0, 8, 48, x, y + 123 - 24, tail_x - x + 8, 48, WHITE);
+  draw_moji(n->moji, x, y);
+  if (drumroll) draw_moji(10, tail_x, tail_y);
 }
 
 // NoteArcPath.Position (seat 0, startDx/startDy 0): the thirty-frame cubic flight in
@@ -2678,33 +2690,64 @@ static float anim_curve(const float (*pts)[2], int count, float t) {
   return pts[count - 1][1];
 }
 
-// NoteScroll.cs / ScrollClockTimeline.cs / JudgeShift.cs (OurTaikoPlay).
-static double chart_clock16_at(const OtpvLoadedChart* c, double time_ms) {
-  if (!c || c->bar_count <= 0) return 0.0;
-  int lo = 0, hi = c->bar_count - 1, best = 0;
-  while (lo <= hi) {
-    const int mid = (lo + hi) / 2;
-    if (c->bars[mid].time_ms <= time_ms) { best = mid; lo = mid + 1; }
-    else hi = mid - 1;
-  }
-  const OtpvBar* b = &c->bars[best];
-  const double bpm = b->bpm > 0.0 ? b->bpm : 120.0;
-  // ScrollClockTimeline.At16: point.Clock*16 + (now - RawMs)*Bpm/15000.
-  return b->clock16 + (time_ms - b->time_ms) * bpm / 15000.0;
+// NoteScroll.Place at one moment of the play: the song's whole millisecond and each route's beat clock.
+typedef struct {
+  const OtpvLoadedChart* chart;
+  double ms, clock16[3];
+  double speed;   // the speed option, which multiplies #SCROLL across the lane
+} LaneClock;
+
+static LaneClock lane_clock(const OtpvLoadedChart* c, double now_ms, double speed) {
+  LaneClock k;
+  k.chart = c;
+  k.ms = branch_whole_ms(c, now_ms);
+  k.speed = speed;
+  for (int r = 0; r < 3; ++r) k.clock16[r] = branch_clock16_at(c, r, now_ms);
+  return k;
 }
 
-static void chart_scroll_xy(int mode, double scroll_x, double scroll_y, double bpm,
-                            double time_ms, double clock16, double now_ms, double now_clock16,
-                            double speed, double* out_x, double* out_y) {
-  if (mode == 0) {  // #NMSCROLL: own time and BPM
-    const double d = time_ms - now_ms;
-    *out_x = scroll_x * speed * d * bpm / 240000.0 * 1440.0;
-    *out_y = scroll_y * d * bpm / 240000.0 * 1440.0;
-  } else {          // #BMSCROLL / #HBSCROLL: shared beat clock, in sixteenths
-    const double d16 = clock16 - now_clock16;
-    *out_x = ((mode == 1) ? 1.0 : scroll_x * speed) * d16 / 16.0 * 1440.0;
-    *out_y = ((mode == 1) ? 0.0 : scroll_y) * d16 / 16.0 * 1440.0;
+// How far from the judge something of a chart stands, cut to whole design pixels. #NMSCROLL goes by
+// its own time and BPM; #BMSCROLL and #HBSCROLL by the beat clock of its route, common notes reading
+// Normal's. `standing` is how long before its time a #SUDDEN note starts to move, 0 once it does.
+static void lane_place(const LaneClock* k, int mode, double scroll_x, double scroll_y, double bpm,
+                       int route, double head_ms, double head16, double at_ms, double at16,
+                       double standing, float* x, float* y) {
+  if (mode == 0) {
+    const double ms = at_ms - k->ms, move = standing > 0.0 ? standing + (at_ms - head_ms) : ms;
+    *x = (float)trunc(scroll_x * k->speed * move * bpm / 240000.0 * 1440.0);
+    *y = (float)trunc(scroll_y * ms * bpm / 240000.0 * 1440.0);
+    return;
   }
+  const double d16 = at16 - k->clock16[route];
+  double move = d16;
+  if (standing > 0.0)
+    move = branch_clock16_at(k->chart, route, head_ms) - branch_clock16_at(k->chart, route, head_ms - standing) +
+           (at16 - head16);
+  *x = (float)trunc((mode == 1 ? 1.0 : scroll_x * k->speed) * move / 16.0 * 1440.0);
+  *y = (float)trunc((mode == 1 ? 0.0 : scroll_y) * d16 / 16.0 * 1440.0);
+}
+
+// Where a note's head and tail are, from the judge.
+static void note_place(const LaneClock* k, const OtpvNote* n, float* x, float* y, float* tail_x, float* tail_y) {
+  const int route = n->branch < 0 ? 0 : n->route;
+  double standing = n->sudden_move < 1e29 ? trunc(n->sudden_move * 1000.0) : 0.0;
+  if (k->ms >= n->time_ms - standing) standing = 0.0;
+  lane_place(k, n->scroll_mode, n->scroll, n->scroll_y, n->bpm, route, n->time_ms, n->clock16, n->time_ms,
+             n->clock16, standing, x, y);
+  lane_place(k, n->scroll_mode, n->scroll, n->scroll_y, n->bpm, route, n->time_ms, n->clock16, n->end_ms,
+             n->end_clock16, standing, tail_x, tail_y);
+}
+
+// NoteLaneRenderer.Render's `alive`: the route shown, #SUDDEN's appearance, and only a hit removes a
+// note: a drumroll resolved at its tail and a note missed by timeout scroll on out of the lane.
+static int note_alive(const OtpvGame* g, const OtpvNote* n) {
+  if (g->opt_display) return 0;  // ドロン: notes are hidden, bars stay visible
+  const int drumroll = n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL;
+  if (n->state != 0 && !n->missed && !drumroll) return 0;
+  // ChartNote.SuddenHidesRoll: an appearance without a move time hides long notes.
+  if (n->sudden_show < 1e29 && n->sudden_move >= 1e29 && note_is_long(n)) return 0;
+  if (g->song_ms < n->time_ms - n->sudden_show * 1000.0) return 0;
+  return branch_shown(&g->chart, &g->branch, n->branch, n->route);
 }
 
 static void chart_judge_shift(const OtpvLoadedChart* c, double now_ms,
@@ -2926,6 +2969,41 @@ static void draw_ending(const OtpvGame* g) {
   }
 }
 
+// BranchLaneView with BranchChange.anim (NoteLane.prefab BranchIndicator): the route's colour on the
+// lane, its label, and on a change the old label leaving, the new one arriving from the side the
+// route changed to, and a level-up or level-down badge above the drum.
+static void draw_branch_lane(const OtpvGame* g, float lane_top, uint32_t background) {
+  static const char* const labels[3] = {"game/branch/normal.png", "game/branch/expert.png",
+                                        "game/branch/master.png"};
+  static const float previous_y[3][2] = {{0.0f, 0.0f}, {0.1f, 30.0f}, {0.233f, -75.0f}};
+  static const float current_y[3][2] = {{0.0f, 105.0f}, {0.1f, 105.0f}, {0.233f, 0.0f}};
+  static const float previous_a[3][2] = {{0.0f, 1.0f}, {0.1f, 1.0f}, {0.233f, 0.0f}};
+  static const float current_a[3][2] = {{0.0f, 0.0f}, {0.1f, 0.0f}, {0.233f, 1.0f}};
+  static const float background_a[3][2] = {{0.0f, 0.0f}, {0.1f, 0.0f}, {0.1665f, 1.0f}};  // of its 0.5
+  static const float badge_a[4][2] = {{0.0f, 0.0f}, {0.116f, 1.0f}, {1.276f, 1.0f}, {1.392f, 0.0f}};
+  static const float badge_s[3][2] = {{0.0f, 1.0f}, {0.116f, 1.2f}, {0.232f, 1.0f}};
+  const float t = g->lane_animating ? (float)((g->song_ms - g->lane_changed_ms) * 0.001) : 10.0f;
+  const float dir = g->lane_route > g->lane_prev_route ? 1.0f : -1.0f;
+  const float label_y = lane_top + 64.5f;
+
+  if (g->lane_route != OTPV_ROUTE_NORMAL) {
+    const uint32_t a = (uint32_t)((float)(background >> 24) * anim_curve(background_a, 3, t) + 0.5f);
+    sel_tex(g->lane_route == OTPV_ROUTE_MASTER ? "game/branch/master_bg.png" : "game/branch/expert_bg.png",
+            498.0f, lane_top + 7.0f, 1422.0f, 200.0f, OTPV_RGBA(255, 255, 255, a));
+  }
+  if (g->lane_animating) {
+    const float s = anim_curve(badge_s, 3, t);
+    sel_tex(dir > 0.0f ? "game/branch/level_up.png" : "game/branch/level_down.png", 376.5f - 132.0f * s,
+            lane_top - 42.0f - 42.0f * s, 264.0f * s, 84.0f * s,
+            OTPV_RGBA(255, 255, 255, (uint32_t)(255.0f * anim_curve(badge_a, 4, t) + 0.5f)));
+    if (t < 0.233f)
+      sel_tex(labels[g->lane_prev_route], 1606.5f, label_y + dir * anim_curve(previous_y, 3, t), 264.0f, 84.0f,
+              OTPV_RGBA(255, 255, 255, (uint32_t)(255.0f * anim_curve(previous_a, 3, t) + 0.5f)));
+  }
+  sel_tex(labels[g->lane_route], 1606.5f, label_y + dir * anim_curve(current_y, 3, t), 264.0f, 84.0f,
+          OTPV_RGBA(255, 255, 255, (uint32_t)(255.0f * anim_curve(current_a, 3, t) + 0.5f)));
+}
+
 static void render_play(const OtpvGame* g) {
   // Stage: OurTaikoPlay's own .otanim backdrop (header band crossfades to the clear clip).
   gfx_grad_v(0, 0, 960, 544, OTPV_RGB(146, 66, 58), OTPV_RGB(84, 32, 40), 18);
@@ -2942,7 +3020,6 @@ static void render_play(const OtpvGame* g) {
   const float JUDGE_X_D = 618.0f, JUDGE_Y_D = 386.0f;
   const float NOTE = 192.0f;
   const double now_ms = g->song_ms;
-  const double cur_clock16 = chart_clock16_at(&g->chart, now_ms);
   double judge_dx = 0.0, judge_dy = 0.0;
   chart_judge_shift(&g->chart, now_ms, &judge_dx, &judge_dy);
   const float judge_x = JUDGE_X_D + (float)judge_dx;
@@ -2950,11 +3027,10 @@ static void render_play(const OtpvGame* g) {
   // NoteExpression.cs Frame(beat, combo, openStart, fastStart, angryStart): below 10 combo the
   // notes rest; each tier (10/50/100) starts on its threshold note's beat rounded up and every
   // note opens and closes its mouth together -- per 2 beats at 10 combo, per 4 at 50 and 100
-  // (the 100-combo open face is the angry one). The beat is the chart's continuous sixteenth
-  // clock (ScrollClockTimeline.At16 / 4), so phase survives BPM changes.
+  // (the 100-combo open face is the angry one). The beat is PlaySession.BeatAt.
   int face = 0;  // 0 Rest, 1 Open, 2 Angry, 3 Closed
   {
-    const double beat = chart_clock16_at(&g->chart, now_ms) / 4.0;
+    const double beat = branch_beat_at(&g->chart, now_ms);
     double start = 0.0; int per_beat = 0, tier_face = 0;
     if (g->combo >= 100 && !isnan(g->expr_angry_start) && beat >= g->expr_angry_start) {
       start = g->expr_angry_start; per_beat = 4; tier_face = 2;
@@ -2989,31 +3065,30 @@ static void render_play(const OtpvGame* g) {
     dtex_r("ui/material_symbols/pause_circle.png", 24.0f, 0.0f, 72.0f, 72.0f);
   }
 
-  // Lane strip
+  // Lane strip. #LANE_ALPHA (PlayerLane.ShowLaneAlpha) fades it together with the tints drawn on it,
+  // the branch route's and GOGO's; the notes, the judge circle and the HUD stay.
+  const float lane_alpha = (float)branch_lane_alpha_at(&g->chart, now_ms);
+  const uint32_t half_tint = OTPV_RGBA(255, 255, 255, (uint32_t)(128.0f * lane_alpha + 0.5f));
   {
     GfxTexture* lb = skin_get(LANE_BG);
     if (lb) {
       gfx_texture_draw_uv(lb, 3.0f, 0.0f, (float)gfx_texture_width(lb) - 6.0f,
                           (float)gfx_texture_height(lb), DSX(LANE_LEFT_D), DSY(LANE_TOP_D),
-                          DSW(1920.0f - LANE_LEFT_D), DSH(LANE_H_D), WHITE);
+                          DSW(1920.0f - LANE_LEFT_D), DSH(LANE_H_D),
+                          OTPV_RGBA(255, 255, 255, (uint32_t)(255.0f * lane_alpha + 0.5f)));
     }
     // The strip behind the left cover stays dark.
     gfx_rect(0, DSY(LANE_TOP_D), DSX(LANE_LEFT_D), DSH(LANE_H_D), OTPV_RGB(23, 23, 23));
   }
 
-  // Branch indicator & Master route tint (tja.cpp plays #M route when branching is present).
-  if (g->chart.has_branch) {
-    sel_tex("game/branch/master_bg.png", LANE_LEFT_D, LANE_TOP_D + 7.0f,
-            1920.0f - LANE_LEFT_D, 200.0f, OTPV_RGBA(255, 255, 255, 128));
-    dtex_r("game/branch/master.png", 1606.5f, LANE_TOP_D + 64.5f, 264.0f, 84.0f);
-  }
+  if (g->chart.has_branch) draw_branch_lane(g, LANE_TOP_D, half_tint);
 
   if (g->gogo_active) {
     static const float gogo_h[2][2] = {{0.0f, 0.0f}, {0.1334f, 1.0f}};
     const float gh = 195.0f * anim_curve(gogo_h, 2, g->gogo_timer);
     if (gh > 0.5f) {
       sel_tex("game/gogo_time/lane_effect.png", 496.0f, LANE_TOP_D + 109.5f - gh * 0.5f,
-              1424.0f, gh, OTPV_RGBA(255, 255, 255, 128));
+              1424.0f, gh, half_tint);
     }
   }
 
@@ -3057,9 +3132,9 @@ static void render_play(const OtpvGame* g) {
     }
   }
 
-  // Bar lines and notes, clipped to the lane (NoteScroll.cs).
+  // Bar lines and notes (NoteScroll.cs). NoteLane.prefab masks nothing: what is left of the lane goes
+  // under the player's cover, and a note moved up or down leaves the lane.
   const float note_speed = (g->opt_speed > 0) ? (float)g->opt_speed / 10.0f : 1.0f;
-  gfx_clip(1, DSX(LANE_LEFT_D), DSY(LANE_TOP_D), DSW(1920.0f - LANE_LEFT_D), DSH(LANE_H_D));
   if (g->hit_timer > 0.0f && (g->last_judge == 1 || g->last_judge == 2)) {
     const float t = 0.35f - g->hit_timer;
     const int big = (g->last_hit_kind == 3 || g->last_hit_kind == 4);
@@ -3075,44 +3150,28 @@ static void render_play(const OtpvGame* g) {
   }
 
   if (g->has_chart) {
+    const LaneClock clock = lane_clock(&g->chart, now_ms, note_speed);
     for (int i = 0; i < g->chart.bar_count; ++i) {
       const OtpvBar* b = &g->chart.bars[i];
-      if (!b->visible) continue;
-      double dx = 0.0, dy = 0.0;
-      chart_scroll_xy(b->scroll_mode, b->scroll, b->scroll_y, b->bpm, b->time_ms, b->clock16,
-                      now_ms, cur_clock16, note_speed, &dx, &dy);
-      const float x = judge_x + (float)dx;
-      const float y = judge_y + (float)dy;
+      if (!b->visible || !branch_shown(&g->chart, &g->branch, b->branch, b->route)) continue;
+      float x, y;
+      lane_place(&clock, b->scroll_mode, b->scroll, b->scroll_y, b->bpm, b->branch < 0 ? 0 : b->route,
+                 b->time_ms, b->clock16, b->time_ms, b->clock16, 0.0, &x, &y);
+      x += judge_x;
+      y += judge_y;
       if (x < LANE_LEFT_D || x > 1920) continue;
-      gfx_rect(DSX(x - 1.5f), DSY(y - 96.0f), DSW(3.0f), DSH(200.0f),
-               OTPV_RGBA(255, 255, 255, 89));
+      // NoteLaneRenderer: a route's first bar line is twice as wide and yellow.
+      const float w = b->branch_start ? 6.0f : 3.0f;
+      gfx_rect(DSX(x - w * 0.5f), DSY(y - 96.0f), DSW(w), DSH(200.0f),
+               b->branch_start ? OTPV_RGBA(255, 204, 51, 204) : OTPV_RGBA(255, 255, 255, 89));
     }
     for (int i = g->chart.note_count-1; i >= 0; --i) {
-      if (g->opt_display) continue;  // ドロン: notes are hidden, bars stay visible
       const OtpvNote* n = &g->chart.notes[i];
-      // NoteLaneRenderer.cs: a 5/6 drumroll resolved at its tail keeps scrolling until it
-      // leaves the lane (only a hit removes ordinary notes).
-      const int drumroll = (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL);
-      if (n->state != 0 && !(drumroll && n->state == 4)) continue;
-      // #SUDDEN show: not drawn before its appearance time.
-      if (now_ms < n->time_ms - n->sudden_show * 1000.0) continue;
-      const int standing = now_ms < n->time_ms - n->sudden_move * 1000.0;
-      const double now_x = standing ? n->time_ms - n->sudden_move * 1000.0 : now_ms;
-      const double clock_x = standing ? chart_clock16_at(&g->chart, now_x) : cur_clock16;
-      double dx_x = 0.0, dx_y_unused = 0.0, dy_x_unused = 0.0, dy_y = 0.0;
-      chart_scroll_xy(n->scroll_mode, n->scroll, n->scroll_y, n->bpm, n->time_ms, n->clock16,
-                      now_x, clock_x, note_speed, &dx_x, &dx_y_unused);
-      chart_scroll_xy(n->scroll_mode, n->scroll, n->scroll_y, n->bpm, n->time_ms, n->clock16,
-                      now_ms, cur_clock16, note_speed, &dy_x_unused, &dy_y);
-      const float x = judge_x + (float)dx_x;
-      const float ny = judge_y + (float)dy_y;
-      double tail_dx = 0.0, tail_dx_y = 0.0, tail_y_x = 0.0, tail_dy = 0.0;
-      chart_scroll_xy(n->scroll_mode, n->scroll, n->scroll_y, n->bpm, n->end_ms, n->end_clock16,
-                      now_x, clock_x, note_speed, &tail_dx, &tail_dx_y);
-      chart_scroll_xy(n->scroll_mode, n->scroll, n->scroll_y, n->bpm, n->end_ms, n->end_clock16,
-                      now_ms, cur_clock16, note_speed, &tail_y_x, &tail_dy);
-      const float tail_x = judge_x + (float)tail_dx;
-      const float tail_y = judge_y + (float)tail_dy;
+      if (!note_alive(g, n)) continue;
+      float x, ny, tail_x, tail_y;
+      note_place(&clock, n, &x, &ny, &tail_x, &tail_y);
+      x += judge_x; tail_x += judge_x;
+      ny += judge_y; tail_y += judge_y;
       const char* head = NULL;
       switch (n->kind) {
         case OTPV_NOTE_DON: head = "Note1"; break;
@@ -3126,6 +3185,7 @@ static void render_play(const OtpvGame* g) {
       if (rightmost < -240.0 || leftmost > 2160.0) continue;
       if (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA) {
         float cx = now_ms >= n->time_ms ? judge_x : (float)x;
+        if (now_ms >= n->time_ms) ny = judge_y;
         float shift = n->kind == OTPV_NOTE_BALLOON ? NOTE*12/128 : 0;
         if (!n->roll_hits && shift) {
           atlas_sprite(NOTES_ATLAS,"BalloonTail",cx+NOTE*.5f-shift,ny-NOTE*.5f,WHITE);
@@ -3159,27 +3219,62 @@ static void render_play(const OtpvGame* g) {
     }
     // Draw all moji captions after notes so neighbouring notes never cover them.
     for (int i = g->chart.note_count-1; i >= 0; --i) {
-      if (g->opt_display) continue;  // ドロン also hides the moji captions
       const OtpvNote* n = &g->chart.notes[i];
-      const int drumroll = (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL);
-      if (n->state != 0 && !(drumroll && n->state == 4)) continue;
-      if (now_ms < n->time_ms - n->sudden_show * 1000.0) continue;
-      const int standing = now_ms < n->time_ms - n->sudden_move * 1000.0;
-      const double now_x = standing ? n->time_ms - n->sudden_move * 1000.0 : now_ms;
-      const double clock_x = standing ? chart_clock16_at(&g->chart, now_x) : cur_clock16;
-      double dx = 0.0, dy_unused = 0.0;
-      chart_scroll_xy(n->scroll_mode, n->scroll, n->scroll_y, n->bpm, n->time_ms, n->clock16,
-                      now_x, clock_x, note_speed, &dx, &dy_unused);
-      const double x = judge_x + dx;
+      if (!note_alive(g, n)) continue;
+      float x, y, tail_x, tail_y;
+      note_place(&clock, n, &x, &y, &tail_x, &tail_y);
       if (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA) {
-        if (!n->roll_hits) note_caption(g, i, now_ms >= n->time_ms ? judge_x : (float)x, judge_y);
-      } else {
-        note_caption(g, i, (float)x, judge_y);
+        if (n->roll_hits) continue;
+        if (now_ms >= n->time_ms) x = y = 0.0f;
       }
+      note_caption(n, judge_x + x, judge_y + y, judge_x + tail_x, judge_y + tail_y);
     }
   }
 
-  // Outer hit ring (HitRing.prefab uses UI Additive.mat): 4 cels of 336x336, first 0.2 s.
+  // Left cover, difficulty emblem, hit ring, drum (DrumSqueeze.anim + mirrored right-half flashes)
+  dtex_r(LANE_COVER, 0.0f, LANE_TOP_D, 498.0f, 264.0f);
+  {
+    // ModifierBadgeView (Player::draw_modifiers, Nijiiro mod_badge_grid at (170,77), 44 px cells,
+    // 3 columns): auto first, then speed (only above x1.0, the badge of the nearest lower
+    // SpeedBadgeValue), doron, abekobe, and kimagure/detarame. Sizes are the sprites' own.
+    const char* bd[6];
+    int nb = 0;
+    if (g->auto_play) bd[nb++] = SEL "mod_auto.png";
+    if (g->opt_speed > 10) {
+      static const int sbv[14] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 30, 35, 40};
+      static const char* const sbd[14] = {
+          "game/lane/mod_speed_x1_1.png", "game/lane/mod_speed_x1_2.png",
+          "game/lane/mod_speed_x1_3.png", "game/lane/mod_speed_x1_4.png",
+          "game/lane/mod_speed_x1_5.png", "game/lane/mod_speed_x1_6.png",
+          "game/lane/mod_speed_x1_7.png", "game/lane/mod_speed_x1_8.png",
+          "game/lane/mod_speed_x1_9.png", "game/lane/mod_speed_x2.png",
+          "game/lane/mod_speed_x2_5.png", "game/lane/mod_speed_x3.png",
+          "game/lane/mod_speed_x3_5.png", "game/lane/mod_speed_x4.png"};
+      int best = -1;
+      for (int i = 0; i < 14; ++i) if (sbv[i] <= g->opt_speed) best = i;
+      if (best >= 0) bd[nb++] = sbd[best];
+    }
+    if (g->opt_display) bd[nb++] = "game/lane/mod_doron.png";
+    if (g->opt_inverse) bd[nb++] = "game/lane/mod_abekobe.png";
+    if (g->opt_random == 1) bd[nb++] = "game/lane/mod_kimagure.png";
+    else if (g->opt_random == 2) bd[nb++] = "game/lane/mod_detarame.png";
+    for (int i = 0; i < nb; ++i) {
+      GfxTexture* bt = skin_get(bd[i]);
+      if (!bt) continue;
+      dtex_r(bd[i], 170.0f + (float)(i % 3) * 44.0f,
+             LANE_TOP_D + 77.0f + (float)(i / 3) * 44.0f, (float)gfx_texture_width(bt),
+             (float)gfx_texture_height(bt));
+    }
+  }
+  {
+    GfxTexture* ld = skin_get("game/lane/lane_difficulty.png");
+    if (ld) {
+      const int cid = (g->has_chart && g->chart.course_id >= 0 && g->chart.course_id <= 4) ? g->chart.course_id : 3;
+      gfx_texture_draw_uv(ld, 0.0f, (float)cid * 96.0f, 132.0f, 96.0f, DSX(29.0f), DSY(LANE_TOP_D + 70.0f),
+                          DSW(132.0f), DSH(96.0f), WHITE);
+    }
+  }
+  // Outer hit ring, over the cover and under the drum (LaneForeground; HitRing.prefab uses UI Additive.mat): 4 cels of 336x336, first 0.2 s.
   if (g->hit_timer > 0.0f && (g->last_judge == 1 || g->last_judge == 2)) {
     const float t = 0.35f - g->hit_timer;
     const int big = (g->last_hit_kind == 3 || g->last_hit_kind == 4);
@@ -3228,51 +3323,6 @@ static void render_play(const OtpvGame* g) {
                   OTPV_RGBA(255, 255, 255, (uint32_t)(fminf(1.0f, ra) * 255.0f)));
       }
       gfx_set_blend(GFX_BLEND_ALPHA);
-    }
-  }
-  gfx_clip(0, 0, 0, 0, 0);
-
-  // Left cover, difficulty emblem, drum (DrumSqueeze.anim + mirrored right-half flashes)
-  dtex_r(LANE_COVER, 0.0f, LANE_TOP_D, 498.0f, 264.0f);
-  {
-    // ModifierBadgeView (Player::draw_modifiers, Nijiiro mod_badge_grid at (170,77), 44 px cells,
-    // 3 columns): auto first, then speed (only above x1.0, the badge of the nearest lower
-    // SpeedBadgeValue), doron, abekobe, and kimagure/detarame. Sizes are the sprites' own.
-    const char* bd[6];
-    int nb = 0;
-    if (g->auto_play) bd[nb++] = SEL "mod_auto.png";
-    if (g->opt_speed > 10) {
-      static const int sbv[14] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 30, 35, 40};
-      static const char* const sbd[14] = {
-          "game/lane/mod_speed_x1_1.png", "game/lane/mod_speed_x1_2.png",
-          "game/lane/mod_speed_x1_3.png", "game/lane/mod_speed_x1_4.png",
-          "game/lane/mod_speed_x1_5.png", "game/lane/mod_speed_x1_6.png",
-          "game/lane/mod_speed_x1_7.png", "game/lane/mod_speed_x1_8.png",
-          "game/lane/mod_speed_x1_9.png", "game/lane/mod_speed_x2.png",
-          "game/lane/mod_speed_x2_5.png", "game/lane/mod_speed_x3.png",
-          "game/lane/mod_speed_x3_5.png", "game/lane/mod_speed_x4.png"};
-      int best = -1;
-      for (int i = 0; i < 14; ++i) if (sbv[i] <= g->opt_speed) best = i;
-      if (best >= 0) bd[nb++] = sbd[best];
-    }
-    if (g->opt_display) bd[nb++] = "game/lane/mod_doron.png";
-    if (g->opt_inverse) bd[nb++] = "game/lane/mod_abekobe.png";
-    if (g->opt_random == 1) bd[nb++] = "game/lane/mod_kimagure.png";
-    else if (g->opt_random == 2) bd[nb++] = "game/lane/mod_detarame.png";
-    for (int i = 0; i < nb; ++i) {
-      GfxTexture* bt = skin_get(bd[i]);
-      if (!bt) continue;
-      dtex_r(bd[i], 170.0f + (float)(i % 3) * 44.0f,
-             LANE_TOP_D + 77.0f + (float)(i / 3) * 44.0f, (float)gfx_texture_width(bt),
-             (float)gfx_texture_height(bt));
-    }
-  }
-  {
-    GfxTexture* ld = skin_get("game/lane/lane_difficulty.png");
-    if (ld) {
-      const int cid = (g->has_chart && g->chart.course_id >= 0 && g->chart.course_id <= 4) ? g->chart.course_id : 3;
-      gfx_texture_draw_uv(ld, 0.0f, (float)cid * 96.0f, 132.0f, 96.0f, DSX(29.0f), DSY(LANE_TOP_D + 70.0f),
-                          DSW(132.0f), DSH(96.0f), WHITE);
     }
   }
   {

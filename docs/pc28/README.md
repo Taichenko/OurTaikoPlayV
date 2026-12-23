@@ -908,3 +908,53 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 入口的 Don 没有 PC 截图可比，只按源码核对了位置与时间；名牌在上游 200 ms 淡入（`EntryFlow.NameplateFadeMs`），这里直接出现。
 - 登录面板带来的 `DonEntrance` 跳跃、2P 的 Don、外观自定义（`DonLooks`）没有移植。
 - 菜单里每次动作换帧都要重画离屏目标，真机开销未测（`OTPV_PERF` 的 `don_us` 现在覆盖所有画面）。
+
+## 谱面分歧、#LANE_ALPHA、BGIMAGE 与车道层级（2026-12-23 01:4x，macOS）
+
+同样没有 Vita3K / 真机：画面来自主机渲染器，VPK 只做了打包检查。
+
+### 上游依据
+| 内容 | 上游 |
+|---|---|
+| 谱面解析 | 包 TJAParser v0.24.0（commit 361f907）`TjaParser.cs`、`NoteMoji.cs`、`LaneAlpha.cs`；本地克隆在 `ref/TJAParser`，不入库 |
+| 路线判定与推进 | `Core/PlaySession.cs` `IsActive` 212、`IsShown` 218、`DisplayBranchAt` 226、`Advance` 367、`SelectBranch` 384、`Hit` 492；`Core/BranchConditions.cs` |
+| 路线动画 | `Play/BranchLaneView.cs` `Select` 41、`ShowTime` 74；`BranchChange.anim`（1.392 s）；`NoteLane.prefab` BranchIndicator |
+| 车道透明度 | `Play/PlayerLane.cs` `ShowLaneAlpha` 312 |
+| 背景图 | `Play/ChartBackdropView.cs` `UsePicture` / `Cover` / `Choose`；`Play.Single.unity` ChartBackdrop 1920×1080，在 StageUpper / StageLower 之下 |
+| 车道层级 | `NoteLane.prefab`：没有遮罩组件；HitRing 在 PlayerCover 之后、Drum 之前 |
+
+### 改动
+- `tja.cpp` / `tja.hpp`：解析器按上游重写。三条路线都保留，各自从 `#BRANCHSTART` 的状态开始；速度、节拍、滚动时钟、
+  `#SECTION`、`#LEVELHOLD`、`#LANE_ALPHA`、各路线气球表、音符文字都随谱面输出。原来只取一条路线。
+- 新增 `branch.c` / `branch.h`：判定条件、当前路线、GOGO / BPM / 拍 / 滚动时钟 / 车道透明度的查询。
+- `game.c`：
+  - 每次按键按 `PlaySession.Hit` 判定：咚、咔分两条队列，打错颜色不再算掉前面的音符；一帧只判一次按键。
+  - 长帧在每个判定点拆开；计分的 N 只数公共音符加达人路线，魂槽按路线各算各的。
+  - 漏掉的音符继续滚出车道（原来立即消失）；音符文字用解析出的帧号；表情从音符自己的拍开始。
+  - 分歧车道动画；`#LANE_ALPHA` 只淡化车道底、路线底色和 GOGO 底色。
+  - 去掉车道裁剪，判定光圈移到封面之上、鼓之下（原来左侧被切掉）。
+- `stage.c`、`gfx_*`：BGIMAGE（PNG / JPEG）代替页眉和场景，舞者、连打特效、footer、人群仍在上面；大图按整数倍缩小。
+- `don3d.c`：`don3d.bin` 缺失时 `don3d_set_anim` 会读空模型而崩溃（最初提交就有），已修。
+
+### 验证
+- `port/app/tests/tja_golden.py`：与 TJAParser 测试里固定的 SHA-256 比较，6 / 6 一致（OneMeasureOfDonKa、Donkama2000 四个难度、
+  分歧谱面整份转储）。
+- `port/app/tests/branch_test.c`：跑移植端自己的对局代码，用例与期望值取自上游 `BranchTests.cs`、`BranchLaneFlowTests.cs`、
+  `LaneAlphaTests.cs`，66 项全过，AddressSanitizer 无报错。上游 C# 测试本身没有在这台 Mac 上运行（没有 dotnet）。
+- 同一程序输出升级 / 降级过程、BGIMAGE 与半透明车道的画面，人工核对过；没有对应的 PC 截图，所以没有像素差数据。
+- AUTO 回归不变：TEST PULSE `score=1000900 good=131 ok=0 bad=0 rolls=53 max_combo=131`；
+  `Tests/Shared/Songs~` `score=1000230 good=77 ok=0 bad=0 rolls=0 max_combo=77`；两次都 `Result -> wheel OK`。
+  456 良的基准谱面仍不在这台 Mac 上。
+- VPK：**52,538,139 字节，SHA-256 `b449cde465baf1b566f55ac80243f525e5be87d470f3cf246cf18ee9002d2038`**，663 条目，`unzip -t` 全过。未部署，未做 eboot 对比。
+
+### 与旧文档不一致之处
+- “otanim RGB 着色未实现”：已打包的 11 个 common_0 `.otanim` 里没有一个带颜色的绘制，补上也没有可见变化。其它舞台未查。
+- “otanim 少量曲线用线性而非 Hermite”：上游 `Otanim.Sample` 本来就是线性插值；`BranchChange.anim` 的切线也等于线性斜率。
+  其它 HUD `.anim` 没有逐条查。
+
+### 仍存差异
+- 缺 `#E` 或 `#M` 的谱面，上游在普通演奏里拒绝打开，这里照练习模式的办法用现有路线代替。
+- 自动演奏的连打速度仍是约 15 次 / 秒，上游是 30 次 / 秒；改它会改变基线的 rolls，单独处理。
+- 连打计分用时长的长度，上游对不在拍上的 `8` 用精确分数加尾部补偿，可能差一点分。
+- BGIMAGE：不支持 WebP；PNG 边长上限是 GXM 的 4096（上游 8192）；暂停菜单里没有开关。Vita 上的解码和缩小没有实跑。
+- BGMOVIE 没有做。

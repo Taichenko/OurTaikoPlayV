@@ -33,7 +33,12 @@ typedef struct {
   int balloon_hits;
   int gogo;
   int state;       // 0 pending, 1 good, 2 ok, 3 bad, 4 roll-done
+  int missed;      // its window passed without a hit: it scrolls on (PlaySession.Missed)
   int roll_hits;
+  double beat;     // quarter notes from #START
+  int moji;        // NoteMoji frame of the text under it
+  int branch;      // the branch it stands in, -1 for the common part
+  int route;       // 0 Normal, 1 Expert, 2 Master
 } OtpvNote;
 
 typedef struct {
@@ -44,6 +49,8 @@ typedef struct {
   int scroll_mode;
   double clock16;
   int visible;
+  int branch, route;
+  int branch_start;      // a route's first bar line
 } OtpvBar;
 
 typedef struct {
@@ -53,10 +60,58 @@ typedef struct {
   double from_x, from_y;
 } OtpvJudgeMove;
 
+// #GOGOSTART / #GOGOEND.
 typedef struct {
-  double start_ms;
-  double end_ms;
+  double time_ms;
+  int on;
+  int branch, route;
 } OtpvGogo;
+
+// From time_ms the beat is `beat` plus the time since resume_ms at `bpm` (ChartTempo).
+typedef struct {
+  double time_ms, resume_ms;
+  double beat, bpm;
+  int branch, route;
+} OtpvTempo;
+
+// A BPM point of the BM/HB scroll clock (ChartClockPoint).
+typedef struct {
+  double time_ms, raw_ms;
+  double clock16, bpm;
+  int branch, route;
+} OtpvClockPoint;
+
+// #LANE_ALPHA.
+typedef struct {
+  double start_ms, end_ms;
+  double alpha;
+  int branch, route;
+} OtpvLaneAlpha;
+
+// BranchCondition, in its order.
+typedef enum {
+  OTPV_COND_ACCURACY, OTPV_COND_DRUMROLL, OTPV_COND_SCORE, OTPV_COND_PERCENT_PERFECT,
+  OTPV_COND_JUDGE_PERFECT, OTPV_COND_JUDGE_GOOD, OTPV_COND_JUDGE_BAD, OTPV_COND_BALLOON_HITS,
+  OTPV_COND_NONE
+} OtpvCondition;
+
+typedef struct {
+  double time_ms, end_ms;
+  int condition;         // OtpvCondition
+  int big_only, less;
+  double expert, master;
+  int hold[3];           // #LEVELHOLD in the route
+  int routes[3];         // the route played for each one asked for
+  int selected;          // the route decided, -1 until then (branch.c)
+} OtpvBranch;
+
+// PlaySession.TimelineEvent, in order of time and then of kind.
+enum { OTPV_EVENT_LEVEL_HOLD = 0, OTPV_EVENT_BRANCH = 1, OTPV_EVENT_SECTION = 2 };
+typedef struct {
+  double time_ms;
+  int kind;
+  int branch;
+} OtpvChartEvent;
 
 typedef struct {
   int course_id;      // 0 Easy, 1 Normal, 2 Hard, 3 Oni, 4 Edit
@@ -100,6 +155,17 @@ typedef struct {
   int gogo_count;
   OtpvJudgeMove* judge_moves;
   int judge_move_count;
+  OtpvTempo* tempos;
+  int tempo_count;
+  OtpvClockPoint* clocks;
+  int clock_count;
+  OtpvLaneAlpha* lane_alphas;
+  int lane_alpha_count;
+  OtpvBranch* branches;
+  int branch_count;
+  OtpvChartEvent* events;
+  int event_count;
+  char background[300];  // BGIMAGE's path, "" for none
   double bpm;
   double offset_ms;
   double duration_ms;
@@ -113,6 +179,8 @@ typedef struct {
 int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs);
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out);
 void songlib_free_chart(OtpvLoadedChart* c);
+// NoteMoji.Assign, after the options changed the notes' kinds (PlayOptions.cs).
+void songlib_assign_moji(OtpvLoadedChart* c);
 
 void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count);
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,

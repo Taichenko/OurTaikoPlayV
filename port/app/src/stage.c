@@ -4,9 +4,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gfx.h"
 #include "otanim.h"
 
 static char g_dir[256] = "";
+static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
 static Otanim* g_header = NULL;
 static Otanim* g_header_clear = NULL;
 static Otanim* g_scene = NULL;
@@ -221,7 +223,15 @@ void stage_set_root(const char* dir) {
   snprintf(g_dir, sizeof g_dir, "%s", dir);
 }
 
+int stage_use_picture(const char* path) {
+  if (g_picture) gfx_texture_free(g_picture);
+  g_picture = path && *path ? gfx_picture_load(path) : NULL;
+  if (path && *path && !g_picture) fprintf(stderr, "stage: background picture %s cannot be shown\n", path);
+  return g_picture != NULL;
+}
+
 void stage_shutdown(void) {
+  stage_use_picture(NULL);
   otanim_free(g_header); g_header = NULL; g_tried_header = 0;
   otanim_free(g_header_clear); g_header_clear = NULL; g_tried_header_clear = 0;
   otanim_free(g_scene); g_scene = NULL; g_tried_scene = 0;
@@ -258,6 +268,15 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
   if (clear_alpha > 1.0f) clear_alpha = 1.0f;
   g_renda_now = seconds;
 
+  // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
+  if (g_picture) {
+    const float w = (float)gfx_texture_width(g_picture), h = (float)gfx_texture_height(g_picture);
+    const float cw = w / h > 16.0f / 9.0f ? h * 16.0f / 9.0f : w;
+    const float ch = w / h > 16.0f / 9.0f ? h : w * 9.0f / 16.0f;
+    gfx_texture_draw_uv(g_picture, (w - cw) * 0.5f, (h - ch) * 0.5f, cw, ch, 0.0f, 2.0f, 960.0f, 540.0f,
+                        OTPV_RGBA(255, 255, 255, 255));
+  }
+
   // Header band (1920x276 design = screen 0,2 960x138). StageBandView.cs keeps the normal layers
   // and the clear overlay resident from Use(): both clips of header/common_0 load once at song
   // start (behind the intro curtain), so crossing the clear line never parses a file mid-frame.
@@ -274,9 +293,9 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
   // The normal layers hide once the clear overlay is fully opaque.
   if (clear_alpha > 0.0f && g_clear_prev <= 0.0f) g_scene_clear_t0 = seconds;
   g_clear_prev = clear_alpha;
-  if (g_header && clear_alpha < 1.0f)
+  if (!g_picture && g_header && clear_alpha < 1.0f)
     otanim_draw(g_header, seconds, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f);
-  if (g_header_clear && clear_alpha > 0.0f)
+  if (!g_picture && g_header_clear && clear_alpha > 0.0f)
     otanim_draw(g_header_clear, seconds, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha);
 
   // Festival scene (LOWER: design y 540..1080 = screen y 272..542). StageView sets scene.Cleared
@@ -291,9 +310,9 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
     g_scene_clear = otanim_load(g_dir, "clear/common_0", "clear");
     g_tried_scene_clear = 1;
   }
-  if (g_scene && clear_alpha < 1.0f)
+  if (!g_picture && g_scene && clear_alpha < 1.0f)
     otanim_draw(g_scene, seconds, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f);
-  if (g_scene_clear && clear_alpha > 0.0f)
+  if (!g_picture && g_scene_clear && clear_alpha > 0.0f)
     otanim_draw(g_scene_clear, fmax(0.0, seconds - g_scene_clear_t0), 0.0f, 272.0f, 960.0f, 270.0f,
                 clear_alpha);
 

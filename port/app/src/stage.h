@@ -11,6 +11,12 @@ extern "C" {
 void stage_set_root(const char* dir);
 void stage_shutdown(void);
 
+// ChartBackdropView: the chart's BGIMAGE, which takes the place of the header band and the scene and
+// covers the play area; the dancers, the drumroll effect, the footer and the crowd stay over it.
+// The stage keeps it until the next call or stage_shutdown. NULL, a missing file or one that is no
+// picture leaves the stage. Returns whether there is a picture.
+int stage_use_picture(const char* path);
+
 // StageRendaView.Hit: a drumroll hit throws a random renda/common_0 clip (hit_0..hit_5) at a
 // random offset inside the catalog's hit spread (±375, ±15 design px for common_0).
 void stage_renda_hit(void);

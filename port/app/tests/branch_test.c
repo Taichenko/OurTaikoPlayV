@@ -1,0 +1,267 @@
+// Branch routes, played by the game's own code (this file includes game.c for its statics).
+//   (objects of gfx_soft skin stage otanim don3d branch songlib tja)
+//   branch_test <empty folder for a chart> [<skin> <stage> <fonts> <folder for pictures>]
+// The cases and the values wanted are upstream's: Tests/Finished/EditMode/BranchTests.cs,
+// Tests/Finished/PlayMode/BranchLaneFlowTests.cs and TJAParser's LaneAlphaTests.cs.
+#include "../src/game.c"
+
+static OtpvGame g;
+static int s_fail = 0;
+static const char* s_dir;
+static int s_history[16], s_decided;
+static double s_value;
+
+#define ROUTES "\n#N\n1000,\n#E\n2200,\n#M\n3434,\n#BRANCHEND\n"
+#define LEAD "1111,\n0000,\n0000,"
+
+static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc,
+               int cr, int r) {
+  (void)u; (void)a; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
+  return 0;
+}
+static void want(const char* what, double got, double expected) {
+  const int ok = fabs(got - expected) < 1e-6;
+  printf("%s %-58s %g%s", ok ? "ok  " : "FAIL", what, got, ok ? "\n" : "");
+  if (!ok) printf(" (want %g)\n", expected);
+  s_fail |= !ok;
+}
+static void want_routes(const char* what, const char* expected) {
+  char got[17] = {0};
+  for (int i = 0; i < s_decided; ++i) got[i] = "NEM"[s_history[i]];
+  const int ok = !strcmp(got, expected);
+  printf("%s %-58s %s%s%s\n", ok ? "ok  " : "FAIL", what, got, ok ? "" : " want ", ok ? "" : expected);
+  s_fail |= !ok;
+}
+
+// The chart of BranchTests.Parse, ready to be played.
+static void open_chart(const char* headers, const char* body, int automatic) {
+  char path[600];
+  snprintf(path, sizeof path, "%s/branch.tja", s_dir);
+  FILE* f = fopen(path, "wb");
+  if (!f) { printf("cannot write %s\n", path); exit(2); }
+  fprintf(f, "TITLE:Branch Test\nBPM:120\n%sCOURSE:Oni\n#START\n%s\n#END\n", headers, body);
+  fclose(f);
+  const OtpvCallbacks cb = {act, NULL};
+  game_fini(&g);
+  game_init(&g, s_dir, NULL, cb);
+  g.sel_song = g.sel_course = 0;
+  g.auto_play = automatic;
+  start_song(&g);
+  s_decided = 0;
+}
+static void go(double ms, unsigned press) {
+  const int before = g.branch.next_event;
+  game_update(&g, 1.0f / 60.0f, ms, 1, press);
+  for (int i = before; i < g.branch.next_event; ++i)
+    if (g.chart.events[i].kind == OTPV_EVENT_BRANCH && s_decided < 16)
+      s_history[s_decided++] = g.chart.branches[g.chart.events[i].branch].selected;
+  s_value = g.branch.last_value;
+}
+static double chart_end(void) { return g.chart.duration_ms + 1000.0; }
+static void play(double step) {
+  for (double t = -2000.0; t < chart_end(); t += step) go(t, 0);
+  go(chart_end(), 0);
+}
+static double decision(int branch) {
+  for (int i = 0; i < g.chart.event_count; ++i)
+    if (g.chart.events[i].kind == OTPV_EVENT_BRANCH && g.chart.events[i].branch == branch)
+      return (g.chart.events[i].time_ms - g.chart.offset_ms) / 1000.0;
+  return 1e9;
+}
+static const OtpvNote* on_route(int route) {
+  for (int i = 0; i < g.chart.note_count; ++i)
+    if (g.chart.notes[i].branch == 0 && g.chart.notes[i].route == route) return &g.chart.notes[i];
+  return NULL;
+}
+static double alpha_at(double s) { return branch_lane_alpha_at(&g.chart, s * 1000.0); }
+
+extern void gfx_soft_clear(uint32_t color);
+extern int gfx_soft_save_png(const char* path);
+
+// Pictures of the lane through a level up and a level down, over the chart's own BGIMAGE (back.png in
+// the chart's folder), and with #LANE_ALPHA.
+static void pictures(const char* out) {
+  open_chart("BGIMAGE:back.png\n",
+             "1122,\n#BRANCHSTART p,-1,0\n#N\n1000,\n#E\n2000,\n#M\n3040,\n#BRANCHEND\n1212,\n1212,\n"
+             "#BRANCHSTART p,0,101\n#N\n1000,\n#E\n2211,\n#M\n3000,\n#BRANCHEND\n#LANE_ALPHA 50 0\n1212,\n1212,", 1);
+  static const int at[] = {1900, 2050, 2116, 2180, 2232, 2600, 3330, 4050, 4180, 4600, 8180, 8600, 11000};
+  double t = 0.0;
+  for (int i = 0; i < (int)(sizeof at / sizeof *at); ++i) {
+    for (; t < at[i]; t += 1000.0 / 60) go(t, 0);
+    go(at[i], 0);
+    char path[600];
+    snprintf(path, sizeof path, "%s/lane_%05d.png", out, at[i]);
+    game_prepare(&g);
+    gfx_soft_clear(OTPV_RGB(18, 22, 42));
+    game_render(&g);
+    if (!gfx_soft_save_png(path)) printf("cannot write %s\n", path);
+  }
+}
+
+int main(int argc, char** argv) {
+  if (argc < 2) return 2;
+  s_dir = argv[1];
+
+  printf("RoutesShareStartAndRestoreTiming, EachRouteReadsItsOwnBalloonList\n");
+  const char* timing = "7008,\n#BRANCHSTART p,50,80\n#N\n#BPMCHANGE 240\n#SCROLL 2\n#MEASURE 3/4\n#DELAY 0.25\n"
+                       "#BARLINEOFF\n7008,\n#E\n7008,\n#M\n7008,\n#BRANCHEND\n7008,";
+  open_chart("BALLOON:2,3,4\n", timing, 1);
+  want("normal route: time", on_route(0)->time_ms, 2250);
+  want("normal route: bpm", on_route(0)->bpm, 240);
+  want("normal route: scroll", on_route(0)->scroll, 2);
+  want("expert route: time", on_route(1)->time_ms, 2000);
+  want("expert route: bpm", on_route(1)->bpm, 120);
+  want("master route: time", on_route(2)->time_ms, 2000);
+  want("balloons N", on_route(0)->balloon_hits, 3);
+  want("balloons E", on_route(1)->balloon_hits, 5);
+  want("balloons M", on_route(2)->balloon_hits, 5);
+  want("after the branch: time", g.chart.notes[g.chart.note_count - 1].time_ms, 4000);
+  want("after the branch: balloon", g.chart.notes[g.chart.note_count - 1].balloon_hits, 4);
+  open_chart("BALLOONNOR:10,20,23\nBALLOONEXP:11,21,24\nBALLOONMAS:12,22,25\n",
+             "7008,\n#BRANCHSTART p,50,80\n#N\n7008,\n#E\n7008,\n#M\n7008,\n#BRANCHEND\n7008,", 1);
+  want("lists: common", g.chart.notes[0].balloon_hits, 10);
+  want("lists: N", on_route(0)->balloon_hits, 20);
+  want("lists: E", on_route(1)->balloon_hits, 21);
+  want("lists: M", on_route(2)->balloon_hits, 22);
+  want("lists: common, after", g.chart.notes[g.chart.note_count - 1].balloon_hits, 23);
+  want("no judged note: 良 is worth", g.base_good_score, 1000000);
+
+  printf("LevelHold\n");
+#define BACK "0000,\n0000,\n#BRANCHSTART p,101,102" ROUTES
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80\n#N\n1000,\n#E\n2200,\n#M\n#LEVELHOLD\n3434,\n#BRANCHEND\n" BACK, 1);
+  play(1000.0 / 60);
+  want_routes("in the route chosen, it stays", "MM");
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80\n#N\n#LEVELHOLD\n1000,\n#E\n2200,\n#M\n3434,\n#BRANCHEND\n" BACK, 1);
+  play(1000.0 / 60);
+  want_routes("in a route not chosen, nothing", "MN");
+  open_chart("", "1111,\n#LEVELHOLD\n0000,\n0000,\n#BRANCHSTART p,50,80" ROUTES, 1);
+  play(1000.0 / 60);
+  want_routes("before the first decision, Normal is kept", "N");
+  open_chart("", "1111,\n0000,\n#LEVELHOLD\n0000,\n#BRANCHSTART p,50,80" ROUTES, 1);
+  play(1000.0 / 60);
+  want_routes("at the decision's own time it comes first", "N");
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80\n#LEVELHOLD" ROUTES BACK, 1);
+  play(1000.0 / 60);
+  want_routes("between #BRANCHSTART and #N it holds from there", "MM");
+
+  printf("Decision times\n");
+  open_chart("", "0000,\n0000,\n#BARLINEOFF\n0000,\n#BRANCHSTART p,50,80\n#N\n1000,\n#E\n2000,\n#M\n#BARLINEOFF\n#SCROLL 2\n,\n#BRANCHEND", 1);
+  want("the last bar line, hidden or not", decision(0), 4);
+  open_chart("OFFSET:1\n", "#BRANCHSTART p,50,80" ROUTES, 1);
+  want("no bar line before it", decision(0), -3);
+  open_chart("", "1111,\n#BRANCHSTART p,50,80\n#N\n1000,\n#E\n2000,\n#M\n#MEASURE 2/4\n3000,\n3000,\n#BRANCHSTART p,50,80" ROUTES, 1);
+  want("the latest bar line of any route", decision(1), 3);
+#define ROLL "1111,\n0000,\n0500,\n0800,\n#BRANCHSTART "
+  open_chart("", ROLL "r,1,2" ROUTES, 1);
+  want("r waits for a roll's end", decision(0), 6.5);
+  open_chart("", ROLL "rb,1,2" ROUTES, 1);
+  want("rb too", decision(0), 6.5);
+  open_chart("", ROLL "p,1,2" ROUTES, 1);
+  want("p does not", decision(0), 6);
+  open_chart("", "5008,\n0000,\n0000,\n#BRANCHSTART r,1,2" ROUTES, 1);
+  want("a roll that ended before that bar line", decision(0), 4);
+
+  printf("Conditions\n");
+#define FORCED LEAD "\n#BRANCHSTART p,-1,101" ROUTES "0000,\n#BRANCHSTART p,101,102" ROUTES
+  for (int automatic = 0; automatic < 2; ++automatic) {
+    open_chart("", FORCED, automatic);
+    play(1000.0 / 60);
+    want_routes(automatic ? "unreachable thresholds, autoplay" : "unreachable thresholds, no input", "EN");
+  }
+  open_chart("", "5008,\n0000,\n0000,\n#BRANCHSTART r,3,5" ROUTES, 0);
+  for (int i = 0; i < 5; ++i) go(100, i & 1 ? OTPV_BTN_L : OTPV_BTN_SQUARE);
+  go(4000, 0);
+  want_routes("five drumroll hits", "M");
+  want("the value it measured", s_value, 5);
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80" ROUTES, 0);
+  go(0, OTPV_BTN_SQUARE); go(500, OTPV_BTN_SQUARE); go(1000, OTPV_BTN_SQUARE);
+  go(4000, 0);
+  want_routes("three of four hit", "E");
+  want("p", s_value, 75);
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80,l" ROUTES, 0);
+  go(0, OTPV_BTN_SQUARE); go(500, OTPV_BTN_SQUARE); go(1000, OTPV_BTN_SQUARE);
+  go(4000, 0);
+  want_routes("the same with l: 75 < 80", "M");
+
+  printf("UnselectedNotesCannotConsumeInputMissOrInflateScore\n");
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80" ROUTES, 0);
+  go(4000, 0);
+  go(6000, OTPV_BTN_L);
+  want("a ka where only the unplayed route has one: good", g.good, 0);
+  go(6000, OTPV_BTN_SQUARE);
+  want("the played route's don: good", g.good, 1);
+  const int score = g.score;
+  go(8900, 0);
+  want("good", g.good, 1);
+  want("bad", g.bad, 4);
+  want("score", g.score, 125000);
+  want("score, before the end", score, 125000);
+
+  printf("ConsecutiveBranchesAndCoarseAutoplayMatchSmallSteps\n");
+#define BLOCK "\n#N\n1000,\n1000,\n#E\n2000,\n2000,\n#M\n1100,\n0000,"
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80" BLOCK "\n#BRANCHSTART p,50,80" BLOCK, 1);
+  go(chart_end(), 0);
+  want_routes("one step", "MM");
+  int active = 0;
+  for (int i = 0; i < g.chart.note_count; ++i) active += branch_active(&g.chart, g.chart.notes[i].branch, g.chart.notes[i].route);
+  want("good: every note played", g.good, active);
+  want("bad", g.bad, 0);
+  const int coarse = g.score;
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80" BLOCK "\n#BRANCHSTART p,50,80" BLOCK, 1);
+  play(1000.0 / 120);
+  want_routes("small steps", "MM");
+  want("the same score", g.score, coarse);
+
+  printf("DecisionsKeepCountingAndASectionOnAnyRouteResets\n");
+#define EMPTY "\n#BRANCHEND\n0000,\n0000,\n#BRANCHSTART p,50,80" ROUTES
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80\n#N\n0000,\n#E\n0000,\n#M\n0000," EMPTY, 1);
+  play(1000.0 / 60);
+  want_routes("counts carry over a decision", "MM");
+  open_chart("", LEAD "\n#BRANCHSTART p,50,80\n#N\n#SECTION\n0000,\n#E\n0000,\n#M\n1000," EMPTY, 1);
+  play(1000.0 / 60);
+  want_routes("a #SECTION on an unplayed route clears them", "MN");
+
+  printf("ARollStaysOnItsRouteAcrossTheOthers\n");
+  open_chart("", "#BRANCHSTART p,50,80\n#N\n5000,\n#E\n0008,", 1);
+  want("notes", g.chart.note_count, 1);
+  want("its route", g.chart.notes[0].route, 0);
+  want("it runs to #END", g.chart.notes[0].end_ms, 2000);
+
+  printf("CommonMeasuresRestoreNormalLabelAndBackground\n");
+#define ONE "\n#N\n1000,\n#E\n2000,\n#M\n3000,\n#BRANCHEND\n"
+  open_chart("", "0000,\n#BRANCHSTART p,-1,0" ONE "0000,\n0000,\n#BRANCHSTART p,0,101" ONE "0000,", 1);
+  const double at[] = {1000, 2100, 3900, 4100, 7900, 8100, 9900, 10100};
+  const int shown[] = {0, 2, 2, 0, 0, 1, 1, 0};
+  for (int i = 0; i < 8; ++i) {
+    char what[64];
+    go(at[i], 0);
+    snprintf(what, sizeof what, "the lane at %.1f s", at[i] / 1000);
+    want(what, g.lane_route, shown[i]);
+  }
+
+  printf("LaneAlphaTests\n");
+  open_chart("", "1000,\n#LANE_ALPHA 0 100\n1000,\n#LANE_ALPHA 100% -500\n1000,\n#LANE_ALPHA 101\n1000,", 1);
+  want("before", alpha_at(1.9), 1);
+  want("half way", alpha_at(2.05), 0.5);
+  want("faded", alpha_at(3), 0);
+  want("fading up to the command", alpha_at(3.75), 0.5);
+  want("after", alpha_at(4), 1);
+  want("an unreadable one is dropped", g.chart.lane_alpha_count, 2);
+
+  if (argc > 5) {
+    char path[600];
+    skin_set_root(argv[2]);
+    don3d_shutdown();
+    don3d_set_root(argv[2]);
+    stage_set_root(argv[3]);
+    snprintf(path, sizeof path, "%s/ui.ttf", argv[4]);
+    gfx_font_load(GFX_FONT_UI, path);
+    snprintf(path, sizeof path, "%s/title.ttf", argv[4]);
+    gfx_font_load(GFX_FONT_TITLE, path);
+    gfx_set_font(GFX_FONT_UI);
+    pictures(argv[5]);
+  }
+  game_fini(&g);
+  printf("%s\n", s_fail ? "FAILED" : "PASSED");
+  return s_fail;
+}

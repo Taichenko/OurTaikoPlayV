@@ -315,6 +315,16 @@ void scan_dir_host(const std::string& dir, int depth, const char* genre, OtpvSon
 }
 #endif
 
+// A parsed list as a C array.
+template <class S, class D, class F>
+void copy_all(const std::vector<S>& from, D** to, int* count, F fill) {
+  *count = 0;
+  if (from.empty()) return;
+  *to = (D*)std::calloc(from.size(), sizeof(D));
+  if (!*to) return;
+  for (const S& s : from) fill(s, (*to)[(*count)++]);
+}
+
 struct ScoreRec {
   uint64_t key;
   int32_t score;
@@ -374,7 +384,13 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
   if (!found) found = &r.song.courses[0];
 
   std::memset(out, 0, sizeof *out);
-  out->bpm = r.song.bpm;
+  if (entry->tja_path[0] && !r.song.bgimage.empty()) {
+    std::string picture = r.song.bgimage;
+    for (char& ch : picture) if (ch == '\\') ch = '/';
+    picture = dir_of(entry->tja_path) + picture;
+    if (file_exists(picture.c_str())) copy_str(out->background, sizeof out->background, picture);
+  }
+  out->bpm = found->bpm;
   out->offset_ms = r.song.offset_sec * 1000.0;
   out->duration_ms = found->duration_ms;
   out->level = found->level;
@@ -383,59 +399,112 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
   out->balloon_total = found->balloon_total;
   out->has_branch = found->has_branch ? 1 : 0;
 
-  if (!found->notes.empty()) {
-    out->note_count = (int)found->notes.size();
-    out->notes = (OtpvNote*)std::calloc((size_t)out->note_count, sizeof(OtpvNote));
-    for (int i = 0; i < out->note_count; ++i) {
-      const auto& s = found->notes[i];
-      out->notes[i].kind = (int)s.kind;
-      out->notes[i].time_ms = s.time_ms;
-      out->notes[i].end_ms = s.end_ms;
-      out->notes[i].bpm = s.bpm;
-      out->notes[i].scroll = s.scroll;
-      out->notes[i].scroll_y = s.scroll_y;
-      out->notes[i].scroll_mode = (int)s.scroll_mode;
-      out->notes[i].clock16 = s.scroll_clock16;
-      out->notes[i].end_clock16 = s.end_scroll_clock16;
-      out->notes[i].sudden_show = s.sudden_show;
-      out->notes[i].sudden_move = s.sudden_move;
-      out->notes[i].balloon_hits = s.balloon_hits;
-      out->notes[i].gogo = s.gogo ? 1 : 0;
+  copy_all(found->notes, &out->notes, &out->note_count, [](const ot::tja::Note& s, OtpvNote& d) {
+    d.kind = (int)s.kind;
+    d.time_ms = s.time_ms;
+    d.end_ms = s.end_ms;
+    d.bpm = s.bpm;
+    d.scroll = s.scroll;
+    d.scroll_y = s.scroll_y;
+    d.scroll_mode = (int)s.scroll_mode;
+    d.clock16 = s.scroll_clock16;
+    d.end_clock16 = s.end_scroll_clock16;
+    d.sudden_show = s.sudden_show;
+    d.sudden_move = s.sudden_move;
+    d.balloon_hits = s.balloon_hits;
+    d.gogo = s.gogo ? 1 : 0;
+    d.beat = s.beat;
+    d.moji = s.moji;
+    d.branch = s.branch;
+    d.route = s.route;
+  });
+  copy_all(found->bars, &out->bars, &out->bar_count, [](const ot::tja::BarLine& s, OtpvBar& d) {
+    d.time_ms = s.time_ms;
+    d.bpm = s.bpm;
+    d.scroll = s.scroll;
+    d.scroll_y = s.scroll_y;
+    d.scroll_mode = (int)s.scroll_mode;
+    d.clock16 = s.scroll_clock16;
+    d.visible = s.visible ? 1 : 0;
+    d.branch = s.branch;
+    d.route = s.route;
+    d.branch_start = s.branch_start ? 1 : 0;
+  });
+  copy_all(found->gogos, &out->gogos, &out->gogo_count, [](const ot::tja::GogoEvent& s, OtpvGogo& d) {
+    d.time_ms = s.time_ms;
+    d.on = s.on ? 1 : 0;
+    d.branch = s.branch;
+    d.route = s.route;
+  });
+  copy_all(found->tempos, &out->tempos, &out->tempo_count, [](const ot::tja::Tempo& s, OtpvTempo& d) {
+    d.time_ms = s.time_ms;
+    d.resume_ms = s.resume_ms;
+    d.beat = s.beat;
+    d.bpm = s.bpm;
+    d.branch = s.branch;
+    d.route = s.route;
+  });
+  copy_all(found->clocks, &out->clocks, &out->clock_count, [](const ot::tja::ClockPoint& s, OtpvClockPoint& d) {
+    d.time_ms = s.time_ms;
+    d.raw_ms = s.raw_ms;
+    d.clock16 = s.clock16;
+    d.bpm = s.bpm;
+    d.branch = s.branch;
+    d.route = s.route;
+  });
+  copy_all(found->lane_alphas, &out->lane_alphas, &out->lane_alpha_count,
+           [](const ot::tja::LaneAlpha& s, OtpvLaneAlpha& d) {
+    d.start_ms = s.start_ms;
+    d.end_ms = s.end_ms;
+    d.alpha = s.alpha;
+    d.branch = s.branch;
+    d.route = s.route;
+  });
+  copy_all(found->branches, &out->branches, &out->branch_count, [](const ot::tja::Branch& s, OtpvBranch& d) {
+    d.time_ms = s.time_ms;
+    d.end_ms = s.end_ms;
+    d.condition = (int)s.condition;
+    d.big_only = s.big_only ? 1 : 0;
+    d.less = s.less ? 1 : 0;
+    d.expert = s.expert;
+    d.master = s.master;
+    for (int r = 0; r < 3; ++r) {
+      d.hold[r] = s.hold[r] ? 1 : 0;
+      d.routes[r] = s.routes[r];
     }
-  }
-  if (!found->bars.empty()) {
-    out->bar_count = (int)found->bars.size();
-    out->bars = (OtpvBar*)std::calloc((size_t)out->bar_count, sizeof(OtpvBar));
-    for (int i = 0; i < out->bar_count; ++i) {
-      out->bars[i].time_ms = found->bars[i].time_ms;
-      out->bars[i].bpm = found->bars[i].bpm;
-      out->bars[i].scroll = found->bars[i].scroll;
-      out->bars[i].scroll_y = found->bars[i].scroll_y;
-      out->bars[i].scroll_mode = (int)found->bars[i].scroll_mode;
-      out->bars[i].clock16 = found->bars[i].scroll_clock16;
-      out->bars[i].visible = found->bars[i].visible ? 1 : 0;
-    }
-  }
-  if (!found->gogos.empty()) {
-    out->gogo_count = (int)found->gogos.size();
-    out->gogos = (OtpvGogo*)std::calloc((size_t)out->gogo_count, sizeof(OtpvGogo));
-    for (int i = 0; i < out->gogo_count; ++i) {
-      out->gogos[i].start_ms = found->gogos[i].start_ms;
-      out->gogos[i].end_ms = found->gogos[i].end_ms;
-    }
-  }
-  if (!found->judge_moves.empty()) {
-    out->judge_move_count = (int)found->judge_moves.size();
-    out->judge_moves = (OtpvJudgeMove*)std::calloc((size_t)out->judge_move_count,
-                                                   sizeof(OtpvJudgeMove));
-    for (int i = 0; i < out->judge_move_count; ++i) {
-      out->judge_moves[i].time_ms = found->judge_moves[i].time_ms;
-      out->judge_moves[i].duration_ms = found->judge_moves[i].duration_ms;
-      out->judge_moves[i].move_x = found->judge_moves[i].move_x;
-      out->judge_moves[i].move_y = found->judge_moves[i].move_y;
-    }
-  }
+    d.selected = -1;
+  });
+  copy_all(found->judge_moves, &out->judge_moves, &out->judge_move_count,
+           [](const ot::tja::JudgeMove& s, OtpvJudgeMove& d) {
+    d.time_ms = s.time_ms;
+    d.duration_ms = s.duration_ms;
+    d.move_x = s.move_x;
+    d.move_y = s.move_y;
+  });
+
+  // PlaySession's timeline: by time, then #LEVELHOLD, the decision, #SECTION.
+  std::vector<OtpvChartEvent> events;
+  for (std::size_t i = 0; i < found->branches.size(); ++i)
+    events.push_back({found->branches[i].decision_ms, OTPV_EVENT_BRANCH, (int)i});
+  for (double t : found->sections) events.push_back({t, OTPV_EVENT_SECTION, -1});
+  for (double t : found->level_holds) events.push_back({t, OTPV_EVENT_LEVEL_HOLD, -1});
+  std::stable_sort(events.begin(), events.end(), [](const OtpvChartEvent& a, const OtpvChartEvent& b) {
+    return a.time_ms != b.time_ms ? a.time_ms < b.time_ms : a.kind < b.kind;
+  });
+  copy_all(events, &out->events, &out->event_count, [](const OtpvChartEvent& s, OtpvChartEvent& d) { d = s; });
   return 1;
+}
+
+void songlib_assign_moji(OtpvLoadedChart* c) {
+  std::vector<ot::tja::Note> notes((std::size_t)c->note_count);
+  for (std::size_t i = 0; i < notes.size(); ++i) {
+    notes[i].kind = (ot::tja::NoteKind)c->notes[i].kind;
+    notes[i].beat = c->notes[i].beat;
+    notes[i].branch = c->notes[i].branch;
+    notes[i].route = c->notes[i].route;
+  }
+  ot::tja::assign_moji(notes, (std::size_t)c->branch_count);
+  for (std::size_t i = 0; i < notes.size(); ++i) c->notes[i].moji = notes[i].moji;
 }
 
 void songlib_free_chart(OtpvLoadedChart* c) {
@@ -444,6 +513,11 @@ void songlib_free_chart(OtpvLoadedChart* c) {
   std::free(c->bars);
   std::free(c->gogos);
   std::free(c->judge_moves);
+  std::free(c->tempos);
+  std::free(c->clocks);
+  std::free(c->lane_alphas);
+  std::free(c->branches);
+  std::free(c->events);
   std::memset(c, 0, sizeof *c);
 }
 

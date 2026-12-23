@@ -56,6 +56,8 @@ void gfx_text_center_shadow(float cx, float y, uint32_t color, uint32_t shadow, 
 typedef struct GfxTexture GfxTexture;
 
 GfxTexture* gfx_texture_load(const char* path);
+// A chart's own picture: PNG or JPEG, averaged down by a whole factor while it still covers the screen.
+GfxTexture* gfx_picture_load(const char* path);
 GfxTexture* gfx_texture_load_mem(const void* png_data, int png_size);
 void gfx_texture_free(GfxTexture* tex);
 int gfx_texture_width(const GfxTexture* tex);

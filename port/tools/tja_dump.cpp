@@ -1,9 +1,11 @@
 // Host-side dump tool for the portable TJA core (port/src/tja).
 // Build:  g++ -std=c++17 -O2 tools/tja_dump.cpp src/tja/tja.cpp -o tja_dump
-// Usage:  tja_dump <chart.tja> [--notes]
+// Usage:  tja_dump <chart.tja> [--notes | --raw]
+//   --raw: every field in full precision, for port/app/tests/tja_golden.py
 
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 
 #include "tja.hpp"
@@ -35,6 +37,40 @@ static const char* kind_name(ot::tja::NoteKind k) {
   }
 }
 
+static void nums(const char* tag, std::initializer_list<double> v) {
+  std::printf("%s", tag);
+  for (double x : v) std::printf("\t%.17g", x);
+  std::printf("\n");
+}
+
+static void dump_raw(const ot::tja::Song& s) {
+  nums("song", {s.bpm, s.offset_sec});
+  for (const ot::tja::CourseChart& c : s.courses) {
+    std::printf("course\t%s\t%d\t%g\t%.17g\t%.17g\n", ot::tja::course_name(c.course), c.side, c.level, c.bpm, c.end_ms);
+    for (const ot::tja::Note& n : c.notes)
+      nums("n", {(double)(int)n.kind, n.time_ms, n.end_ms, n.beat, n.bpm, n.scroll, n.scroll_y,
+                 (double)n.scroll_mode, n.scroll_clock16, n.end_scroll_clock16, n.sudden_show,
+                 n.sudden_move, (double)n.balloon_hits, (double)n.moji, (double)n.branch, (double)n.route});
+    for (const ot::tja::BarLine& b : c.bars)
+      nums("b", {b.time_ms, b.bpm, b.scroll, b.scroll_y, (double)b.scroll_mode, b.scroll_clock16,
+                 (double)b.visible, (double)b.branch, (double)b.route, (double)b.branch_start});
+    for (const ot::tja::Branch& b : c.branches)
+      nums("br", {b.time_ms, b.end_ms, b.decision_ms, (double)(int)b.condition, b.expert, b.master,
+                  (double)b.big_only, (double)b.less, (double)b.hold[0], (double)b.hold[1],
+                  (double)b.hold[2], (double)b.routes[0], (double)b.routes[1], (double)b.routes[2]});
+    for (double t : c.sections) nums("s", {t});
+    for (double t : c.level_holds) nums("l", {t});
+    for (const ot::tja::GogoEvent& g : c.gogos)
+      nums("g", {g.time_ms, (double)g.on, (double)g.branch, (double)g.route});
+    for (const ot::tja::Tempo& t : c.tempos)
+      nums("t", {t.time_ms, t.bpm, t.beat, t.resume_ms, (double)t.branch, (double)t.route});
+    for (const ot::tja::ClockPoint& p : c.clocks)
+      nums("c", {p.time_ms, p.raw_ms, p.clock16, p.bpm, (double)p.branch, (double)p.route});
+    for (const ot::tja::LaneAlpha& a : c.lane_alphas)
+      nums("a", {a.start_ms, a.end_ms, a.alpha, (double)a.branch, (double)a.route});
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     std::fprintf(stderr, "usage: %s <chart.tja> [--notes]\n", argv[0]);
@@ -48,6 +84,10 @@ int main(int argc, char** argv) {
   }
 
   const ot::tja::ParseResult r = ot::tja::parse(text);
+  if (argc > 2 && std::strcmp(argv[2], "--raw") == 0) {
+    dump_raw(r.song);
+    return r.ok ? 0 : 1;
+  }
   std::printf("file        : %s\n", argv[1]);
   std::printf("ok          : %s%s%s\n", r.ok ? "yes" : "no", r.error.empty() ? "" : "  err=",
               r.error.c_str());

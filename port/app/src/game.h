@@ -2,6 +2,7 @@
 #define OTPV_GAME_H
 
 #include "songlib.h"
+#include "branch.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -166,9 +167,12 @@ typedef struct {
   int bad;
   int rolls;
   double gauge;        // 0..10000 (SoulGauge.Points; clear >= ClearPoints)
-  double gauge_inc_good;  // SoulGauge.Increment percent per judgment (route N)
-  double gauge_inc_ok;
-  double gauge_inc_bad;
+  double gauge_inc[3][3];  // SoulGauge.Increment: percent per 良 / 可 / 不可 on each route
+  OtpvBranchPlay branch;   // which routes are played, and what their conditions count
+  // BranchLaneView: the route the lane shows, the one it came from, and the change between them.
+  int lane_route, lane_prev_route;
+  int lane_animating;
+  double lane_changed_ms;
   int play_rank;             // PlayScoreRankView: ScoreRankUtil.FromScore of the live score
   double play_rank_changed_ms;  // song clock at which the rank last changed
   int miss_streak;           // PlayerLane.MissStreak: consecutive Bad judgments (tints the Don)

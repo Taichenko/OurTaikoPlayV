@@ -551,6 +551,28 @@ GfxTexture* gfx_texture_load(const char* path) {
   return t;
 }
 
+GfxTexture* gfx_picture_load(const char* path) {
+  GfxTexture* t = gfx_texture_load(path);
+  if (!t) return NULL;
+  const int kx = t->w / OTPV_SCREEN_W, ky = t->h / 540, k = kx < ky ? kx : ky;
+  if (k < 2) return t;
+  const int w = t->w / k, h = t->h / k;
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      unsigned sum[4] = {0, 0, 0, 0};
+      for (int j = 0; j < k; ++j)
+        for (int i = 0; i < k; ++i) {
+          const uint32_t p = t->px[(y * k + j) * t->w + x * k + i];
+          for (int c = 0; c < 4; ++c) sum[c] += (p >> (8 * c)) & 0xFF;
+        }
+      const unsigned n = (unsigned)(k * k);
+      t->px[y * w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
+    }
+  t->w = w;
+  t->h = h;
+  return t;
+}
+
 void gfx_texture_free(GfxTexture* tex) {
   if (!tex) return;
   free(tex->px);

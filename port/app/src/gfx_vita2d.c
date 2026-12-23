@@ -4,6 +4,7 @@
 #include <psp2/gxm.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/sysmem.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <vita2d.h>
@@ -321,6 +322,53 @@ GfxTexture* gfx_texture_load(const char* path) {
   if (!t) return NULL;
   GfxTexture* g = (GfxTexture*)malloc(sizeof(GfxTexture));
   if (!g) { vita2d_free_texture(t); return NULL; }
+  g->tex = t;
+  g->w = (int)vita2d_texture_get_width(t);
+  g->h = (int)vita2d_texture_get_height(t);
+  return g;
+}
+
+GfxTexture* gfx_picture_load(const char* path) {
+  if (!path || !*path) return NULL;
+  FILE* f = fopen(path, "rb");
+  if (!f) return NULL;
+  unsigned char magic[2] = {0, 0};
+  const size_t got = fread(magic, 1, 2, f);
+  fclose(f);
+  if (got != 2) return NULL;
+  const int jpeg = magic[0] == 0xFF && magic[1] == 0xD8;
+  vita2d_texture* t = jpeg ? vita2d_load_JPEG_file(path) : vita2d_load_PNG_file(path);
+  if (!t) return NULL;
+  const int tw = (int)vita2d_texture_get_width(t), th = (int)vita2d_texture_get_height(t);
+  const int kx = tw / OTPV_SCREEN_W, ky = th / 540, k = kx < ky ? kx : ky;
+  if (k >= 2) {
+    // vita2d decodes a PNG to four bytes a pixel, a JPEG to three (red first) or, a grey one, to one.
+    const int grey = jpeg && vita2d_texture_get_format(t) != SCE_GXM_TEXTURE_FORMAT_U8U8U8_BGR;
+    const int bpp = !jpeg ? 4 : grey ? 1 : 3, w = tw / k, h = th / k;
+    vita2d_texture* small = vita2d_create_empty_texture(w, h);
+    if (small) {
+      const unsigned char* src = (const unsigned char*)vita2d_texture_get_datap(t);
+      unsigned char* dst = (unsigned char*)vita2d_texture_get_datap(small);
+      const int ss = (int)vita2d_texture_get_stride(t), ds = (int)vita2d_texture_get_stride(small);
+      const unsigned n = (unsigned)(k * k);
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+          unsigned sum[4] = {0, 0, 0, jpeg ? 255u * n : 0u};
+          for (int j = 0; j < k; ++j) {
+            const unsigned char* p = src + (y * k + j) * ss + x * k * bpp;
+            for (int i = 0; i < k; ++i, p += bpp)
+              for (int c = 0; c < bpp; ++c) sum[c] += p[c];
+          }
+          if (grey) sum[1] = sum[2] = sum[0];
+          for (int c = 0; c < 4; ++c) dst[y * ds + x * 4 + c] = (unsigned char)(sum[c] / n);
+        }
+      vita2d_free_texture(t);
+      t = small;
+    }
+  }
+  GfxTexture* g = (GfxTexture*)malloc(sizeof(GfxTexture));
+  if (!g) { vita2d_free_texture(t); return NULL; }
+  vita2d_texture_set_filters(t, SCE_GXM_TEXTURE_FILTER_LINEAR, SCE_GXM_TEXTURE_FILTER_LINEAR);
   g->tex = t;
   g->w = (int)vita2d_texture_get_width(t);
   g->h = (int)vita2d_texture_get_height(t);

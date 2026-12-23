@@ -1,8 +1,20 @@
 # OurTaikoPlayV 当前待办清单
 
-更新时间：2026-12-23 07:30（Asia/Shanghai）
-当前快照：`dist/OurTaikoPlayV.vpk`，55,380,836 字节，SHA-256 `1289448F3859B351DBD9AD127070F9FF3FA2864D090900E2993CA4B989B168AD`
-（已部署到 Vita3K `ux0/app/OTPV00002`，eboot 与包内一致；Vita3K 需完全重启后生效）
+更新时间：2026-12-23 01:4x（macOS）
+当前快照：`build/vita/OurTaikoPlayV.vpk`，52,538,139 字节，SHA-256 `b449cde465baf1b566f55ac80243f525e5be87d470f3cf246cf18ee9002d2038`
+（macOS 构建，未部署到 Vita3K / 真机）
+
+## 第十七轮：谱面分歧、#LANE_ALPHA、BGIMAGE、车道层级（2026-12-23 01:4x，见 pc28/README.md 同名小节）
+
+- [x] TJA 解析器按 TJAParser v0.24.0 重写，固定 SHA-256 6 / 6 一致
+- [x] `#BRANCHSTART` 动态路线、`#SECTION`、`#LEVELHOLD`；BranchLaneView + BranchChange
+- [x] `#LANE_ALPHA`；BGIMAGE 背景图
+- [x] 判定改为咚 / 咔分队列；漏掉的音符继续滚出车道；音符文字按 NoteMoji
+- [x] 车道不再裁剪，判定光圈在封面之上；ModifierBadges 与 prefab 一致
+- [ ] BGMOVIE；暂停菜单的背景图开关；WebP
+- [ ] 自动演奏连打 30 次 / 秒（会改变基线 rolls）
+- [ ] 连打计分的精确时长（TJAParser ScoreDuration）
+- [ ] 真机：BGIMAGE 解码与缩小、去掉车道裁剪后的画面
 
 ## 第十六轮：3D Don 入口 / 选曲 / 结算 / 结尾（2026-12-23 01:2x，见 pc28/README.md 同名小节）
 
@@ -51,9 +63,9 @@
 - [x] ModifierBadgeView：网格 (170,77) 44px×3 列；auto/speed(>1.0)/doron/abekobe/kimigure/detarame
 - [x] ScoreAddition 池（16 行并行）、橙色 (254,102,0)、连打/气球 +100 也重开 TextStretch(0.45)
 - [x] 核对 Judgment 拉伸=TextStretch 正确；ComboView 阈值/间距与 prefab 一致
-- [ ] BranchLaneView + BranchChange（需分支路线判定）
-- [ ] #LANE_ALPHA、ChartBackdropView(#BGIMAGE/影片) 未支持
-- [ ] 3D Don（DonLaneDriver）不在 2D 皮肤；Otanim part RGB 未实现；少量曲线用线性而非 Hermite
+- [x] BranchLaneView + BranchChange（第十七轮）
+- [x] #LANE_ALPHA、ChartBackdropView 的 BGIMAGE（第十七轮）；影片仍未支持
+- [x] 3D Don 已接入（第十四轮）；Otanim part RGB 与 Hermite 两条经核对不影响已打包的素材（第十七轮）
 
 ## 第十一轮：演奏界面保真（2026-12-23 05:1x，见 pc28/README.md 05:1x 小节）
 
@@ -67,7 +79,7 @@
 - [x] GOGO 火与 6 个爆炸位置改为 prefab 数值
 - [x] 新增演奏 HUD 评级徽章 PlayScoreRank（play_bake.py → play_clips.h，2.6833 s 漂移淡出）
 - [x] otanim 子帧缓动（Otanim.Sample 的 toward 插值：角点 + alpha；verify48 header 区 7,724 px 变化）
-- [ ] otanim 的 RGB part 着色未实现（只用了 alpha）
+- [ ] otanim 的 RGB part 着色未实现（只用了 alpha）；已打包的 common_0 没有带颜色的绘制，加入其它舞台时再做
 - [ ] 演奏 HUD 其它近似项逐 prefab 核对（NoteLane PlayerIcon/ModifierBadges、连打&气球互斥等）
 
 ## 第十轮：Ending 抽搐根因（越界读取）+ crowd（2026-12-23 04:4x，见 pc28/README.md 04:4x 小节）
@@ -117,7 +129,7 @@
 - [x] Easy/Normal 判定窗口：按上游 JudgeWindows.Standard 改宽（41.708/108.442/125.125 ms）
 - [x] 连打条身 +1.5px 搭接（drumroll_width_offset = size.y/128）
 - [x] 核对一致：轨道/判定脸/外环几何、滚动 1440、moji 下落 123、气球偏移、尾宽、小节线 α、飞行落点
-- [ ] 分支起始小节线 6px 金色（需 tja.cpp 透传 #BRANCHSTART，属深水区）
+- [x] 分支起始小节线 6px 金色（第十七轮）
 - [ ] 魂槽增量改用 SoulGaugeRules.ForChart（当前为 0.72/0.85 近似，涉玩法平衡）
 - [ ] 连打 moji 长条 + 尾部文字（moji_drumroll_mid）
 
@@ -180,11 +192,11 @@
 
 ## P1：TJA 解析与玩法
 
-- [ ] `#BRANCHSTART` 动态路线
+- [x] `#BRANCHSTART` 动态路线（第十七轮）
   - `#N/#E/#M` 实时切换
   - `#SECTION`、`#LEVELHOLD`、`#BRANCHEND`
   - 分支条件判定、`branch/level_up` / `level_down` 演出
-- [ ] `#LANE_ALPHA` 轨道透明度时间线
+- [x] `#LANE_ALPHA` 轨道透明度时间线（第十七轮）
 - [ ] Mine 音符 `C`：解析、绘制、误击扣分
 - [ ] AdLib 音符 `F`：隐藏奖励音符语义
 - [ ] Kadon 音符 `G`：Note16 紫色外观与特殊规则

@@ -174,7 +174,7 @@ static void apply_frame_face(void) {
 }
 
 void don3d_set_anim(int anim_id) {
-  if (!g_loaded && !don3d_ready()) return;
+  if (!don3d_ready()) return;
   if (anim_id == DON_ANIM_ENTRY_IN) don3d_set_anim(DON_ANIM_ENTRY_LOOP);  // what it goes on to
   int slot = slot_of(anim_id);
   if (slot < 0) {
@@ -229,7 +229,7 @@ static double ms_per_beat_for(int anim, int kf) {
 }
 
 void don3d_update(double now_ms) {
-  if (!g_loaded || g_holding || g_bpm <= 0.0) return;
+  if (g_loaded != 1 || g_holding || g_bpm <= 0.0) return;
   const int slot = slot_of(g_cur);
   if (slot < 0) return;
   const int kf = g_mot[slot].frames;

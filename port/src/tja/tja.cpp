@@ -2,6 +2,7 @@
 #include "tja.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -52,21 +53,44 @@ int to_int(const std::string& s, int fallback) {
   return (int)v;
 }
 
-std::vector<int> int_list(const std::string& s) {
-  std::vector<int> out;
-  std::string cur;
-  for (char c : s) {
-    if (c == ',' || (unsigned char)c <= 0x20) {
-      std::string t = trim(cur);
-      if (!t.empty()) out.push_back(to_int(t, 0));
-      cur.clear();
-    } else {
-      cur.push_back(c);
-    }
+// A whole number and nothing else (int.TryParse, NumberStyles.Integer).
+bool whole_int(const std::string& s, int* out) {
+  const std::string t = trim(s);
+  if (t.empty()) return false;
+  char* end = nullptr;
+  const long v = std::strtol(t.c_str(), &end, 10);
+  if (end == t.c_str() || *end != 0) return false;
+  *out = (int)v;
+  return true;
+}
+
+// A number and nothing else (TjaNumber.TryParse).
+bool whole_double(const std::string& s, double* out) {
+  const std::string t = trim(s);
+  if (t.empty()) return false;
+  char* end = nullptr;
+  const double v = std::strtod(t.c_str(), &end);
+  if (end == t.c_str() || *end != 0) return false;
+  *out = v;
+  return true;
+}
+
+// TjaParser.Balloons: comma-separated whole numbers, read up to the first empty item; a number
+// that does not read rejects the whole line.
+bool balloon_list(const std::string& s, std::vector<int>& out) {
+  out.clear();
+  std::size_t from = 0;
+  while (from <= s.size()) {
+    std::size_t to = s.find(',', from);
+    if (to == std::string::npos) to = s.size();
+    const std::string item = s.substr(from, to - from);
+    if (item.empty()) break;
+    int v = 0;
+    if (!whole_int(item, &v)) return false;
+    out.push_back(v);
+    from = to + 1;
   }
-  std::string t = trim(cur);
-  if (!t.empty()) out.push_back(to_int(t, 0));
-  return out;
+  return true;
 }
 
 NoteKind kind_of(char c) {
@@ -98,20 +122,69 @@ Course course_of(const std::string& v) {
 
 // ---------------------------------------------------------------- timing
 
-struct Timing {
-  double bpm = 120.0;
-  double scroll = 1.0;
-  double scroll_y = 0.0;
-  int mode = 0;            // 0 NM, 1 BM, 2 HB
-  double clock16 = 0.0;    // beat clock in sixteenths (BM/HB scroll)
-  double ms = 0.0;
-  double beat = 0.0;
-  double sudden_show = 1e30, sudden_move = 1e30;
-  int num = 4, den = 4;
-  int measures = 0;
+// The grid of chart times: a thousandth of a millisecond (TjaTime.OnGrid).
+double on_grid(double ms) { return std::round(ms * 1000.0) / 1000.0; }
 
-  double beats_per_measure() const { return 4.0 * (double)num / (double)den; }
-  double measure_ms() const { return beats_per_measure() * 60000.0 / bpm; }
+// TjaParser.TimingState: a place is its run's start plus the run's share of the measure, in one
+// multiplication and one division, and the starts are summed with what each sum loses carried
+// over, so the same rhythm written on another grid stands at the same times.
+struct Timing {
+  double ms = 0.0, beat = 0.0, clock16 = 0.0;
+  double bpm = 120.0, measure = 1.0;
+  double scroll = 1.0, scroll_y = 0.0;
+  int mode = 0;            // 0 NM, 1 BM, 2 HB
+  double sudden_show = 1e30, sudden_move = 1e30;
+  bool barline = true, gogo = false;
+
+  double start[3] = {0, 0, 0}, lost[3] = {0, 0, 0}, run_whole[3] = {0, 0, 0};
+  double run_bpm = 0.0, run_measure = 0.0;
+  int run_slots = 0, run_count = 0;
+
+  double part(int i) const {
+    return run_count == run_slots ? run_whole[i] : run_whole[i] * run_count / run_slots;
+  }
+  double sum(int i, double x, double* loses) const {
+    const double s = start[i], y = x + lost[i], t = s + y, b = t - s, a = t - b;
+    *loses = (s - a) + (y - b);
+    return t;
+  }
+  void end_run() {
+    if (run_count == 0) return;
+    for (int i = 0; i < 3; ++i) {
+      double l;
+      start[i] = sum(i, part(i), &l);
+      lost[i] = l;
+    }
+    run_count = 0;
+  }
+  // One slot of a measure divided in `slots`.
+  void step(int slots) {
+    if (run_count == 0 || slots != run_slots || bpm != run_bpm || measure != run_measure) {
+      end_run();
+      run_slots = slots; run_bpm = bpm; run_measure = measure;
+      run_whole[0] = 15000.0 / bpm * measure * 16.0;
+      run_whole[1] = 4.0 * measure;
+      run_whole[2] = measure * 16.0;
+    }
+    ++run_count;
+    double l;
+    ms = sum(0, part(0), &l);
+    beat = sum(1, part(1), &l);
+    clock16 = sum(2, part(2), &l);
+  }
+  // A length of its own: an empty measure, a #DELAY.
+  void move(double dms, double dbeat, double d16) {
+    end_run();
+    const double x[3] = {dms, dbeat, d16};
+    for (int i = 0; i < 3; ++i) {
+      double l;
+      start[i] = sum(i, x[i], &l);
+      lost[i] = l;
+    }
+    ms = start[0]; beat = start[1]; clock16 = start[2];
+  }
+  void move_measure() { move(15000.0 / bpm * measure * 16.0, 4.0 * measure, measure * 16.0); }
+  double now() const { return on_grid(ms); }
 };
 
 // TjaParser.Scroll: a real (SCROLL X) or a complex value (SCROLL X+Yi / Xi).
@@ -147,222 +220,442 @@ void split_blanks(const std::string& s, std::vector<std::string>& out) {
   }
 }
 
-struct Route {
-  char label = 'N';
-  std::vector<std::string> lines;
-};
+// ---------------------------------------------------------------- NoteMoji.cs: the text under each note
+enum { kDon = 0, kDonShort = 1, kKo = 2, kKa = 3, kKaShort = 4, kBigDon = 5, kBigKa = 6,
+       kRoll = 7, kBigRoll = 8, kBalloon = 9, kKusudama = 11 };
 
+static double moji_gap(const std::vector<Note*>& n, int i) { return n[i + 1]->beat - n[i]->beat; }
+static bool moji_eighth(const std::vector<Note*>& n, int i) {
+  return i >= 0 && i + 1 < (int)n.size() && std::fabs(moji_gap(n, i) - 0.5) <= 1e-3;
+}
+// Whether n[i + 1] continues the stream of n[i]. A long note may end a stream, never continue one.
+static bool moji_joins(const std::vector<Note*>& n, int i, bool dense) {
+  if (i + 1 >= (int)n.size() || is_long_start(n[i]->kind)) return false;
+  if (dense) return moji_gap(n, i) < 0.5 - 1e-3;
+  return std::fabs(moji_gap(n, i) - 0.5) <= 1e-3 && !moji_joins(n, i + 1, true);
+}
+static int moji_base(NoteKind k) {
+  switch (k) {
+    case NoteKind::BigDon: return kBigDon;
+    case NoteKind::BigKa: return kBigKa;
+    case NoteKind::Roll: return kRoll;
+    case NoteKind::BigRoll: return kBigRoll;
+    case NoteKind::Balloon: return kBalloon;
+    case NoteKind::Kusudama: return kKusudama;
+    default: return kDon;
+  }
+}
+static void moji_stream(const std::vector<Note*>& n, int start, int end, bool dense) {
+  for (int i = start; i <= end; ++i) {
+    // The last note is ドン／カッ unless it follows within a twenty-fourth.
+    const bool full = i == end && (i == start || moji_gap(n, i - 1) > 1.0 / 6 + 1e-3);
+    n[i]->moji = n[i]->kind == NoteKind::Don ? (full ? kDon : kDonShort)
+               : n[i]->kind == NoteKind::Ka ? (full ? kKa : kKaShort) : moji_base(n[i]->kind);
+  }
+  // コ only in streams of small dons; a dense one may end on a long note.
+  const bool before_long = dense && is_long_start(n[end]->kind);
+  const int dons = end - start + (before_long ? 0 : 1);
+  for (int i = start; i < start + dons; ++i)
+    if (n[i]->kind != NoteKind::Don) return;
+  bool alternate;
+  if (!dense) alternate = dons == 3 && !(moji_eighth(n, start - 1) && moji_eighth(n, end));
+  else if (before_long) alternate = dons >= 10 && dons % 2 == 0;
+  else alternate = dons == 3 || (dons >= 11 && dons % 2 == 1);
+  if (!alternate) return;
+  for (int i = start + 1; i < start + dons; i += 2) n[i]->moji = kKo;
+}
 struct Parser {
   Song* song = nullptr;
   std::vector<std::string>* warnings = nullptr;
 
-  int course_index = -1;
-  Timing t;
+  // Headers in force for the next #START.
+  Course course = Course::Oni;
+  double level = 0.0;
+  int start_mode = 0;
+  bool seen_course = false;
+  std::vector<int> balloons[3], global_balloons[3];
+
+  // The block being read.
   bool in_body = false;
-  bool gogo = false;
-  bool barline = true;
-  double gogo_start_ms = 0.0;
+  int course_index = -1;
+  Timing t, branch_start;
+  int route = 0;
+  bool has_route = false, branch_bar = false;
+  int branch = -1;                      // index into chart()->branches, -1 outside
+  bool routes_seen[3] = {false, false, false};
+  std::size_t balloon_index[3] = {0, 0, 0};
+  int open_roll[3] = {-1, -1, -1};      // the open long note of each route, an index into notes
+  bool bar_set[3] = {false, false, false}, end_set[3] = {false, false, false};
+  double last_bar[3] = {0, 0, 0}, roll_end[3] = {0, 0, 0};  // roll_end: after that bar line
+  double duration = 0.0;
 
-  bool have_long = false;
-
-  std::vector<int> balloons;
-  std::size_t balloon_used = 0;
-
-  bool collecting = false;
-  std::vector<Route> routes;
-
-  // TJA measures are token streams across lines: only a comma ends a measure. Command
-  // lines and note characters are kept in order until the measure is flushed.
+  // TJA measures are token streams across lines: only a comma ends a measure. Command lines and
+  // note characters are kept in order until the measure is flushed.
   std::vector<std::string> pending;
   int pending_notes = 0;
 
-  CourseChart* chart() {
-    if (course_index < 0 || (std::size_t)course_index >= song->courses.size()) return nullptr;
-    return &song->courses[(std::size_t)course_index];
-  }
+  CourseChart* chart() { return &song->courses[(std::size_t)course_index]; }
 
   void warn(const std::string& msg) {
     if (warnings && warnings->size() < 512) warnings->push_back(msg);
   }
 
-  // ---- measures as token streams (TjaParser.Flush) --------------------------
-  void add_bar(bool emit) {
-    CourseChart* c = chart();
-    if (!emit || !c) return;
+  bool in_route() const { return branch >= 0 && has_route; }
+  int branch_id() const { return in_route() ? branch : -1; }
+  int route_id() const { return route; }  // stays the last route's after a branch, as upstream
+  int first_route() const { return in_route() ? route : 0; }
+  int last_route() const { return in_route() ? route : 2; }
+
+  // ---- what stands in the chart ---------------------------------------------
+  void add_clock_point() {
+    ClockPoint p;
+    p.time_ms = t.now(); p.raw_ms = t.ms; p.clock16 = t.clock16; p.bpm = t.bpm;
+    p.branch = branch_id(); p.route = route_id();
+    chart()->clocks.push_back(p);
+  }
+
+  void add_tempo(double at_ms) {
+    Tempo p;
+    p.time_ms = at_ms; p.resume_ms = t.now(); p.beat = t.beat; p.bpm = t.bpm;
+    p.branch = branch_id(); p.route = route_id();
+    chart()->tempos.push_back(p);
+  }
+
+  void set_gogo(bool on) {
+    t.gogo = on;
+    GogoEvent e;
+    e.time_ms = t.now(); e.on = on; e.branch = branch_id(); e.route = route_id();
+    chart()->gogos.push_back(e);
+  }
+
+  void add_bar() {
     BarLine b;
-    b.time_ms = t.ms;
+    b.time_ms = t.now();
     b.bpm = t.bpm;
     b.scroll = t.scroll;
     b.scroll_y = t.scroll_y;
     b.scroll_mode = (uint8_t)t.mode;
     b.scroll_clock16 = t.clock16;
-    b.visible = barline;
-    c->bars.push_back(b);
+    b.visible = t.barline;
+    b.branch = branch_id();
+    b.route = route_id();
+    b.branch_start = branch_bar;
+    chart()->bars.push_back(b);
+    branch_bar = false;
+    for (int r = first_route(); r <= last_route(); ++r) {
+      last_bar[r] = b.time_ms; bar_set[r] = true;
+      end_set[r] = false;
+    }
+  }
+
+  // ---- long notes -------------------------------------------------------------
+  // The distinct long notes open on the routes being written.
+  int open_rolls(int heads[3]) const {
+    int count = 0;
+    for (int r = first_route(); r <= last_route(); ++r) {
+      bool seen = open_roll[r] < 0;
+      for (int k = 0; k < count; ++k) seen |= heads[k] == open_roll[r];
+      if (!seen) heads[count++] = open_roll[r];
+    }
+    return count;
+  }
+
+  // TjaParser.CloseRoll. A long note opened outside the routes and ended inside one is an error
+  // upstream; its recovery is followed: the first route to end it gives its end.
+  std::vector<char> closed;
+  void close_roll(int head) {
+    CourseChart* c = chart();
+    Note& n = c->notes[(std::size_t)head];
+    if (in_route() && n.branch < 0) warn("a long note started before the branch ends in a route");
+    if ((std::size_t)head >= closed.size()) closed.resize((std::size_t)head + 1, 0);
+    if (!closed[(std::size_t)head]) {
+      closed[(std::size_t)head] = 1;
+      n.end_ms = t.now();
+      n.end_scroll_clock16 = t.clock16;
+    }
+    for (int r = first_route(); r <= last_route(); ++r) {
+      if (open_roll[r] != head) continue;
+      open_roll[r] = -1;
+      roll_end[r] = end_set[r] ? std::max(roll_end[r], t.now()) : t.now();
+      end_set[r] = true;
+    }
+  }
+
+  int next_balloon(int r) {
+    const std::size_t i = balloon_index[r]++;
+    return i < balloons[r].size() ? balloons[r][i] : 5;  // no list, or past its end: 5 hits
   }
 
   static int inline_count(const std::string& tok) {
     const std::size_t a = tok.find('[');
     if (a == std::string::npos) return -1;
     const std::size_t b = tok.find(']', a);
-    if (b == std::string::npos) return -1;
-    return to_int(tok.substr(a + 1, b - a - 1), -1);
+    int v = -1;
+    if (b == std::string::npos || !whole_int(tok.substr(a + 1, b - a - 1), &v) || v <= 0) return -1;
+    return v;
   }
 
-  void flush_commands(bool emit) {
-    for (const std::string& tok : pending) {
-      if (!tok.empty() && tok[0] == '#') command(tok, emit);
+  // ---- branches ---------------------------------------------------------------
+  void end_branch() {
+    Branch& b = chart()->branches[(std::size_t)branch];
+    if (!routes_seen[0]) warn("a branch without #N plays an empty normal route");
+    if (!routes_seen[1]) b.routes[1] = 0;            // omitted #E uses #N; omitted #M uses #E
+    if (!routes_seen[2]) b.routes[2] = b.routes[1];
+    b.end_ms = t.now();
+    branch = -1; has_route = false; branch_bar = false;
+    add_clock_point();   // every route's beat clock goes on from here
+  }
+
+  // OpenTaiko judges a branch at the latest bar line before it, or four beats before the chart if
+  // there is none; for drumroll and balloon conditions after a roll ending in that measure.
+  double judge_time(bool wait_for_rolls) const {
+    bool any = false, any_end = false;
+    double judge = 0.0, end = 0.0;
+    for (int r = 0; r < 3; ++r) {
+      if (bar_set[r]) { judge = any ? std::max(judge, last_bar[r]) : last_bar[r]; any = true; }
+      if (end_set[r]) { end = any_end ? std::max(end, roll_end[r]) : roll_end[r]; any_end = true; }
     }
-    pending.clear();
-    pending_notes = 0;
+    if (!any) judge = on_grid(-240000.0 / song->courses[(std::size_t)course_index].bpm);
+    if (wait_for_rolls && any_end && end > judge) judge = std::min(end, t.now());
+    return judge;
   }
 
-  // at_comma is true for a real comma (an empty measure still advances); false for the
-  // implicit end of a block, where an empty pending list means nothing to do.
-  void flush_measure(bool emit, bool at_comma) {
-    if (pending.empty() && pending_notes == 0) {
-      if (!at_comma) return;
-      add_bar(emit);
-      t.ms += t.measure_ms();
-      t.beat += t.beats_per_measure();
-      t.clock16 += t.beats_per_measure() * 4.0;
-      ++t.measures;
-      if (CourseChart* c = chart()) c->measures = t.measures;
+  // `type, expert, master[, l|m]`; a missing comma after the type is tolerated. An empty or
+  // unreadable condition keeps the route played so far.
+  void read_condition(Branch& b, std::string arg) {
+    std::size_t a = 0;
+    while (a < arg.size() && (arg[a] == ' ' || arg[a] == '\t')) ++a;
+    std::size_t z = a;
+    while (z < arg.size() && std::isalpha((unsigned char)arg[z])) ++z;
+    std::size_t d = z;
+    while (d < arg.size() && (arg[d] == ' ' || arg[d] == '\t')) ++d;
+    if (z > a && d < arg.size() && arg[d] >= '0' && arg[d] <= '9') arg = arg.substr(0, z) + "," + arg.substr(d);
+    if (trim(arg).empty()) return;
+
+    std::vector<std::string> parts;
+    std::size_t from = 0;
+    for (;;) {
+      const std::size_t to = arg.find(',', from);
+      parts.push_back(trim(arg.substr(from, to == std::string::npos ? to : to - from)));
+      if (to == std::string::npos) break;
+      from = to + 1;
+    }
+    double expert = 0.0, master = 0.0;
+    if (parts.size() < 3 || parts[0].empty() || !whole_double(parts[1], &expert) ||
+        !whole_double(parts[2], &master)) {
+      warn("unreadable #BRANCHSTART condition: " + arg);
       return;
     }
+    const bool is_upper = parts[0][0] >= 'A' && parts[0][0] <= 'Z';
+    const std::string type = upper(parts[0]);
+    const std::string range = parts.size() > 3 ? parts[3] : std::string();
+    Condition c = type == "P" ? Condition::Accuracy : type == "PP" ? Condition::PercentPerfect
+                : type == "JP" || type == "D" ? Condition::JudgePerfect
+                : type == "JG" ? Condition::JudgeGood : type == "JB" ? Condition::JudgeBad
+                : type == "R" ? Condition::Drumroll : type == "RB" ? Condition::BalloonHits
+                : type == "S" ? Condition::Score : Condition::None;
+    if (c == Condition::None || (!range.empty() && range != "l" && range != "m")) {
+      warn("unreadable #BRANCHSTART condition: " + arg);
+      return;
+    }
+    b.condition = c;
+    b.big_only = type == "D" || (is_upper && c != Condition::Score);
+    b.less = range == "l";
+    b.expert = expert;
+    b.master = master;
+  }
+
+  void start_branch(const std::string& arg) {
+    if (branch >= 0) end_branch();
+    add_clock_point();
+    branch_start = t;
+    Branch b;
+    b.time_ms = b.end_ms = t.now();
+    read_condition(b, arg);
+    b.decision_ms = judge_time(b.condition == Condition::Drumroll || b.condition == Condition::BalloonHits);
+    chart()->branches.push_back(b);
+    chart()->has_branch = true;
+    branch = (int)chart()->branches.size() - 1;
+    routes_seen[0] = routes_seen[1] = routes_seen[2] = false;
+    has_route = false;
+  }
+
+  void select_route(int selected) {
+    if (branch < 0) { warn("a route marker outside a branch"); return; }
+    if (routes_seen[selected]) { warn("a route written twice"); return; }
+    routes_seen[selected] = true;
+    t = branch_start;
+    route = selected; has_route = true; branch_bar = true;
+  }
+
+  // ---- measures as token streams (TjaParser.Flush) ----------------------------
+  void flush_measure() {
     const int slots = pending_notes;
+    bool added_bar = false;
     CourseChart* c = chart();
-    bool bar_added = false;
     for (std::size_t k = 0; k < pending.size(); ++k) {
       const std::string& tok = pending[k];
-      if (!tok.empty() && tok[0] == '#') {
-        command(tok, emit);
-        continue;
-      }
-      if (tok.empty()) continue;
-      if (slots > 0 && !bar_added) {
-        add_bar(emit);
-        bar_added = true;
-      }
-      const NoteKind kind = kind_of(tok[0]);
+      if (tok[0] == '#') { command(tok); continue; }
+      if (!added_bar) { add_bar(); added_bar = true; }
+      const char ch = tok[0];
+      const NoteKind kind = kind_of(ch);
+      int heads[3];
+      const int open = open_rolls(heads);
       if (kind == NoteKind::LongEnd) {
-        if (have_long && emit && c && !c->notes.empty()) {
-          Note& last = c->notes.back();
-          if (is_long_start(last.kind)) {
-            last.end_ms = t.ms;
-            last.end_scroll_clock16 = t.clock16;
-          }
+        for (int h = 0; h < open; ++h) close_roll(heads[h]);
+      } else if (kind != NoteKind::None || ch == 'C' || ch == 'E' || ch == 'F') {
+        // A long note's head while one is open is a blank; any other note ends the open one.
+        bool blank = kind == NoteKind::None;
+        for (int h = 0; h < open; ++h) {
+          if (is_long_start(kind)) blank = true;
+          else close_roll(heads[h]);
         }
-        have_long = false;
-      } else if (kind != NoteKind::None) {
-        if (emit && c) {
+        if (!blank) {
           Note note;
           note.kind = kind;
-          note.time_ms = t.ms;
+          note.time_ms = note.end_ms = t.now();
           note.beat = t.beat;
           note.bpm = t.bpm;
           note.scroll = t.scroll;
           note.scroll_y = t.scroll_y;
           note.scroll_mode = (uint8_t)t.mode;
-          note.scroll_clock16 = t.clock16;
-          note.end_scroll_clock16 = t.clock16;
+          note.scroll_clock16 = note.end_scroll_clock16 = t.clock16;
           note.sudden_show = t.sudden_show;
           note.sudden_move = t.sudden_move;
-          note.end_ms = t.ms;
-          note.gogo = gogo;
-          if (kind == NoteKind::Balloon) {
-            const int ic = inline_count(tok);
-            if (ic >= 0) {
-              note.balloon_hits = ic;
-              ++balloon_used;
-            } else {
-              // TJAParser: an entry list shorter than the balloons defaults the rest to 5; an
-              // explicit #BALLOON 0 stays 0 (a balloon with 0 hits never pops).
-              note.balloon_hits = balloon_used < balloons.size() ? balloons[balloon_used] : 5;
-              ++balloon_used;
-            }
+          note.gogo = t.gogo;
+          note.branch = branch_id();
+          note.route = route_id();
+          if (kind == NoteKind::Balloon || kind == NoteKind::Kusudama) {
+            // A common balloon takes the Normal list's number and moves every route past it; an
+            // inline count still takes its place in the lists.
+            if (in_route()) note.balloon_hits = next_balloon(route);
+            else { note.balloon_hits = next_balloon(0); next_balloon(1); next_balloon(2); }
+            const int written = inline_count(tok);
+            if (written > 0) note.balloon_hits = written;
           }
           c->notes.push_back(note);
-          if (is_long_start(kind)) have_long = true;
+          if (is_long_start(kind))
+            for (int r = first_route(); r <= last_route(); ++r) open_roll[r] = (int)c->notes.size() - 1;
         }
       }
-      if (slots > 0) {
-        t.ms += t.measure_ms() / (double)slots;
-        t.beat += t.beats_per_measure() / (double)slots;
-        t.clock16 += t.beats_per_measure() * 4.0 / (double)slots;
-      }
+      t.step(slots);
     }
-    if (slots == 0) {
-      if (!bar_added) add_bar(emit);
-      t.ms += t.measure_ms();
-      t.beat += t.beats_per_measure();
-      t.clock16 += t.beats_per_measure() * 4.0;
+    if (!added_bar) {
+      add_bar();
+      t.move_measure();
     }
-    ++t.measures;
-    if (c) c->measures = t.measures;
+    t.end_run();
+    duration = std::max(duration, t.now());
+    ++c->measures;
     pending.clear();
     pending_notes = 0;
   }
 
-  // ---- a command line ------------------------------------------------------
-  void command(const std::string& line, bool emit) {
-    const std::string name = command_name(line);
-    std::size_t sp = 1;
-    while (sp < line.size() && line[sp] != ' ' && line[sp] != '\t') ++sp;
-    const std::string arg = sp < line.size() ? trim(line.substr(sp + 1)) : std::string();
+  // Before a branch command and at the end: the commands waiting, or notes without a comma.
+  void flush_commands() {
+    if (pending_notes > 0) { flush_measure(); return; }
+    for (const std::string& tok : pending) command(tok);
+    pending.clear();
+  }
 
-    if (name == "START") {
-      in_body = true;
-      const double bpm = t.bpm > 0 ? t.bpm : (song->bpm > 0 ? song->bpm : 120.0);
-      t = Timing{};
-      t.bpm = bpm;
-      t.scroll = 1.0;
-      t.scroll_y = 0.0;
-      t.mode = 0;
-      t.clock16 = 0.0;
-      balloon_used = 0;
-      have_long = false;
-      gogo = false;
-      barline = true;
-      gogo_start_ms = 0.0;
-      return;
+  // ---- the block's bounds -------------------------------------------------------
+  void begin_block(const std::string& player) {
+    song->courses.emplace_back();
+    course_index = (int)song->courses.size() - 1;
+    CourseChart* c = chart();
+    c->course = course;
+    c->level = level;
+    c->bpm = song->bpm > 0.0 ? song->bpm : 120.0;
+    c->side = player == "P1" ? 1 : player == "P2" ? 2 : 0;
+    for (int x : balloons[0]) c->balloon_total += x;
+    in_body = true;
+    t = Timing{};
+    t.bpm = c->bpm;
+    t.mode = start_mode;
+    route = 0; has_route = branch_bar = false; branch = -1;
+    duration = 0.0;
+    closed.clear();
+    pending.clear();
+    pending_notes = 0;
+    for (int r = 0; r < 3; ++r) {
+      balloon_index[r] = 0;
+      open_roll[r] = -1;
+      bar_set[r] = end_set[r] = false;
     }
-    if (name == "END") {
-      if (gogo && emit) {
-        if (CourseChart* c = chart()) c->gogos.push_back(GogoRange{gogo_start_ms, t.ms});
+    add_clock_point();
+  }
+
+  void end_block() {
+    flush_commands();
+    if (branch >= 0) end_branch();  // #BRANCHEND is optional before #END
+    int heads[3];
+    const int open = open_rolls(heads);
+    for (int h = 0; h < open; ++h) close_roll(heads[h]);  // #END ends unended rolls
+    in_body = false;
+
+    CourseChart& c = *chart();
+    assign_moji(c.notes, c.branches.size());
+    const auto by_time = [](const auto& a, const auto& b) { return a.time_ms < b.time_ms; };
+    std::stable_sort(c.notes.begin(), c.notes.end(), by_time);
+    std::stable_sort(c.bars.begin(), c.bars.end(), by_time);
+    std::stable_sort(c.gogos.begin(), c.gogos.end(), by_time);
+    std::stable_sort(c.tempos.begin(), c.tempos.end(), by_time);
+    std::stable_sort(c.clocks.begin(), c.clocks.end(), by_time);
+    std::stable_sort(c.judge_moves.begin(), c.judge_moves.end(), by_time);
+    std::stable_sort(c.lane_alphas.begin(), c.lane_alphas.end(),
+                     [](const LaneAlpha& a, const LaneAlpha& b) { return a.start_ms < b.start_ms; });
+    double last = c.notes.empty() ? duration : 0.0;  // SongEnd.Of
+    for (const Note& n : c.notes) {
+      last = std::max(last, std::max(n.time_ms, n.end_ms));
+      if (n.branch >= 0 && n.route != c.branches[(std::size_t)n.branch].routes[2]) continue;
+      switch (n.kind) {
+        case NoteKind::Don: ++c.don; break;
+        case NoteKind::Ka: ++c.ka; break;
+        case NoteKind::BigDon: ++c.big_don; break;
+        case NoteKind::BigKa: ++c.big_ka; break;
+        case NoteKind::Roll: case NoteKind::BigRoll: ++c.roll; break;
+        case NoteKind::Balloon: ++c.balloon; break;
+        case NoteKind::Kusudama: ++c.kusudama; break;
+        default: break;
       }
-      gogo = false;
-      in_body = false;
-      have_long = false;
-      if (CourseChart* c = chart()) c->measures = t.measures;
-      return;
     }
-    if (!in_body) return;
+    c.duration_ms = last;
+    c.end_ms = duration;
+  }
+
+  // ---- a command line -----------------------------------------------------------
+  void command(const std::string& line) {
+    const std::string name = command_name(line);
+    const std::size_t sp = name.size() + 1;
+    const std::string arg = sp < line.size() ? trim(line.substr(sp + 1)) : std::string();
+    CourseChart* c = chart();
 
     if (name == "MEASURE") {
-      std::string a = arg, b = "4";
       const std::size_t slash = arg.find('/');
-      if (slash != std::string::npos) {
-        a = arg.substr(0, slash);
-        b = arg.substr(slash + 1);
+      double a = 0.0, b = 0.0;
+      if (slash != std::string::npos && whole_double(arg.substr(0, slash), &a) &&
+          whole_double(arg.substr(slash + 1), &b)) {
+        const double length = (double)((float)a / (float)b);  // divided as floats, as OpenTaiko does
+        if (length > 0.0 && !std::isinf(length)) { t.measure = length; return; }
       }
-      t.num = std::max(1, to_int(trim(a), 4));
-      t.den = std::max(1, to_int(trim(b), 4));
+      warn("unreadable #MEASURE");
       return;
     }
     if (name == "BPMCHANGE") {
-      const double v = to_double(arg, t.bpm);
-      if (v > 0.0) t.bpm = v;
-      else warn("#BPMCHANGE with a non-positive value");
+      const double v = to_double(arg, 0.0);
+      if (!(v > 0.0) || std::isinf(v)) { warn("#BPMCHANGE with a non-positive value"); return; }
+      t.bpm = v;
+      add_tempo(t.now());
+      add_clock_point();
       return;
     }
     if (name == "DELAY") {
-      const double v = to_double(arg, 0.0);
-      if (v > 0.0) {
-        t.ms += v * 1000.0;
-        // TJAParser TjaParser.Delay: the beat clock keeps running through a delay.
-        t.beat += v * t.bpm / 60.0;
-        t.clock16 += v * 1000.0 * t.bpm / 15000.0;
-      }
+      double v = 0.0;
+      if (!whole_double(arg, &v) || std::isnan(v) || std::isinf(v)) { warn("unreadable #DELAY"); return; }
+      const double start = t.now();
+      // The beat stands still, the scroll clock keeps running (OpenTaiko dbNowBMScollTime).
+      t.move(v * 1000.0, 0.0, v * 1000.0 * t.bpm / 15000.0);
+      add_tempo(start);
       return;
     }
     if (name == "SCROLL") {
@@ -379,11 +672,10 @@ struct Parser {
     if (name == "SUDDEN") {
       std::vector<std::string> a;
       split_blanks(arg, a);
-      if (a.size() >= 2) {
-        const double show = to_double(a[0], 0.0), move = to_double(a[1], 0.0);
-        t.sudden_show = (fabs(show * 1000.0) >= 1.0) ? show : 1e30;
-        const double mv_ms = move * 1000.0;
-        t.sudden_move = (fabs(mv_ms) >= 1.0) ? ((double)(long long)mv_ms) / 1000.0 : 1e30;
+      double show = 0.0, move = 0.0;
+      if (a.size() >= 2 && whole_double(a[0], &show) && whole_double(a[1], &move)) {
+        t.sudden_show = std::fabs(show * 1000.0) >= 1.0 ? show : 1e30;
+        t.sudden_move = std::fabs(move * 1000.0) >= 1.0 ? std::trunc(move * 1000.0) / 1000.0 : 1e30;
       }
       return;
     }
@@ -396,54 +688,70 @@ struct Parser {
         parse_scroll_value(a[1], &mx, &my);
         const int dir = a.size() >= 3 ? to_int(a[2], 0) : 0;
         if (dir == 0) { mx = -mx; my = -my; }
-        if (emit) {
-          if (CourseChart* c = chart()) {
-            JudgeMove m;
-            m.time_ms = t.ms;
-            m.duration_ms = seconds > 0.0 ? seconds * 1000.0 : 0.0;
-            m.move_x = mx;
-            m.move_y = my;
-            c->judge_moves.push_back(m);
-          }
-        }
+        JudgeMove m;  // moves on every route count
+        m.time_ms = t.now();
+        m.duration_ms = seconds > 0.0 ? seconds * 1000.0 : 0.0;
+        m.move_x = mx;
+        m.move_y = my;
+        c->judge_moves.push_back(m);
       }
       return;
     }
-    if (name == "GOGOSTART") {
-      if (!gogo) { gogo = true; gogo_start_ms = t.ms; }
-      return;
-    }
-    if (name == "GOGOEND") {
-      if (gogo) {
-        if (emit) {
-          if (CourseChart* c = chart()) c->gogos.push_back(GogoRange{gogo_start_ms, t.ms});
-        }
-        gogo = false;
+    if (name == "LANE_ALPHA") {
+      // `target[%] [ms]`: 0-100 percent; ms fades from here, or if negative up to here.
+      std::vector<std::string> a;
+      split_blanks(arg, a);
+      double percent = 0.0, ms = 0.0;
+      if (!a.empty() && a[0].size() > 1 && a[0].back() == '%') a[0].pop_back();
+      if (a.empty() || a.size() > 2 || !whole_double(a[0], &percent) ||
+          !(percent >= 0.0 && percent <= 100.0) ||
+          (a.size() == 2 && (!whole_double(a[1], &ms) || std::isnan(ms) || std::isinf(ms)))) {
+        warn("unreadable #LANE_ALPHA");
+        return;
       }
+      const double now = t.now(), fade = std::trunc(ms);
+      LaneAlpha x;
+      x.start_ms = std::min(now, now + fade);
+      x.end_ms = std::max(now, now + fade);
+      x.alpha = percent / 100.0;
+      x.branch = branch_id();
+      x.route = route_id();
+      c->lane_alphas.push_back(x);
       return;
     }
-    if (name == "BARLINEOFF") { barline = false; return; }
-    if (name == "BARLINEON") { barline = true; return; }
-    if (name == "SECTION") return;
-    if (name == "BRANCHSTART") return;
+    if (name == "GOGOSTART") { set_gogo(true); return; }
+    if (name == "GOGOEND") { set_gogo(false); return; }
+    if (name == "BARLINEOFF") { t.barline = false; return; }
+    if (name == "BARLINEON") { t.barline = true; return; }
+    if (name == "SECTION") { c->sections.push_back(t.now()); return; }
+    if (name == "LEVELHOLD") {
+      if (in_route()) c->branches[(std::size_t)branch].hold[route] = true;
+      else c->level_holds.push_back(t.now());
+      return;
+    }
+    if (name == "BRANCHSTART") { start_branch(arg); return; }
+    if (name == "BRANCHEND") {
+      if (branch >= 0) end_branch();
+      else warn("#BRANCHEND without #BRANCHSTART");
+      return;
+    }
+    if (name == "N") { select_route(0); return; }
+    if (name == "E") { select_route(1); return; }
+    if (name == "M") { select_route(2); return; }
     // Unknown commands are ignored: TJA is an open dialect.
   }
 
-  // ---- a body line: tokens accumulate across lines -------------------------
-  void body_line(const std::string& l, bool emit) {
+  // ---- a body line: tokens accumulate across lines --------------------------------
+  void body_line(const std::string& l) {
     for (std::size_t i = 0; i < l.size(); ++i) {
       const char ch = l[i];
       if (ch == ' ' || ch == '\t' || ch == '\r') continue;
-      if (ch == ',') {
-        flush_measure(emit, true);
-        continue;
-      }
+      if (ch == ',') { flush_measure(); continue; }
       if (ch == '[') {
         const std::size_t close = l.find(']', i);
-        if (close != std::string::npos && !pending.empty()) {
-          pending.back().append(l.substr(i, close - i + 1));
-          i = close;
-        }
+        if (close == std::string::npos) return;
+        if (!pending.empty() && pending.back().size() == 1) pending.back().append(l.substr(i, close - i + 1));
+        i = close;
         continue;
       }
       pending.emplace_back(1, ch);
@@ -458,35 +766,23 @@ struct Parser {
     const std::string val = trim(l.substr(colon + 1));
 
     if (key == "COURSE") {
-      song->courses.emplace_back();
-      course_index = (int)song->courses.size() - 1;
-      CourseChart* c = chart();
-      c->course = course_of(val);
-      t = Timing{};
-      t.bpm = song->bpm > 0 ? song->bpm : 120.0;
-      balloons.clear();
-      balloon_used = 0;
-      in_body = false;
+      course = course_of(val);
+      level = 0.0;
+      start_mode = 0;
+      seen_course = true;
+      for (int r = 0; r < 3; ++r) balloons[r] = global_balloons[r];
       return;
     }
-    if (key == "LEVEL") {
-      if (CourseChart* c = chart()) c->level = to_double(val, 0.0);
+    if (key == "LEVEL") { level = to_double(val, 0.0); return; }
+    if (key == "BALLOON" || key == "BALLOONNOR" || key == "BALLOONEXP" || key == "BALLOONMAS") {
+      const int r = key == "BALLOONEXP" ? 1 : key == "BALLOONMAS" ? 2 : 0;
+      std::vector<int> hits;
+      if (!balloon_list(val, hits)) { warn("unreadable " + l); return; }
+      balloons[r] = hits;
+      if (!seen_course) global_balloons[r] = hits;
       return;
     }
-    if (key == "BALLOON") {
-      balloons = int_list(val);
-      if (CourseChart* c = chart()) {
-        c->balloon_total = 0;
-        for (int x : balloons) c->balloon_total += x;
-      }
-      return;
-    }
-    if (key == "BPM") {
-      const double v = to_double(val, 120.0);
-      song->bpm = v;
-      t.bpm = v;
-      return;
-    }
+    if (key == "BPM") { song->bpm = to_double(val, 120.0); return; }
     if (key == "TITLE") { song->title = val; return; }
     if (key == "SUBTITLE") { song->subtitle = val; return; }
     if (key == "ARTIST") { song->artist = val; return; }
@@ -494,75 +790,10 @@ struct Parser {
     if (key == "MAKER" || key == "MAKERDESIGNER") { song->maker = val; return; }
     if (key == "WAVE") { song->wave = val; return; }
     if (key == "BGMOVIE" || key == "MOVIE") { song->bgmovie = val; return; }
+    if (key == "BGIMAGE") { song->bgimage = val; return; }
     if (key == "PREIMAGE") { song->preimage = val; return; }
     if (key == "OFFSET") { song->offset_sec = to_double(val, 0.0); return; }
     if (key == "DEMOSTART") { song->demo_start_sec = to_double(val, 0.0); return; }
-  }
-
-  // ---- branch block replay ------------------------------------------------
-  void replay_routes() {
-    const Timing saved = t;
-    if (routes.empty()) return;
-
-    int chosen = -1;
-    for (std::size_t i = 0; i < routes.size(); ++i)
-      if (routes[i].label == 'M') { chosen = (int)i; break; }
-    if (chosen < 0)
-      for (std::size_t i = 0; i < routes.size(); ++i)
-        if (routes[i].label == 'N') { chosen = (int)i; break; }
-    if (chosen < 0) chosen = 0;
-
-    const bool saved_gogo = gogo;
-    const std::size_t saved_balloon = balloon_used;
-
-    Timing result = saved;
-    bool result_gogo = saved_gogo;
-    std::size_t result_balloon = saved_balloon;
-
-    for (std::size_t i = 0; i < routes.size(); ++i) {
-      const bool emit = ((int)i == chosen);
-      t = saved;
-      gogo = saved_gogo;
-      balloon_used = saved_balloon;
-      have_long = false;
-      pending.clear();
-      pending_notes = 0;
-
-      CourseChart* c = chart();
-      const std::size_t mark = c ? c->notes.size() : 0;
-      const std::size_t bar_mark = c ? c->bars.size() : 0;
-      const std::size_t gogo_mark = c ? c->gogos.size() : 0;
-      const std::size_t jm_mark = c ? c->judge_moves.size() : 0;
-
-      for (const std::string& l : routes[i].lines) {
-        if (!l.empty() && l[0] == '#') {
-          if (pending_notes > 0) pending.push_back(l);
-          else command(l, emit);
-        } else {
-          body_line(l, emit);
-        }
-      }
-      if (pending_notes > 0) flush_measure(emit, false);
-      else flush_commands(emit);
-
-      if (emit) {
-        result = t;
-        result_gogo = gogo;
-        result_balloon = balloon_used;
-      } else if (c) {
-        c->notes.resize(mark);
-        c->bars.resize(bar_mark);
-        c->gogos.resize(gogo_mark);
-        c->judge_moves.resize(jm_mark);
-      }
-    }
-
-    t = result;
-    gogo = result_gogo;
-    balloon_used = result_balloon;
-    pending.clear();
-    pending_notes = 0;
-    routes.clear();
   }
 
   // ---- the single entry point for one raw line ---------------------------
@@ -572,85 +803,69 @@ struct Parser {
     l = trim(l);
     if (l.empty()) return;
 
-    if (collecting) {
-      if (l[0] == '#') {
-        const std::string name = command_name(l);
-        if (name == "N" || name == "E" || name == "M") {
-          Route r;
-          r.label = name[0];
-          routes.push_back(r);
-          return;
-        }
-        if (name == "BRANCHEND") {
-          collecting = false;
-          replay_routes();
-          return;
-        }
-      }
-      if (!routes.empty()) routes.back().lines.push_back(l);
-      return;
-    }
-
     if (l[0] == '#') {
       const std::string name = command_name(l);
-      if (name == "BRANCHSTART") {
-        if (pending_notes > 0) flush_measure(true, false);
-        else flush_commands(true);
-        if (CourseChart* bc = chart()) bc->has_branch = true;
-        collecting = true;
-        routes.clear();
+      if (name == "START") {
+        if (in_body) end_block();
+        begin_block(upper(trim(l.substr(6))));
         return;
       }
-      if (name == "START" || name == "END") {
-        if (pending_notes > 0) flush_measure(true, false);
-        else flush_commands(true);
-        command(l, true);
+      if (name == "END") {
+        if (in_body) end_block();
         return;
       }
-      // A command inside a measure is applied at its slot position when the measure is
-      // flushed. With no pending note it is at the measure boundary and applies now.
-      if (pending_notes > 0) pending.push_back(l);
-      else command(l, true);
+      if (!in_body) {
+        // A scroll command after COURSE: and before #START sets how the block begins.
+        if (seen_course && name == "NMSCROLL") start_mode = 0;
+        if (seen_course && name == "BMSCROLL") start_mode = 1;
+        if (seen_course && name == "HBSCROLL") start_mode = 2;
+        return;
+      }
+      if (name == "BRANCHSTART" || name == "BRANCHEND" || name == "N" || name == "E" || name == "M") {
+        flush_commands();
+        command(l);
+        return;
+      }
+      pending.push_back(l);  // applied where it stands when the measure is flushed
       return;
     }
-
-    if (!in_body) {
-      header(l);
-      return;
-    }
-    body_line(l, true);
+    if (in_body) body_line(l);
+    else header(l);
   }
 
-  void end_pending() {
-    if (pending_notes > 0) flush_measure(true, false);
-    else flush_commands(true);
-  }
-
+  // SeatBlocks.Reads("p1") for one player: a course's single block, else its 1P one. The first
+  // block of a course and side counts.
   void finish() {
-    have_long = false;
-    for (CourseChart& c : song->courses) {
-      c.don = c.ka = c.big_don = c.big_ka = c.roll = c.balloon = c.kusudama = 0;
-      double last = 0.0;
-      for (const Note& n : c.notes) {
-        switch (n.kind) {
-          case NoteKind::Don: ++c.don; break;
-          case NoteKind::Ka: ++c.ka; break;
-          case NoteKind::BigDon: ++c.big_don; break;
-          case NoteKind::BigKa: ++c.big_ka; break;
-          case NoteKind::Roll: case NoteKind::BigRoll: ++c.roll; break;
-          case NoteKind::Balloon: ++c.balloon; break;
-          case NoteKind::Kusudama: ++c.kusudama; break;
-          default: break;
-        }
-        if (n.time_ms > last) last = n.time_ms;
-        if (n.end_ms > last) last = n.end_ms;
+    if (in_body) end_block();
+    std::vector<CourseChart> kept;
+    for (int side = 0; side < 3; ++side) {
+      for (CourseChart& c : song->courses) {
+        bool have = c.side != side;
+        for (const CourseChart& k : kept) have |= k.course == c.course;
+        if (!have) kept.push_back(std::move(c));
       }
-      c.duration_ms = last;
     }
+    song->courses.swap(kept);
   }
 };
 
+
 }  // namespace
+
+// The common notes, then each route of each branch, every list alone and in the order written.
+void assign_moji(std::vector<Note>& notes, std::size_t branch_count) {
+  std::vector<std::vector<Note*>> lists(1 + 3 * branch_count);
+  for (Note& n : notes) lists[n.branch < 0 ? 0 : (std::size_t)(1 + 3 * n.branch + n.route)].push_back(&n);
+  for (const std::vector<Note*>& n : lists) {
+    for (int start = 0, end; start < (int)n.size(); start = end + 1) {
+      end = start;
+      while (moji_joins(n, end, true)) ++end;
+      const bool dense = end > start;
+      if (!dense) while (moji_joins(n, end, false)) ++end;
+      moji_stream(n, start, end, dense);
+    }
+  }
+}
 
 const char* course_name(Course c) {
   switch (c) {
@@ -691,7 +906,6 @@ ParseResult parse(const char* text, std::size_t len) {
     p.line(cur);
     cur.clear();
   }
-  p.end_pending();
   p.finish();
 
   r.ok = !r.song.courses.empty();

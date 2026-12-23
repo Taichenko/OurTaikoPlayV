@@ -62,6 +62,7 @@ add_executable(${PROJECT_NAME}
   src/otanim.c
   src/stage.c
   src/don3d.c
+  src/branch.c
   src/songlib.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja/tja.cpp
 )
