@@ -1,5 +1,5 @@
-// OurTaikoPlay's 3D Don for the play screen: Chara3D (motion stepping, face, colours, outline)
-// + DonLaneDriver (gogo / gauge / clear / miss / balloon / kusudama reactions). Data is baked by
+// OurTaikoPlay's 3D Don: Chara3D (motion stepping, face, colours, outline), and for the play screen
+// DonLaneDriver (gogo / gauge / clear / miss / balloon / kusudama reactions). Data is baked by
 // port/tools/don_bake.py from Resources/Chara (cos/0.glb, animations.glb, face/face_000000.png).
 #include "don3d.h"
 
@@ -34,6 +34,8 @@
 #define DON_RIM 1.5f
 // Chara3D.Begin (_DonOutline.y): the line leaves out what is turned toward the camera beyond this.
 #define DON_OUTLINE_FACING 0.3f
+#define DON_SKIN_ROT_Y 23.0f
+#define DON_ROT_Y 27.5f
 #define DON_MAX_VERTS 2048
 #define DON_MAX_IDX 8192
 #define DON_MAX_JOINTS 64
@@ -102,7 +104,10 @@ static int g_gogo = 0, g_full = 0, g_clear = 0, g_tint_streak = 0, g_tint_rainbo
 static int g_balloon = 0, g_balloon_idle = 0, g_kusu = 0;
 static double g_balloon_last = -1e9;
 static int g_balloon_visible = 0;
-static float g_spot_x = DON_HOME_X, g_spot_y = DON_HOME_Y;
+// Where the Don stands in the 1920x1080 layout, its draw scale and its turn (Chara3D.RotY, or
+// SkinRotY during play).
+static float g_spot_x = DON_HOME_X, g_spot_y = DON_LANE_TOP + DON_HOME_Y;
+static float g_scale = 1.0f, g_rot_y = DON_SKIN_ROT_Y;
 
 // pose cache
 static float s_vx[DON_MAX_VERTS], s_vy[DON_MAX_VERTS], s_vz[DON_MAX_VERTS];
@@ -111,7 +116,6 @@ static float s_ox[DON_MAX_VERTS], s_oy[DON_MAX_VERTS];  // outline push in desig
 static float s_vu[DON_MAX_VERTS], s_vv[DON_MAX_VERTS];
 static int s_pose_anim = -1, s_pose_frame = -1, s_pose_face = -1;
 static float s_rot[9];
-static int s_rot_ready = 0;
 static DonTri s_tris[DON_MAX_SUBTRIS];
 static DonV s_dyn[DON_MAX_DYN];
 static int s_dyn_n = 0, s_tri_n = 0;
@@ -148,6 +152,8 @@ static int is_looping_anim(int anim, int slot) {
       return 1;
     case DON_ANIM_NORM_LOOP:
     case DON_ANIM_BALLOON_LOOP:
+    case DON_ANIM_ENTRY_LOOP:
+    case DON_ANIM_SELECT_LOOP:
       return 1;  // names containing "loop", except the kusudama pump (Kusu1PLoop)
     case DON_ANIM_KUSU_LOOP:
       return 0;
@@ -169,6 +175,7 @@ static void apply_frame_face(void) {
 
 void don3d_set_anim(int anim_id) {
   if (!g_loaded && !don3d_ready()) return;
+  if (anim_id == DON_ANIM_ENTRY_IN) don3d_set_anim(DON_ANIM_ENTRY_LOOP);  // what it goes on to
   int slot = slot_of(anim_id);
   if (slot < 0) {
     if (anim_id != DON_ANIM_NORMAL) don3d_set_anim(DON_ANIM_NORMAL);
@@ -216,6 +223,7 @@ static double ms_per_beat_for(int anim, int kf) {
   } else if (b == DON_ANIM_SABI) {
     mpb *= 8.0;
   }
+  if (b == DON_ANIM_ENTRY_LOOP || b == DON_ANIM_SELECT_LOOP) mpb /= 1.20;
   if (b == DON_ANIM_BALLOON_LOOP) mpb /= 2.0;
   return mpb;
 }
@@ -320,7 +328,7 @@ void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_ful
   const int holding = g_balloon || balloon_visible || g_cur == DON_ANIM_BALLOON_SUCCESS ||
                       g_cur == DON_ANIM_BALLOON_FAILURE;
   g_spot_x = holding ? DON_BALLOON_X : DON_HOME_X;
-  g_spot_y = holding ? DON_BALLOON_Y : DON_HOME_Y;
+  g_spot_y = DON_LANE_TOP + (holding ? DON_BALLOON_Y : DON_HOME_Y);
   don3d_update(now_ms);
 }
 
@@ -357,10 +365,18 @@ void don3d_kusu_hit(double now_ms, int broken) {
   }
 }
 
+void don3d_ending(int cleared, int bad) {
+  if (!g_loaded) return;
+  g_balloon = g_balloon_idle = g_kusu = 0;
+  if (cleared && bad == 0) don3d_set_anim(DON_ANIM_FULL_COMBO);
+}
+
 int don3d_holding_balloon(void) {
   return g_balloon || g_balloon_visible || g_cur == DON_ANIM_BALLOON_SUCCESS ||
          g_cur == DON_ANIM_BALLOON_FAILURE;
 }
+
+static void set_pose(float scale, float rot_y);
 
 void don3d_reset(void) {
   g_cur = g_requested = g_prev = DON_ANIM_NORMAL;
@@ -375,17 +391,35 @@ void don3d_reset(void) {
   g_balloon_visible = 0;
   g_balloon_last = -1e9;
   g_spot_x = DON_HOME_X;
-  g_spot_y = DON_HOME_Y;
+  g_spot_y = DON_LANE_TOP + DON_HOME_Y;
   g_tint = DON_TINT_NONE;
   g_face = 0;
-  s_pose_anim = -1;
-  s_shown_ready = 0;
+  set_pose(1.0f, DON_SKIN_ROT_Y);
 }
 
-static void build_rot(void) {
-  // Chara3D.RotationXyz(RotationX=181.25deg, SkinRotY=23deg, 0): the angles are negated inside.
+void don3d_move(float x, float y) {
+  g_spot_x = x;
+  g_spot_y = y;
+}
+
+void don3d_place(float x, float y, float scale, int anim_id) {
+  don3d_reset();
+  don3d_move(x, y);
+  set_pose(scale, DON_ROT_Y);
+  g_bpm = 100.0;
+  g_beat_adv = 0;  // no chart: the motion runs on the clock
+  g_beat = -1e18;
+  don3d_set_anim(anim_id);
+}
+
+static void set_pose(float scale, float rot_y) {
+  g_scale = scale;
+  g_rot_y = rot_y;
+  s_pose_anim = -1;
+  s_shown_ready = 0;
+  // Chara3D.RotationXyz(RotationX=181.25deg, RotationY, 0): the angles are negated inside.
   const double ax = -181.25 * M_PI / 180.0;
-  const double ay = -23.0 * M_PI / 180.0;
+  const double ay = -(double)rot_y * M_PI / 180.0;
   const double az = 0.0;
   const double cx = cos(ax), sx = sin(ax);
   const double cy = cos(ay), sy = sin(ay);
@@ -399,7 +433,6 @@ static void build_rot(void) {
   s_rot[6] = (float)(cz * sy * cx + sz * sx);
   s_rot[7] = (float)(sz * sy * cx - cz * sx);
   s_rot[8] = (float)(cy * cx);
-  s_rot_ready = 1;
 }
 
 static unsigned char* read_all(const char* path, size_t* out_len) {
@@ -500,7 +533,6 @@ static int load_all(void) {
   const int fh = gfx_texture_height(g_tex[0][2]);
   g_face_count = fh > 0 ? (fh / DON_FACE_CELL) : 12;
   if (g_face_count < 1) g_face_count = 1;
-  if (!s_rot_ready) build_rot();
   g_loaded = 1;
   printf("don3d: loaded %d joints, %d motions, %d prims, %d vertices (bin %u KB)\n", g_joints,
          g_nmot, g_nprim, g_total_verts, (unsigned)(len / 1024));
@@ -539,6 +571,7 @@ static void compute_pose(void) {
   int frame = g_frame;
   if (frame >= m->frames) frame = m->frames - 1;
   const int nj = g_joints;
+  const float size = DON_SIZE * g_scale;
   const uint16_t* q = m->mats + (size_t)frame * (size_t)nj * 12;
   float mats[DON_MAX_JOINTS * 12];
   for (int k = 0; k < nj; ++k) {
@@ -567,12 +600,12 @@ static void compute_pose(void) {
         nz += w * (M[8] * v->nx + M[9] * v->ny + M[10] * v->nz);
       }
       // ModelMatrix: T(anchor) * S(size) * RotationXyz
-      const float wx = s_rot[0] * (px * DON_SIZE) + s_rot[1] * (py * DON_SIZE) +
-                       s_rot[2] * (pz * DON_SIZE) + DON_ANCHOR_X;
-      const float wy = s_rot[3] * (px * DON_SIZE) + s_rot[4] * (py * DON_SIZE) +
-                       s_rot[5] * (pz * DON_SIZE) + DON_ANCHOR_Y;
-      const float wz = s_rot[6] * (px * DON_SIZE) + s_rot[7] * (py * DON_SIZE) +
-                       s_rot[8] * (pz * DON_SIZE) + 400.0f;
+      const float wx = s_rot[0] * (px * size) + s_rot[1] * (py * size) +
+                       s_rot[2] * (pz * size) + DON_ANCHOR_X;
+      const float wy = s_rot[3] * (px * size) + s_rot[4] * (py * size) +
+                       s_rot[5] * (pz * size) + DON_ANCHOR_Y;
+      const float wz = s_rot[6] * (px * size) + s_rot[7] * (py * size) +
+                       s_rot[8] * (pz * size) + 400.0f;
       const float wnx = s_rot[0] * nx + s_rot[1] * ny + s_rot[2] * nz;
       const float wny = s_rot[3] * nx + s_rot[4] * ny + s_rot[5] * nz;
       const float wnz = s_rot[6] * nx + s_rot[7] * ny + s_rot[8] * nz;
@@ -587,7 +620,7 @@ static void compute_pose(void) {
       const float nl2 = sqrtf(wnx * wnx + wny * wny);
       float ox = 0.0f, oy = 0.0f;
       if (nl > 0.0f && nl2 / nl > 1e-6f) {
-        const float len = DON_OUTLINE * v->thick;
+        const float len = DON_OUTLINE * g_scale * v->thick;
         ox = wnx / nl2 * len;
         oy = wny / nl2 * len;
       }
@@ -755,7 +788,7 @@ static void draw_model_outline(void) {
 
 static void area_origin(float* x, float* y) {
   *x = (g_spot_x - DON_ANCHOR_X) * 0.5f;
-  *y = (DON_LANE_TOP + g_spot_y - DON_ANCHOR_Y) * 0.5f + 2.0f;
+  *y = (g_spot_y - DON_ANCHOR_Y) * 0.5f + 2.0f;
 }
 
 static void refresh_pose(void) {
@@ -765,10 +798,11 @@ static void refresh_pose(void) {
 
 // Without a model target (gfx_model_ready): straight onto the screen in painter's order. No lines
 // inside the silhouette, and hard edges.
-static void draw_painter(void) {
+static void draw_painter(float dx, float alpha) {
   refresh_pose();
-  const float x0 = g_spot_x - DON_ANCHOR_X;
-  const float y0 = DON_LANE_TOP + g_spot_y - DON_ANCHOR_Y;
+  const float x0 = g_spot_x + dx - DON_ANCHOR_X;
+  const float y0 = g_spot_y - DON_ANCHOR_Y;
+  const uint32_t tint = OTPV_RGBA(255, 255, 255, (uint32_t)(alpha * 255.0f + 0.5f));
 
   // Outline: every non-face triangle pushed along its projected normal, solid black. Drawn
   // first; the textured passes cover the interior (the face plane has no outline).
@@ -786,7 +820,7 @@ static void draw_painter(void) {
         ++n;
       }
     }
-    if (n > 0) gfx_solid_tris(s_draw_xy, n, outline_color());
+    if (n > 0) gfx_solid_tris(s_draw_xy, n, outline_color() & (tint | 0xFFFFFFu));
   }
 
   // Main pass: all primitives in one far-to-near list (Chara3D draws them under one depth
@@ -843,7 +877,7 @@ static void draw_painter(void) {
       }
       ++i;
     }
-    if (n > 0) gfx_texture_draw_tris(tex, s_draw_xy, s_draw_uv, n, OTPV_RGB(255, 255, 255));
+    if (n > 0) gfx_texture_draw_tris(tex, s_draw_xy, s_draw_uv, n, tint);
   }
 }
 
@@ -860,7 +894,7 @@ void don3d_prepare(void) {
   gfx_model_begin();
   draw_model_faces();
   draw_model_outline();
-  gfx_model_end(DON_RIM, fx, fy);
+  gfx_model_end(DON_RIM * g_scale, fx, fy);
   s_shown_ready = 1;
   s_shown_anim = g_cur;
   s_shown_frame = g_frame;
@@ -881,13 +915,15 @@ int don3d_frames(int anim_id) {
   return don3d_ready() && slot_of(anim_id) >= 0 ? g_mot[slot_of(anim_id)].frames : 0;
 }
 
-void don3d_draw(void) {
+void don3d_draw(void) { don3d_draw_at(0.0f, 1.0f); }
+
+void don3d_draw_at(float dx, float alpha) {
   if (!don3d_ready()) return;
   if (gfx_model_ready()) {
     float x, y;
     area_origin(&x, &y);
-    if (s_shown_ready) gfx_model_show((int)floorf(x), (int)floorf(y), 1.0f);
+    if (s_shown_ready) gfx_model_show((int)floorf(x) + (int)roundf(dx * 0.5f), (int)floorf(y), alpha);
     return;
   }
-  draw_painter();
+  draw_painter(dx, alpha);
 }

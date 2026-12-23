@@ -865,3 +865,46 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - MSAA resolve、脸部贴图过滤和最终混合在 sRGB 值上进行，上游在线性空间；边缘像素略有色差。
 - 上游贴图带 mipmap（Trilinear），这里没有。
 - 真机帧率、显存与 GXM 路径本身未验证。
+
+## 3D Don：入口、选曲、结算与结尾动作（2026-12-23 01:2x，macOS）
+
+同样没有 Vita3K / 真机：下面的画面与数值来自主机渲染器，VPK 只做了打包检查。
+
+### 审计：原来与上游
+| 画面 | 原来 | 上游 |
+|---|---|---|
+| 入口 | 没有 Don，也没有名牌 | `EntryDons.cs`：参加后站在 (215,910)，`EntryIn` 接 `EntryLoop`，`Drop()` 从下方跃入（317 ms 升 615，再 183 ms 落回）；`Entry.unity` Nameplate (14,910) |
+| 选曲 | 静态图 `pc_don.png` | `SongSelectScene.cs` `PlaceDons()`：`SelectLoop`，(225,925)；选项打开 / 关闭播 `SelectPanelUp` / `SelectPanelDown`（`OnOptionsOpened` / `OnOptionsClosing`） |
+| 结算 | 静态图按正弦上下跳，过关时底图两帧交替 | `ResultBoard.cs` `PlaceDon()` / `DrawDon()`：(238,919)、0.865 倍，过关 `Normal`；失败先 `MissNormal`，五行成绩落完后循环 `Miss6`。底图 `DonBack` 是静止的，名牌在 (2,922) |
+| 结尾 | 动作随画面冻结 | `DonLaneDriver.cs` `OnEnding()`：过关且无不可播 `FullCombo`；`PlayScene.cs` `UpdateEnding()` 期间继续驱动 |
+
+菜单里的 Don 用 `Chara3D` 默认姿势（Y 27.5°，演奏时是 23°）和默认速度 100 BPM；`EntryLoop` / `SelectLoop`
+的拍长再除以 1.20。
+
+### 改动
+- `don_bake.py`：加 `EntryIn` 6、`EntryLoop` 7、`MissNormal` 16、`SelectLoop` 23、`SelectPanelDown` 24、
+  `SelectPanelUp` 25，共 25 个动作，`don3d.bin` 1,316,906 字节。
+- `don3d.c`：位置、倍率、朝向不再写死为演奏页（`don3d_place` / `don3d_move` / `don3d_draw_at`）；`don3d_ending()`。
+- `game.c`：`drive_menu_don()` 按画面摆放并驱动；`drive_play_don()` 在结尾期间也调用；`game_prepare()` 供主循环在主场景前调用。
+- 去掉入口 / 选曲 / 结算里的静态 Don、正弦跳动和底图交替，这些在上游都没有依据。
+
+### 验证
+- 与 PC 截图比（`docs/pc22`，缩到 960×540；只比剪影内缩 2 px 的像素，避开背景）。在该动作的全部帧里找最接近的一帧，三张都在**零偏移**处最吻合：
+
+| 截图 | 动作 / 帧 | 平均绝对差 | 差值 > 40 的像素 |
+|---|---|---:|---:|
+| `select.png` | SelectLoop 4 | 2.97 | 161 / 12,061 |
+| `select_diff.png` | SelectLoop 5 | 3.42 | 198 / 12,029 |
+| `result.png` | Normal 47 | 3.35 | 150 / 8,771 |
+
+- 新增 `port/app/tests/don_scene_test.c`：走完入口 → 选曲 → 选项 → 满连 → 结算，再不击打失败一次，逐步核对动作号，全部通过
+  （失败结算在 3.750 s 即第五行落下时转 `Miss6`）。`don_test.c` 增加 `menu` 模式，供上表使用。
+- AUTO 回归与改动前相同：TEST PULSE `score=1000900 good=131 ok=0 bad=0 rolls=53 max_combo=131`；
+  `Tests/Shared/Songs~` `score=1000230 good=77 ok=0 bad=0 rolls=0 max_combo=77`；两次都 `Result -> wheel OK`。
+  456 良的基准谱面仍不在这台 Mac 上。
+- VPK：**52,328,550 字节，SHA-256 `8eefdefc5bcaeb0467bc6aa2ebd9c626c97f21938bbcbc3c7f6efc8aa40a697b`**，663 条目，`unzip -t` 全过。未部署，未做 eboot 对比。
+
+### 仍存差异
+- 入口的 Don 没有 PC 截图可比，只按源码核对了位置与时间；名牌在上游 200 ms 淡入（`EntryFlow.NameplateFadeMs`），这里直接出现。
+- 登录面板带来的 `DonEntrance` 跳跃、2P 的 Don、外观自定义（`DonLooks`）没有移植。
+- 菜单里每次动作换帧都要重画离屏目标，真机开销未测（`OTPV_PERF` 的 `don_us` 现在覆盖所有画面）。

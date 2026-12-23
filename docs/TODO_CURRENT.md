@@ -4,6 +4,14 @@
 当前快照：`dist/OurTaikoPlayV.vpk`，55,380,836 字节，SHA-256 `1289448F3859B351DBD9AD127070F9FF3FA2864D090900E2993CA4B989B168AD`
 （已部署到 Vita3K `ux0/app/OTPV00002`，eboot 与包内一致；Vita3K 需完全重启后生效）
 
+## 第十六轮：3D Don 入口 / 选曲 / 结算 / 结尾（2026-12-23 01:2x，见 pc28/README.md 同名小节）
+
+- [x] 入口 EntryIn → EntryLoop 与跃入轨迹、名牌；选曲 SelectLoop 与选项 PanelUp / PanelDown
+- [x] 结算 Normal / MissNormal → Miss6，0.865 倍；去掉没有依据的跳动和底图交替
+- [x] 结尾 FullCombo（DonLaneDriver.OnEnding），结尾期间继续驱动动作
+- [ ] 入口名牌 200 ms 淡入；登录面板的 DonEntrance；2P 的 Don
+- [ ] 真机：菜单里 don3d_prepare 的开销
+
 ## 第十五轮：3D Don 逐像素深度与 DonComposite（2026-12-23 01:2x，见 pc28/README.md 同名小节）
 
 - [x] Don 画进自己的 640×640 目标（深度测试、4 采样、背面剔除），再按 DonComposite.shader 合成
@@ -31,8 +39,9 @@
 - [x] 渲染：全局深度排序 + 同贴图合并批次；轮廓 pass（法线外扩 1.875·COLOR_0.g，实心黑）；gfx_texture_draw_tris / gfx_solid_tris
 - [x] 接入演奏页（替换 2D pc_don）、main_vita/main_host 根目录、CMake、VPK 含 skin/don 四个文件
 - [x] 逐像素深度、2× 超采样 + 4×MSAA、16-tap composite 边缘（第十五轮，主机已验证；真机未测）
-- [ ] 入口/选曲/结算的 Don 未接
-- [ ] FullCombo 结尾、金色满槽 tint（源里 amount 0）、真机 OTPV_PERF 性能未测
+- [x] 入口/选曲/结算的 Don（第十六轮）
+- [x] FullCombo 结尾（第十六轮）、金色满槽 tint（第十五轮）
+- [ ] 真机 OTPV_PERF 性能未测
 
 ## 第十二轮：演奏界面再审计（2026-12-23 05:3x，见 pc28/README.md 05:3x 小节）
 

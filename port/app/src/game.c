@@ -818,8 +818,85 @@ static float settle(float x, float dt) {
   return fabsf(next) < .015f ? 0 : next;
 }
 
-void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
-                 uint32_t pressed) {
+// 3D Don (DonLaneDriver.Update): BPM/beat drive the motion, the gauge/gogo/clear/miss states
+// pick it. Chart beat is clock16 / 4 (PlaySession.BeatAt).
+static void drive_play_don(OtpvGame* g) {
+  if (!g->has_chart) return;
+  const double don_beat = chart_clock16_at(&g->chart, g->song_ms) / 4.0;
+  const double clear_points = (double)clear_cells(g) * 200.0;
+  don3d_drive(g->song_ms, g->cur_bpm, don_beat, g->gogo_active, g->gauge >= 10000.0,
+              g->gauge >= clear_points, g->miss_streak,
+              (g->is_balloon_active || g->balloon_pop_timer > 0.0f) ? 1 : 0,
+              (g->kusudama_active && !g->kusudama_popped) ? 1 : 0);
+}
+
+// ResultSequence.cs: when the values start landing (after the fade, the gauge and a wait), and row r.
+static float result_score_start(const OtpvGame* g) {
+  int cells = (int)floorf((float)(g->gauge / 200.0));
+  cells = cells < 0 ? 0 : cells > 50 ? 50 : cells;
+  return 0.4166667f + 0.8333333f + (float)cells * 0.0583333f + 0.8333333f;
+}
+static float result_row_land(const OtpvGame* g, int r) {
+  return result_score_start(g) + (float)r * 0.4166667f;
+}
+
+// EntryDons.Drop: how far below its rest a joining Don is, ms after the join.
+static float entry_don_drop(double ms) {
+  const double rise_ms = 317.0, settle_ms = 500.0;
+  const float rise = 615.0f, rest = 510.0f;
+  if (ms <= 0.0) return rest;
+  if (ms < rise_ms) {
+    const double u = ms / rise_ms;
+    return (float)(rest - rise * u * u);
+  }
+  if (ms < settle_ms) {
+    const double u = (ms - rise_ms) / (settle_ms - rise_ms);
+    return (float)(rest - rise + (rise - rest) * (1.0 - (1.0 - u) * (1.0 - u)));
+  }
+  return 0.0f;
+}
+
+// The menus' Don: placed when its screen comes on (DonStage.Place), then run on the clock.
+static void drive_menu_don(OtpvGame* g, float dt_sec) {
+  const int scene = g->screen == OTPV_SCREEN_ENTRY ? (g->entry_joined ? OTPV_DON_ENTRY : OTPV_DON_NONE)
+                  : g->screen == OTPV_SCREEN_SELECT ? OTPV_DON_SELECT
+                  : g->screen == OTPV_SCREEN_PLAY   ? OTPV_DON_PLAY  // start_song resets it
+                  : g->screen == OTPV_SCREEN_RESULT ? OTPV_DON_RESULT
+                                                    : OTPV_DON_NONE;
+  if (scene != g->don_scene) {
+    g->don_scene = scene;
+    g->don_ms = 0.0;
+    g->don_option_open = g->don_result_miss = 0;
+    if (scene == OTPV_DON_ENTRY) {
+      don3d_place(215.0f, 910.0f, 1.0f, DON_ANIM_ENTRY_IN);  // EntryDons.Seat1P
+    } else if (scene == OTPV_DON_SELECT) {
+      don3d_place(225.0f, 925.0f, 1.0f, DON_ANIM_SELECT_LOOP);  // DonStage.SongSelect1P
+    } else if (scene == OTPV_DON_RESULT) {
+      don3d_place(238.0f, 919.0f, 0.865f, DON_ANIM_NORMAL);  // DonStage.Result, ResultScale
+      if (!g->res_clear) don3d_set_anim(DON_ANIM_MISS_NORMAL);
+    }
+  } else {
+    g->don_ms += dt_sec * 1000.0;
+  }
+  if (scene == OTPV_DON_NONE || scene == OTPV_DON_PLAY) return;
+  if (scene == OTPV_DON_ENTRY) {
+    don3d_move(215.0f, 910.0f + entry_don_drop(g->don_ms));
+  } else if (scene == OTPV_DON_SELECT) {
+    const int open = g->select_phase == 2 && g->option_open;
+    if (open != g->don_option_open) {
+      g->don_option_open = open;
+      don3d_set_anim(open ? DON_ANIM_SELECT_PANEL_UP : DON_ANIM_SELECT_PANEL_DOWN);
+    }
+  } else if (!g->res_clear && !g->don_result_miss && g->end_timer >= result_row_land(g, 4)) {
+    // ResultBoard.DrawDon: a failed gauge sulks once the five rows have landed
+    g->don_result_miss = 1;
+    don3d_set_anim(DON_ANIM_MISS6);
+  }
+  don3d_update(g->don_ms);
+}
+
+static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
+                          uint32_t pressed) {
   if (dt_sec > 0.05f) dt_sec = 0.05f;
   g->time_sec += dt_sec;
 
@@ -1173,6 +1250,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
   if (g->ending_active) {
     g->ending_t += dt_sec;
     g->song_ms += dt_sec * 1000.0;
+    drive_play_don(g);  // PlayScene.UpdateEnding: the play's visuals go on under the ending
     if (g->ending_t >= g->ending_duration) {
       g->ending_active = 0;
       finish_song(g);
@@ -1259,16 +1337,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
   if (g->gogo_timer >= 0.0f) g->gogo_timer += dt_sec;  // let entry fireworks finish
   g->prev_gogo = g->gogo_active;
 
-  // 3D Don (DonLaneDriver.Update): BPM/beat drive the motion, the gauge/gogo/clear/miss states
-  // pick it. Chart beat is clock16 / 4 (PlaySession.BeatAt).
-  if (g->has_chart) {
-    const double don_beat = chart_clock16_at(&g->chart, g->song_ms) / 4.0;
-    const double clear_points = (double)clear_cells(g) * 200.0;
-    don3d_drive(g->song_ms, g->cur_bpm, don_beat, g->gogo_active, g->gauge >= 10000.0,
-                g->gauge >= clear_points, g->miss_streak,
-                (g->is_balloon_active || g->balloon_pop_timer > 0.0f) ? 1 : 0,
-                (g->kusudama_active && !g->kusudama_popped) ? 1 : 0);
-  }
+  drive_play_don(g);
 
   // StageBandView.fade = 0.25 s: the clear header clip ramps in/out linearly around the clear
   // line (SoulGauge.IsClear is not latched, so the gauge may dip back under it).
@@ -1388,12 +1457,20 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
     g->ending_crown = g->res_crown;
     g->ending_duration = (g->ending_crown >= 2) ? 5.4166665f : 3.0f;
     g->ending_active = 1;
+    don3d_ending(g->res_clear, g->bad);
     g->ending_t = 0.0f;
     if (g->ending_crown == 0) emit(g, OTPV_ACT_SFX_ENDING_FAIL, NULL, 0, NULL, 0, 0, 0, 0);
     else if (g->ending_crown == 1) emit(g, OTPV_ACT_SFX_ENDING_CLEAR, NULL, 0, NULL, 0, 0, 0, 0);
     else if (g->ending_crown == 2) emit(g, OTPV_ACT_SFX_ENDING_FULLCOMBO, NULL, 0, NULL, 0, 0, 0, 0);
     else emit(g, OTPV_ACT_SFX_ENDING_DONDERFUL, NULL, 0, NULL, 0, 0, 0, 0);
   }
+}
+
+void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
+                 uint32_t pressed) {
+  if (dt_sec > 0.05f) dt_sec = 0.05f;
+  update_screen(g, dt_sec, external_song_ms, use_external_clock, pressed);
+  drive_menu_don(g, dt_sec);
 }
 
 // Touch on the difficulty selector (OurTaikoPlay SongSelectManager.SelectCourse /
@@ -1692,6 +1769,9 @@ static void render_entry(const OtpvGame* g) {
     dtext(960,544,WHITE,OTPV_RGB(133,30,58),40,1,"自由选择喜欢的歌曲");
     dtext(960,597,WHITE,OTPV_RGB(133,30,58),40,1,"和难度来游玩！");
   }
+  // Entry.unity Nameplate (14,910) 408x96; EntryDons stands the Don above everything on the Stage.
+  player_tag(57, 921);
+  don3d_draw();
 }
 
 // ---------------------------------------------------------------- Song Select
@@ -2275,8 +2355,8 @@ static void render_select(const OtpvGame* g) {
     snprintf(path,sizeof path,"song_select/diff_select/diff_tower_shadow/%d.png",id);
     dtex_r(path,-140,68,680,680);
   }
-  dtex_r(SEL "pc_don.png",87,685,278,229);
   player_tag(57,919);
+  don3d_draw();
   if (card) {
     dtex_r("song_select/diff_select/difficulty_back/0.png",324,48,1272,784);
     // Source sprites: diff_select/back_ja.png, option_ja.png, 1p_balloon.png.
@@ -3971,13 +4051,11 @@ static void render_result(const OtpvGame* g) {
 
   if (score_a > 0.01f) {
   dtex_r("result/score/overlay/0.png",40+score_ox,180,903,847);
-  // Alternating cheer backdrop frame on clear (result/bottom/chara_0/{0,1}.png)
-  const int cheer_f = clear && (((int)(g->end_timer * 2.5)) & 1);
-  dtex_r(cheer_f ? "result/bottom/chara_0/1.png" : "result/bottom/chara_0/0.png",
-         59+score_ox,606,845,355);
-  float hop = clear ? 12*fabsf(sinf((float)g->end_timer*4)) : 0;
-  dtex_r(SEL "pc_don.png",119+score_ox,715-hop,241,198);
-  player_tag(40+score_ox,942);
+  // Result.Enso.unity: DonBack is a still sprite; the Don stands right above the nameplate
+  // (ResultBoard.PlaceDon, beside: true) and slides with the page.
+  dtex_r("result/bottom/chara_0/0.png",59+score_ox,606,845,355);
+  player_tag(45+score_ox,933);
+  don3d_draw_at(score_ox, 1.0f);
   draw_result_soul_gauge(g, gauge_cells);
   // ScoreRankAnimation.Show: the rank entrance table drives the icon and its rays; the base
   // ScoreRankView image is disabled on the result screen, so there is no static icon beside it.
@@ -4178,6 +4256,10 @@ static void render_result(const OtpvGame* g) {
                    OTPV_RGB(165, 110, 38));
     sel_text_c(960.0f, py + 27.0f, 32.0f, WHITE, 1, GFX_FONT_TITLE, "返回选曲");
   }
+}
+
+void game_prepare(const OtpvGame* g) {
+  if (g->don_scene != OTPV_DON_NONE) don3d_prepare();
 }
 
 void game_render(const OtpvGame* g) {

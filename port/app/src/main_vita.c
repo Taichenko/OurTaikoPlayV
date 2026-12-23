@@ -123,7 +123,7 @@ int main(void) {
   uint64_t prev_us = sceKernelGetProcessTimeWide();
   uint64_t perf_t0 = prev_us;
   int perf_frames = 0;
-  uint64_t don_us = 0;  // CPU time of don3d_prepare: skinning and submitting the 3D Don
+  uint64_t don_us = 0;  // CPU time of game_prepare: skinning and submitting the 3D Don
 
   for (;;) {
     SceCtrlData pad;
@@ -181,11 +181,9 @@ int main(void) {
       audio_song_set_fade(sf);
     }
 
-    if (g_game.screen == OTPV_SCREEN_PLAY) {
-      const uint64_t t = sceKernelGetProcessTimeWide();
-      don3d_prepare();
-      don_us += sceKernelGetProcessTimeWide() - t;
-    }
+    const uint64_t prepare_us = sceKernelGetProcessTimeWide();
+    game_prepare(&g_game);
+    don_us += sceKernelGetProcessTimeWide() - prepare_us;
     gfx_vita_begin();
     game_render(&g_game);
     gfx_vita_end();

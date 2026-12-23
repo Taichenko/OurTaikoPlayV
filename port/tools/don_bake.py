@@ -9,7 +9,7 @@ Outputs (to --out, default <repo>/build/assets/skin/don):
   face.png               - Resources/Chara/face/face_000000.png (12 faces, 128x128 cells)
   *_streak.png           - the three sheets with the miss streak's tint (black, 0.35)
   *_full.png             - the three sheets with the full gauge's tint ((125,110,5) added)
-  don3d.bin              - model + the 19 play motions as per-frame skin matrices
+  don3d.bin              - model + the 25 motions of the play and the menus as per-frame skin matrices
 
 Binary layout (little endian):
   'D3D1', u32 version=1, u32 joints, u32 motions, u32 prims
@@ -56,6 +56,13 @@ PLAY_ANIMS = [
     (77, "don_kusu1P_in", "Kusu1PIn"),
     (78, "don_kusu1P_loop", "Kusu1PLoop"),
     (76, "don_kusu1P_failure", "Kusu1PFailure"),
+    # Entry (EntryDons), song select (SongSelectScene) and result (ResultBoard)
+    (6, "don_entry_in", "EntryIn"),
+    (7, "don_entry_loop", "EntryLoop"),
+    (23, "don_select_loop", "SelectLoop"),
+    (24, "don_select_paneldown", "SelectPanelDown"),
+    (25, "don_select_panelup", "SelectPanelUp"),
+    (16, "don_miss_normal", "MissNormal"),
 ]
 
 

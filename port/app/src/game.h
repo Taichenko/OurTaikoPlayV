@@ -81,6 +81,8 @@ typedef struct {
   float shift;
 } OtpvFlyNote;
 
+typedef enum { OTPV_DON_NONE, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT } OtpvDonScene;
+
 typedef struct {
   OtpvScreen screen;
   float time_sec;
@@ -107,6 +109,12 @@ typedef struct {
   // Entry menu
   int entry_auto_mode;
   int entry_joined;
+
+  // The menus' 3D Don (EntryDons, SongSelectScene.PlaceDons, ResultBoard.PlaceDon)
+  int don_scene;         // OtpvDonScene it was placed for
+  double don_ms;         // since it was placed
+  int don_option_open;   // SelectPanelUp / SelectPanelDown follow the option panel
+  int don_result_miss;   // ResultBoard.donMissLoop
 
   // Active play
   OtpvLoadedChart chart;
@@ -236,6 +244,8 @@ void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, Otpv
 void game_fini(OtpvGame* g);
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed_mask);
+// Call before game_render, outside the frame's GPU scene: draws what has a target of its own.
+void game_prepare(const OtpvGame* g);
 void game_render(const OtpvGame* g);
 void game_touch(OtpvGame* g, int design_x, int design_y);
 

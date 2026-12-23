@@ -3,6 +3,8 @@
 //   don_test <skin root> png <anim> <frame> <out.png>
 //   don_test <skin root> raw <x> <y> <w> <h> <out.raw>   every frame of every motion: int32 anim,
 //                                                        frame, then w*h RGBA over (255,0,255)
+//   don_test <skin root> menu <x> <y> <scale> <anim> <out.raw>   a menu's Don (don3d_place): the
+//                                                        whole screen, as raw
 #include "../src/gfx_soft.c"
 
 #include "../src/don3d.h"
@@ -24,6 +26,19 @@ int main(int argc, char** argv) {
     return gfx_soft_save_png(argv[5]) ? 0 : 4;
   }
   if (argc < 8) return 2;
+  if (!strcmp(argv[2], "menu")) {
+    const int a = atoi(argv[6]);
+    FILE* o = fopen(argv[7], "wb");
+    if (!o) return 4;
+    don3d_place((float)atof(argv[3]), (float)atof(argv[4]), (float)atof(argv[5]), a);
+    for (int f = 0; f < don3d_frames(a); ++f) {
+      const int32_t head[2] = {a, f};
+      frame(a, f);
+      fwrite(head, sizeof head, 1, o);
+      fwrite(g_fb, 4, OTPV_SCREEN_W * OTPV_SCREEN_H, o);
+    }
+    return fclose(o) ? 4 : 0;
+  }
   const int x = atoi(argv[3]), y = atoi(argv[4]), w = atoi(argv[5]), h = atoi(argv[6]);
   FILE* out = fopen(argv[7], "wb");
   if (!out) return 4;
