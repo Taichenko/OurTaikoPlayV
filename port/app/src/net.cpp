@@ -98,6 +98,7 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
   struct curl_slist* headers = curl_slist_append(nullptr, "Accept: */*");
   if (request.gzip_as_is) headers = curl_slist_append(headers, "Accept-Encoding: gzip");
   else curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "gzip");
+  if (!request.key.empty()) headers = curl_slist_append(headers, ("Idempotency-Key: " + request.key).c_str());
   if (!request.bearer.empty()) headers = curl_slist_append(headers, ("Authorization: Bearer " + request.bearer).c_str());
   if (!request.body.empty()) {
     headers = curl_slist_append(headers, "Content-Type: application/json");

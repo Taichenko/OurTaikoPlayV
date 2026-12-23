@@ -3,6 +3,8 @@
 #ifndef OTPV_ABOUT_H
 #define OTPV_ABOUT_H
 
+#include "qr.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -15,6 +17,18 @@ AboutPart about_at(int x, int y, int stars);
 void about_abbreviate(int count, char out[16]);
 const char* about_url(AboutPart part);
 void about_draw(int stars, AboutPart held);
+
+// The port's own: where the original opens the page in a browser, the address as a code for a phone.
+typedef struct {
+  int open, visible;
+  float fade_sec;
+  AboutPart part;
+  QrCode qr;
+} PageCard;
+void page_card_open(PageCard* c, AboutPart part);
+void page_card_close(PageCard* c);
+void page_card_update(PageCard* c, float dt_sec);
+void page_card_draw(const PageCard* c);
 
 #ifdef __cplusplus
 }

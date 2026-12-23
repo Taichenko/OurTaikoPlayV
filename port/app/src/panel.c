@@ -160,6 +160,21 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
   return lines;
 }
 
+void panel_qr(float left, float top, float size, const QrCode* qr, float alpha) {
+  panel_box(left, top, size, size, 20, with_alpha(WHITE, alpha));
+  const int n = qr->size;
+  const float module = n ? (size - 28) / (float)(n + 8) : 0, x0 = left + 14 + 4 * module, y0 = top + 14 + 4 * module;
+  for (int row = 0; row < n; ++row)
+    for (int from = 0; from < n;) {
+      int to = from;
+      while (to < n && qr->dark[row][to]) ++to;
+      if (to > from)
+        gfx_rect(DSX(x0 + module * (float)from), DSY(y0 + module * (float)row), DSW(module * (float)(to - from)),
+                 DSH(module), with_alpha(OTPV_RGB(0, 0, 0), alpha));
+      from = to + 1;
+    }
+}
+
 int panel_hit(int x, int y, float left, float top, float w, float h) {
   return (float)x >= left && (float)x < left + w && (float)y >= top && (float)y < top + h;
 }

@@ -187,6 +187,14 @@ def repack_otanim(src_path: str, dst_path: str) -> None:
         f.write(out)
 
 
+def stage_rankup(stage_root: str, out_root: str) -> None:
+    """The nameplate's rank-up effect (PlateComposition.RankUpItem), which the game carries itself."""
+    dst = os.path.join(out_root, "stage", "nameplate")
+    os.makedirs(dst, exist_ok=True)
+    name = "lumen-rankup.otanim"
+    repack_otanim(os.path.join(stage_root, "..", "Nameplate", "icon", name), os.path.join(dst, name))
+
+
 def stage_stage_assets(stage_root: str, out_root: str) -> None:
     dst_root = os.path.join(out_root, "stage")
     for name in OTANIM_FILES:
@@ -234,6 +242,7 @@ def main() -> int:
             if name.lower().endswith(".png"):
                 shutil.copyfile(os.path.join(tj_src, name), os.path.join(tj_dst, name))
     stage_stage_assets(a.stage, a.out)
+    stage_rankup(a.stage, a.out)
     font_dst = os.path.join(a.out, "fonts")
     os.makedirs(font_dst, exist_ok=True)
     for name in ("ui.ttf", "title.ttf", "zh.ttf", "faces.bin"):

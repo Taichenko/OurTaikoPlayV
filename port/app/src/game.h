@@ -5,8 +5,10 @@
 #include "branch.h"
 #include "result_seq.h"
 #include "wheel.h"
+#include "lyrics.h"
 #include "settings.h"
 #include "search.h"
+#include "about.h"
 #include "login.h"
 #include "prompts.h"
 #include "pause_menu.h"
@@ -101,7 +103,6 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_RESULT_PERFECT,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
-  OTPV_ACT_OPEN_PAGE,     // the address in ogg_path in the system's browser
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
 } OtpvActionType;
 
@@ -150,6 +151,8 @@ typedef struct {
   int select_drawing; // a random board's song is on its way
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
   int strip, strip_from, strip_late;  // the backdrop, the one it fades in over; it had to be waited for
+  int panel_ahead;                 // which of the course panel's pictures is looked after next
+  int titled, titled_in;           // the focus and the wheel's state the titles about were last made for
   double strip_at, strip_genre_at; // since when; the wheel's genre_at it came with
   int jacket_song, jacket_shown;  // the song whose picture is wanted, and the one drawn (-1: none)
   float jacket_alpha;
@@ -182,6 +185,7 @@ typedef struct {
   int entry_auto_mode;
   LoginPanel login;
   SettingsPanel settings_panel;
+  PageCard page_card;
   char player_name[64];    // the account's, "" for a guest
   int entry_joined;
   double entry_ms;         // the scene's clock; the times below are on it, -1 before they come
@@ -218,6 +222,8 @@ typedef struct {
   PauseMenu pause;
   PauseRow pause_choice;  // what closes the menu
   int has_picture, picture_on;  // the chart's BGIMAGE
+  Lyrics* lyrics;               // of the song at hand, NULL for none
+  char online_lyrics[256], online_background[256];  // what came with the server's song, "" for none
   int kept_picture;
   double song_rate;       // chart time per real time: practice's speed
   int practice_mode;      // as chosen on Entry's board, or with the menu's switch since
@@ -367,6 +373,10 @@ typedef struct {
   int calibration_failed[2];  // the setting could not be saved
   float hit_offsets[4096];
   int hit_offset_count;      // every judged press, 不可 too
+  OnlineInput* inputs;       // PlayRecord.Inputs
+  int input_count, input_room;
+  int auto_used;             // autoplay struck some of it: no record of the player's
+  int bests_version;         // of the account's bests the songs show
 
   // Result snapshot & page switch (ScorePage <-> TimingPage)
   int res_crown;

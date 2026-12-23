@@ -11,6 +11,7 @@
 
 #include "tja.hpp"
 #include "asset_io.h"
+#include "charset.h"
 
 #ifdef __vita__
 #include <psp2/io/dirent.h>
@@ -174,7 +175,7 @@ uint64_t fnv1a_64(const std::string& s) {
   return h;
 }
 
-std::string read_file_all(const char* path) {
+std::string read_text(const char* path) {
   std::string out;
   FILE* f = asset_open(path);
   if (!f) return out;
@@ -182,7 +183,7 @@ std::string read_file_all(const char* path) {
   size_t n;
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
   std::fclose(f);
-  return out;
+  return text_as_utf8(out);
 }
 
 std::string dir_of(const std::string& path) {
@@ -321,8 +322,7 @@ void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vecto
 OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
   std::string title, localized, genre, collection;
   bool has_genre = false;
-  std::string text = read_file_all(path.c_str());
-  if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);
+  std::string text = read_text(path.c_str());
   for (size_t at = 0; at < text.size();) {
     size_t end = text.find('\n', at);
     if (end == std::string::npos) end = text.size();
@@ -359,7 +359,7 @@ void collect(Library* lib, const std::string& dir, int folder, const std::string
   if (!base.empty() && base.back() != '/' && base.back() != ':') base.push_back('/');
   for (const std::string& name : files) {
     if (lib->count >= lib->max) return;
-    const std::string path = base + name, text = read_file_all(path.c_str());
+    const std::string path = base + name, text = read_text(path.c_str());
     if (text.empty() || !fill_entry_from_text(text, path.c_str(), -1, &lib->songs[lib->count])) continue;
     lib->songs[lib->count++].folder = folder;
     lib->tops.push_back(top);
@@ -489,7 +489,7 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
 #ifdef __vita__
   // Also check single-file fallback ux0:data/ourtaiko/chart.tja
   if (lib.count < max_songs && file_exists("ux0:data/ourtaiko/chart.tja")) {
-    std::string text = read_file_all("ux0:data/ourtaiko/chart.tja");
+    std::string text = read_text("ux0:data/ourtaiko/chart.tja");
     if (!text.empty() && fill_entry_from_text(text, "ux0:data/ourtaiko/chart.tja", -1, &out[lib.count]))
       ++lib.count;
   }
@@ -512,7 +512,7 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
   if (entry->builtin_idx >= 0 && entry->builtin_idx < NUM_BUILTINS) {
     text = BUILTINS[entry->builtin_idx];
   } else if (entry->tja_path[0]) {
-    text = read_file_all(entry->tja_path);
+    text = read_text(entry->tja_path);
   }
   if (text.empty()) return 0;
 
@@ -528,11 +528,19 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
   if (!found) found = &r.song.courses[0];
 
   std::memset(out, 0, sizeof *out);
-  if (entry->tja_path[0] && !r.song.bgimage.empty()) {
-    std::string picture = r.song.bgimage;
-    for (char& ch : picture) if (ch == '\\') ch = '/';
-    picture = dir_of(entry->tja_path) + picture;
-    if (file_exists(picture.c_str())) copy_str(out->background, sizeof out->background, picture);
+  auto beside = [&](std::string name) {
+    for (char& ch : name) if (ch == '\\') ch = '/';
+    name = dir_of(entry->tja_path) + name;
+    return file_exists(name.c_str()) ? name : std::string();
+  };
+  if (entry->tja_path[0] && !r.song.bgimage.empty()) copy_str(out->background, sizeof out->background, beside(r.song.bgimage));
+  if (entry->tja_path[0] && !entry->server) {
+    std::string lyrics;
+    for (const std::string& name : r.song.lyrics) {
+      const std::string path = beside(name);
+      if (!path.empty()) lyrics += path + "\n";
+    }
+    if (!lyrics.empty()) out->lyrics = strdup(lyrics.c_str());
   }
   out->bpm = found->bpm;
   // PlayableTja.Build: an online chart's OFFSET is the one the server lists.
@@ -663,6 +671,7 @@ void songlib_free_chart(OtpvLoadedChart* c) {
   std::free(c->lane_alphas);
   std::free(c->branches);
   std::free(c->events);
+  std::free(c->lyrics);
   std::memset(c, 0, sizeof *c);
 }
 

@@ -32,15 +32,16 @@ typedef struct {
   int failed;      // the last change was not saved
   float held_sec, repeat_at;  // a held arrow
   float clock;     // the ring's pulse
-  float lit[3];    // each row's light, on its way
+  float lit[4];    // each row's light, on its way
   float ring[4];   // the focus ring's box, on its way to the row's
+  float knob;      // the switch's, on its way
   float bump_sec;
   int bump;        // the end of the list it stopped at: -1 the first row, 1 the last
 } SettingsPanel;
 
 typedef enum { SETTINGS_NOTHING, SETTINGS_MOVED, SETTINGS_CHANGED, SETTINGS_CLOSED } SettingsAct;
-void settings_panel_open(SettingsPanel* p);
-void settings_panel_update(SettingsPanel* p, float dt_sec);  // each frame, open or not
+void settings_panel_open(SettingsPanel* p, const OtpvSettings* s);
+void settings_panel_update(SettingsPanel* p, const OtpvSettings* s, float dt_sec);  // each frame, open or not
 SettingsAct settings_panel_input(SettingsPanel* p, OtpvSettings* s, uint32_t pressed, uint32_t held, float dt_sec);
 SettingsAct settings_panel_tap(SettingsPanel* p, OtpvSettings* s, int x, int y);
 void settings_panel_draw(const SettingsPanel* p, const OtpvSettings* s);

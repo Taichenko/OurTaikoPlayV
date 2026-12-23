@@ -95,8 +95,10 @@ void plate_compose(const PlateSet& set, const Json& profile, OnlinePlate* out) {
     else if (role == "dani") to->role = ONLINE_PLATE_DAN;
     else if (role == "text_title") to->role = ONLINE_PLATE_TITLE;
     else if (role == "text_name") to->role = ONLINE_PLATE_NAME;
-    else continue;  // the blank label is off and the rank-up at rest, neither of which shows anything
-    put(to->clip, row["clip"].text);
+    else if (role == "blank_instance") to->role = ONLINE_PLATE_BLANK;
+    else if (role == "rankup_instance") to->role = ONLINE_PLATE_RANKUP;
+    else continue;
+    put(to->clip, to->role == ONLINE_PLATE_BLANK ? "off" : row["clip"].text);  // PlayerInfo.plateBlank
     to->x = (float)row["x"].number;
     to->y = (float)row["y"].number;
     to->width = (float)row["width"].number;
@@ -107,6 +109,7 @@ void plate_compose(const PlateSet& set, const Json& profile, OnlinePlate* out) {
   }
   put(out->files[ONLINE_PLATE_PLATES], file("composition/plates"));
   put(out->files[ONLINE_PLATE_BADGES], file("composition/badges"));
+  put(out->files[ONLINE_PLATE_BLANKS], file("composition/blank"));
   if (has_dan) {
     const bool gold = verdict >= 4 || dan["gold"].number != 0;
     const int combo = verdict >= 1 && verdict <= 6 ? (verdict - 1) % 3 : 0, level = rank - DAN_FIRST;

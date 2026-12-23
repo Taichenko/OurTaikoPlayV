@@ -1,9 +1,14 @@
 #include "text.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "bench_vita.h"
+#ifdef OTPV_BENCH
+#include <psp2/kernel/clib.h>
+#endif
 #include "gfx.h"
 #include "ui_font.h"
 
@@ -37,16 +42,18 @@ static float advance(int face, uint32_t c) {
 
 // ---------------------------------------------------------------- their pictures
 #define SHEET 1024
-#define SHEET_ROWS 2048
 #define PICTURES 4096  // a power of two
+enum { NOWHERE, HERE };
 typedef struct {
   uint32_t c, how;     // the character; face, size, place in its pixel, outline. `how` 0: free
-  int16_t x, y, w, h;  // in the sheet; w 0: a blank
+  int16_t x, y, w, h;  // in its sheet; w 0: a blank
   int16_t left, top;   // from the origin's pixel
+  uint8_t state, sheet, asked;  // `asked`: the thread is making it
 } Picture;
 static Picture g_pictures[PICTURES];
-static int g_count, g_x, g_y, g_row, g_full;
-static GfxTexture* g_sheet;
+// Two sheets. The older one goes when the newer is full; what is still in use moves over before that.
+static GfxTexture* g_sheets[2];
+static int g_sheet, g_count, g_x, g_y, g_row, g_full;
 
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -55,8 +62,38 @@ static uint32_t value_of(float light) {
   return (uint32_t)(v * 255 + 0.5f);
 }
 
-// The glyph's picture, `m` pixels wider all round.
-static uint32_t* paint(const GfxGlyph* g, float outline, int outlined, int m) {
+static float light_of(uint32_t value) {
+  const float v = (float)value / 255;
+  return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f);
+}
+
+// The colours of texts that are not one colour with black about it (text_look), by their number.
+typedef struct { uint32_t inside, edge; float width; } Look;
+#define LOOKS 512
+static Look g_looks[LOOKS];
+static int g_look_count = 1;  // 0: the UI's
+
+int text_look(uint32_t inside, uint32_t edge, float width) {
+  width = floorf(width * 16 + 0.5f) / 16;
+  for (int i = 1; i < g_look_count; ++i)
+    if (g_looks[i].inside == inside && g_looks[i].edge == edge && g_looks[i].width == width) return i;
+  if (g_look_count == LOOKS) return LOOKS - 1;
+  g_looks[g_look_count] = (Look){inside, edge, width};
+  return g_look_count++;
+}
+
+// A pixel of the letter for `own` of it, the rest its edge's.
+static uint32_t blend(const Look* look, float own) {
+  const float in = (float)(look->inside >> 24) / 255 * own, about = (float)(look->edge >> 24) / 255 * (1 - own), a = in + about;
+  uint32_t c = (uint32_t)(a * 255 + 0.5f) << 24;
+  if (a <= 0) return 0;
+  for (int k = 0; k < 24; k += 8)
+    c |= value_of(clamp01((light_of(look->inside >> k & 255) * in + light_of(look->edge >> k & 255) * about) / a)) << k;
+  return c;
+}
+
+// The glyph's picture, `m` pixels wider all round. `look` NULL: the UI's.
+static uint32_t* paint(const GfxGlyph* g, float outline, int outlined, const Look* look, int m) {
   const int bw = g->w + 2 * m, bh = g->h + 2 * m, side = 2 * m + 1;
   uint32_t* out = (uint32_t*)malloc((size_t)(bw * bh) * 4);
   float* far = (float*)malloc((size_t)(bw * bh + side * side) * sizeof *far);  // pixels outside the glyph's edge
@@ -95,54 +132,202 @@ static uint32_t* paint(const GfxGlyph* g, float outline, int outlined, int m) {
         }
     }
 #undef COVER
+  const uint32_t inside = look ? blend(look, 1) : 0, edge = look ? blend(look, 0) : 0;
   for (int i = 0; i < bw * bh; ++i) {
     const float own = clamp01(0.5f - far[i]), all = outlined ? clamp01(0.5f + outline - far[i]) : own;
-    out[i] = OTPV_RGB(255, 255, 255) & 0xFFFFFFu;
-    if (outlined) out[i] = value_of(own) * 0x010101u;
+    if (look) {
+      const uint32_t c = own <= 0 ? edge : own >= 1 ? inside : blend(look, own);
+      out[i] = (c & 0xFFFFFFu) | (uint32_t)((float)(c >> 24) * all + 0.5f) << 24;
+      continue;
+    }
+    out[i] = outlined ? (own <= 0 ? 0 : own >= 1 ? 255 : value_of(own)) * 0x010101u : 0xFFFFFFu;
     out[i] |= (uint32_t)(all * 255 + 0.5f) << 24;
   }
   free(far);
   return out;
 }
 
-// `size` in 1/16 pixels to the em; `fx`, `fy` in quarters.
-static const Picture* picture(int face, uint32_t c, int size, int fx, int fy, int outlined) {
-  const uint32_t how = 1u << 31 | (uint32_t)face << 24 | (uint32_t)size << 5 | (uint32_t)fx << 3 | (uint32_t)fy << 1 | (uint32_t)outlined;
+// `size` in 1/16 pixels to the em; `fx`, `fy` in quarters. A look's number goes where they leave room.
+#define LOOK_BITS(look) (((uint32_t)(look) & 15) << 20 | ((uint32_t)(look) >> 4) << 26)
+#define LOOK_OF(how) ((int)((how) >> 20 & 15) | (int)((how) >> 26 & 31) << 4)
+static uint32_t how_of(int face, int size, int fx, int fy, int outlined) {
+  return 1u << 31 | (uint32_t)face << 24 | (uint32_t)size << 5 | (uint32_t)fx << 3 | (uint32_t)fy << 1 | (uint32_t)outlined;
+}
+
+// Where the picture is, or the free place for it.
+static Picture* place_of(uint32_t c, uint32_t how) {
   unsigned at = ((c * 2654435761u) ^ (how * 2246822519u)) >> 20;
-  for (; g_pictures[at].how; at = (at + 1) % PICTURES)
-    if (g_pictures[at].how == how && g_pictures[at].c == c) return &g_pictures[at];
-  if (g_full || !g_sheet) return NULL;
-  Picture p = {.c = c, .how = how};
-  const float px = (float)size / 16, outline = outlined ? OUTLINE_EM * px : 0;
+  while (g_pictures[at].how && (g_pictures[at].how != how || g_pictures[at].c != c)) at = (at + 1) % PICTURES;
+  return &g_pictures[at];
+}
+
+typedef struct {
+  uint32_t* rgba;  // NULL: a blank
+  int w, h, left, top;
+} Made;
+
+// `reader`: 0 on the game's thread, 1 on the other.
+static void make(int reader, uint32_t c, uint32_t how, Made* out) {
+  const int outlined = how & 1, fy = how >> 1 & 3, fx = how >> 3 & 3, face = how >> 24 & 3, number = LOOK_OF(how);
+  const Look* look = number ? &g_looks[number] : NULL;
+  const float px = (float)(how >> 5 & 0x7FFF) / 16, outline = look ? look->width : outlined ? OUTLINE_EM * px : 0;
   GfxGlyph g;
-  if (gfx_glyph(face, c, px, (float)fx / 4, (float)fy / 4, &g) && g.cover) {
-    const int m = (int)ceilf(outline + 1.5f), w = g.w + 2 * m, h = g.h + 2 * m;
-    if (g_x + w > SHEET) {
+  memset(out, 0, sizeof *out);
+  if (gfx_glyph(reader, face, c, px, (float)fx / 4, (float)fy / 4, &g) && g.cover) {
+    const int m = (int)ceilf(outline + 1.5f);
+    *out = (Made){paint(&g, outline, outlined || outline > 0, look, m), g.w + 2 * m, g.h + 2 * m, g.left - m, g.top - m};
+  }
+  free(g.cover);
+}
+
+// Puts it into the sheet; without room it is lost, and there is some from the next frame on.
+static int put(Picture* to, uint32_t c, uint32_t how, const Made* made) {
+  if (g_full || !g_sheets[g_sheet]) return 0;
+  Picture p = {.c = c, .how = how, .state = HERE, .sheet = (uint8_t)g_sheet};
+  if (made->rgba) {
+    if (g_x + made->w > SHEET) {
       g_x = 0;
       g_y += g_row;
       g_row = 0;
     }
-    uint32_t* rgba = g_y + h <= SHEET_ROWS && w <= SHEET ? paint(&g, outline, outlined, m) : NULL;
-    if (!rgba) {
-      free(g.cover);
+    if (g_y + made->h > SHEET || made->w > SHEET) {
       g_full = 1;
-      return NULL;
+      return 0;
     }
-    gfx_texture_write(g_sheet, g_x, g_y, w, h, rgba);
-    free(rgba);
+    gfx_texture_write(g_sheets[g_sheet], g_x, g_y, made->w, made->h, made->rgba);
     p.x = (int16_t)g_x;
     p.y = (int16_t)g_y;
-    p.w = (int16_t)w;
-    p.h = (int16_t)h;
-    p.left = (int16_t)(g.left - m);
-    p.top = (int16_t)(g.top - m);
-    g_x += w + 1;
-    if (h + 1 > g_row) g_row = h + 1;
+    p.w = (int16_t)made->w;
+    p.h = (int16_t)made->h;
+    p.left = (int16_t)made->left;
+    p.top = (int16_t)made->top;
+    g_x += made->w + 1;
+    if (made->h + 1 > g_row) g_row = made->h + 1;
   }
-  free(g.cover);
-  g_pictures[at] = p;
-  if (++g_count > PICTURES * 3 / 4) g_full = 1;
-  return &g_pictures[at];
+  if (!to->how && ++g_count > PICTURES * 3 / 4) g_full = 1;
+  *to = p;
+  return 1;
+}
+
+// ---------------------------------------------------------------- made on a thread
+enum { FREE, ASKED, DONE };
+#define JOBS 192
+static struct { int state; unsigned turn; uint32_t c, how; Made made; } g_jobs[JOBS];
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_wake = PTHREAD_COND_INITIALIZER;
+static pthread_t g_thread;
+static int g_threaded, g_stop;
+static unsigned g_turn;
+
+static void* make_all(void* arg) {
+  (void)arg;
+  pthread_mutex_lock(&g_lock);
+  while (!g_stop) {
+    int next = -1;
+    for (int i = 0; i < JOBS; ++i)
+      if (g_jobs[i].state == ASKED && (next < 0 || (int)(g_jobs[i].turn - g_jobs[next].turn) < 0)) next = i;
+    if (next < 0) {
+      pthread_cond_wait(&g_wake, &g_lock);
+      continue;
+    }
+    const uint32_t c = g_jobs[next].c, how = g_jobs[next].how;
+    pthread_mutex_unlock(&g_lock);
+    Made made;
+    make(1, c, how, &made);
+    pthread_mutex_lock(&g_lock);
+    g_jobs[next].made = made;
+    g_jobs[next].state = DONE;
+  }
+  pthread_mutex_unlock(&g_lock);
+  return NULL;
+}
+
+void text_start_thread(void) {
+  if (g_threaded) return;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, 128 * 1024);
+  g_stop = 0;
+  g_threaded = pthread_create(&g_thread, &attr, make_all, NULL) == 0;
+  pthread_attr_destroy(&attr);
+}
+
+static int ask(Picture* p, uint32_t c, uint32_t how) {
+  if (p->how && p->asked) return 1;
+  int free_one = -1;
+  pthread_mutex_lock(&g_lock);
+  for (int i = 0; i < JOBS && free_one < 0; ++i)
+    if (g_jobs[i].state == FREE) free_one = i;
+  if (free_one >= 0) {
+    g_jobs[free_one].c = c;
+    g_jobs[free_one].how = how;
+    g_jobs[free_one].turn = g_turn++;
+    g_jobs[free_one].state = ASKED;
+    pthread_cond_signal(&g_wake);
+  }
+  pthread_mutex_unlock(&g_lock);
+  if (free_one < 0) return 0;
+  if (!p->how) {
+    *p = (Picture){.c = c, .how = how};
+    ++g_count;
+  }
+  p->asked = 1;
+  return 1;
+}
+
+static void take_made(void) {
+  pthread_mutex_lock(&g_lock);
+  for (int i = 0; i < JOBS; ++i) {
+    if (g_jobs[i].state != DONE) continue;
+    Picture* p = place_of(g_jobs[i].c, g_jobs[i].how);
+    if (p->how) {
+      p->asked = 0;
+      if (p->state != HERE || p->sheet != g_sheet) put(p, g_jobs[i].c, g_jobs[i].how, &g_jobs[i].made);
+    }
+    free(g_jobs[i].made.rgba);
+    g_jobs[i].state = FREE;
+  }
+  pthread_mutex_unlock(&g_lock);
+}
+
+static const Picture* picture(uint32_t c, uint32_t how) {
+  Picture* p = place_of(c, how);
+  if (p->state == HERE) {
+    if (g_threaded && p->sheet != g_sheet) ask(p, c, how);
+    return p;
+  }
+  if (g_full || !g_sheets[g_sheet]) return NULL;
+#ifdef OTPV_BENCH
+  const uint64_t since = bench_us();
+#endif
+  Made made;
+  make(0, c, how, &made);
+  const int asked = p->asked, there = put(p, c, how, &made);
+  p->asked = (uint8_t)asked;
+  free(made.rgba);
+#ifdef OTPV_BENCH
+  bench_spent(BENCH_GLYPH, since);
+#endif
+  return there ? p : NULL;
+}
+
+// Whether all of the text's pictures are there for its place in the pixel, or for a `whole` one; with `wanted`
+// those that are not are asked for.
+static int all_there(int face, int size, float at, float base, float px, float spacing, int outline, int whole, int wanted, const char* utf8) {
+  int there = 1;
+  while (*utf8) {
+    const uint32_t c = next_char(&utf8);
+    const float x = floorf(at * 4 + 0.5f) / 4;
+    const uint32_t how = how_of(face, size, whole ? 0 : (int)((x - floorf(x)) * 4), whole ? 0 : (int)((base - floorf(base)) * 4), outline);
+    Picture* p = place_of(c, how);
+    if (p->state != HERE) {
+      if (!wanted) return 0;
+      ask(p, c, how);
+      there = 0;
+    }
+    at += advance(face, c) * px + spacing;
+  }
+  return there;
 }
 
 // ---------------------------------------------------------------- what stands still
@@ -169,19 +354,50 @@ void text_moving(int how) { g_moving = how; }
 
 static uint32_t mix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
+// The other sheet is started afresh, and the pictures in it are gone.
+static void turn_over(void) {
+  static Picture old[PICTURES];
+  const int next = g_sheets[g_sheet] ? !g_sheet : g_sheet;
+  gfx_texture_free(g_sheets[next]);
+  g_sheets[next] = gfx_texture_create(NULL, SHEET, SHEET);
+  memcpy(old, g_pictures, sizeof old);
+  memset(g_pictures, 0, sizeof g_pictures);
+  g_count = g_x = g_y = g_row = g_full = 0;
+  g_sheet = next;
+  for (int i = 0; i < PICTURES; ++i) {
+    if (!old[i].how) continue;
+    if (old[i].state == HERE && old[i].sheet == next) old[i].state = NOWHERE;
+    if (old[i].state != HERE && !old[i].asked) continue;
+    *place_of(old[i].c, old[i].how) = old[i];
+    ++g_count;
+  }
+}
+
 void text_frame(void) {
   g_now = !g_now;
   memset(g_seen[g_now], 0, sizeof g_seen[g_now]);
-  if (g_sheet && !g_full) return;
-  if (g_sheet) gfx_texture_free(g_sheet);
-  g_sheet = gfx_texture_create(NULL, SHEET, SHEET_ROWS);
-  memset(g_pictures, 0, sizeof g_pictures);
-  g_count = g_x = g_y = g_row = g_full = 0;
+  if (!g_sheets[g_sheet] || g_full) turn_over();
+  if (g_threaded) take_made();
 }
 
 void text_free(void) {
-  gfx_texture_free(g_sheet);
-  g_sheet = NULL;
+  if (g_threaded) {
+    pthread_mutex_lock(&g_lock);
+    g_stop = 1;
+    pthread_cond_signal(&g_wake);
+    pthread_mutex_unlock(&g_lock);
+    pthread_join(g_thread, NULL);
+    g_threaded = 0;
+  }
+  for (int i = 0; i < JOBS; ++i) {
+    if (g_jobs[i].state == DONE) free(g_jobs[i].made.rgba);
+    g_jobs[i].state = FREE;
+  }
+  for (int i = 0; i < 2; ++i) {
+    gfx_texture_free(g_sheets[i]);
+    g_sheets[i] = NULL;
+  }
+  memset(g_pictures, 0, sizeof g_pictures);
 }
 
 // ---------------------------------------------------------------- texts
@@ -211,25 +427,37 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     placed = 0;
     sized = g_moving == 1;
   }
-  const int still = !known || placed;
+  int still = !known || placed;
   if (known && !sized) {
     float next = 8;
     while (next < px && next < 200) next *= 1.189207f;
     size = (int)(next * 16 + 0.5f);
   }
   const float scale = known && !sized ? px / ((float)size / 16) : 1;
-  GfxPiece pieces[256];
-  int n = 0;
+  static GfxPiece pieces[2][256];
+  int n[2] = {0, 0};
+  // While the thread makes the pictures for this very place, those for a whole pixel do.
+  if (still && g_threaded && all_there(face, size, x, 0, px, spacing, outline, 1, 0, utf8) &&
+      !all_there(face, size, x, floorf(base * 4 + 0.5f) / 4, px, spacing, outline, 0, 1, utf8))
+    still = 0;
   if (still) base = floorf(base * 4 + 0.5f) / 4;
-  while (*utf8 && n < 256) {
+#ifdef OTPV_BENCH
+  const char* const whole = utf8;
+  const int made = bench_count(BENCH_GLYPH);
+#endif
+  while (*utf8 && n[0] < 256 && n[1] < 256) {
     const uint32_t c = next_char(&utf8);
     const float at = still ? floorf(x * 4 + 0.5f) / 4 : x, ox = still ? floorf(at) : at, oy = still ? floorf(base) : base;
-    const Picture* p = picture(face, c, size, (int)((at - ox) * 4), (int)((base - oy) * 4), outline);
+    const Picture* p = picture(c, how_of(face, size, (int)((at - ox) * 4), (int)((base - oy) * 4), outline));
     if (p && p->w)
-      pieces[n++] = (GfxPiece){p->x, p->y, p->w, p->h, ox + (float)p->left * scale, oy + (float)p->top * scale, (float)p->w * scale, (float)p->h * scale};
+      pieces[p->sheet][n[p->sheet]++] = (GfxPiece){p->x, p->y, p->w, p->h, ox + (float)p->left * scale, oy + (float)p->top * scale, (float)p->w * scale, (float)p->h * scale};
     x += advance(face, c) * px + spacing;
   }
-  if (n) gfx_texture_draw_pieces(g_sheet, pieces, n, color);
+#ifdef OTPV_BENCH
+  if (bench_count(BENCH_GLYPH) > made) sceClibPrintf("OTPV_BENCH makes %d of %s, %d/16 px\n", bench_count(BENCH_GLYPH) - made, whole, size);
+#endif
+  for (int i = 0; i < 2; ++i)
+    if (n[i]) gfx_texture_draw_pieces(g_sheets[i], pieces[i], n[i], color);
 }
 
 void text_draw_in(int face, float x, float cy, float px, uint32_t color, int outline, const char* utf8) {
@@ -251,3 +479,75 @@ void text_draw_spaced(float cx, float cy, float px, float spacing, uint32_t colo
 void text_draw(float x, float cy, float px, uint32_t color, int outline, const char* utf8) {
   if (utf8 && *utf8) text_draw_in(ui_font_pick(utf8), x, cy, px, color, outline, utf8);
 }
+
+int text_ahead(float px, int outline, const char* utf8) {
+  if (!g_threaded || !utf8 || !*utf8 || px < 1 || px > 2047) return 1;
+  return all_there(ui_font_pick(utf8), (int)(px * 16 + 0.5f), 0, 0, px, 0, !!outline, 1, 1, utf8);
+}
+
+// ---------------------------------------------------------------- character by character
+void text_looks_forget(void) {
+  if (g_look_count == 1) return;
+  // Their pictures' places stay taken until the sheet goes, by a character there is not.
+  for (int i = 0; i < PICTURES; ++i)
+    if (LOOK_OF(g_pictures[i].how)) g_pictures[i].c = UINT32_MAX;
+  g_look_count = 1;
+}
+
+static GfxPiece g_put[256];
+static int g_put_count, g_put_sheet;
+static uint32_t g_put_tint;
+
+void text_put_end(void) {
+  if (g_put_count) gfx_texture_draw_pieces(g_sheets[g_put_sheet], g_put, g_put_count, g_put_tint);
+  g_put_count = 0;
+}
+
+static uint32_t how_put(const TextPut* t, float* x, float* y) {
+  const int still = !t->moving && t->stretch == 1 && t->slant == 0;
+  *x = still ? floorf(t->x * 4 + 0.5f) / 4 : t->x;
+  *y = still ? floorf(t->base * 4 + 0.5f) / 4 : t->base;
+  const float ox = floorf(*x), oy = floorf(*y);
+  const int fx = still ? (int)((*x - ox) * 4) : 0, fy = still ? (int)((*y - oy) * 4) : 0;
+  if (still) *x = ox, *y = oy;
+  return how_of(t->face, (int)(t->px * 16 + 0.5f), fx, fy, 0) | LOOK_BITS(t->look);
+}
+
+int text_put_ahead(const TextPut* t) {
+  if (!g_threaded || t->px < 1 || t->px > 2047) return 1;
+  float x, y;
+  const uint32_t how = how_put(t, &x, &y);
+  Picture* p = place_of(t->c, how);
+  return p->state == HERE || (ask(p, t->c, how), 0);
+}
+
+void text_put(const TextPut* t) {
+  if (t->px < 1 || t->px > 2047 || t->alpha <= 0) return;
+  float x, y;
+  const uint32_t how = how_put(t, &x, &y), tint = (uint32_t)(clamp01(t->alpha) * 255 + 0.5f) << 24 | 0xFFFFFFu;
+  const Picture* p = picture(t->c, how);
+  if (!p || !p->w) return;
+  if (g_put_count && (g_put_sheet != p->sheet || g_put_tint != tint || g_put_count == 256 || t->slant != 0)) text_put_end();
+  GfxPiece piece = {p->x, p->y, p->w, p->h, x + (float)p->left * t->stretch, y + (float)p->top, (float)p->w * t->stretch, p->h};
+  if (t->to > t->from) {  // a slice of it
+    const float a = fmaxf(piece.dx, t->from), b = fminf(piece.dx + piece.dw, t->to);
+    if (b <= a) return;
+    piece.sx += (a - piece.dx) * piece.sw / piece.dw;
+    piece.sw *= (b - a) / piece.dw;
+    piece.dx = a;
+    piece.dw = b - a;
+  }
+  if (t->slant != 0) {
+    const float top = t->slant * (t->base - piece.dy) - t->lean, bottom = top - t->slant * piece.dh;
+    const float x1 = piece.dx + piece.dw, y1 = piece.dy + piece.dh;
+    const float xy[8] = {piece.dx + top, piece.dy, x1 + top, piece.dy, x1 + bottom, y1, piece.dx + bottom, y1};
+    const float uv[8] = {piece.sx, piece.sy, piece.sx + piece.sw, piece.sy, piece.sx + piece.sw, piece.sy + piece.sh, piece.sx, piece.sy + piece.sh};
+    gfx_texture_draw_quad(g_sheets[p->sheet], xy, uv, tint);
+    return;
+  }
+  g_put_sheet = p->sheet;
+  g_put_tint = tint;
+  g_put[g_put_count++] = piece;
+}
+
+float text_advance(int face, uint32_t c) { return advance(face, c); }

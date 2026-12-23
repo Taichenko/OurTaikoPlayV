@@ -42,6 +42,7 @@ typedef struct {
   int state;  // 0 at it, 1 ready, -1 failed
   char status[192];
   char tja_path[256], ogg_path[256];
+  char lyrics_path[256], background_path[256];  // "" for none
   double offset_sec;
 } OnlinePrepare;
 void online_prepare_state(OnlinePrepare* out);
@@ -64,6 +65,35 @@ int online_stars(void);  // -1 until it has said
 void online_ask_vote(const OtpvSongEntry* song);
 int online_my_vote(void);  // of the song last asked about: -1, 0, 1, or unknown
 void online_vote(const OtpvSongEntry* song, int value);
+
+// ---- scores (OnlineClient.Submit, SongScores) ----
+typedef struct {
+  double ms;  // when it was judged
+  int type;   // 0 left ka, 1 left don, 2 right don, 3 right ka
+} OnlineInput;
+#define ONLINE_MAX_INPUTS 100000
+typedef struct {
+  int course;  // OtpvCourseInfo.course_id
+  int good, ok, bad, rolls, max_combo;
+  int crown;  // PlayResult.StoredCrown
+  int adlib_good, adlib_ok, mines;
+  // PlayRecord; without one when `inputs` is NULL.
+  const OnlineInput* inputs;
+  int input_count;
+  int audio_offset_ms, visual_offset_ms;
+  int speed, inverse, display, random;  // PlayOptions, the speed in tenths
+  const int* flipped;                   // which notes `random` turned
+  int flipped_count;
+} OnlinePlay;
+
+// Queues a finished play for the account that plays. It is kept in a file until the server has it. Returns 0
+// when nothing is queued: for a guest, and for a chart that never was here.
+int online_submit(const OtpvSongEntry* song, const OnlinePlay* play);
+// The account's own bests take the place of what the servers' songs among these say. Returns 0 when there
+// are none to go by: a guest, or they have not come yet.
+int online_bests(OtpvSongEntry* songs, int count);
+int online_has_bests(void);
+int online_bests_version(void);  // another one once they changed
 
 // ---- accounts (AccountStore, AccountCenter) ----
 #define ONLINE_MAX_ACCOUNTS 6
@@ -113,6 +143,8 @@ enum {
   ONLINE_PLATE_DAN,
   ONLINE_PLATE_TITLE,
   ONLINE_PLATE_NAME,
+  ONLINE_PLATE_BLANK,   // the blank label, `clip` of its file: "off" unless something asks for another
+  ONLINE_PLATE_RANKUP,  // where plate_play_rank's effect goes
 };
 typedef struct {
   int role;
@@ -128,6 +160,7 @@ enum {
   ONLINE_PLATE_BAND_FILE,
   ONLINE_PLATE_EFFECT_FILE,
   ONLINE_PLATE_ICON_FILE,
+  ONLINE_PLATE_BLANKS,
   ONLINE_PLATE_SHAPE,  // the plain band, for what is cut to it
   ONLINE_PLATE_FILES
 };

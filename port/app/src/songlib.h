@@ -134,6 +134,7 @@ typedef struct {
   int has_counts;     // a best kept before the counts were stored has none
   uint64_t score_key;
   int has_branch;     // chart has #BRANCHSTART
+  int side;           // an online chart's: 0 for one player, 1 or 2 one side of two
 } OtpvCourseInfo;
 
 #define OTPV_MAX_COURSES 5
@@ -197,6 +198,7 @@ typedef struct {
   OtpvChartEvent* events;
   int event_count;
   char background[300];  // BGIMAGE's path, "" for none
+  char* lyrics;          // the paths of LYRICS' files, one to a line; NULL for none
   double bpm;
   double offset_ms;
   double duration_ms;

@@ -135,7 +135,8 @@ void gfx_font_load(int face, const char* path) {
   g_fonts[face].ready = 1;
 }
 
-int gfx_glyph(int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
+int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
+  (void)reader;
   memset(out, 0, sizeof *out);
   if (!g_fonts[face].ready) return 0;
   const float s = stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, px);
@@ -148,6 +149,15 @@ float gfx_glyph_advance(int face, uint32_t c) {
   if (!g_fonts[face].ready) return 0;
   stbtt_GetCodepointHMetrics(&g_fonts[face].info, (int)c, &advance, &bearing);
   return (float)advance * stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, 1);
+}
+
+int gfx_glyph_ink(int face, uint32_t c, float x[2]) {
+  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  if (!g_fonts[face].ready || !stbtt_GetCodepointBox(&g_fonts[face].info, (int)c, &x0, &y0, &x1, &y1) || x1 <= x0) return 0;
+  const float s = stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, 1);
+  x[0] = (float)x0 * s;
+  x[1] = (float)x1 * s;
+  return 1;
 }
 
 // ---------------------------------------------------------------- stored-deflate PNG writer

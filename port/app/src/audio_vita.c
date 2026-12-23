@@ -1,7 +1,10 @@
 #include "audio.h"
 
+#include <malloc.h>
 #include <math.h>
+#include <psp2/audiodec.h>
 #include <psp2/audioout.h>
+#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdint.h>
@@ -9,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <vorbis/vorbisfile.h>
+
+#include "mp3_file.h"
 
 #define AUDIO_SR 48000
 #define AUDIO_BUFSAMPLES 512
@@ -59,11 +64,16 @@ static SceUID g_thread = -1;
 static SceUID g_mtx = -1;
 static int g_port = -1;
 
-// One decoded .ogg stream, resampled as it is read.
+// One decoded .ogg or .mp3 stream, resampled as it is read.
 typedef struct {
   OggVorbis_File vf;
+  Mp3File* mp3;       // NULL: Vorbis. The console's own decoder makes it sound.
+  SceAudiodecCtrl decoder;
+  SceAudiodecInfo info;
+  uint8_t* frame;
+  int late;           // samples decoded that come before what is wanted
   int rate, channels;
-  int16_t buf[4096];
+  int16_t* buf;
   int pos, frames;
   double frac;        // between the two frames of the file at hand
   int16_t at[2], next[2];
@@ -228,19 +238,101 @@ static void free_all_sfx(void) {
   }
 }
 
+#define BUF_BYTES SCE_AUDIODEC_ROUND_UP(8192)
+_Static_assert(BUF_BYTES >= SCE_AUDIODEC_MP3_MAX_SAMPLES * 2 * 2, "a frame does not fit");
+
+static void stream_close(Stream* s) {
+  if (!s) return;
+  if (s->mp3) {
+    sceAudiodecDeleteDecoder(&s->decoder);
+    mp3_close(s->mp3);
+    free(s->mp3);
+    free(s->frame);
+  } else {
+    ov_clear(&s->vf);
+  }
+  free(s->buf);
+  free(s);
+}
+
+static void stream_seek(Stream* s, double sec) {
+  const int64_t to = (int64_t)(sec * s->rate);
+  if (s->mp3) {
+    // A frame may need what the ones before it left over, up to 511 bytes.
+    const int64_t at = to + s->mp3->skip;
+    const int frame = (int)(at / s->mp3->samples), from = frame > 10 ? frame - 10 : 0;
+    mp3_go(s->mp3, from);
+    sceAudiodecClearContext(&s->decoder);
+    s->late = (int)(at - (int64_t)from * s->mp3->samples);
+  } else {
+    ov_pcm_seek(&s->vf, to);
+  }
+  s->pos = s->frames = s->held = 0;
+  s->frac = 0.0;
+}
+
+static int decoder_open(Stream* s) {
+  s->frame = (uint8_t*)memalign(SCE_AUDIODEC_ALIGNMENT_SIZE, SCE_AUDIODEC_ROUND_UP(SCE_AUDIODEC_MP3_MAX_ES_SIZE));
+  if (!s->frame) return 0;
+  s->info.mp3.size = sizeof s->info.mp3;
+  s->info.mp3.ch = (SceUInt32)s->mp3->channels;
+  s->info.mp3.version = (SceUInt32)s->mp3->version;
+  s->decoder.size = sizeof s->decoder;
+  s->decoder.wordLength = SCE_AUDIODEC_WORD_LENGTH_16BITS;
+  s->decoder.pInfo = &s->info;
+  s->decoder.pEs = s->frame;
+  s->decoder.maxEsSize = SCE_AUDIODEC_MP3_MAX_ES_SIZE;
+  s->decoder.pPcm = s->buf;
+  s->decoder.maxPcmSize = BUF_BYTES;
+  const int error = sceAudiodecCreateDecoder(&s->decoder, SCE_AUDIODEC_TYPE_MP3);
+  if (error < 0) sceClibPrintf("OTPV no MP3 decoder: %08x\n", error);
+  s->decoder.pEs = s->frame;
+  s->decoder.maxEsSize = SCE_AUDIODEC_MP3_MAX_ES_SIZE;
+  s->decoder.pPcm = s->buf;
+  s->decoder.maxPcmSize = BUF_BYTES;
+  return error >= 0;
+}
+
 static Stream* stream_open(const char* path) {
   FILE* f = fopen(path, "rb");
   if (!f) return NULL;
   Stream* s = (Stream*)calloc(1, sizeof *s);
-  if (!s || ov_open_callbacks(f, &s->vf, NULL, 0, OV_CALLBACKS_DEFAULT) != 0) {
+  Mp3File* mp3 = NULL;
+  char magic[4] = {0};
+  if (s) s->buf = (int16_t*)memalign(SCE_AUDIODEC_ALIGNMENT_SIZE, BUF_BYTES);
+  if (!s || !s->buf) {
+    if (s) free(s);
+    fclose(f);
+    return NULL;
+  }
+  if (fread(magic, 1, 4, f) == 4 && memcmp(magic, "OggS", 4)) mp3 = (Mp3File*)malloc(sizeof *mp3);
+  rewind(f);
+  if (mp3 && mp3_open(mp3, f)) {
+    s->mp3 = mp3;
+    s->rate = mp3->rate;
+    s->channels = mp3->channels;
+    if (decoder_open(s)) {
+      stream_seek(s, 0.0);
+      return s;
+    }
+    mp3_close(mp3);
+    free(mp3);
+    free(s->frame);
+    free(s->buf);
+    free(s);
+    return NULL;
+  }
+  free(mp3);
+  rewind(f);
+  if (ov_open_callbacks(f, &s->vf, NULL, 0, OV_CALLBACKS_DEFAULT) != 0) {
+    free(s->buf);
     free(s);
     fclose(f);
     return NULL;
   }
   const vorbis_info* vi = ov_info(&s->vf, -1);
   if (!vi || vi->channels < 1 || vi->channels > 2 || vi->rate <= 0) {
-    ov_clear(&s->vf);
-    free(s);
+    stream_close(s);
     return NULL;
   }
   s->rate = (int)vi->rate;
@@ -248,29 +340,44 @@ static Stream* stream_open(const char* path) {
   return s;
 }
 
-static void stream_close(Stream* s) {
-  if (!s) return;
-  ov_clear(&s->vf);
-  free(s);
+// The next piece of the file, decoded; 0 at its end.
+static int stream_fill(Stream* s) {
+  s->pos = s->frames = 0;
+  if (s->mp3) {
+    while (mp3_frame(s->mp3, s->frame)) {
+      const int bytes = sceAudiodecDecode(&s->decoder) < 0 ? 0 : (int)s->decoder.outputPcmSize;
+      s->frames = s->mp3->samples;
+      const int missing = s->frames * 2 * s->channels - bytes;  // nothing where it lacks an earlier frame's rest
+      if (missing > 0) memset((char*)s->buf + bytes, 0, (size_t)missing);
+      if (s->late < s->frames) {
+        s->pos = s->late;
+        s->late = 0;
+        return 1;
+      }
+      s->late -= s->frames;
+    }
+    s->frames = 0;
+    return 0;
+  }
+  int section = 0;
+  long bytes;
+  do bytes = ov_read(&s->vf, (char*)s->buf, BUF_BYTES, 0, 2, 1, &section);
+  while (bytes == OV_HOLE);
+  if (bytes <= 0) return 0;
+  s->frames = (int)(bytes / (2 * s->channels));
+  return 1;
 }
 
-static void stream_seek(Stream* s, double sec) {
-  ov_pcm_seek(&s->vf, (ogg_int64_t)(sec * s->rate));
-  s->pos = s->frames = s->held = 0;
-  s->frac = 0.0;
+// Where the frame read next is in the music, and how long that is, in seconds.
+static double stream_at(Stream* s) {
+  const double read = s->mp3 ? (double)s->mp3->next * s->mp3->samples - s->mp3->skip : (double)ov_pcm_tell(&s->vf);
+  return (read - (s->frames - s->pos)) / s->rate;
 }
+static double stream_length(Stream* s) { return (double)(s->mp3 ? s->mp3->total : ov_pcm_total(&s->vf, -1)) / s->rate; }
 
 // The file's next frame; 0 at its end.
 static int stream_read(Stream* s, int16_t out[2]) {
-  if (s->pos >= s->frames) {
-    int section = 0;
-    long bytes;
-    do bytes = ov_read(&s->vf, (char*)s->buf, (int)sizeof s->buf, 0, 2, 1, &section);
-    while (bytes == OV_HOLE);
-    s->pos = s->frames = 0;
-    if (bytes <= 0) return 0;
-    s->frames = (int)(bytes / (2 * s->channels));
-  }
+  if (s->pos >= s->frames && !stream_fill(s)) return 0;
   out[0] = s->buf[s->pos * s->channels];
   out[1] = s->buf[s->pos * s->channels + s->channels - 1];
   ++s->pos;
@@ -326,8 +433,7 @@ static float preview_volume(Stream* s, double start) {
     g_preview_restart += AUDIO_BUFSAMPLES;
     return v;
   }
-  const double at = (double)ov_pcm_tell(&s->vf) - (s->frames - s->pos);
-  const double left = ((double)ov_pcm_total(&s->vf, -1) - at) / s->rate;
+  const double left = stream_length(s) - stream_at(s);
   if (left > 0.05) return left < 1.0 ? (float)left : 1.0f;
   stream_seek(s, start);
   g_preview_restart = 0;
@@ -341,8 +447,13 @@ static void mix_menu_music(int32_t* left, int32_t* right) {
   Stream* music = g_menu[MENU_MUSIC].stream;
   if (preview) {
     const float to = MENU_MUSIC_GAIN * preview_volume(preview, g_menu[MENU_PREVIEW].start);
-    stream_mix(preview, 1.0, 0, left, right, g_preview_gain, to);
-    g_preview_gain = to;
+    if (stream_mix(preview, 1.0, 0, left, right, g_preview_gain, to)) {
+      g_preview_gain = to;
+    } else {  // it was shorter than its head made it seem
+      stream_seek(preview, g_menu[MENU_PREVIEW].start);
+      g_preview_restart = 0;
+      g_preview_gain = 0.0f;
+    }
   } else if (music) {
     const float to = MENU_MUSIC_GAIN * g_music_volume;
     if (!stream_mix(music, 1.0, 0, left, right, g_music_gain, to)) stream_seek(music, 0.0);
@@ -366,7 +477,7 @@ static int open_thread(SceSize args, void* argp) {
       Stream* s = stream_open(path);
       if (!s) continue;
       if (i == MENU_PREVIEW) {  // Math.Clamp(demoStart, 0, length - 0.1)
-        const double last = (double)ov_pcm_total(&s->vf, -1) / s->rate - 0.1;
+        const double last = stream_length(s) - 0.1;
         if (start > last) start = last;
         if (start < 0.0) start = 0.0;
         if (start > 0.0) stream_seek(s, start);
@@ -525,6 +636,12 @@ int audio_init(void) {
                                SCE_AUDIO_OUT_MODE_STEREO);
   int vols[2] = {SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB};
   if (g_port >= 0) sceAudioOutSetVolume(g_port, SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH, vols);
+  SceAudiodecInitParam mp3;
+  memset(&mp3, 0, sizeof mp3);
+  mp3.mp3.size = sizeof mp3.mp3;
+  mp3.mp3.totalStreams = 4;  // the song, the preview, and the next of each before the last is closed
+  const int error = sceAudiodecInitLibrary(SCE_AUDIODEC_TYPE_MP3, &mp3);
+  if (error < 0) sceClibPrintf("OTPV no MP3 decoding: %08x\n", error);
   g_running = 1;
   g_thread = sceKernelCreateThread("otpv_audio", audio_thread, 0x40, 0x20000, 0, 0, NULL);
   if (g_thread >= 0) sceKernelStartThread(g_thread, 0, NULL);
@@ -555,6 +672,7 @@ void audio_fini(void) {
     stream_close(g_menu[i].stream);
     g_menu[i].stream = NULL;
   }
+  sceAudiodecTermLibrary(SCE_AUDIODEC_TYPE_MP3);
   if (g_open_sema >= 0) { sceKernelDeleteSema(g_open_sema); g_open_sema = -1; }
   if (g_port >= 0) { sceAudioOutReleasePort(g_port); g_port = -1; }
   if (g_mtx >= 0) { sceKernelDeleteMutex(g_mtx); g_mtx = -1; }
@@ -599,8 +717,32 @@ static void place_song(double chart_ms, double rate) {
   sceKernelUnlockMutex(g_mtx, 1);
 }
 
+#ifdef OTPV_BENCH
+// What the console's decoder makes of an MP3: three seconds from its start and two from its fourth second.
+static void bench_mp3(const char* path) {
+  const size_t n = strlen(path);
+  Stream* s = n > 4 && !strcmp(path + n - 4, ".mp3") ? stream_open(path) : NULL;
+  if (!s) return;
+  FILE* out = fopen("ux0:data/ourtaiko/bench/mp3.pcm", "wb");
+  const uint64_t since = sceKernelGetProcessTimeWide();
+  int16_t frame[2];
+  for (int i = 0; out && i < 3 * s->rate && stream_read(s, frame); ++i) fwrite(frame, 1, sizeof frame, out);
+  const uint64_t read = sceKernelGetProcessTimeWide();
+  stream_seek(s, 4.0);
+  const uint64_t sought = sceKernelGetProcessTimeWide();
+  for (int i = 0; out && i < 2 * s->rate && stream_read(s, frame); ++i) fwrite(frame, 1, sizeof frame, out);
+  if (out) fclose(out);
+  sceClibPrintf("OTPV_BENCH mp3 %d Hz, %d samples before, %d ms long: 3 s in %d us, the seek in %d us\n", s->rate, s->mp3 ? s->mp3->skip : 0,
+                (int)(1000 * stream_length(s)), (int)(read - since), (int)(sought - read));
+  stream_close(s);
+}
+#endif
+
 int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms) {
   g_song_active = 0;
+#ifdef OTPV_BENCH
+  if (ogg_path) bench_mp3(ogg_path);
+#endif
   set_song(ogg_path && *ogg_path ? stream_open(ogg_path) : NULL);
   g_song_offset_ms = start_offset_ms;
   place_song(start_offset_ms - lead_ms, 1.0);

@@ -6,6 +6,7 @@
 
 void settings_load(OtpvSettings* s, const char* path) {
   memset(s, 0, sizeof *s);
+  s->lyrics = 1;
   FILE* f = path ? fopen(path, "r") : NULL;
   if (!f) return;
   char line[128], key[64];
@@ -14,6 +15,7 @@ void settings_load(OtpvSettings* s, const char* path) {
     if (sscanf(line, " %63[a-z_] = %d", key, &value) != 2) continue;
     if (!strcmp(key, "audio_offset_ms")) s->audio_offset_ms = value;
     else if (!strcmp(key, "judge_offset_ms")) s->judge_offset_ms = value;
+    else if (!strcmp(key, "lyrics")) s->lyrics = value != 0;
   }
   fclose(f);
 }
@@ -24,7 +26,7 @@ int settings_save(const OtpvSettings* s, const char* path) {
   if (snprintf(temporary, sizeof temporary, "%s.tmp", path) >= (int)sizeof temporary) return 0;
   FILE* f = fopen(temporary, "w");
   if (!f) return 0;
-  int ok = fprintf(f, "audio_offset_ms = %d\njudge_offset_ms = %d\n", s->audio_offset_ms, s->judge_offset_ms) > 0;
+  int ok = fprintf(f, "audio_offset_ms = %d\njudge_offset_ms = %d\nlyrics = %d\n", s->audio_offset_ms, s->judge_offset_ms, s->lyrics) > 0;
   ok = fclose(f) == 0 && ok;
   if (!ok) { remove(temporary); return 0; }
   // The Vita's rename does not replace a file.

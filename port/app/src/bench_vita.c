@@ -132,6 +132,25 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
   return down;
 }
 
+static struct { int n, us; } g_spent[BENCH_KINDS];
+
+uint64_t bench_us(void) { return sceKernelGetProcessTimeWide(); }
+
+void bench_spent(int what, uint64_t since) {
+  ++g_spent[what].n;
+  g_spent[what].us += (int)(bench_us() - since);
+}
+
+int bench_count(int what) { return g_spent[what].n; }
+
+void bench_slow(int screen, int phase, int update_us, int don_us, int render_us) {
+  if (update_us + don_us + render_us > 8000)
+    sceClibPrintf("OTPV_SLOW screen=%d phase=%d update_us=%d don_us=%d render_us=%d glyphs=%d/%d pictures=%d/%d textures=%d/%d\n",
+                  screen, phase, update_us, don_us, render_us, g_spent[0].n, g_spent[0].us, g_spent[1].n, g_spent[1].us,
+                  g_spent[2].n, g_spent[2].us);
+  memset(g_spent, 0, sizeof g_spent);
+}
+
 // The frame just drawn, as a 32-bit BMP.
 void bench_frame_done(void) {
   if (!g_shot[0]) return;

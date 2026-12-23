@@ -1,9 +1,11 @@
 // The online side (online.cpp) and the screens that use it, against a site that lives in this file.
 //   online_test <empty folder>
+#include <dirent.h>
 #include <unistd.h>
 #include <zlib.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,7 +33,9 @@ static std::mutex site_mutex;
 static std::map<std::string, std::string> pages, files;
 static std::vector<std::string> asked;  // "METHOD url [token] body"
 static std::atomic<bool> down{false}, expired{false}, denied{false};
-static std::atomic<int> polls{0}, hold_ms{0}, break_files{0};
+static std::atomic<int> polls{0}, hold_ms{0}, break_files{0}, score_status{200};
+static std::string sent_key;
+static std::vector<std::string> sent_keys;
 static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b');
 
 bool net_start(const std::string&) { return true; }
@@ -57,7 +61,16 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/tokens") {
     if (expired || r.bearer != ACCOUNT) out.status = 401, out.body = "{}";
     else out.body = "{\"accessToken\":\"" + SESSION + "\"," + user + "}";
-  } else if (starts(r.url, "https://net.ourtaiko.org/api/v2/game/charts/")) {
+  } else if (r.url == "https://net.ourtaiko.org/api/v2/sources/fanmade/game/scores") {
+    sent_keys.push_back(sent_key = r.key);
+    if (r.bearer != SESSION) out.status = 401, out.body = "{}";
+    else if (score_status != 200) out.status = score_status, out.body = "{}";
+    else out.body = "{\"id\":\"s9\",\"songId\":\"" + std::string(32, '1') + "\",\"course\":\"Oni\",\"side\":\"p1\",\"score\":777770,\"good\":3,\"ok\":1,\"bad\":0,"
+                    "\"drumroll\":0,\"max_combo\":4,\"ClearStatus\":2,\"scoreRank\":4,\"isLatest\":true}";
+  } else if (r.url == "https://net.ourtaiko.org/api/v2/game/sources?parts=scores") {
+    if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
+    else out.body = pages[r.url];
+  } else if (starts(r.url, "https://net.ourtaiko.org/api/v2/sources/fanmade/game/charts/")) {
     if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
     else out.body = "{\"myVote\":0}";
   } else if (pages.count(r.url)) {
@@ -107,6 +120,18 @@ static std::string gzip(const std::string& data) {
   return out;
 }
 
+static int files_in(const std::string& folder, const std::string& end = "") {
+  int n = 0;
+  if (DIR* dir = opendir(folder.c_str())) {
+    while (const dirent* e = readdir(dir)) {
+      const std::string name = e->d_name;
+      n += name[0] != '.' && name.size() >= end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0 && (!end.empty() || name.find(".rejected") == std::string::npos);
+    }
+    closedir(dir);
+  }
+  return n;
+}
+
 static const std::string SITE = "https://net.ourtaiko.org", CATALOG = SITE + "/api/v2/game/sources?parts=catalog";
 
 static std::string resource(const char* extension, const std::string& data, const char* type) {
@@ -122,7 +147,7 @@ static std::string chart(const std::string& id, const char* title, const char* c
       "\"titleTranslations\":{\"origin\":\"" + title + "\",\"zh\":\"中文 " + title + "\",\"ja\":\"\\ud83e\\udd41\"},\"subtitleTranslations\":{},"
       "\"bpm\":240,\"offset\":-1.5,\"demoStart\":3,\"audioHash\":\"" + sha(audio) + "\",\"categoryIds\":[\"" + category + "\",\"pop\"],\"difficulties\":["
       "{\"id\":2,\"course\":\"Oni\",\"side\":\"p2\",\"level\":9,\"maker\":\"\",\"branching\":false},"
-      "{\"id\":1,\"course\":\"Oni\",\"side\":\"p1\",\"level\":7,\"maker\":\"\",\"branching\":false},"
+      "{\"id\":1,\"chartHash\":\"v2:" + std::string(64, 'e') + "\",\"course\":\"Oni\",\"side\":\"p1\",\"level\":7,\"maker\":\"\",\"branching\":false},"
       "{\"id\":4,\"course\":\"Dan\",\"side\":\"single\",\"level\":7,\"maker\":\"\",\"branching\":false},"
       "{\"id\":3,\"course\":\"Easy\",\"side\":\"single\",\"level\":2,\"maker\":\"Other\",\"branching\":true}]}";
   const std::string at = SITE + "/api/v2/sources/fanmade/charts/" + id;
@@ -157,13 +182,16 @@ static void build_plates() {
 static const std::string FIRST(32, '1'), SECOND(32, '2'), THIRD(32, '3');
 
 static void build_site() {
-  std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two") + "," +
-                       chart(THIRD, "Three", "pop", "audio three", "audio/mpeg");
+  std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two", "audio/mpeg") + "," +
+                       chart(THIRD, "Three", "pop", "audio three", "audio/flac");
   const std::string lists = "\"categories\":[{\"id\":\"pop\",\"title\":\"Pop\",\"titleTranslations\":{\"zh\":\"流行\"},\"genre\":\"J-POP\"},"
       "{\"id\":\"vocaloid\",\"title\":\"Vocaloid\",\"titleTranslations\":{},\"genre\":\"VOCALOID\"},{\"id\":\"empty\",\"title\":\"Empty\",\"titleTranslations\":{},\"genre\":\"GAME\"}]";
   pages[CATALOG] = gzip("{\"sources\":[{\"id\":\"fanmade\",\"name\":\"Fanmade\",\"catalog\":{" + lists + ",\"charts\":[" + charts +
                         "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
                         FIRST + "\"]}],\"genreFrame\":10,\"future\":{\"a\":[1,2.5e3,null,true]}}}]}");
+  const std::string score = "{\"id\":\"s\",\"songId\":\"" + FIRST + "\",\"course\":\"Oni\",\"side\":\"p1\",\"good\":2,\"ok\":1,\"bad\":1,\"drumroll\":5,\"max_combo\":2,";
+  pages[SITE + "/api/v2/game/sources?parts=scores"] = gzip("{\"sources\":[{\"scores\":{\"scores\":[" + score + "\"score\":900000,\"ClearStatus\":3,\"scoreRank\":6,\"isLatest\":false}," +
+      score + "\"score\":500000,\"ClearStatus\":1,\"scoreRank\":2}," + score + "\"score\":400000,\"ClearStatus\":1}]},\"id\":\"fanmade\"},{\"id\":\"official\",\"scores\":{\"scores\":[]}}]}");
   pages[SITE + "/api/v2/distribution/source"] = "{\"baseUrl\":\"https://mirror.example/\"}";
 }
 
@@ -250,6 +278,19 @@ int main(int argc, char** argv) {
   CHECK(wait_until(prepared) && p.state == 1 && times_asked("GET https://mirror.example/") == fetched);
   online_prepare(&three);
   CHECK(wait_until(prepared) && p.state == -1 && !strcmp(p.status, "无法解码音频"));
+  // an MP3, and the lyrics and the picture that come with it, without which it plays as well
+  const std::string resources = SITE + "/api/v2/sources/fanmade/charts/" + SECOND + "/resources", plain = pages[resources];
+  std::string more = resource(".LRC", "[00:01.00]la", "text/plain");
+  more.insert(more.size() - 1, ",\"format\":\"LRC\"");
+  pages[resources] = plain.substr(0, plain.size() - 2) + ",\"lyrics\":" + more + ",\"bgimage\":" + resource("bg.webp", "picture", "image/webp") + "}}";
+  online_prepare(&two);
+  CHECK(wait_until(prepared) && p.state == 1 && strstr(p.ogg_path, ".mp3") && strstr(p.lyrics_path, ".lrc") && strstr(p.background_path, ".webp"));
+  files["https://mirror.example/fanmade/" + sha("[00:01.00]la") + ".LRC"] = "[00:01.00]lb";
+  remove(p.lyrics_path);
+  online_prepare(&two);
+  CHECK(wait_until(prepared) && p.state == 1 && !p.lyrics_path[0] && p.background_path[0]);
+  pages[resources] = plain;
+  remove((dir + "/online/fanmade-" + SECOND + ".json").c_str());
   hold_ms = 2000;
   online_prepare(&two);
   usleep(20000);
@@ -285,14 +326,14 @@ int main(int argc, char** argv) {
   OnlinePlate plate;
   int plate_version = 0;
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !online_plate(&plate, &plate_version));
-  CHECK(plate.row_count == 3 && !strcmp(plate.rows[0].clip, "1p_coin/3") && plate.rows[1].role == ONLINE_PLATE_BADGE && plate.rows[2].size == 30);
+  CHECK(plate.row_count == 4 && plate.rows[3].role == ONLINE_PLATE_BLANK && !strcmp(plate.rows[3].clip, "off") && !strcmp(plate.rows[0].clip, "1p_coin/3") && plate.rows[1].role == ONLINE_PLATE_BADGE && plate.rows[2].size == 30);
   CHECK(plate.files[ONLINE_PLATE_PLATES][0] && plate.files[ONLINE_PLATE_BADGES][0] && !plate.files[ONLINE_PLATE_BAND_FILE][0] && !plate.title[0]);
   CHECK(times_asked("GET https://mirror.example/nameplate/items/") == 2);
 
   // votes need an account
   online_ask_vote(&one);
   usleep(20000);
-  CHECK(online_my_vote() == ONLINE_VOTE_UNKNOWN && times_asked("GET https://net.ourtaiko.org/api/v2/game/charts/") == 0);
+  CHECK(online_my_vote() == ONLINE_VOTE_UNKNOWN && times_asked("GET https://net.ourtaiko.org/api/v2/sources/fanmade/game/charts/") == 0);
 
   // the sign-in
   OnlineLogin login;
@@ -319,8 +360,46 @@ int main(int argc, char** argv) {
   online_ask_vote(&one);
   CHECK(wait_until([] { return online_my_vote() == 0; }));
   online_vote(&one, -1);
-  CHECK(wait_until([] { return times_asked("PUT https://net.ourtaiko.org/api/v2/game/charts/" + FIRST + "/vote b {\"value\":-1}") == 1; }));
+  CHECK(wait_until([] { return times_asked("PUT https://net.ourtaiko.org/api/v2/sources/fanmade/game/charts/" + FIRST + "/vote b {\"value\":-1}") == 1; }));
   CHECK(online_my_vote() == -1);
+  // its scores: one of the song's present files goes before a higher one of replaced ones
+  OtpvSongEntry songs[2] = {one, two};
+  songs[1].courses[1].best_score = 5;
+  CHECK(wait_until([&] { return online_bests(songs, 2) != 0; }) && online_has_bests());
+  CHECK(songs[0].courses[1].best_score == 500000 && songs[0].courses[1].best_crown == 1 && songs[0].courses[1].best_rank == 2 &&
+        songs[0].courses[1].best_counts[3] == 5 && songs[0].courses[1].has_counts && !songs[0].courses[0].has_counts);
+  CHECK(songs[1].courses[1].best_score == 0);
+  // a play goes up with its key, and what the server makes of it is the best
+  const OnlineInput inputs[] = {{-12.25, 1}, {250.125, 2}, {500, 0}, {1e3, 3}};
+  const int flipped[] = {1, 3};
+  OnlinePlay play = {};
+  play.course = 3; play.good = 3; play.ok = 1; play.max_combo = 4; play.crown = 2; play.adlib_ok = 1;
+  play.inputs = inputs; play.input_count = 4; play.audio_offset_ms = 15; play.visual_offset_ms = -5;
+  play.speed = 12; play.display = 1; play.random = 2; play.flipped = flipped; play.flipped_count = 2;
+  const std::string POST = "POST https://net.ourtaiko.org/api/v2/sources/fanmade/game/scores b ";
+  const int before = online_bests_version();
+  CHECK(online_submit(&one, &play));
+  CHECK(wait_until([&] { return online_bests_version() != before; }) && online_bests(songs, 2) && songs[0].courses[1].best_score == 777770 && songs[0].courses[1].best_crown == 2);
+  CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":3,\"ok\":1,\"bad\":0,\"drumroll\":0,\"max_combo\":4,\"ClearStatus\":2,\"adlib\":[0,1],\"replay_data\":"
+                    "{\"version\":2,\"audio_offset_ms\":15,\"visual_offset_ms\":-5,\"inputs\":[[-12.25,1],[250.125,2],[500,0],[1000,3]],"
+                    "\"options\":{\"speed\":12,\"inverse\":false,\"display\":true,\"random\":2,\"flipped\":[1,3]}}}") == 1);
+  const std::string first_key = sent_key;
+  CHECK(first_key.size() == 64 && wait_until([&] { return files_in(dir + "/online/scores") == 0; }));
+  // refused for good: kept aside, and not sent again; a chart never played here is not queued
+  score_status = 409;
+  play.inputs = nullptr;
+  play.mines = 2;
+  CHECK(online_submit(&one, &play) && wait_until([&] { return files_in(dir + "/online/scores", ".rejected") == 1; }));
+  CHECK(times_asked(POST) == 2 && sent_key != first_key && files_in(dir + "/online/scores", ".json") == 0);
+  CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":3,\"ok\":1,\"bad\":0,\"drumroll\":0,\"max_combo\":4,\"ClearStatus\":2,\"adlib\":[0,1],\"mines\":2,\"replay_data\":null}") == 1);
+  CHECK(!online_submit(&two, &play));
+  // the server is in trouble: the play waits, over the next run too
+  score_status = 503;
+  CHECK(online_submit(&one, &play) && wait_until([&] { return times_asked(POST) == 3; }));
+  usleep(50000);
+  CHECK(files_in(dir + "/online/scores", ".json") == 1 && times_asked(POST) == 3);
+  const std::string waiting = sent_key;
+  score_status = 200;
   // the account's nameplate: a title whose effect stays in the band, and a rank with a full combo
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && !strcmp(plate.dan_clip, "1dan_gold"));
   CHECK(plate.row_count == 3 && plate.cut_effect && !plate.cut_band && plate.files[ONLINE_PLATE_SHAPE][0] && plate.files[ONLINE_PLATE_ICON_FILE][0]);
@@ -352,6 +431,36 @@ int main(int argc, char** argv) {
   online_use_account(who.id);  // offline, and in all the same
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) && online_current(&who));
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && plate.files[ONLINE_PLATE_BAND_FILE][0]);
+  // a play without the servers waits as well
+  CHECK(online_submit(&one, &play) && files_in(dir + "/online/scores", ".json") == 2 && !online_has_bests());
+  // once they are back both go up, the older first and with the key it had
+  const std::string id = who.id;
+  online_stop();
+  down = false;
+  CHECK(online_start(dir.c_str(), "", "device secret") && wait_until([] { return online_connected() != 0; }));
+  usleep(50000);
+  CHECK(times_asked(POST) == 3);  // nobody has signed in yet
+  online_use_account(id.c_str());
+  CHECK(wait_until([&] { return files_in(dir + "/online/scores", ".json") == 0; }) && times_asked(POST) == 5);
+  CHECK(sent_keys.size() == 5 && sent_keys[3] == waiting && sent_keys[4] != waiting);
+  // the audio was replaced since: kept aside without being sent
+  const std::string at = SITE + "/api/v2/sources/fanmade/charts/" + FIRST;
+  const std::string kept[2] = {pages[at + "?by=id"], pages[at + "/resources"]};
+  const std::string old_hash = sha("audio one"), new_hash = sha("another");
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    for (const char* page : {"?by=id", "/resources"})
+      for (size_t found; (found = pages[at + page].find(old_hash)) != std::string::npos;) pages[at + page].replace(found, 64, new_hash);
+  }
+  CHECK(online_submit(&one, &play) && wait_until([&] { return files_in(dir + "/online/scores", ".rejected") == 2; }) && times_asked(POST) == 5);
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    pages[at + "?by=id"] = kept[0];
+    pages[at + "/resources"] = kept[1];
+  }
+  online_stop();
+  down = true;
+  CHECK(online_start(dir.c_str(), "", "device secret"));
   online_use_guest();
   CHECK(!online_current(&who) && online_last_was_guest() && online_accounts(&who, 1) == 1);
   down = false;
@@ -361,6 +470,9 @@ int main(int argc, char** argv) {
   login_state(&login);
   CHECK(!strcmp(login.message, "太鼓 \"T\" 的登录已过期，请重新登录。"));
   expired = false;
+
+  // a guest's play is nobody's
+  CHECK(!online_submit(&one, &play));
 
   // ---- the game: a guest first, then signed in through the panel; a play, and the question after it
   OtpvCallbacks cb = {action, nullptr};
@@ -396,14 +508,20 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(game.screen == OTPV_SCREEN_LOADING);
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.chart.note_count == 4);
-  for (int i = 0; i < 60 * 60 && game.screen == OTPV_SCREEN_PLAY; ++i) press(0);
-  CHECK(game.screen == OTPV_SCREEN_RESULT);
+  // four presses the record has, and the play goes up from the result
+  CHECK(files_in(dir + "/online/scores", ".json") == 0);
+  for (int i = 0; i < 60 * 60 && game.screen == OTPV_SCREEN_PLAY; ++i)
+    press(i == 60 ? OTPV_BTN_L : i == 70 ? OTPV_BTN_LEFT : i == 80 ? OTPV_BTN_CIRCLE : i == 90 ? OTPV_BTN_R : 0);
+  CHECK(game.screen == OTPV_SCREEN_RESULT && game.input_count == 4 && !game.auto_used);
+  CHECK(game.inputs[0].type == 0 && game.inputs[1].type == 1 && game.inputs[2].type == 2 && game.inputs[3].type == 3);
+  CHECK(fabs(game.inputs[3].ms - game.inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
+  CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":" + std::to_string(game.good) + ",\"ok\":" + std::to_string(game.ok) + ",\"bad\":" + std::to_string(game.bad)) == 1);
   CHECK(wait_until([] { return online_my_vote() == 0; }));
   for (int i = 0; i < 60 * 30 && !game.res_seq.message_done; ++i) press(0);
   press(OTPV_BTN_CIRCLE);
   CHECK(game.rating.open && !game.cover);
   press(OTPV_BTN_CIRCLE);  // the first answer: good
-  CHECK(!game.rating.open && wait_until([] { return times_asked("PUT https://net.ourtaiko.org/api/v2/game/charts/" + FIRST + "/vote b {\"value\":1}") == 1; }));
+  CHECK(!game.rating.open && wait_until([] { return times_asked("PUT https://net.ourtaiko.org/api/v2/sources/fanmade/game/charts/" + FIRST + "/vote b {\"value\":1}") == 1; }));
   settle();
   CHECK(game.screen == OTPV_SCREEN_SELECT && wheel_focus(&game.wheel)->song == game.local_songs);
 

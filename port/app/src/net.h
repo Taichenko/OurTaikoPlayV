@@ -19,6 +19,7 @@ struct NetRequest {
   std::string method = "GET";
   std::string body;                 // JSON, sent when not empty
   std::string bearer;
+  std::string key;                  // the Idempotency-Key
   int timeout_sec = 15;
   bool gzip_as_is = false;          // asks for gzip and hands it over packed
   size_t limit = 4u << 20;          // of `body` in the reply

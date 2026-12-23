@@ -57,6 +57,7 @@ add_executable(${PROJECT_NAME}
   src/main_vita.c
   src/gfx_vita2d.c
   src/audio_vita.c
+  src/mp3_file.c
   src/game.c
   src/song_clock.c
   src/practice.c
@@ -83,6 +84,9 @@ add_executable(${PROJECT_NAME}
   src/keyboard_vita.c
   src/bench_vita.c
   src/songlib.cpp
+  src/charset.cpp
+  src/lyric_track.cpp
+  src/lyrics.cpp
   src/online.cpp
   src/plate_set.cpp
   src/pictures.cpp
@@ -110,6 +114,8 @@ endif()
 # libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
 # pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton)
+# Room between the code and the data for what vita-elf-create puts there, or it may find none.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 
 target_link_libraries(${PROJECT_NAME}
   curl
@@ -117,6 +123,7 @@ target_link_libraries(${PROJECT_NAME}
   crypto
   zstd
   vita2d
+  SceAudiodec_stub
   vorbisfile
   vorbis
   ogg

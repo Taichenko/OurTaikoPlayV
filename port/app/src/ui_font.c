@@ -51,3 +51,5 @@ int ui_font_pick(const char* utf8) {
     }
   return best;
 }
+
+int ui_font_has(int face, uint32_t c) { return c < 0x10000 && (s_table[c] >> (2 + face) & 1); }

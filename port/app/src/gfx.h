@@ -41,14 +41,16 @@ void gfx_clip_off(void);
 enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };
 void gfx_font_load(int face, const char* path);
 
-// One character, `px` pixels to the em, its origin (fx, fy) into a pixel.
+// One character, `px` pixels to the em, its origin (fx, fy) into a pixel. Two threads can ask, each as a
+// `reader` of its own: 0 the game's, 1 another.
 typedef struct {
   uint8_t* cover;  // w x h, 0..255, malloc'd; NULL for a blank
   int left, top;   // of the first of them from the origin's pixel, down
   int w, h;
 } GfxGlyph;
-int gfx_glyph(int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out);
+int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out);
 float gfx_glyph_advance(int face, uint32_t c);  // in ems
+int gfx_glyph_ink(int face, uint32_t c, float x[2]);  // from where to where it goes, in ems; 0 for a blank
 
 // ---- textures (real skin PNGs) ----
 typedef struct GfxTexture GfxTexture;

@@ -1,4 +1,3 @@
-#include <psp2/appmgr.h>
 #include <psp2/touch.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/stat.h>
@@ -88,9 +87,6 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_SAVE_SCORE:
       songlib_save_score(SCORES_PATH, song, slot, score, crown, rank,
                          (const int[4]){g_game.good, g_game.ok, g_game.bad, g_game.rolls});
-      break;
-    case OTPV_ACT_OPEN_PAGE:
-      sceAppMgrLaunchAppByUri(0x20000, ogg_path);
       break;
     case OTPV_ACT_TYPE_KEYWORD:
       if (!keyboard_open("歌曲搜索", ogg_path)) game_typed(&g_game, NULL);
@@ -197,6 +193,7 @@ int main(void) {
 
   OtpvCallbacks cb = {on_game_action, NULL};
   game_init(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb);
+  text_start_thread();
   start_online();
 
   bench_start(DATA_ROOT);
@@ -297,9 +294,7 @@ int main(void) {
     render_us += done_us - draw_us;
     if (done_us - frame_us > worst_us) worst_us = done_us - frame_us;
 #ifdef OTPV_BENCH
-    if (done_us - frame_us > 8000)
-      sceClibPrintf("OTPV_SLOW screen=%d phase=%d update_us=%d don_us=%d render_us=%d\n", (int)g_game.screen, g_game.select_phase,
-                    (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
+    bench_slow((int)g_game.screen, g_game.select_phase, (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
 #endif
     gfx_vita_end();
     bench_frame_done();

@@ -388,40 +388,49 @@ void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color)
 void gfx_circle(float cx, float cy, float r, uint32_t color) { gfx_round_rect(cx - r, cy - r, 2 * r, 2 * r, r, color); }
 
 // ---------------------------------------------------------------- single characters
-static FT_Library g_ft;
+static char g_font_paths[GFX_FONT_FACES][128];
+// FreeType's objects are one thread's alone: each reader has its own.
 static struct {
-  char path[128];
-  FT_Face face;
-} g_fonts[GFX_FONT_FACES];
+  FT_Library lib;
+  FT_Face faces[GFX_FONT_FACES];
+} g_readers[2];
 
-void gfx_font_load(int face, const char* path) {
-  snprintf(g_fonts[face].path, sizeof g_fonts[face].path, "%s", path);
-}
+void gfx_font_load(int face, const char* path) { snprintf(g_font_paths[face], sizeof g_font_paths[face], "%s", path); }
 
-static FT_Face font(int face) {
-  if (!g_ft && FT_Init_FreeType(&g_ft)) { g_ft = NULL; return NULL; }
-  if (!g_fonts[face].face && FT_New_Face(g_ft, g_fonts[face].path, 0, &g_fonts[face].face)) g_fonts[face].face = NULL;
-  return g_fonts[face].face;
+static FT_Face font(int reader, int face) {
+  FT_Library* lib = &g_readers[reader].lib;
+  FT_Face* f = &g_readers[reader].faces[face];
+  if (!*lib && FT_Init_FreeType(lib)) { *lib = NULL; return NULL; }
+  if (!*f && FT_New_Face(*lib, g_font_paths[face], 0, f)) *f = NULL;
+  return *f;
 }
 
 static void fonts_fini(void) {
-  for (int i = 0; i < GFX_FONT_FACES; ++i) {
-    if (g_fonts[i].face) FT_Done_Face(g_fonts[i].face);
-    g_fonts[i].face = NULL;
+  for (int r = 0; r < 2; ++r) {
+    for (int i = 0; i < GFX_FONT_FACES; ++i)
+      if (g_readers[r].faces[i]) FT_Done_Face(g_readers[r].faces[i]);
+    if (g_readers[r].lib) FT_Done_FreeType(g_readers[r].lib);
   }
-  if (g_ft) FT_Done_FreeType(g_ft);
-  g_ft = NULL;
+  memset(g_readers, 0, sizeof g_readers);
 }
 
 float gfx_glyph_advance(int face, uint32_t c) {
-  const FT_Face f = font(face);
+  const FT_Face f = font(0, face);
   if (!f || FT_Load_Char(f, c, FT_LOAD_NO_SCALE)) return 0;
   return (float)f->glyph->metrics.horiAdvance / (float)f->units_per_EM;
 }
 
-int gfx_glyph(int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
+int gfx_glyph_ink(int face, uint32_t c, float x[2]) {
+  const FT_Face f = font(0, face);
+  if (!f || FT_Load_Char(f, c, FT_LOAD_NO_SCALE) || f->glyph->metrics.width <= 0) return 0;
+  x[0] = (float)f->glyph->metrics.horiBearingX / (float)f->units_per_EM;
+  x[1] = x[0] + (float)f->glyph->metrics.width / (float)f->units_per_EM;
+  return 1;
+}
+
+int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
   memset(out, 0, sizeof *out);
-  const FT_Face f = font(face);
+  const FT_Face f = font(reader, face);
   if (!f || FT_Set_Char_Size(f, 0, (FT_F26Dot6)(px * 64.0f + 0.5f), 72, 72) ||
       FT_Load_Char(f, c, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)) return 0;
   const FT_GlyphSlot slot = f->glyph;

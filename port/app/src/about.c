@@ -1,6 +1,8 @@
 #include "about.h"
 
+#include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "draw.h"
 #include "game.h"
@@ -88,4 +90,37 @@ void about_draw(int stars, AboutPart held) {
     panel_box(left + p.line_x, y - 11, 3, 22, 1.5f, with_alpha(INK, 0.25f));
   }
   panel_text_left(left + p.request_x, y, 22, 0, INK, REQUEST);
+}
+
+#define CARD_OPEN_SEC 0.18f  // SettingsOverlayView's
+#define CARD_CLOSE_SEC 0.12f
+
+void page_card_open(PageCard* c, AboutPart part) {
+  memset(c, 0, sizeof *c);
+  c->open = c->visible = 1;
+  c->part = part;
+  qr_encode(&c->qr, about_url(part));
+}
+
+void page_card_close(PageCard* c) {
+  c->open = 0;
+  c->fade_sec = 0;
+}
+
+void page_card_update(PageCard* c, float dt_sec) {
+  c->fade_sec += dt_sec;
+  if (!c->open && c->fade_sec >= CARD_CLOSE_SEC) c->visible = 0;
+}
+
+void page_card_draw(const PageCard* c) {
+  const float t = 1.0f - fminf(1.0f, c->fade_sec / (c->open ? CARD_OPEN_SEC : CARD_CLOSE_SEC));
+  const float eased = 1.0f - t * t * t, a = c->open ? eased : 1.0f - eased;
+  if (a <= 0.0f) return;
+  gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, with_alpha(OTPV_RGBA(7, 12, 24, 158), a));
+  panel_box(500, 140, 920, 800, 36, with_alpha(OTPV_RGBA(13, 20, 36, 240), a));
+  sel_text_fit(960, 214, 48, 840, with_alpha(GLASS_INK, a), 0, c->part == ABOUT_FEEDBACK ? "反馈问题" : "OurTaikoPlay 的 GitHub 主页");
+  panel_qr(740, 276, 440, &c->qr, a);
+  sel_text_fit(960, 770, 28, 860, with_alpha(GLASS_INK, a), 0, about_url(c->part) + strlen("https://"));
+  sel_text_fit(960, 826, 24, 860, with_alpha(GLASS_MUTED, a), 0, "用手机扫描二维码打开");
+  sel_text_fit(960, 892, 24, 860, with_alpha(GLASS_MUTED, a), 0, "○ × 或点按屏幕返回");
 }

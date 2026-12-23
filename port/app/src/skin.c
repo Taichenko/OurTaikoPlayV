@@ -5,7 +5,11 @@
 #include <string.h>
 
 #include "asset_io.h"
+#include "bench_vita.h"
 #include "pictures.h"
+#ifdef OTPV_BENCH
+#include <psp2/kernel/clib.h>
+#endif
 
 #define SKIN_MAX_ENTRIES 512
 
@@ -134,7 +138,13 @@ static void decode_ahead(void* arg) {
 
 static void take(Ahead* a) {
   if (!entry_of(a->rel)) {
+#ifdef OTPV_BENCH
+    const uint64_t since = bench_us();
+#endif
     GfxTexture* t = a->px ? gfx_texture_create(a->px, a->w, a->h) : NULL;
+#ifdef OTPV_BENCH
+    bench_spent(BENCH_TEXTURE, since);
+#endif
     if (t) entry_add(a->rel, t);
     else skin_get(a->rel);
   }
@@ -173,7 +183,14 @@ GfxTexture* skin_get(const char* rel) {
 
   char path[512];
   snprintf(path, sizeof path, "%s/%s", g_root, rel);
+#ifdef OTPV_BENCH
+  const uint64_t since = bench_us();
+#endif
   GfxTexture* t = gfx_texture_load(path);
+#ifdef OTPV_BENCH
+  bench_spent(BENCH_PICTURE, since);
+  sceClibPrintf("OTPV_BENCH loads %s\n", rel);
+#endif
   if (!t) {
     fprintf(stderr, "skin: missing %s\n", path);
     return NULL;

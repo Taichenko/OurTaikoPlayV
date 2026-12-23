@@ -1,6 +1,7 @@
 #include "plate.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -8,6 +9,7 @@
 #include "gfx.h"
 #include "otanim.h"
 #include "pictures.h"
+#include "stage.h"
 #include "text.h"
 
 // NameplateLayout
@@ -35,6 +37,8 @@ static Worn* g_worn;     // what is drawn
 static Worn* g_next;     // what is being read
 static int g_version, g_scene = -1, g_given;
 static double g_sec;
+static Otanim* g_rank;     // the effect's clip: "idle", which is empty, is none
+static double g_rank_sec;  // into it
 
 static float text_lift(float size) { return size == 22 ? 2.5f : size == 24 ? 3.0f : size == 30 ? 7.0f : 0.0f; }
 
@@ -118,9 +122,15 @@ static void read_worn(void* arg) {
   w->items[ONLINE_PLATE_PLATES] = open_item(p->files[ONLINE_PLATE_PLATES], clips, n);
   clips[0] = "1p";
   w->items[ONLINE_PLATE_BADGES] = open_item(p->files[ONLINE_PLATE_BADGES], clips, 1);
+  for (int i = 0; i < p->row_count; ++i)
+    if (p->rows[i].role == ONLINE_PLATE_BLANK) {
+      clips[0] = p->rows[i].clip;
+      w->items[ONLINE_PLATE_BLANKS] = open_item(p->files[ONLINE_PLATE_BLANKS], clips, 1);
+    }
   clips[0] = p->dan_clip;
   w->items[ONLINE_PLATE_EMBLEM] = open_item(p->files[ONLINE_PLATE_EMBLEM], clips, 1);
-  for (int i = ONLINE_PLATE_BAND_FILE; i < ONLINE_PLATE_FILES; ++i) w->items[i] = open_layer(p->files[i]);
+  for (int i = ONLINE_PLATE_BAND_FILE; i <= ONLINE_PLATE_ICON_FILE; ++i) w->items[i] = open_layer(p->files[i]);
+  w->items[ONLINE_PLATE_SHAPE] = open_layer(p->files[ONLINE_PLATE_SHAPE]);
   w->icon_left = -1;
   uint8_t* cover = (uint8_t*)malloc(PLATE_W * PLATE_H);
   if (cover && w->items[ONLINE_PLATE_ICON_FILE]) w->icon_left = measure_left(w->items[ONLINE_PLATE_ICON_FILE], cover);
@@ -147,6 +157,11 @@ void plate_wear(const OnlinePlate* plate) {
 }
 
 void plate_update(float dt_sec, int scene) {
+  if (scene != g_scene) {  // another scene's plate has its effect at rest
+    otanim_free(g_rank);
+    g_rank = NULL;
+  }
+  g_rank_sec += dt_sec;
   g_sec = scene == g_scene ? g_sec + dt_sec : 0;
   g_scene = scene;
   if (g_next && __atomic_load_n(&g_next->ready, __ATOMIC_ACQUIRE)) {
@@ -158,10 +173,25 @@ void plate_update(float dt_sec, int scene) {
   if (!g_next && !g_given && online_plate(&plate, &g_version)) start(&plate);
 }
 
+int plate_play_rank(const char* clip) {
+  int place = 0;
+  for (int i = 0; g_worn && i < g_worn->plate.row_count; ++i) place |= g_worn->plate.rows[i].role == ONLINE_PLATE_RANKUP;
+  char path[256];
+  snprintf(path, sizeof path, "%s/nameplate/lumen-rankup.otanim", stage_root());
+  Otanim* next = place ? open_item(path, &clip, 1) : NULL;
+  if (!next) return 0;
+  otanim_free(g_rank);
+  g_rank = next;
+  g_rank_sec = 0;
+  return 1;
+}
+
 // The pictures have been stopped (pictures_stop), so nothing is being read any more.
 void plate_free(void) {
   discard(g_worn);
   discard(g_next);
+  otanim_free(g_rank);
+  g_rank = NULL;
   g_worn = g_next = NULL;
   g_version = g_given = 0;
 }
@@ -227,6 +257,10 @@ void plate_draw(const char* name, float x, float y, float alpha) {
       case ONLINE_PLATE_DAN: item(w, ONLINE_PLATE_EMBLEM, 0, x, y, alpha, 0); break;
       case ONLINE_PLATE_TITLE:
         if (!titled) row_text(r, room, x, y, alpha, p->title);
+        break;
+      case ONLINE_PLATE_BLANK: item(w, ONLINE_PLATE_BLANKS, 0, x, y, alpha, 0); break;
+      case ONLINE_PLATE_RANKUP:
+        if (g_rank) otanim_draw_clip(g_rank, 0, g_rank_sec, DSX(x), DSY(y), DSW(PLATE_W), DSH(PLATE_H), alpha, 1, NULL, 0);
         break;
       default: row_text(r, r->width, x, y, alpha, name); break;
     }

@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "gfx.h"
+#include "qr.h"
 
 #define DSX(x) ((x) * 0.5f)
 #define DSY(y) ((y) * 0.5f + 2.0f)
@@ -55,6 +56,8 @@ void panel_glass(float x, float y, float w, float h, float alpha);
 void panel_text_left(float x, float cy, float size, float max_w, uint32_t col, const char* s);
 // Lines about cx from `top` on, broken where they reach `max_w`. Returns how many.
 int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, const char* s);
+// The code on a white square of `size`, its quiet zone included.
+void panel_qr(float left, float top, float size, const QrCode* qr, float alpha);
 int panel_hit(int x, int y, float left, float top, float w, float h);
 
 #endif  // OTPV_DRAW_H

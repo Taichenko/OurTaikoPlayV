@@ -195,7 +195,14 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_RIGHT);
   if (game.settings.audio_offset_ms != -3 || game.settings.judge_offset_ms != 1) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
   shot("settings.png");
-  tap(1060, 580);  // the row's minus
+  tap(1060, 520);  // the row's minus
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_LEFT);  // off already
+  if (game.settings.lyrics) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  tap(1450, 678);
+  if (!game.settings.lyrics) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  press(OTPV_BTN_UP);
   press(OTPV_BTN_UP);
   press(OTPV_BTN_TRI);
   if (game.settings.audio_offset_ms || game.settings.judge_offset_ms) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
@@ -227,6 +234,13 @@ int main(int argc, char** argv) {
   game.login.login.who = game.login.accounts[0];
   shot("login_save.png");
   memset(&game.login, 0, sizeof game.login);
+  tap(1844, 80);
+  run(20);
+  if (!game.page_card.open) return 11;
+  shot("entry_page.png");
+  press(OTPV_BTN_CIRCLE);
+  run(20);
+  if (game.page_card.visible) return 11;
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_UP);
   if (game.entry_focus) return 11;
   run(40);

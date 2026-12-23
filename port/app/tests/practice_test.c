@@ -6,11 +6,9 @@
 static int s_seeks, s_resumes, s_ka, s_don;
 static double s_seek_ms;
 static int s_seek_tenths;
-static char s_page[100];
 static int note_act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc, int cr, int r) {
   (void)u; (void)o; (void)s; (void)c; (void)cr; (void)r;
   if (a == OTPV_ACT_SEEK_SONG) { ++s_seeks; s_seek_ms = f; s_seek_tenths = sc; }
-  if (a == OTPV_ACT_OPEN_PAGE) snprintf(s_page, sizeof s_page, "%s", o);
   s_resumes += a == OTPV_ACT_RESUME_SONG;
   s_ka += a == OTPV_ACT_SFX_KA;
   s_don += a == OTPV_ACT_SFX_DON;
@@ -253,18 +251,23 @@ int main(int argc, char** argv) {
   frames(60 * 6);
   want("practice, in the second measure", g.practice_mode && g.paused && g.practice.at.target == 2000, 1);
 
-  // Entry's corner: a button opens its page as the finger leaves it, and nobody joins by that.
+  // Entry's corner: a button shows its page's address as the finger leaves it, and nobody joins by that.
   enter_entry(&g);
   g.cover = 0;
   TOUCH(1844, 80);
-  want("GitHub", !strcmp(s_page, "https://github.com/OurTaiko/OurTaikoPlay") && !g.login.open && !g.entry_joined, 1);
+  want("GitHub", g.page_card.open && g.page_card.part == ABOUT_GITHUB && g.page_card.qr.size > 20 && !g.login.open && !g.entry_joined, 1);
+  want("its address", strcmp(about_url(ABOUT_GITHUB), "https://github.com/OurTaiko/OurTaikoPlay"), 0);
+  TOUCH(1750, 80);  // any tap closes it, a button's too
+  want("closed", !g.page_card.open && !g.login.open && !g.entry_joined, 1);
   TOUCH(1750, 80);
-  want("feedback", strcmp(s_page, "https://github.com/OurTaiko/OurTaikoPlay/issues"), 0);
-  s_page[0] = 0;
+  want("feedback", g.page_card.open && g.page_card.part == ABOUT_FEEDBACK, 1);
+  want("its address", strcmp(about_url(ABOUT_FEEDBACK), "https://github.com/OurTaiko/OurTaikoPlay/issues"), 0);
+  game_update(&g, 1.f / 60, 0, 0, OTPV_BTN_CROSS);
+  want("closed by a button", !g.page_card.open && !g.login.open && !g.entry_joined, 1);
   game_pointer(&g, OTPV_POINTER_DOWN, 1870, 170);
   want("the pill", g.pointer.about, ABOUT_STARS);
   game_pointer(&g, OTPV_POINTER_UP, 1000, 700);
-  want("left before it came off: nothing", !s_page[0] && !g.login.open, 1);
+  want("left before it came off: nothing", !g.page_card.open && !g.login.open, 1);
   {
     char text[16];
     static const struct { int count; const char* text; } COUNTS[] = {{0, "0"}, {999, "999"}, {1000, "1k"}, {1299, "1.2k"}, {34567, "34.5k"}, {999999, "999.9k"}, {1200000, "1.2M"}};

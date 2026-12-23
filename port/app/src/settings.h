@@ -1,5 +1,5 @@
-// The settings the port has: PlaySettings' two offsets, kept as text in the data folder, and the
-// result screen's TimingCalibration, which suggests new ones.
+// The settings the port has: PlaySettings' two offsets and whether lyrics are shown, kept as text in the
+// data folder, and the result screen's TimingCalibration, which suggests new ones.
 #ifndef OTPV_SETTINGS_H
 #define OTPV_SETTINGS_H
 
@@ -10,6 +10,7 @@ extern "C" {
 typedef struct {
   int audio_offset_ms;  // A: moves the chart against the music. Below 0 earlier, above 0 later.
   int judge_offset_ms;  // B: moves the judgment alone, the same way.
+  int lyrics;           // display.lyrics
 } OtpvSettings;
 
 // A NULL path keeps them in memory only.

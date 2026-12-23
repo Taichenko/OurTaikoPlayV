@@ -240,6 +240,18 @@ uint32_t* pictures_decode(const void* data, int size, int* w, int* h) {
   return px;
 }
 
+GfxTexture* pictures_webp(const char* path) {
+  Picture picture;
+  FILE* f = fopen(path, "rb");
+  unsigned char head[16];
+  const bool webp = f && fread(head, 1, sizeof head, f) == sizeof head && webp_is(head, sizeof head);
+  if (f) fclose(f);
+  if (!webp || !decode(std::string(path), &picture) || picture.px.empty()) return nullptr;
+  const int by = std::min(picture.w / OTPV_SCREEN_W, picture.h / 540);
+  if (by >= 2) picture = shrunk(picture, 0, 0, picture.w / by * by, picture.h / by * by, picture.w / by, picture.h / by);
+  return gfx_texture_create(picture.px.data(), picture.w, picture.h);
+}
+
 void pictures_run(void (*job)(void*), void* arg) {
   if (g_at_once) {
     job(arg);

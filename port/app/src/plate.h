@@ -15,6 +15,10 @@ void plate_update(float dt_sec, int scene);
 void plate_draw(const char* name, float x, float y, float alpha);
 // Wears this one instead of what online_plate says (tests).
 void plate_wear(const OnlinePlate* plate);
+// PlateComposition.PlayRank: the rank-up effect from its start, its clip "<rank>/rankup_start" (it stays on its
+// last picture) or "<rank>/rankup_end", <rank> as "5kyuu" .. "14dan". 0 when the plate has no place for it or
+// there is no such clip. Only 段位道場's result plays it upstream.
+int plate_play_rank(const char* clip);
 void plate_free(void);
 
 #ifdef __cplusplus

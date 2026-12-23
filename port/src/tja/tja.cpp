@@ -797,6 +797,16 @@ struct Parser {
     if (key == "BGMOVIE" || key == "MOVIE") { song->bgmovie = val; return; }
     if (key == "BGIMAGE") { song->bgimage = val; return; }
     if (key == "PREIMAGE") { song->preimage = val; return; }
+    if (key == "LYRICS" || key == "LYRICFILE") {
+      const bool first = song->lyrics.empty();
+      for (size_t at = 0; first && at <= val.size();) {
+        const size_t end = std::min(val.find(',', at), val.size());
+        const std::string file = trim(val.substr(at, end - at));
+        if (!file.empty()) song->lyrics.push_back(file);
+        at = end + 1;
+      }
+      return;
+    }
     if (key == "OFFSET") { song->offset_sec = to_double(val, 0.0); return; }
     if (key == "DEMOSTART") { song->demo_start_sec = to_double(val, 0.0); return; }
   }

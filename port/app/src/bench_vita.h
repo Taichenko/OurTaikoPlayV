@@ -13,6 +13,8 @@
 #ifndef OTPV_BENCH_VITA_H
 #define OTPV_BENCH_VITA_H
 
+#include <stdint.h>
+
 #include "game.h"
 
 #ifdef OTPV_BENCH
@@ -20,6 +22,12 @@ void bench_start(const char* data_dir);
 uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the buttons that go down in this frame
 int bench_still(void);  // whether this frame takes no time
 void bench_frame_done(void);
+// What a slow frame's time went to: from bench_us() to now was spent on one more of `what`.
+enum { BENCH_GLYPH, BENCH_PICTURE, BENCH_TEXTURE, BENCH_KINDS };
+uint64_t bench_us(void);
+void bench_spent(int what, uint64_t since);
+int bench_count(int what);  // this frame
+void bench_slow(int screen, int phase, int update_us, int don_us, int render_us);
 #else
 static inline void bench_start(const char* data_dir) { (void)data_dir; }
 static inline uint32_t bench_input(OtpvGame* g, uint32_t* held) { (void)g; (void)held; return 0; }

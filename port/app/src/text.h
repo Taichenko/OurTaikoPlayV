@@ -20,6 +20,28 @@ void text_draw_spaced(float cx, float cy, float px, float spacing, uint32_t colo
 // How the texts after it stand: 0 as they seem to, 1 on their way somewhere, 2 growing or shrinking too.
 // It saves the characters made for the very place a text first shows at, where it does not stay.
 void text_moving(int how);
+// From now on a thread makes the characters it is given time for: those of text_ahead, and the ones for the
+// very place of a text that can be shown a little less sharp until then.
+void text_start_thread(void);
+// Has the characters of a text made that will be shown at this size: 1 once they are there. Without the
+// thread it does nothing.
+int text_ahead(float px, int outline, const char* utf8);
+// Single characters in colours of their own (the lyrics'). A look is the letter's colour with another
+// `width` pixels about it, 0 for none, both with their alpha; it stays known.
+int text_look(uint32_t inside, uint32_t edge, float width);
+void text_looks_forget(void);  // none is in use any more
+typedef struct {
+  int face, look, moving;  // `moving`: not made for the very place
+  uint32_t c;
+  float px, x, base;       // pixels to the em, the origin on the screen
+  float alpha, stretch;    // 1: as wide as it is
+  float slant, lean;       // an italic's, to the right for each pixel up, and how far it is moved back left
+  float from, to;          // only what is between them on the screen, when `to` is the larger
+} TextPut;
+void text_put(const TextPut* t);
+void text_put_end(void);   // after the last, and before anything else is drawn
+int text_put_ahead(const TextPut* t);
+float text_advance(int face, uint32_t c);  // in ems
 void text_free(void);
 
 #endif  // OTPV_TEXT_H

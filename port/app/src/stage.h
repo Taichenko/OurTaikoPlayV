@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 void stage_set_root(const char* dir);
+const char* stage_root(void);
 void stage_shutdown(void);
 
 // StageCatalog's preset PRACTICE, or the festival's set: a change drops the files of the other.

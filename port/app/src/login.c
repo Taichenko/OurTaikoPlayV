@@ -300,20 +300,8 @@ static void draw_ring(const LoginPanel* p, float a) {
 }
 
 static void draw_code(const LoginPanel* p, float a) {
-  const float left = 1108, top = LIST_TOP;
   const uint32_t ink = with_alpha(GLASS_INK, a);
-  panel_box(left, top, 308, 308, 20, with_alpha(WHITE, a));
-  const int size = p->qr.size;
-  const float module = size ? 280.0f / (float)(size + 8) : 0, x0 = left + 14 + 4 * module, y0 = top + 14 + 4 * module;
-  for (int row = 0; row < size; ++row)
-    for (int from = 0; from < size;) {
-      int to = from;
-      while (to < size && p->qr.dark[row][to]) ++to;
-      if (to > from)
-        gfx_rect(DSX(x0 + module * (float)from), DSY(y0 + module * (float)row), DSW(module * (float)(to - from)),
-                 DSH(module), with_alpha(OTPV_RGB(0, 0, 0), a));
-      from = to + 1;
-    }
+  panel_qr(1108, LIST_TOP, 308, &p->qr, a);
   // The code a letter at a time, eight px further apart than the font has them.
   char code[20];
   snprintf(code, sizeof code, "%.4s %.4s", p->login.user_code, strlen(p->login.user_code) > 4 ? p->login.user_code + 4 : "");

@@ -2,6 +2,8 @@
 #ifndef OTPV_UI_FONT_H
 #define OTPV_UI_FONT_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -10,6 +12,7 @@ extern "C" {
 int ui_font_load_table(const char* path);
 // The GFX_FONT_* face for the whole of `utf8`.
 int ui_font_pick(const char* utf8);
+int ui_font_has(int face, uint32_t c);
 
 #ifdef __cplusplus
 }

@@ -1251,3 +1251,59 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 分类背景要等图片解码完才开始渐变。难度面板第一次打开仍停约 27–37 ms，新出现的在线曲名 10–43 ms（Vita3K）。
 - 版本号是移植版自己的（v0.40）；SELECT 切换自动演奏是移植版自己的功能。
 - 没有做：背景影片、歌词、MP3 歌曲、成绩上传。
+
+## 停顿、名牌升段特效、歌词、MP3、成绩上传、网页二维码（2026-12-23 09:5x，macOS）
+
+用户的决定：PS Vita 的浏览器打不开这些网页，所以按钮不再打开浏览器；背景影片不做。
+
+### 上游依据
+- 歌词：`Core/LyricFile.cs`、`Core/LyricAss.cs`、`Play/LyricsView.cs`；编码 `LocalSongScanner.ReadText`。
+- 名牌：`Scenes/PlateComposition.cs` 73、194–228、321（`rankup_instance`、`blank_instance`）。
+- 成绩：`Online/OnlineClient.cs` 202–233、300–336、682–845，`Online/PendingScoreQueue.cs`，`Online/OnlineEndpoint.cs` 114–118、278–296，`Online/ServerConfig.cs` 28–57，
+  `Core/PlayRecord.cs`，`Scenes/ResultScene.cs` 157–211，`Scenes/SongScores.cs` 25–40，`Play/PlayScene.cs` 335–342，`Play/PlayerLane.cs` 441–451。
+- MP3：上游用 BASS 播放。起点和长度的规则没有源码，是用仓库自带的 `libbass.dylib` 对做好的文件逐个测出来的。
+
+### 改动
+- 停顿（`text.c`、`game.c`、`main_vita.c`）：字形在单独的线程里生成；难度面板的图片和文字、将要滚到的曲名提前准备。
+- 名牌（`plate.c`、`plate_set.cpp`）：空白标签和升段特效。特效的素材由 `optimize_assets.py` 打包。
+- 歌词（`lyric_track.cpp`、`lyrics.cpp`、`charset.cpp`）：读 `LYRICS:` 列出的 LRC、SRT、VTT、ASS、SSA，含卡拉 OK 扫色、淡入淡出、移动、换行、边框、底框。
+  设置里多一行「歌词」开关。在线谱面的歌词和 WebP 背景图随歌曲一起下载，失败不影响演奏。Shift_JIS 的谱面和 `box.def` 现在也能正确读取。
+- MP3（`mp3_file.c`、`audio_vita.c`）：找帧、建跳转表，用 `SceAudiodec` 解码。演奏、练习和试听都支持。
+- 成绩上传（`online.cpp`、`game.c`）：
+  - 只上传登录账号打的在线谱面。自动演奏、练习和游客的成绩不上传。
+  - 进入结算时写入 `online/scores/<键>.json`，之后在后台发送，最多每 30 秒重试一次。断网时打的下次连上再发；键不变，重发不会产生第二条。
+  - 发送前核对谱面和音频有没有换过。换过的、或服务器明确拒绝的改名为 `.rejected` 留在本机。
+  - 附带回放记录（第 2 版）：每次敲击的时间和类型、偏移、演奏选项、随机翻转的音符。
+  - 登录后取回账号在两个曲库的最高分，选曲画面和结算的「新纪录」以它为准；取回之前和游客仍显示本机的记录。
+- 网页按钮（`about.c`）：点反馈、GitHub 或 Star 条，显示网址的二维码，用手机扫描；○、× 或点按屏幕返回。这是移植版自己的画面，上游是打开浏览器。
+
+### 顺带发现并改正的问题
+- 投票一直发到 `/api/v2/game/charts/…`，服务器回 404。上游按 `ServerConfig.Address` 发到 `/api/v2/sources/<曲库>/game/charts/…`；
+  匿名请求这个地址得到 401（要求登录），说明地址存在。第二十轮写的投票功能因此从来没有生效过。
+- 演奏中用 SELECT 打开过自动演奏、再关掉，成绩会记成玩家自己的。现在只要用过就不保存、不上传。
+- 代码段的结尾离数据段太近时 `vita-elf-create` 会失败（取决于程序大小）。`CMakeLists.txt` 用链接脚本自带的 `__sce_headroom` 留出 16 KB。
+
+### 验证
+- 主机：内置谱面 `build/verify59` `score=1005500 good=131 ok=0 bad=0 rolls=99 max_combo=131`；文件夹曲库 `build/verify60` `score=1000230 good=77 max_combo=77`；
+  都是 `Result -> wheel OK`、`practice OK`。两条基准都没变。
+- 单元测试（AddressSanitizer）全过：`online_test` 113、`lyrics_test` 130、`mp3_test` 1185、`wheel_test` 78、`result_seq_test` 38、`practice_test`、`branch_test`、`note_kinds_test`、
+  `text_test`、`ui_font_test`、`don_scene_test`、`digits_test`、`song_clock_test`。`online_test` 用 ThreadSanitizer 再跑一遍，没有报告。
+  成绩部分用假服务器核对了请求内容、断网与 503 后重发、同一个键、409、换过音频、游客、换人。
+- MP3：95 个文件算出的长度与 libbass 完全一致。Vita3K 里解出的 PCM 与 libbass 比较（开头 3 秒、从 4.0 秒起 2 秒）：错位 0 个采样，平均差 0.5（16 位）。
+- 过场：`curtain_check.py` 66 帧，平均差最大 0.89，没变。
+- Vita3K：带歌词的 MP3 歌曲能演奏，歌词显示正确；二维码在主机和 Vita3K 的截图上都能被识别出正确的网址。
+- 停顿（Vita3K，帧时间超过 8 ms 才记录）：选曲、换分类、进出难度面板、连续滚动都没有慢帧，只剩启动和换画面时遮幕下的读取，以及遮幕刚打开的一两帧（9–17 ms）。
+- VPK：**64,553,483 字节，SHA-256 `05c8673c3dbdf94f0d0c890b960c4f7ef8c538bac13e43cc20efdc912c1b3f78`**。已装进 Vita3K，`eboot.bin` 的 SHA-256 一致
+  （`e82f47529cd70f41ee12949888fe088c71e43d5c76a77a797200dec2f21cf610`），入口画面约 60 帧。
+  Vita3K 启动时在终端打印两行 `Unhandled EXC_BAD_ACCESS`，之后运行正常；没有查明原因，也没有和上一版比较过。
+
+### 没有验证
+- 没有向真实服务器发送过成绩和投票，也没有用真实账号取过最高分；只用假服务器核对，字段和地址来自上游源码。
+- 真机全部没有测过：MP3 解码、后台生成文字、上传时演奏是否掉帧。
+- 没有用耳朵听过 MP3，只比较了解码后的数据。
+
+### 仍存差异
+- 升段特效在上游只由段位道场的结算播放。移植版没有这个模式，所以平时看不到；画面用测试程序核对过。
+- 谱面有分歧又开了随机时，不附带回放（成绩照常上传）：上游的排序会改变同一时刻音符的编号，移植版对不上。
+- 离线时打的成绩要等上传成功才算进账号的最高分（与上游相同）。账号自己的歌单、排行榜、段位成绩没有做。
+- 不做：背景影片。

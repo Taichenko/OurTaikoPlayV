@@ -9,7 +9,7 @@ $objects=foreach($name in 'game','practice','pause_menu','about','main_host','gf
   if ($LASTEXITCODE) {throw "gcc: $name"}
   $obj
 }
-g++ -std=c++17 -O2 "-I$port/src/tja" "-I$src" "$src/songlib.cpp" "$src/online.cpp" "$src/plate_set.cpp" "$src/pictures.cpp" "$src/webp.cpp" "$src/json.cpp" "$src/net_none.cpp" "$port/src/tja/tja.cpp" @objects -lz -o "$Out/preview.exe"
+g++ -std=c++17 -O2 "-I$port/src/tja" "-I$src" "$src/songlib.cpp" "$src/charset.cpp" "$src/lyric_track.cpp" "$src/lyrics.cpp" "$src/online.cpp" "$src/plate_set.cpp" "$src/pictures.cpp" "$src/webp.cpp" "$src/json.cpp" "$src/net_none.cpp" "$port/src/tja/tja.cpp" @objects -lz -o "$Out/preview.exe"
 if ($LASTEXITCODE) {throw 'preview link failed'}
 & "$Out/preview.exe" $Out "$Assets/skin" "$Assets/fonts" "$Assets/stage" $Songs
 if ($LASTEXITCODE) {throw "preview test failed: $LASTEXITCODE"}

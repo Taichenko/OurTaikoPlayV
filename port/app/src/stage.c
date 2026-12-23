@@ -6,6 +6,7 @@
 
 #include "gfx.h"
 #include "otanim.h"
+#include "pictures.h"
 
 static char g_dir[256] = "";
 static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
@@ -220,9 +221,12 @@ void stage_set_root(const char* dir) {
   snprintf(g_dir, sizeof g_dir, "%s", dir);
 }
 
+const char* stage_root(void) { return g_dir; }
+
 int stage_use_picture(const char* path) {
   if (g_picture) gfx_texture_free(g_picture);
   g_picture = path && *path ? gfx_picture_load(path) : NULL;
+  if (path && *path && !g_picture) g_picture = pictures_webp(path);
   if (path && *path && !g_picture) fprintf(stderr, "stage: background picture %s cannot be shown\n", path);
   g_picture_on = 1;
   return g_picture != NULL;
