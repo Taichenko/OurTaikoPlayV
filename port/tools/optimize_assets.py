@@ -30,7 +30,10 @@ SKIN_DIRS = [
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
     "global/course_guide", "global/rainbow_transition", "ui/material_symbols",
+    "rating", "multi",
 ]
+# Of multi/ (the online rooms' art) only what ChartRatingPrompt is drawn with.
+MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png"]
 
 # Flip-book sheets that select_bake.py packs instead.
 SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"]
@@ -39,6 +42,7 @@ SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/
 HALF_PNG_SUFFIXES = [
     "entry/background/bg.png",
     "entry/mode_select/box/0.png", "entry/mode_select/box/1.png",
+    "entry/mode_select/box/9.png", "entry/mode_select/box/10.png",
     "entry/mode_select/box_highlight_center.png",
     "entry/side_select/credit_pill.png",
     "song_select/box/song_count_balloon.png",
@@ -138,7 +142,7 @@ def stage_skin(skin_root: str, out_root: str) -> None:
                     continue
                 full = os.path.join(dp, name)
                 rel_actual = os.path.relpath(full, skin_root).replace("\\", "/")
-                if rel_actual in SKIP_FILES:
+                if rel_actual in SKIP_FILES or (rel_actual.startswith("multi/") and rel_actual not in MULTI_FILES):
                     continue
                 dst_full = os.path.join(out_root, "skin", rel_actual)
                 os.makedirs(os.path.dirname(dst_full), exist_ok=True)

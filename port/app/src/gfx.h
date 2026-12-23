@@ -50,6 +50,8 @@ int gfx_font_loaded(int face);
 
 // Text drawing: UTF-8 string. `scale` 1.0 ~= 18px em tall.
 void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8);
+// The text eight times over, on a circle of radius r about (x, y): an outline for gfx_text to go on.
+void gfx_text_ring(float x, float y, float r, uint32_t color, float scale, const char* utf8);
 void gfx_text_shadow(float x, float y, uint32_t color, uint32_t shadow, float scale, const char* utf8);
 float gfx_text_width(float scale, const char* utf8);
 void gfx_text_center(float cx, float y, uint32_t color, float scale, const char* utf8);

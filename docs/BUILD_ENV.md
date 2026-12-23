@@ -124,3 +124,19 @@ Windows: curl 推到 ux0: ◀─────────────────
   1000 型没有内置存储，必须插记忆棒或 SD2Vita。
 - Vita3K 只做结构冒烟：**它不能证明音频时钟精度与输入延迟**，这两项必须在真机上量（见 `port/vita/src/main.cpp` 的屏显）。
 - 本文件里的路径与包名按当前 VitaSDK 系列写；`vdpm list` 才是准的，包名对不上就按它的输出来。
+
+## 7. macOS（2026-12-23 起实际使用的环境）
+
+- 依赖：`vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2 curl openssl-1.1.1 zstd`。
+  少了 curl 或 openssl 就链接不过。Windows 的主机预览用 `net_none.cpp` 代替联网部分。
+- `port/scripts/build-mac.sh` 产出 `build/vita/OurTaikoPlayV.vpk`；`OTPV_BENCH=1` 时产出 `build/bench-vita/OurTaikoPlayV.vpk`，带自动操作和计时。
+- HTTPS 根证书在 `port/app/assets/cacert.pem`，用 `port/tools/make_cacert.py` 从 certifi 重做。
+- Vita3K：官方 `macos-arm64-latest.dmg` 里的 `Vita3K.app` 放到 `build/vita3k/`（不进 git），先单独启动一次。
+
+```bash
+port/scripts/run-vita3k-mac.sh                      # 正常玩
+port/scripts/run-vita3k-mac.sh --bench <脚本> 280   # 自动操作；日志和窗口照片在 build/bench
+```
+
+- 脚本格式见 `port/app/src/bench_vita.h`。拍窗口需要给终端“屏幕录制”权限。
+- `--slow` 只用能效核，CPU 速度接近 Vita；这时只看 CPU 时间，不看帧率。

@@ -409,6 +409,13 @@ void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8) {
   }
 }
 
+void gfx_text_ring(float x, float y, float r, uint32_t color, float scale, const char* utf8) {
+  for (int i = 0; i < 8; ++i) {
+    const float a = i * 0.78539816f;
+    gfx_text(x + r * cosf(a), y + r * sinf(a), color, scale, utf8);
+  }
+}
+
 void gfx_text_shadow(float x, float y, uint32_t color, uint32_t shadow, float scale, const char* utf8) {
   const float off = (scale > 1.2f) ? 2.0f : 1.0f;
   gfx_text(x + off, y + off, shadow, scale, utf8);

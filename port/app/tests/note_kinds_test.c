@@ -179,7 +179,7 @@ static void kadons(const char* iroha) {
   for (int automatic = 0; automatic < 2; ++automatic) {
     const OtpvCallbacks cb = {act, NULL};
     game_fini(&g);
-    game_init(&g, s_dir, NULL, cb);
+    game_init(&g, s_dir, NULL, NULL, cb);
     g.sel_song = 0;
     g.auto_play = automatic;
     for (int i = 0; i < g.songs[0].num_courses; ++i) if (g.songs[0].courses[i].course_id == 3) g.sel_course = i;

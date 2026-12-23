@@ -170,7 +170,47 @@ void gfx_vita_init(void) {
   g_pvf = vita2d_load_default_pvf();
 }
 
+// The GPU is up to two frames behind (vita2d's display queue), so a texture given back may still be
+// read: its memory goes FREE_AFTER frames later.
+#define FREE_AFTER 4
+typedef struct Freed {
+  struct Freed* next;
+  vita2d_texture* tex;
+  unsigned frame;
+} Freed;
+static Freed* g_freed;
+static unsigned g_frame;
+static int g_drawing;
+
+static void free_older_than(unsigned age) {
+  for (Freed** at = &g_freed; *at;) {
+    Freed* f = *at;
+    if (g_frame - f->frame < age) { at = &f->next; continue; }
+    *at = f->next;
+    vita2d_free_texture(f->tex);
+    free(f);
+  }
+}
+
+static void free_later(vita2d_texture* tex) {
+  Freed* f = (Freed*)malloc(sizeof *f);
+  if (!f) return;  // lost rather than pulled away from the GPU
+  f->tex = tex;
+  f->frame = g_frame;
+  f->next = g_freed;
+  g_freed = f;
+}
+
+// Frees all of it at once, waiting for the GPU; what the frame being drawn uses has to stay.
+static int free_now(void) {
+  if (!g_freed) return 0;
+  vita2d_wait_rendering_done();
+  free_older_than(g_drawing ? 1 : 0);
+  return 1;
+}
+
 void gfx_vita_fini(void) {
+  free_now();
   model_fini();
   fini_blend_programs();
   for (int i = 0; i < GFX_FONT_FACES; ++i) {
@@ -184,14 +224,19 @@ void gfx_vita_fini(void) {
 }
 
 void gfx_vita_begin(void) {
+  ++g_frame;
+  free_older_than(FREE_AFTER);
   refresh_fonts();
   vita2d_start_drawing();
+  g_drawing = 1;
   vita2d_clear_screen();
 }
 
 void gfx_vita_end(void) {
   vita2d_disable_clipping();
   vita2d_end_drawing();
+  g_drawing = 0;
+  vita2d_common_dialog_update();  // the keyboard, when it is up
   vita2d_swap_buffers();
 }
 
@@ -313,18 +358,80 @@ void gfx_clip(int on, float x, float y, float w, float h) {
   vita2d_set_clip_rectangle(x0, y0, x1, y1);
 }
 
-void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8) {
-  if (!utf8 || !*utf8) return;
-  vita2d_font* f = g_fonts[g_cur_face];
-  if (f) {
-    const unsigned int px = (unsigned int)(scale * 18.0f + 0.5f);
-    count_glyphs(utf8, (int)px);
-    // vita2d_font_draw_text takes the baseline; our callers pass the top of the em box.
-    vita2d_font_draw_text(f, (int)x, (int)(y + (float)px * GFX_FONT_BASELINE(g_cur_face) + 0.5f), color, px < 4 ? 4 : px, utf8);
+// vita2d draws a text glyph by glyph, each with its own programs, uniforms and draw call. The
+// linker sends those calls here (--wrap): they are collected and drawn at once, as often as wanted.
+#define MAX_QUADS 256
+typedef struct { float x, y, w, h, u0, v0, u1, v1; } GlyphQuad;
+static GlyphQuad g_quads[MAX_QUADS];
+static int g_nquads = -1;  // below 0: not collecting
+static const vita2d_texture* g_quads_tex;
+
+void __real_vita2d_draw_texture_tint_part_scale(const vita2d_texture* t, float x, float y, float tx, float ty,
+                                                float tw, float th, float sx, float sy, unsigned int color);
+void __wrap_vita2d_draw_texture_tint_part_scale(const vita2d_texture* t, float x, float y, float tx, float ty,
+                                                float tw, float th, float sx, float sy, unsigned int color) {
+  if (g_nquads == MAX_QUADS) return;  // no text here is a quarter that long
+  if (g_nquads < 0) {
+    __real_vita2d_draw_texture_tint_part_scale(t, x, y, tx, ty, tw, th, sx, sy, color);
     return;
   }
-  if (!g_pvf) return;
-  vita2d_pvf_draw_text(g_pvf, (int)x, (int)(y + 15.0f * scale), color, scale, utf8);
+  const float iw = 1.0f / (float)vita2d_texture_get_width(t), ih = 1.0f / (float)vita2d_texture_get_height(t);
+  g_quads_tex = t;
+  g_quads[g_nquads++] = (GlyphQuad){x, y, tw * sx, th * sy, tx * iw, ty * ih, (tx + tw) * iw, (ty + th) * ih};
+}
+
+// Draws the text once at each of n places; the later ones lie on the earlier.
+static void draw_text_at(const float (*at)[2], int n, uint32_t color, float scale, const char* utf8) {
+  vita2d_font* f = g_fonts[g_cur_face];
+  if (!f) {
+    for (int i = 0; g_pvf && i < n; ++i)
+      vita2d_pvf_draw_text(g_pvf, (int)at[i][0], (int)(at[i][1] + 15.0f * scale), color, scale, utf8);
+    return;
+  }
+  const unsigned int px = (unsigned int)(scale * 18.0f + 0.5f);
+  count_glyphs(utf8, (int)px);
+  // vita2d_font_draw_text takes the baseline; our callers pass the top of the em box.
+  const float base = (float)px * GFX_FONT_BASELINE(g_cur_face) + 0.5f;
+  g_nquads = 0;
+  vita2d_font_draw_text(f, 0, 0, color, px < 4 ? 4 : px, utf8);
+  const int quads = g_nquads;
+  g_nquads = -1;
+  if (quads == 0) return;
+  vita2d_texture_vertex* v = (vita2d_texture_vertex*)vita2d_pool_memalign(
+      (unsigned int)(n * quads * 6) * sizeof(vita2d_texture_vertex), sizeof(vita2d_texture_vertex));
+  if (!v) return;
+  vita2d_texture_vertex* o = v;
+  for (int i = 0; i < n; ++i) {
+    const float x = (float)(int)at[i][0], y = (float)(int)(at[i][1] + base);
+    for (int k = 0; k < quads; ++k) {
+      const GlyphQuad* q = &g_quads[k];
+      const float x0 = x + q->x, y0 = y + q->y, x1 = x0 + q->w, y1 = y0 + q->h;
+      *o++ = (vita2d_texture_vertex){x0, y0, 0.5f, q->u0, q->v0};
+      *o++ = (vita2d_texture_vertex){x1, y0, 0.5f, q->u1, q->v0};
+      *o++ = (vita2d_texture_vertex){x0, y1, 0.5f, q->u0, q->v1};
+      *o++ = (vita2d_texture_vertex){x1, y0, 0.5f, q->u1, q->v0};
+      *o++ = (vita2d_texture_vertex){x1, y1, 0.5f, q->u1, q->v1};
+      *o++ = (vita2d_texture_vertex){x0, y1, 0.5f, q->u0, q->v1};
+    }
+  }
+  vita2d_draw_array_textured(g_quads_tex, SCE_GXM_PRIMITIVE_TRIANGLES, v, (size_t)(o - v), color);
+}
+
+void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8) {
+  if (!utf8 || !*utf8) return;
+  const float at[1][2] = {{x, y}};
+  draw_text_at(at, 1, color, scale, utf8);
+}
+
+void gfx_text_ring(float x, float y, float r, uint32_t color, float scale, const char* utf8) {
+  if (!utf8 || !*utf8) return;
+  float at[8][2];
+  for (int i = 0; i < 8; ++i) {
+    const float a = i * 0.78539816f;
+    at[i][0] = x + r * cosf(a);
+    at[i][1] = y + r * sinf(a);
+  }
+  draw_text_at(at, 8, color, scale, utf8);
 }
 
 void gfx_text_shadow(float x, float y, uint32_t color, uint32_t shadow, float scale, const char* utf8) {
@@ -362,6 +469,7 @@ void gfx_text_center_shadow(float cx, float y, uint32_t color, uint32_t shadow, 
 GfxTexture* gfx_texture_load(const char* path) {
   if (!path || !*path) return NULL;
   vita2d_texture* t = vita2d_load_PNG_file(path);
+  if (!t && free_now()) t = vita2d_load_PNG_file(path);  // there may be room now
   if (!t) return NULL;
   GfxTexture* g = (GfxTexture*)malloc(sizeof(GfxTexture));
   if (!g) { vita2d_free_texture(t); return NULL; }
@@ -380,6 +488,7 @@ GfxTexture* gfx_picture_load(const char* path) {
   fclose(f);
   if (got != 2) return NULL;
   const int jpeg = magic[0] == 0xFF && magic[1] == 0xD8;
+  free_now();  // it can be large
   vita2d_texture* t = jpeg ? vita2d_load_JPEG_file(path) : vita2d_load_PNG_file(path);
   if (!t) return NULL;
   const int tw = (int)vita2d_texture_get_width(t), th = (int)vita2d_texture_get_height(t);
@@ -420,7 +529,7 @@ GfxTexture* gfx_picture_load(const char* path) {
 
 void gfx_texture_free(GfxTexture* tex) {
   if (!tex) return;
-  if (tex->tex) vita2d_free_texture(tex->tex);
+  if (tex->tex) free_later(tex->tex);
   free(tex);
 }
 
@@ -499,6 +608,7 @@ void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
 GfxTexture* gfx_texture_load_mem(const void* png_data, int png_size) {
   if (!png_data || png_size <= 0) return NULL;
   vita2d_texture* t = vita2d_load_PNG_buffer(png_data);
+  if (!t && free_now()) t = vita2d_load_PNG_buffer(png_data);
   if (!t) return NULL;
   GfxTexture* g = (GfxTexture*)malloc(sizeof(GfxTexture));
   if (!g) { vita2d_free_texture(t); return NULL; }

@@ -81,7 +81,7 @@ int main(int argc, char** argv) {
   snprintf(p, sizeof p, "%s/faces.bin", argv[2]);
   ui_font_load_table(p);
   const OtpvCallbacks cb = {act, NULL};
-  game_init(&g, NULL, NULL, cb);
+  game_init(&g, NULL, NULL, NULL, cb);
 
   run(10);
   if (g.don_scene != OTPV_DON_NONE) s_fail |= printf("FAIL a Don before anyone joined\n") > 0;

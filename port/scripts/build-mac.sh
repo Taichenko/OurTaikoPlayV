@@ -5,12 +5,13 @@
 #   port/scripts/build-mac.sh --assets   prepare the assets again first
 #
 # Needs VitaSDK ($VITASDK, default ~/vitasdk) with:
-#   vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2
+#   vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2 curl openssl-1.1.1 zstd
 # and OurTaikoPlay with its submodules and LFS files ($OTPV_UPSTREAM, default ref/OurTaikoPlay).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 build=$root/build
+out=$build/${OTPV_BENCH:+bench-}vita   # OTPV_BENCH=1 builds the one that follows a script (bench_vita.h)
 export VITASDK=${VITASDK:-$HOME/vitasdk}
 export OTPV_UPSTREAM=${OTPV_UPSTREAM:-$root/ref/OurTaikoPlay}
 export OTPV_ASSETS=$build/assets
@@ -50,7 +51,7 @@ if [[ $root == *' '* ]]; then
   [[ $(cd "$tree" && pwd -P) == "$root" ]] || die "$tree does not lead to $root"
 fi
 
-cmake -S "$tree/port/app" -B "$tree/build/vita" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS=-fno-inline-functions -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
-cmake --build "$tree/build/vita"
-printf 'built %s\n' "$build/vita/OurTaikoPlayV.vpk"
+cmake -S "$tree/port/app" -B "$tree/build/${out##*/}" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS=-fno-inline-functions ${OTPV_BENCH:+-DOTPV_BENCH=ON} -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
+cmake --build "$tree/build/${out##*/}"
+printf 'built %s\n' "$out/OurTaikoPlayV.vpk"

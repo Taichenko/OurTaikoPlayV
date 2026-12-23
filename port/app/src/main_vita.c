@@ -2,14 +2,20 @@
 #include <psp2/ctrl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/openpsid.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
+#include <malloc.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "audio.h"
+#include "bench_vita.h"
 #include "game.h"
 #include "gfx.h"
+#include "keyboard_vita.h"
+#include "online.h"
 #include "skin.h"
 #include "stage.h"
 #include "ui_font.h"
@@ -18,6 +24,7 @@
 #define DATA_ROOT   "ux0:data/ourtaiko"
 #define SONGS_DIR   "ux0:data/ourtaiko/songs"
 #define SCORES_PATH "ux0:data/ourtaiko/scores.bin"
+#define SETTINGS_PATH "ux0:data/ourtaiko/settings.txt"
 
 static OtpvGame g_game;
 
@@ -75,6 +82,9 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       songlib_save_score(SCORES_PATH, song, slot, score, crown, rank,
                          (const int[4]){g_game.good, g_game.ok, g_game.bad, g_game.rolls});
       break;
+    case OTPV_ACT_TYPE_KEYWORD:
+      if (!keyboard_open("歌曲搜索", ogg_path)) game_typed(&g_game, NULL);
+      break;
     case OTPV_ACT_STOP_COUNT_LOOP:
       audio_stop_sfx(SFX_COUNT_LOOP);
       break;
@@ -113,12 +123,44 @@ static void play_menu_music(void) {
   if (g_game.preview_song != preview) {
     preview = g_game.preview_song;
     if (preview < 0) audio_preview_play(NULL, 0.0);
-    else audio_preview_play(g_game.songs[preview].ogg_path, g_game.songs[preview].demo_start);
+    else audio_preview_play(g_game.preview_path, g_game.preview_start);
   }
   if (g_game.music != music) {
     music = g_game.music;
     audio_music_play(MUSIC[music]);
   }
+}
+
+// The accounts kept on the memory card are sealed for this console.
+static void start_online(void) {
+  SceKernelOpenPsId id;
+  char secret[2 * sizeof id.id + 1];
+  memset(&id, 0, sizeof id);
+  sceKernelGetOpenPsId(&id);
+  for (int i = 0; i < (int)sizeof id.id; ++i) sceClibSnprintf(secret + 2 * i, 3, "%02x", (unsigned char)id.id[i]);
+  if (!online_start(DATA_ROOT, "app0:/data/cacert.pem", secret)) sceClibPrintf("OTPV no network\n");
+}
+
+// The front panel's first finger. It reports 1920x1080; the design canvas sits 2 screen px lower.
+static void read_touch(void) {
+  static int down, id, x, y;
+  SceTouchData touch;
+  if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) <= 0) return;
+  const SceTouchReport* finger = NULL;
+  for (int i = 0; i < (int)touch.reportNum && !finger; ++i)
+    if (!down || touch.report[i].id == id) finger = &touch.report[i];
+  if (!finger) {
+    if (down) game_pointer(&g_game, OTPV_POINTER_UP, x, y);
+    down = 0;
+    return;
+  }
+  const int moved = down && (finger->x != x || finger->y - 4 != y);
+  id = finger->id;
+  x = finger->x;
+  y = finger->y - 4;
+  if (!down) game_pointer(&g_game, OTPV_POINTER_DOWN, x, y);
+  else if (moved) game_pointer(&g_game, OTPV_POINTER_MOVE, x, y);
+  down = 1;
 }
 
 int main(void) {
@@ -144,14 +186,17 @@ int main(void) {
   don3d_set_root("app0:/data/skin");
 
   OtpvCallbacks cb = {on_game_action, NULL};
-  game_init(&g_game, SONGS_DIR, SCORES_PATH, cb);
+  game_init(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb);
+  start_online();
 
+  bench_start(DATA_ROOT);
   uint32_t prev_btn = 0;
-  int prev_touch = 0;
   uint64_t prev_us = sceKernelGetProcessTimeWide();
   uint64_t perf_t0 = prev_us;
   int perf_frames = 0;
-  uint64_t don_us = 0;  // CPU time of game_prepare: skinning and submitting the 3D Don
+  // CPU time of a frame's three parts: the game's rules, skinning and submitting the 3D Don, and
+  // submitting everything else; and of the longest whole frame.
+  uint64_t update_us = 0, don_us = 0, render_us = 0, worst_us = 0;
 
   for (;;) {
     SceCtrlData pad;
@@ -174,30 +219,28 @@ int main(void) {
       sceKernelGetFreeMemorySize(&mem);
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       const int fps10 = (int)((double)perf_frames * 10.0 / secs);
-      sceClibPrintf("OTPV_PERF fps10=%d screen=%d free_user=%d don_us=%d\n", fps10,
-                    (int)g_game.screen, mem.size_user, (int)(don_us / (uint64_t)perf_frames));
-      don_us = 0;
+      const uint64_t n = (uint64_t)perf_frames;
+      sceClibPrintf("OTPV_PERF fps10=%d screen=%d free_user=%d heap=%d update_us=%d don_us=%d render_us=%d worst_us=%d\n",
+                    fps10, (int)g_game.screen, mem.size_user, (int)mallinfo().uordblks, (int)(update_us / n),
+                    (int)(don_us / n), (int)(render_us / n), (int)worst_us);
+      update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
       perf_frames = 0;
     }
     if (dt < 0.0f) dt = 0.0166667f;
     if (dt > 0.05f) dt = 0.05f;
 
-    // Front touch on the difficulty selector: tap to select, tap again to confirm.
-    SceTouchData touch;
-    int touching = 0;
-    if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) > 0 && touch.reportNum > 0) {
-      touching = 1;
-      if (!prev_touch) {
-        // Touch reports the 1920x1080 panel; the design canvas has a 2 px screen offset.
-        game_touch(&g_game, touch.report[0].x, touch.report[0].y - 4);
-      }
-    }
-    prev_touch = touching;
+    // While the keyboard is up its buttons and touches are not the game's.
+    const char* typed;
+    if (keyboard_poll(&typed)) game_typed(&g_game, typed);
+    else if (!keyboard_up()) read_touch();
+    if (keyboard_up()) edge = 0;
+    edge |= bench_input(&g_game, &prev_btn);
 
     const int use_audio_clk = (g_game.screen == OTPV_SCREEN_PLAY && !g_game.paused);
     g_game.held = map_buttons(prev_btn);
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
+    const uint64_t frame_us = sceKernelGetProcessTimeWide();
     game_update(&g_game, dt, audio_song_time_ms(), use_audio_clk, map_buttons(edge));
     play_menu_music();
 
@@ -214,10 +257,21 @@ int main(void) {
 
     const uint64_t prepare_us = sceKernelGetProcessTimeWide();
     game_prepare(&g_game);
-    don_us += sceKernelGetProcessTimeWide() - prepare_us;
+    const uint64_t draw_us = sceKernelGetProcessTimeWide();
     gfx_vita_begin();
     game_render(&g_game);
+    const uint64_t done_us = sceKernelGetProcessTimeWide();
+    update_us += prepare_us - frame_us;
+    don_us += draw_us - prepare_us;
+    render_us += done_us - draw_us;
+    if (done_us - frame_us > worst_us) worst_us = done_us - frame_us;
+#ifdef OTPV_BENCH
+    if (done_us - frame_us > 8000)
+      sceClibPrintf("OTPV_SLOW screen=%d phase=%d update_us=%d don_us=%d render_us=%d\n", (int)g_game.screen, g_game.select_phase,
+                    (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
+#endif
     gfx_vita_end();
+    bench_frame_done();
   }
 
   game_fini(&g_game);

@@ -27,7 +27,7 @@ static void open_chart(const char* headers, const char* body, int automatic) {
   fclose(f);
   const OtpvCallbacks cb = {act, NULL};
   game_fini(&g);
-  game_init(&g, s_dir, NULL, cb);
+  game_init(&g, s_dir, NULL, NULL, cb);
   g.sel_song = g.sel_course = 0;
   g.auto_play = automatic;
   start_song(&g);

@@ -16,20 +16,23 @@ typedef struct {
   uint8_t blend;
 } OtPart;
 
-typedef struct {
-  uint16_t part;
-  uint8_t alpha;
-  int16_t at[8];
-} OtDraw;
+// A draw as the file has it: u16 part, u8 flags, a colour, u8 alpha, eight s16. A long clip has
+// hundreds of thousands, of which a frame shows some dozens, so they are left packed.
+#define DRAW_BYTES 23
+static unsigned get16(const unsigned char* p) { return (unsigned)p[0] | ((unsigned)p[1] << 8); }
+static unsigned draw_part(const unsigned char* d) { return get16(d); }
+static unsigned draw_alpha(const unsigned char* d) { return d[6]; }
+static void draw_at(const unsigned char* d, int16_t at[8]) {
+  for (int k = 0; k < 8; ++k) at[k] = (int16_t)get16(d + 7 + 2 * k);
+}
 
 typedef struct {
   float fps;
   int loops;
   uint32_t loop_from;
   uint32_t frame_count;
-  uint32_t* frames;  // frame_count + 1 offsets into draws
-  OtDraw* draws;
-  uint32_t draw_count;
+  uint32_t* frames;      // where each frame's draws are in data: a u16 count, then the draws
+  unsigned char* data;   // the inflated clip
 } OtClip;
 
 struct Otanim {
@@ -110,6 +113,8 @@ static int inflate_chunk(const unsigned char* in, size_t in_len, unsigned char**
     if (s.avail_in == 0 && rc == Z_BUF_ERROR) { free(buf); inflateEnd(&s); return 0; }
   }
   inflateEnd(&s);
+  unsigned char* fit = (unsigned char*)realloc(buf, total ? total : 1);
+  if (fit) buf = fit;
   *out = buf;
   *out_len = total;
   return 1;
@@ -131,19 +136,20 @@ static int is_upright(const int16_t* at, const OtPart* part) {
   return 1;
 }
 
-static unsigned char* read_file(const char* path, size_t* len) {
-  FILE* f = fopen(path, "rb");
-  if (!f) return NULL;
-  fseek(f, 0, SEEK_END);
-  long n = ftell(f);
-  fseek(f, 0, SEEK_SET);
-  if (n <= 0) { fclose(f); return NULL; }
-  unsigned char* data = (unsigned char*)malloc((size_t)n);
-  if (!data) { fclose(f); return NULL; }
-  if (fread(data, 1, (size_t)n, f) != (size_t)n) { free(data); fclose(f); return NULL; }
-  fclose(f);
-  *len = (size_t)n;
-  return data;
+// Whether the packed clip is the one called `wanted`: its name comes first.
+static int clip_is(const unsigned char* chunk, size_t chunk_len, const char* wanted) {
+  unsigned char head[80];
+  z_stream s;
+  memset(&s, 0, sizeof s);
+  if (inflateInit2(&s, -15) != Z_OK) return 0;
+  s.next_in = (Bytef*)chunk;
+  s.avail_in = (uInt)chunk_len;
+  s.next_out = head;
+  s.avail_out = sizeof head;
+  inflate(&s, Z_SYNC_FLUSH);
+  const size_t got = sizeof head - s.avail_out, n = strlen(wanted);
+  inflateEnd(&s);
+  return got >= n + 2 && (size_t)(head[0] | (head[1] << 8)) == n && memcmp(head + 2, wanted, n) == 0;
 }
 
 static int parse_parts(Otanim* a, const unsigned char* chunk, size_t chunk_len) {
@@ -188,108 +194,89 @@ static int parse_parts(Otanim* a, const unsigned char* chunk, size_t chunk_len) 
   return !r.err;
 }
 
-static int parse_clip(Otanim* a, const unsigned char* chunk, size_t chunk_len, const char* wanted) {
+static int parse_clip(Otanim* a, const unsigned char* chunk, size_t chunk_len) {
   unsigned char* data = NULL;
   size_t len = 0;
   if (!inflate_chunk(chunk, chunk_len, &data, &len)) return 0;
   Rd r;
   rd_init(&r, data, len);
-  const uint16_t nl = rd_u16(&r);
-  const char* name = (const char*)rd_take(&r, nl);
-  int keep = 0;
-  if (name) {
-    char nb[64];
-    size_t copy = nl < sizeof(nb) - 1 ? nl : sizeof(nb) - 1;
-    memcpy(nb, name, copy);
-    nb[copy] = 0;
-    keep = (strcmp(nb, wanted) == 0);
-  }
+  rd_take(&r, rd_u16(&r));  // the name, which clip_is has compared
   const float fps = rd_f32(&r);
   const uint8_t loops = rd_u8(&r) & 1;
   const uint32_t frame_count = rd_u32(&r);
   const uint32_t loop_from = rd_u32(&r);
-  if (!keep) { free(data); return 1; }
-  if (r.err || frame_count == 0) { free(data); return 0; }
+  if (r.err || frame_count == 0 || frame_count > r.len / 2) { free(data); return 0; }
 
   OtClip* c = &a->clip;
   c->fps = fps;
   c->loops = loops;
   c->loop_from = loop_from;
   c->frame_count = frame_count;
-  c->frames = (uint32_t*)calloc((size_t)frame_count + 1, sizeof(uint32_t));
+  c->frames = (uint32_t*)malloc((size_t)frame_count * sizeof(uint32_t));
   if (!c->frames) { free(data); return 0; }
-  size_t draw_cap = 256;
-  c->draws = (OtDraw*)malloc(draw_cap * sizeof(OtDraw));
-  if (!c->draws) { free(data); return 0; }
-  uint32_t total = 0;
-  uint32_t prev_start = 0, prev_end = 0;
-
-  for (uint32_t f = 0; f < frame_count && !r.err; ++f) {
-    c->frames[f] = total;
-    const uint16_t n = rd_u16(&r);
-    for (uint16_t k = 0; k < n; ++k) {
-      OtDraw d;
-      memset(&d, 0, sizeof d);
-      d.part = rd_u16(&r);
-      const uint8_t flags = rd_u8(&r);
-      rd_take(&r, 3);
-      d.alpha = rd_u8(&r);
-      for (int j = 0; j < 8; ++j) {
-        const uint16_t raw = rd_u16(&r);
-        d.at[j] = (int16_t)raw;
-      }
-      if (flags & 1) {
-        // Difference from the same part drawn in the previous frame.
-        for (uint32_t q = prev_start; q < prev_end; ++q) {
-          if (c->draws[q].part == d.part) {
-            for (int j = 0; j < 8; ++j) {
-              d.at[j] = (int16_t)((uint16_t)d.at[j] + (uint16_t)c->draws[q].at[j]);
-            }
-            break;
-          }
+  for (uint32_t f = 0; f < frame_count; ++f) {
+    c->frames[f] = (uint32_t)r.off;
+    const unsigned n = rd_u16(&r);
+    unsigned char* draws = (unsigned char*)rd_take(&r, (size_t)n * DRAW_BYTES);
+    if (!draws) break;
+    for (unsigned k = 0; k < n; ++k) {
+      unsigned char* d = draws + k * DRAW_BYTES;
+      if (!(d[2] & 1) || f == 0) continue;
+      // The difference from the same part drawn in the previous frame, which has been resolved.
+      const unsigned char* before = data + c->frames[f - 1];
+      const unsigned had = get16(before);
+      for (unsigned q = 0; q < had; ++q) {
+        const unsigned char* e = before + 2 + q * DRAW_BYTES;
+        if (draw_part(e) != draw_part(d)) continue;
+        for (int j = 7; j < DRAW_BYTES; j += 2) {
+          const unsigned v = get16(d + j) + get16(e + j);
+          d[j] = (unsigned char)v;
+          d[j + 1] = (unsigned char)(v >> 8);
         }
+        break;
       }
-      if (total == draw_cap) {
-        draw_cap *= 2;
-        OtDraw* nd = (OtDraw*)realloc(c->draws, draw_cap * sizeof(OtDraw));
-        if (!nd) { r.err = 1; break; }
-        c->draws = nd;
-      }
-      c->draws[total++] = d;
     }
-    prev_start = c->frames[f];
-    prev_end = total;
   }
-  c->frames[frame_count] = total;
-  c->draw_count = total;
-  free(data);
+  c->data = data;
   return !r.err;
 }
 
 Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
   char path[512];
   snprintf(path, sizeof path, "%s/%s.otanim", dir, name);
-  size_t file_len = 0;
-  unsigned char* file = read_file(path, &file_len);
-  if (!file) {
+  FILE* f = fopen(path, "rb");
+  if (!f) {
     fprintf(stderr, "otanim: missing %s\n", path);
     return NULL;
   }
   Otanim* a = (Otanim*)calloc(1, sizeof(Otanim));
-  if (!a) { free(file); return NULL; }
+  if (!a) { fclose(f); return NULL; }
   a->vx0 = 0; a->vy0 = 0; a->vx1 = 1; a->vy1 = 1; a->unit = 1;
 
+  // "OTAN", version, premultiplied flag; then chunks of a tag, a length and that many bytes. Of the
+  // clips, which can be most of the file, only the start is read of those not asked for.
+  unsigned char tag[8];
+  unsigned char* chunk = NULL;
   Rd r;
-  rd_init(&r, file, file_len);
-  if (rd_u16(&r) != 0x544F || rd_u16(&r) != 0x4E41) { r.err = 1; }  // "OTAN"
-  rd_u16(&r);  // version
-  rd_u16(&r);  // premultiplied flag
-  while (!r.err && r.off < r.len) {
-    const char* tag = (const char*)rd_take(&r, 4);
-    if (!tag) break;
-    const uint32_t count = rd_u32(&r);
-    const unsigned char* chunk = rd_take(&r, count);
-    if (!chunk) break;
+  rd_init(&r, tag, sizeof tag);
+  if (fread(tag, 1, 8, f) != 8 || memcmp(tag, "OTAN", 4) != 0) r.err = 1;
+  while (!r.err && fread(tag, 1, 8, f) == 8) {
+    const uint32_t count = (uint32_t)tag[4] | ((uint32_t)tag[5] << 8) | ((uint32_t)tag[6] << 16) | ((uint32_t)tag[7] << 24);
+    size_t have = 0;
+    if (count > 64u * 1024u * 1024u) { r.err = 1; break; }
+    if (memcmp(tag, "CLIP", 4) == 0) {
+      unsigned char head[512];
+      have = fread(head, 1, count < sizeof head ? count : sizeof head, f);
+      if (!clip_is(head, have, clip_name)) {
+        if (fseek(f, (long)(count - have), SEEK_CUR) != 0) r.err = 1;
+        continue;
+      }
+      chunk = (unsigned char*)malloc(count + 1);
+      if (chunk) memcpy(chunk, head, have);
+    } else {
+      chunk = (unsigned char*)malloc(count + 1);
+    }
+    if (!chunk || fread(chunk + have, 1, count - have, f) != count - have) { r.err = 1; break; }
     if (memcmp(tag, "INFO", 4) == 0) {
       Rd ir;
       rd_init(&ir, chunk, count);
@@ -307,11 +294,14 @@ Otanim* otanim_load(const char* dir, const char* name, const char* clip_name) {
     } else if (memcmp(tag, "PART", 4) == 0) {
       if (!a->tex || !parse_parts(a, chunk, count)) r.err = 1;
     } else if (memcmp(tag, "CLIP", 4) == 0) {
-      if (!parse_clip(a, chunk, count, clip_name)) r.err = 1;
+      if (!parse_clip(a, chunk, count)) r.err = 1;
     }
+    free(chunk);
+    chunk = NULL;
   }
-  free(file);
-  if (r.err || !a->tex || !a->clip.draws) {
+  free(chunk);
+  fclose(f);
+  if (r.err || !a->tex || !a->clip.data) {
     fprintf(stderr, "otanim: failed to load %s (clip %s)\n", path, clip_name);
     otanim_free(a);
     return NULL;
@@ -324,7 +314,7 @@ void otanim_free(Otanim* a) {
   if (a->tex) gfx_texture_free(a->tex);
   free(a->parts);
   free(a->clip.frames);
-  free(a->clip.draws);
+  free(a->clip.data);
   free(a);
 }
 
@@ -363,35 +353,36 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
   const float vw = a->vx1 - a->vx0, vh = a->vy1 - a->vy0;
   if (vw <= 0.0f || vh <= 0.0f) return;
   const float sx = area_w / vw, sy = area_h / vh;
-  const uint32_t start = c->frames[frame], end = c->frames[frame + 1];
-  for (uint32_t i = start; i < end; ++i) {
-    const OtDraw* d = &c->draws[i];
-    if (d->part >= a->nparts) continue;
-    const OtPart* p = &a->parts[d->part];
+  const unsigned char* draws = c->data + c->frames[frame];
+  const unsigned char* later = next >= 0 && toward > 0.0f ? c->data + c->frames[next] : NULL;
+  const unsigned count = get16(draws), later_count = later ? get16(later) : 0;
+  for (unsigned i = 0; i < count; ++i) {
+    const unsigned char* d = draws + 2 + i * DRAW_BYTES;
+    if ((int)draw_part(d) >= a->nparts) continue;
+    const OtPart* p = &a->parts[draw_part(d)];
     float corners[8];
-    float da = (float)d->alpha;
-    int match = -1;
-    if (next >= 0 && toward > 0.0f) {
-      for (uint32_t q = c->frames[next]; q < c->frames[next + 1]; ++q) {
-        if (c->draws[q].part == d->part) { match = (int)q; break; }
-      }
-    }
+    float da = (float)draw_alpha(d);
+    int16_t here[8], there[8];
+    draw_at(d, here);
+    const unsigned char* match = NULL;
+    // Usually it has the same place in the next frame.
+    if (i < later_count && draw_part(later + 2 + i * DRAW_BYTES) == draw_part(d)) match = later + 2 + i * DRAW_BYTES;
+    for (unsigned q = 0; q < later_count && !match; ++q)
+      if (draw_part(later + 2 + q * DRAW_BYTES) == draw_part(d)) match = later + 2 + q * DRAW_BYTES;
+    if (match) draw_at(match, there);
     for (int k = 0; k < 8; ++k) {
-      float v = (float)d->at[k];
-      if (match >= 0) {
-        const float nv = (float)c->draws[match].at[k];
-        v += (nv - v) * toward;
-      }
+      float v = (float)here[k];
+      if (match) v += ((float)there[k] - v) * toward;
       corners[k] = v * a->unit;
     }
-    if (match >= 0) da += ((float)c->draws[match].alpha - da) * toward;
+    if (match) da += ((float)draw_alpha(match) - da) * toward;
     const float op = (da / 255.0f) * alpha;
     if (op <= 0.0f) continue;
     uint32_t opa = (uint32_t)(op * 255.0f);
     if (opa > 255) opa = 255;
 
     if (p->blend) gfx_set_blend((int)p->blend);
-    if (is_upright(d->at, p)) {
+    if (is_upright(here, p)) {
       float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
       for (int k = 0; k < 4; ++k) {
         const float x = area_x + (corners[2 * k] - a->vx0) * sx;

@@ -1,0 +1,160 @@
+#include "bench_vita.h"
+
+#ifdef OTPV_BENCH
+
+#include <psp2/ctrl.h>
+#include <psp2/gxm.h>
+#include <psp2/io/stat.h>
+#include <psp2/kernel/clib.h>
+#include <psp2/kernel/processmgr.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <vita2d.h>
+
+static FILE* g_script;
+static char g_dir[128], g_shot[64];
+static char g_act[16], g_args[200];
+static int g_wait, g_have;
+static struct { int left, frames; float x, y, dx, dy; } g_drag;
+
+// How long the Cortex-A9 takes for the same loops is known from its cycle counts, so what they take
+// here says how many times faster this CPU is.
+static void measure_cpu(void) {
+  enum { N = 2000000 };
+  uint32_t a = 1, b = 3;
+  uint64_t t0 = sceKernelGetProcessTimeWide();
+  // eight dependent adds with a rotate (1 cycle each, 1 more for the shifted operand) and the loop's two
+  for (int i = N / 8; i > 0; --i)
+    __asm__ volatile("add %0, %0, %1, ror #3\n add %1, %1, %0, ror #5\n add %0, %0, %1, ror #3\n add %1, %1, %0, ror #5\n"
+                     "add %0, %0, %1, ror #3\n add %1, %1, %0, ror #5\n add %0, %0, %1, ror #3\n add %1, %1, %0, ror #5\n"
+                     : "+r"(a), "+r"(b));
+  const int whole = (int)(sceKernelGetProcessTimeWide() - t0);
+  float x = 1.0f, y = 1.0000001f;
+  t0 = sceKernelGetProcessTimeWide();
+  // eight dependent multiplies, 5 cycles each
+  for (int i = N / 8; i > 0; --i)
+    __asm__ volatile("vmul.f32 %0, %0, %1\n vmul.f32 %0, %0, %1\n vmul.f32 %0, %0, %1\n vmul.f32 %0, %0, %1\n"
+                     "vmul.f32 %0, %0, %1\n vmul.f32 %0, %0, %1\n vmul.f32 %0, %0, %1\n vmul.f32 %0, %0, %1\n"
+                     : "+t"(x) : "t"(y));
+  const int real = (int)(sceKernelGetProcessTimeWide() - t0);
+  const int whole_vita = (int)(N * 2.0 / 444), real_vita = (int)(N * 5.0 / 444);
+  sceClibPrintf("OTPV_BENCH cpu: whole %d us (Vita %d), real %d us (Vita %d), x100 faster: %d %d [%u %d]\n", whole, whole_vita,
+                real, real_vita, whole_vita * 100 / (whole + 1), real_vita * 100 / (real + 1), a + b, (int)x);
+}
+
+static void next_line(void) {
+  char line[256];
+  g_have = 0;
+  while (g_script && fgets(line, sizeof line, g_script)) {
+    g_args[0] = 0;
+    if (sscanf(line, "%d %15s %199[^\r\n]", &g_wait, g_act, g_args) < 2) continue;
+    g_have = 1;
+    return;
+  }
+}
+
+void bench_start(const char* data_dir) {
+  char path[160];
+  snprintf(g_dir, sizeof g_dir, "%s/bench", data_dir);
+  sceIoMkdir(g_dir, 0777);
+  snprintf(path, sizeof path, "%s/bench.txt", data_dir);
+  g_script = fopen(path, "r");
+  for (int i = 0; i < 3; ++i) measure_cpu();
+  sceClibPrintf("OTPV_BENCH clock %lld\n", (long long)time(NULL));
+  next_line();
+}
+
+static uint32_t buttons(const char* names) {
+  static const struct { const char* name; uint32_t bit; } ALL[] = {
+      {"left", SCE_CTRL_LEFT}, {"right", SCE_CTRL_RIGHT}, {"up", SCE_CTRL_UP}, {"down", SCE_CTRL_DOWN},
+      {"circle", SCE_CTRL_CIRCLE}, {"cross", SCE_CTRL_CROSS}, {"square", SCE_CTRL_SQUARE}, {"triangle", SCE_CTRL_TRIANGLE},
+      {"l", SCE_CTRL_LTRIGGER}, {"r", SCE_CTRL_RTRIGGER}, {"start", SCE_CTRL_START}, {"select", SCE_CTRL_SELECT}};
+  char copy[200];
+  uint32_t out = 0;
+  snprintf(copy, sizeof copy, "%s", names);
+  for (char* name = strtok(copy, " "); name; name = strtok(NULL, " "))
+    for (int i = 0; i < (int)(sizeof ALL / sizeof *ALL); ++i)
+      if (!strcmp(name, ALL[i].name)) out |= ALL[i].bit;
+  return out;
+}
+
+uint32_t bench_input(OtpvGame* g, uint32_t* held) {
+  if (g_drag.left) {
+    g_drag.x += g_drag.dx;
+    g_drag.y += g_drag.dy;
+    const int last = --g_drag.left == 0;
+    game_pointer(g, last ? OTPV_POINTER_UP : OTPV_POINTER_MOVE, (int)g_drag.x, (int)g_drag.y);
+    return 0;
+  }
+  if (!g_have) return 0;
+  if (!strcmp(g_act, "until")) {
+    int screen = 0, most = 0;
+    sscanf(g_args, "%d %d", &screen, &most);
+    if (((int)g->screen != screen || g->cover) && ++g_wait < most) return 0;
+    if (g_wait >= most) {
+      sceClibPrintf("OTPV_BENCH gave up waiting for screen %d\n", screen);
+      sceKernelExitProcess(0);
+    }
+    next_line();
+    return 0;
+  }
+  if (--g_wait > 0) return 0;
+  uint32_t down = 0;
+  if (!strcmp(g_act, "press")) {
+    down = buttons(g_args);
+    *held |= down;
+  } else if (!strcmp(g_act, "touch")) {
+    float x = 0, y = 0, x2 = 0, y2 = 0;
+    int frames = 1;
+    if (sscanf(g_args, "%f %f %f %f %d", &x, &y, &x2, &y2, &frames) < 5) { x2 = x; y2 = y; frames = 1; }
+    game_pointer(g, OTPV_POINTER_DOWN, (int)x, (int)y);
+    g_drag.left = frames;
+    g_drag.x = x;
+    g_drag.y = y;
+    g_drag.dx = (x2 - x) / (float)frames;
+    g_drag.dy = (y2 - y) / (float)frames;
+  } else if (!strcmp(g_act, "shot")) {
+    snprintf(g_shot, sizeof g_shot, "%.60s", g_args);
+  } else if (!strcmp(g_act, "note")) {
+    sceClibPrintf("OTPV_BENCH %s\n", g_args);
+  } else if (!strcmp(g_act, "quit")) {
+    sceKernelExitProcess(0);
+  }
+  next_line();
+  return down;
+}
+
+// The frame just drawn, as a 32-bit BMP.
+void bench_frame_done(void) {
+  if (!g_shot[0]) return;
+  char path[220];
+  snprintf(path, sizeof path, "%s/%s.bmp", g_dir, g_shot);
+  sceClibPrintf("OTPV_BENCH shot %s\n", g_shot);
+  g_shot[0] = 0;
+  vita2d_wait_rendering_done();
+  uint8_t header[54] = {'B', 'M'};
+  const uint32_t size = 960 * 544 * 4, all = size + 54, at = 54, info = 40, w = 960;
+  const int32_t h = -544;
+  const uint16_t planes = 1, bits = 32;
+  memcpy(header + 2, &all, 4);
+  memcpy(header + 10, &at, 4);
+  memcpy(header + 14, &info, 4);
+  memcpy(header + 18, &w, 4);
+  memcpy(header + 22, &h, 4);
+  memcpy(header + 26, &planes, 2);
+  memcpy(header + 28, &bits, 2);
+  uint8_t* copy = (uint8_t*)malloc(size);
+  FILE* f = copy ? fopen(path, "wb") : NULL;
+  if (f) {
+    memcpy(copy, vita2d_get_current_fb(), size);  // BMP keeps blue first
+    for (uint32_t i = 0; i < size; i += 4) { const uint8_t r = copy[i]; copy[i] = copy[i + 2]; copy[i + 2] = r; }
+    fwrite(header, 1, sizeof header, f);
+    fwrite(copy, 1, size, f);
+    fclose(f);
+  }
+  free(copy);
+}
+
+#endif  // OTPV_BENCH

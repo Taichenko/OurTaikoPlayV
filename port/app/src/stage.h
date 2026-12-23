@@ -17,6 +17,10 @@ void stage_shutdown(void);
 // picture leaves the stage. Returns whether there is a picture.
 int stage_use_picture(const char* path);
 
+// Loads the next of the stage's files that is not here yet. Returns 0 once there is none. Drawing
+// loads whatever is left at once.
+int stage_load_step(void);
+
 // StageRendaView.Hit: a drumroll hit throws a random renda/common_0 clip (hit_0..hit_5) at a
 // random offset inside the catalog's hit spread (±375, ±15 design px for common_0).
 void stage_renda_hit(void);

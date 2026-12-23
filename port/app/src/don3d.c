@@ -110,10 +110,9 @@ static float g_spot_x = DON_HOME_X, g_spot_y = DON_LANE_TOP + DON_HOME_Y;
 static float g_scale = 1.0f, g_rot_y = DON_SKIN_ROT_Y;
 
 // pose cache
-static float s_vx[DON_MAX_VERTS], s_vy[DON_MAX_VERTS], s_vz[DON_MAX_VERTS];
-static float s_nz[DON_MAX_VERTS];                       // view-space normal z, + toward the camera
-static float s_ox[DON_MAX_VERTS], s_oy[DON_MAX_VERTS];  // outline push in design px
-static float s_vu[DON_MAX_VERTS], s_vv[DON_MAX_VERTS];
+static GfxModelVertex s_vert[DON_MAX_VERTS];  // on the 640x640 area, the sheet's raw UV
+static GfxModelVertex s_line[DON_MAX_VERTS];  // the same pushed out for the outline
+static float s_nz[DON_MAX_VERTS];             // view-space normal z, + toward the camera
 static int s_pose_anim = -1, s_pose_frame = -1, s_pose_face = -1;
 static float s_rot[9];
 static DonTri s_tris[DON_MAX_SUBTRIS];
@@ -572,62 +571,63 @@ static void compute_pose(void) {
   if (frame >= m->frames) frame = m->frames - 1;
   const int nj = g_joints;
   const float size = DON_SIZE * g_scale;
+  // ModelMatrix, T(anchor) * S(size) * RotationXyz, after each joint's.
+  // z is GfxModelVertex's, 0..1 over 2 * DON_SIZE with the Don in the middle.
+  const float zk = 1.0f / (2.0f * DON_SIZE);
   const uint16_t* q = m->mats + (size_t)frame * (size_t)nj * 12;
-  float mats[DON_MAX_JOINTS * 12];
+  float joints[DON_MAX_JOINTS][12];
   for (int k = 0; k < nj; ++k) {
+    float M[12];
     for (int c = 0; c < 12; ++c) {
       const float* mnst = &m->deq[(k * 12 + c) * 2];
-      mats[k * 12 + c] = mnst[0] + (float)q[k * 12 + c] * mnst[1];
+      M[c] = mnst[0] + (float)q[k * 12 + c] * mnst[1];
     }
+    for (int r = 0; r < 3; ++r)
+      for (int c = 0; c < 4; ++c)
+        joints[k][4 * r + c] = size * (s_rot[3 * r] * M[c] + s_rot[3 * r + 1] * M[4 + c] + s_rot[3 * r + 2] * M[8 + c]);
   }
   for (int pi = 0; pi < g_nprim; ++pi) {
     const DonPrim* p = &g_prim[pi];
+    // Runs of vertices hang on the same joints by the same weights (53 sets for 1849 of them), so
+    // the joints' matrices are blended rather than what each makes of the vertex.
+    const DonVertex* bound = NULL;
+    float B[12];
     for (int vi = 0; vi < p->vcount; ++vi) {
       const DonVertex* v = &p->verts[vi];
-      float px = 0.0f, py = 0.0f, pz = 0.0f;
-      float nx = 0.0f, ny = 0.0f, nz = 0.0f;
-      for (int i = 0; i < 4; ++i) {
-        const float w = v->w[i];
-        if (w == 0.0f) continue;
-        const int k = v->j[i];
-        if (k < 0 || k >= nj) continue;
-        const float* M = &mats[k * 12];
-        px += w * (M[0] * v->px + M[1] * v->py + M[2] * v->pz + M[3]);
-        py += w * (M[4] * v->px + M[5] * v->py + M[6] * v->pz + M[7]);
-        pz += w * (M[8] * v->px + M[9] * v->py + M[10] * v->pz + M[11]);
-        nx += w * (M[0] * v->nx + M[1] * v->ny + M[2] * v->nz);
-        ny += w * (M[4] * v->nx + M[5] * v->ny + M[6] * v->nz);
-        nz += w * (M[8] * v->nx + M[9] * v->ny + M[10] * v->nz);
+      if (!bound || memcmp(v->j, bound->j, sizeof v->j) != 0 || memcmp(v->w, bound->w, sizeof v->w) != 0) {
+        bound = v;
+        memset(B, 0, sizeof B);
+        for (int i = 0; i < 4; ++i) {
+          const float w = v->w[i];
+          if (w == 0.0f || v->j[i] >= nj) continue;
+          for (int c = 0; c < 12; ++c) B[c] += w * joints[v->j[i]][c];
+        }
       }
-      // ModelMatrix: T(anchor) * S(size) * RotationXyz
-      const float wx = s_rot[0] * (px * size) + s_rot[1] * (py * size) +
-                       s_rot[2] * (pz * size) + DON_ANCHOR_X;
-      const float wy = s_rot[3] * (px * size) + s_rot[4] * (py * size) +
-                       s_rot[5] * (pz * size) + DON_ANCHOR_Y;
-      const float wz = s_rot[6] * (px * size) + s_rot[7] * (py * size) +
-                       s_rot[8] * (pz * size) + 400.0f;
-      const float wnx = s_rot[0] * nx + s_rot[1] * ny + s_rot[2] * nz;
-      const float wny = s_rot[3] * nx + s_rot[4] * ny + s_rot[5] * nz;
-      const float wnz = s_rot[6] * nx + s_rot[7] * ny + s_rot[8] * nz;
+      const float pos[3] = {B[0] * v->px + B[1] * v->py + B[2] * v->pz + B[3] + DON_ANCHOR_X,
+                            B[4] * v->px + B[5] * v->py + B[6] * v->pz + B[7] + DON_ANCHOR_Y,
+                            B[8] * v->px + B[9] * v->py + B[10] * v->pz + B[11]};
+      const float n[3] = {B[0] * v->nx + B[1] * v->ny + B[2] * v->nz, B[4] * v->nx + B[5] * v->ny + B[6] * v->nz,
+                          B[8] * v->nx + B[9] * v->ny + B[10] * v->nz};
       const int gi = p->base + vi;
-      s_vx[gi] = wx;
-      s_vy[gi] = wy;
-      s_vz[gi] = wz;
+      GfxModelVertex* o = &s_vert[gi];
+      GfxModelVertex* l = &s_line[gi];
+      o->x = l->x = pos[0];
+      o->y = l->y = pos[1];
+      o->z = l->z = pos[2] * zk + 0.5f;
+      o->u = v->u;
+      o->v = v->v;
+      l->u = l->v = 0.0f;
       // DonModel.shader OutlineVertex: the view-space normal, and the push along its xy (the
       // view's y is up and so is clip space's, so on this y-down area it is the normal's own).
-      const float nl = sqrtf(wnx * wnx + wny * wny + wnz * wnz);
-      s_nz[gi] = nl > 0.0f ? -wnz / nl : 0.0f;
-      const float nl2 = sqrtf(wnx * wnx + wny * wny);
-      float ox = 0.0f, oy = 0.0f;
-      if (nl > 0.0f && nl2 / nl > 1e-6f) {
-        const float len = DON_OUTLINE * g_scale * v->thick;
-        ox = wnx / nl2 * len;
-        oy = wny / nl2 * len;
+      const float n2 = n[0] * n[0] + n[1] * n[1], n3 = n2 + n[2] * n[2];
+      s_nz[gi] = 0.0f;
+      if (n3 <= 0.0f) continue;
+      s_nz[gi] = -n[2] / sqrtf(n3);
+      if (n2 > 1e-12f * n3) {
+        const float len = DON_OUTLINE * g_scale * v->thick / sqrtf(n2);
+        l->x += n[0] * len;
+        l->y += n[1] * len;
       }
-      s_ox[gi] = ox;
-      s_oy[gi] = oy;
-      s_vu[gi] = v->u;
-      s_vv[gi] = v->v;
     }
   }
   s_pose_anim = g_cur;
@@ -648,11 +648,11 @@ static int tri_cmp(const void* pa, const void* pb) {
 static int don_add_vert(int gi) {
   if (s_dyn_n >= DON_MAX_DYN) return -1;
   DonV* d = &s_dyn[s_dyn_n];
-  d->x = s_vx[gi];
-  d->y = s_vy[gi];
-  d->z = s_vz[gi];
-  d->u = s_vu[gi];
-  d->v = s_vv[gi];
+  d->x = s_vert[gi].x;
+  d->y = s_vert[gi].y;
+  d->z = s_vert[gi].z * (2.0f * DON_SIZE);
+  d->u = s_vert[gi].u;
+  d->v = s_vert[gi].v;
   return s_dyn_n++;
 }
 
@@ -705,13 +705,6 @@ static uint32_t outline_color(void) {
   return k[g_tint];
 }
 
-static void to_model(GfxModelVertex* o, float x, float y, float z) {
-  o->x = x;
-  o->y = y;
-  o->z = (z - 400.0f) / (2.0f * DON_SIZE) + 0.5f;  // ModelMatrix stands the Don at z 400
-  o->u = o->v = 0.0f;
-}
-
 // Chara3D.Draw: the model's front faces (glTF winding), the face plate after the opaque parts, all
 // under the depth test.
 static void draw_model_faces(void) {
@@ -719,24 +712,25 @@ static void draw_model_faces(void) {
     for (int pi = 0; pi < g_nprim; ++pi) {
       const DonPrim* p = &g_prim[pi];
       if ((p->kind == 2) != (stage == 1)) continue;
+      const GfxModelVertex* verts = &s_vert[p->base];
       // Chara3D.ApplyFace: the face plate shows one cell of the sheet; the others repeat theirs.
-      const float mv = p->kind == 2 ? 1.0f / (float)g_face_count : 1.0f;
-      const float dv = p->kind == 2 ? (float)g_face * mv : 0.0f;
-      for (int i = 0; i < p->vcount; ++i) {
-        const int gi = p->base + i;
-        to_model(&s_mv[i], s_vx[gi], s_vy[gi], s_vz[gi]);
-        s_mv[i].u = s_vu[gi];
-        s_mv[i].v = s_vv[gi] * mv + dv;
+      if (p->kind == 2) {
+        const float mv = 1.0f / (float)g_face_count;
+        for (int i = 0; i < p->vcount; ++i) {
+          s_mv[i] = verts[i];
+          s_mv[i].v = (verts[i].v + (float)g_face) * mv;
+        }
+        verts = s_mv;
       }
       int n = 0;
       for (int t = 0; t + 2 < p->icount; t += 3) {
-        const GfxModelVertex* a = &s_mv[p->idx[t]];
-        const GfxModelVertex* b = &s_mv[p->idx[t + 1]];
-        const GfxModelVertex* c = &s_mv[p->idx[t + 2]];
+        const GfxModelVertex* a = &verts[p->idx[t]];
+        const GfxModelVertex* b = &verts[p->idx[t + 1]];
+        const GfxModelVertex* c = &verts[p->idx[t + 2]];
         if ((b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y) >= 0.0f) continue;
         for (int k = 0; k < 3; ++k) s_mi[n++] = p->idx[t + k];
       }
-      gfx_model_textured(g_tex[g_tint][p->kind], s_mv, p->vcount, s_mi, n);
+      gfx_model_textured(g_tex[g_tint][p->kind], verts, p->vcount, s_mi, n);
     }
   }
 }
@@ -745,42 +739,48 @@ static void draw_model_faces(void) {
 // turned toward the camera. The shader discards that per pixel; the normal is linear over a
 // triangle under this orthographic camera, so cutting the triangle at the same value is the same.
 static void draw_model_outline(void) {
-  int nv = 0, ni = 0;
   const int max_v = (int)(sizeof s_mv / sizeof s_mv[0]), max_i = (int)(sizeof s_mi / sizeof s_mi[0]);
+  // The model's own vertices, and after them those the cuts make.
+  int nv = g_total_verts, ni = 0;
+  memcpy(s_mv, s_line, (size_t)nv * sizeof *s_mv);
   for (int pi = 0; pi < g_nprim; ++pi) {
     const DonPrim* p = &g_prim[pi];
     if (p->kind == 2) continue;
     for (int t = 0; t + 2 < p->icount; t += 3) {
-      GfxModelVertex in[3], out[4];
-      float f[3];
-      for (int k = 0; k < 3; ++k) {
-        const int gi = p->base + p->idx[t + k];
-        to_model(&in[k], s_vx[gi] + s_ox[gi], s_vy[gi] + s_oy[gi], s_vz[gi]);
-        f[k] = s_nz[gi] - DON_OUTLINE_FACING;
-      }
-      if ((in[1].x - in[0].x) * (in[2].y - in[0].y) - (in[2].x - in[0].x) * (in[1].y - in[0].y) <= 0.0f)
+      const int at[3] = {p->base + p->idx[t], p->base + p->idx[t + 1], p->base + p->idx[t + 2]};
+      const float f[3] = {s_nz[at[0]] - DON_OUTLINE_FACING, s_nz[at[1]] - DON_OUTLINE_FACING,
+                          s_nz[at[2]] - DON_OUTLINE_FACING};
+      if (f[0] > 0.0f && f[1] > 0.0f && f[2] > 0.0f) continue;
+      const GfxModelVertex* a = &s_line[at[0]];
+      const GfxModelVertex* b = &s_line[at[1]];
+      const GfxModelVertex* c = &s_line[at[2]];
+      if ((b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y) <= 0.0f) continue;
+      if (ni + 6 > max_i || nv + 2 > max_v) break;
+      if (f[0] <= 0.0f && f[1] <= 0.0f && f[2] <= 0.0f) {
+        for (int k = 0; k < 3; ++k) s_mi[ni++] = (uint16_t)at[k];
         continue;
-      int n = 0;
+      }
+      int n = 0, out[4];
       for (int k = 0; k < 3; ++k) {
         const int j = (k + 1) % 3;
-        if (f[k] <= 0.0f) out[n++] = in[k];
+        if (f[k] <= 0.0f) out[n++] = at[k];
         if ((f[k] <= 0.0f) != (f[j] <= 0.0f)) {
           const float w = f[k] / (f[k] - f[j]);
-          out[n] = in[k];
-          out[n].x += (in[j].x - in[k].x) * w;
-          out[n].y += (in[j].y - in[k].y) * w;
-          out[n].z += (in[j].z - in[k].z) * w;
-          ++n;
+          const GfxModelVertex* from = &s_line[at[k]];
+          const GfxModelVertex* to = &s_line[at[j]];
+          GfxModelVertex* cut = &s_mv[nv];
+          *cut = *from;
+          cut->x += (to->x - from->x) * w;
+          cut->y += (to->y - from->y) * w;
+          cut->z += (to->z - from->z) * w;
+          out[n++] = nv++;
         }
       }
-      if (n < 3 || nv + n > max_v || ni + 3 * (n - 2) > max_i) continue;
-      for (int k = 0; k < n; ++k) s_mv[nv + k] = out[k];
       for (int k = 2; k < n; ++k) {
-        s_mi[ni++] = (uint16_t)nv;
-        s_mi[ni++] = (uint16_t)(nv + k - 1);
-        s_mi[ni++] = (uint16_t)(nv + k);
+        s_mi[ni++] = (uint16_t)out[0];
+        s_mi[ni++] = (uint16_t)out[k - 1];
+        s_mi[ni++] = (uint16_t)out[k];
       }
-      nv += n;
     }
   }
   gfx_model_solid(s_mv, nv, s_mi, ni, outline_color());
@@ -815,8 +815,8 @@ static void draw_painter(float dx, float alpha) {
     for (int t = 0; t < ntri; ++t) {
       for (int k = 0; k < 3; ++k) {
         const int vi = p->base + p->idx[t * 3 + k];
-        s_draw_xy[2 * n] = (x0 + s_vx[vi] + s_ox[vi]) * 0.5f;
-        s_draw_xy[2 * n + 1] = (y0 + s_vy[vi] + s_oy[vi]) * 0.5f + 2.0f;
+        s_draw_xy[2 * n] = (x0 + s_line[vi].x) * 0.5f;
+        s_draw_xy[2 * n + 1] = (y0 + s_line[vi].y) * 0.5f + 2.0f;
         ++n;
       }
     }

@@ -1,6 +1,7 @@
 // Host preview generator: renders Entry, Song Select, Play (mid-song!), and Result at 960x544.
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "game.h"
 #include "gfx.h"
@@ -44,6 +45,12 @@ static void settle(void) {
     press(0);
   }
 }
+static void tap(int x, int y) {
+  game_pointer(&game, OTPV_POINTER_DOWN, x, y);
+  press(0);
+  game_pointer(&game, OTPV_POINTER_UP, x, y);
+  press(0);
+}
 static void shot(const char* name) {
   char path[512];
   snprintf(path, sizeof path, "%s/%s", out_dir, name);
@@ -70,7 +77,7 @@ int main(int argc, char** argv) {
 
   OtpvCallbacks cb = {noop_action, NULL};
   const char* songs_dir = (argc > 5) ? argv[5] : NULL;
-  game_init(&game, songs_dir, NULL, cb);
+  game_init(&game, songs_dir, NULL, NULL, cb);
 
   // 1) Entry: the credit rows, the join, the mode list
   press(OTPV_BTN_CIRCLE);
@@ -88,20 +95,64 @@ int main(int argc, char** argv) {
   run(9);
   shot("entry_join.png");
   press(OTPV_BTN_DOWN);
-  if (game.entry_auto_mode) return 11;  // the list is not up yet
+  if (game.entry_focus) return 11;  // the list is not up yet
   run(75);
   shot("entry_open.png");
   run(40);
   shot("entry.png");
   press(OTPV_BTN_DOWN);
-  if (!game.entry_auto_mode) return 11;
+  if (game.entry_focus != 1) return 11;
   run(12);
   shot("entry_slide.png");
   run(30);
   shot("entry_auto.png");
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_DOWN);  // the end of the list
-  if (!game.entry_auto_mode) return 11;
+  if (game.entry_focus != 2) return 11;
+  run(40);
+  shot("entry_settings.png");
+  press(OTPV_BTN_CIRCLE);
+  run(15);
+  if (!game.settings_panel.open) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_RIGHT);
+  if (game.settings.audio_offset_ms != -3 || game.settings.judge_offset_ms != 1) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  shot("settings.png");
+  tap(1060, 580);  // the row's minus
   press(OTPV_BTN_UP);
+  press(OTPV_BTN_TRI);
+  if (game.settings.audio_offset_ms || game.settings.judge_offset_ms) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  press(OTPV_BTN_CROSS);
+  if (game.settings_panel.open) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  // The login panel as a player with two accounts sees it; the network stays out of this program.
+  game.login.open = 1;
+  game.login.account_count = 2;
+  snprintf(game.login.accounts[0].nickname, 64, "太鼓玩家");
+  snprintf(game.login.accounts[0].username, 64, "player_one");
+  snprintf(game.login.accounts[1].nickname, 64, "Second");
+  snprintf(game.login.accounts[1].username, 64, "second");
+  game.login.cursor = LOGIN_ACCOUNTS;
+  game.login.turned = LOGIN_ACCOUNTS;
+  game.login.shown_sec = 1;
+  shot("login.png");
+  game.login.cursor = LOGIN_ACCOUNTS + 2;
+  game.login.turned = LOGIN_NEW;
+  snprintf(game.login.message, sizeof game.login.message, "授权已过期，请重新发起。");
+  shot("login_new.png");
+  game.login.stage = LOGIN_WAITING;
+  game.login.login.state = ONLINE_LOGIN_CODE;
+  snprintf(game.login.login.user_code, sizeof game.login.login.user_code, "ABCD2345");
+  qr_encode(&game.login.qr, "https://sso.ourtaiko.org/game/authorize/?code=ABCD2345");
+  shot("login_code.png");
+  game.login.stage = LOGIN_ASK_SAVE;
+  game.login.save = 1;
+  game.login.login.who = game.login.accounts[0];
+  shot("login_save.png");
+  memset(&game.login, 0, sizeof game.login);
+  press(OTPV_BTN_UP);
+  press(OTPV_BTN_UP);
+  if (game.entry_focus) return 11;
   run(40);
 
   // Entry -> song select: the root's folders, in and out of one, then a song.
@@ -152,6 +203,54 @@ int main(int argc, char** argv) {
   if (game.wheel.focused != first) return 5;
   run(60);
   shot("select.png");
+
+  // A search from this folder: the dialog, a keyword, its results, and back.
+  {
+    const int source = game.wheel.open[0], home = wheel_current_folder(&game.wheel);
+    for (int guard = 0; guard < 400 && wheel_focus(&game.wheel)->kind != WHEEL_SEARCH; ++guard) press(OTPV_BTN_LEFT), run(8);
+    if (wheel_focus(&game.wheel)->kind != WHEEL_SEARCH) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
+    run(40);
+    shot("search_board.png");
+    press(OTPV_BTN_CIRCLE);
+    run(15);
+    if (!game.search.open) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
+    press(OTPV_BTN_UP);  // it opens on the difficulty
+    press(OTPV_BTN_CIRCLE);
+    if (!game.search.typing) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
+    game_typed(&game, " ");
+    game_typed(&game, NULL);
+    press(OTPV_BTN_DOWN);
+    for (int i = 0; i < 4; ++i) press(OTPV_BTN_RIGHT);
+    if (game.search.query.difficulty != 4) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
+    shot("search.png");
+    for (int guard = 0; guard < 8 && game.search.row != SEARCH_ROW_APPLY; ++guard) press(OTPV_BTN_DOWN);
+    press(OTPV_BTN_CIRCLE);
+    if (game.search.open || !game.searching || !game.found_count) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
+    run(60);
+    shot("search_results.png");
+    // A finger drags the wheel a few rows, throws it, and stops it.
+    const int from = game.wheel.focused;
+    game_pointer(&game, OTPV_POINTER_DOWN, 960, 800);
+    for (int i = 1; i <= 12; ++i) {
+      game_pointer(&game, OTPV_POINTER_MOVE, 960, 800 - 40 * i);
+      press(0);
+      if (i == 6) shot("swipe.png");
+    }
+    game_pointer(&game, OTPV_POINTER_UP, 960, 320);
+    run(120);
+    if (wheel_swiping(&game.wheel) || (game.wheel.count > 3 && game.wheel.focused == from)) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 18;
+    shot("swiped.png");
+    for (int i = 0; i < 2 && game.searching; ++i) press(OTPV_BTN_CROSS), run(20);  // the source, then the results
+    if (game.searching || wheel_focus(&game.wheel)->kind != WHEEL_SEARCH || game.wheel.open[0] != source) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
+    run(40);
+    shot("search_left.png");
+    if (wheel_current_folder(&game.wheel) != home && wheel_current_folder(&game.wheel) != source) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
+    for (int guard = 0; guard < 400 && (wheel_focus(&game.wheel)->kind != WHEEL_SONG); ++guard) {
+      press(wheel_focus(&game.wheel)->kind == WHEEL_FOLDER ? OTPV_BTN_CIRCLE : OTPV_BTN_RIGHT);
+      run(20);
+    }
+    run(60);
+  }
 
   // the courses of the song
   press(OTPV_BTN_CIRCLE);
@@ -282,7 +381,7 @@ int main(int argc, char** argv) {
     const OtpvGame settled = game;
     game = filling;
     press(OTPV_BTN_CIRCLE);
-    if (!game.res_seq.message_done || game.cover || game.screen != OTPV_SCREEN_RESULT) return 15;
+    if (!game.res_seq.message_done || game.cover || game.screen != OTPV_SCREEN_RESULT) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 15;
     run(60);
     shot("result_skip.png");
     // A play by hand that failed with a new best: its bubble, its plate and its timing page.
@@ -305,7 +404,21 @@ int main(int argc, char** argv) {
     shot("result_failed.png");
     press(OTPV_BTN_RIGHT);
     run(15);
+    double sum = 0;
+    for (int i = 0; i < 200; ++i) sum += game.hit_offsets[i];
+    calibration_begin(&game.calibration, &game.played, 200, sum / 200);
     shot("result_timing.png");
+    const int suggested = calibration_recommended(&game.calibration, CALIBRATE_JUDGE);
+    press(OTPV_BTN_SQUARE);
+    if (!suggested || game.settings.judge_offset_ms != suggested) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 19;
+    press(OTPV_BTN_SQUARE);  // once a play
+    tap(272, 904);
+    if (game.settings.judge_offset_ms != suggested || !game.settings.audio_offset_ms) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 19;
+    shot("result_adjusted.png");
+    memset(&game.settings, 0, sizeof game.settings);
+    rating_open(&game.rating, game.songs[game.sel_song].title);
+    press(OTPV_BTN_RIGHT);
+    shot("rating.png");
     game = settled;
     press(OTPV_BTN_LEFT);
     run(15);

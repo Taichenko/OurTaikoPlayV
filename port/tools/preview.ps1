@@ -3,13 +3,13 @@ $ErrorActionPreference='Stop'
 $port=(Resolve-Path "$PSScriptRoot/..").Path
 $src="$port/app/src"
 New-Item -ItemType Directory -Force $Out | Out-Null
-$objects=foreach($name in 'game','main_host','gfx_soft','skin','stage','otanim','don3d','branch','wheel','lumen','result_seq','ui_font') {
+$objects=foreach($name in 'game','main_host','gfx_soft','skin','stage','otanim','don3d','branch','wheel','lumen','result_seq','ui_font','panel','search','settings','prompts','login','qr') {
   $obj="$Out/$name.o"
   gcc -O2 "-I$src" -c "$src/$name.c" -o $obj
   if ($LASTEXITCODE) {throw "gcc: $name"}
   $obj
 }
-g++ -std=c++17 -O2 "-I$port/src/tja" "-I$src" "$src/songlib.cpp" "$port/src/tja/tja.cpp" @objects -lz -o "$Out/preview.exe"
+g++ -std=c++17 -O2 "-I$port/src/tja" "-I$src" "$src/songlib.cpp" "$src/online.cpp" "$src/json.cpp" "$src/net_none.cpp" "$port/src/tja/tja.cpp" @objects -lz -o "$Out/preview.exe"
 if ($LASTEXITCODE) {throw 'preview link failed'}
 & "$Out/preview.exe" $Out "$Assets/skin" "$Assets/fonts" "$Assets/stage" $Songs
 if ($LASTEXITCODE) {throw "preview test failed: $LASTEXITCODE"}

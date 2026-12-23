@@ -9,16 +9,17 @@
 
 ## 已实现
 
-- **完整流程**：Entry → 歌曲选择 → 演奏（Loading 幕布、暂停菜单）→ 结算（评级、真打/达人、
+- **完整流程**：Entry（含扫码登录）→ 歌曲选择（搜索、触摸滑动）→ 演奏（Loading 幕布、暂停菜单）→ 结算（评级、真打/达人、
   ScoreRank 入场、结算演出）。
 - **演奏**：TJA 解析（`port/src/tja`，C++17 无平台依赖）、音符 / 连打 / 气球 / 大玉 / 分支谱面、
   灵魂槽与 Shinuchi 计分、判定、连击、分数、早/晚显示、Modifier 徽章、Drumroll 计数、
   SoulGauge 的 CellFade / Rainbow / GaugeHitEffect / GOGO 火等效果。
 - **3D Don**：`cos/0.glb` 的 1849 顶点蒙皮 + 19 段演奏动作（`don_bake.py` 烘成 60 fps 蒙皮矩阵），
   实现 `Chara3D` 的动作状态机与 `DonLaneDriver` 的 GOGO / 满槽 / 过线 / Miss / 连击 /
-  气球 / 大玉 反应；CPU 蒙皮 + 画家算法三角形（缺 z-buffer，用自适应细分近似深度测试）。
+  气球 / 大玉 反应；入口、选曲、结算也用它。CPU 蒙皮，画进带深度测试和 4 倍采样的离屏目标。
 - **舞台与 HUD**：`.otanim`（`otanim.c`）子帧插值、Header / Scene / Clear / Footer / Crowd /
   Renda / Dancers 等阶段动画；演奏页各视图基本按上游 prefab / 动画曲线逐项复刻。
+- **在线曲库**：列出、试听、下载并演奏 net.ourtaiko.org 的谱面；下载过的可以离线玩。
 - **输入 / 音频**：Vita 按键与触摸、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
 
 详细逐轮保真记录（含上游源码依据、对比截图、测试结果与 VPK 快照）见
@@ -45,7 +46,7 @@
 git clone --recurse-submodules https://github.com/OurTaiko/OurTaikoPlay.git ref/OurTaikoPlay
 git -C ref/OurTaikoPlay lfs pull
 git -C ref/OurTaikoPlay submodule foreach --recursive "git lfs pull"
-vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2
+vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2 curl openssl-1.1.1 zstd
 ```
 
 素材和构建产物都写到 `build/`（已被 git 忽略）。上游或素材放在别处时，设置环境变量
@@ -58,6 +59,7 @@ port/scripts/build-mac.sh            # 首次会自动准备素材；加 --asset
 ```
 
 产物是 `build/vita/OurTaikoPlayV.vpk`。VitaSDK 默认取 `~/vitasdk`，Python 依赖与 CMake 装在 `build/venv`。
+在 Vita3K 里运行和计时用 `port/scripts/run-vita3k-mac.sh`，见 [`docs/BUILD_ENV.md`](docs/BUILD_ENV.md) 第 7 节。
 
 ### Windows
 
@@ -83,10 +85,9 @@ cmake --build build/vita
 
 ## 已知限制
 
-- 无 z-buffer / MSAA：3D Don 用三角形细分 + 深度偏移的画家算法近似（轮廓 pass 用顶点法线外扩），
-  与源渲染在遮挡细节、边缘抗锯齿上有差异。
-- 只接了演奏页的 3D Don；入口 / 选曲 / 结算的 Don 未接；FullCombo 结尾动作、金色满槽 tint 未做。
-- 真机性能以 `OTPV_PERF fps10=…` 日志为准（CPU 蒙皮 + 约 4.7k–8.1k painter 三角形/帧）。
+- 没有双人模式（PS Vita 不适合，已决定不做）；没有段位、对战、故事模式。
+- 在线部分不上传成绩；MP3 歌曲不能播放；不显示封面、歌词和影片。
+- 只在 Vita3K 和主机预览里验证过，没有真机数据。真机性能以 `OTPV_PERF fps10=…` 日志为准。
 
 ## 致谢
 

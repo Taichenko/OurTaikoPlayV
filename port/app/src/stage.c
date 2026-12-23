@@ -257,6 +257,37 @@ void stage_shutdown(void) {
   g_dn_active = 0;
 }
 
+int stage_load_step(void) {
+  if (!g_dir[0]) return 0;
+  if (!g_tried_header) {
+    g_header = otanim_load(g_dir, "header/common_0", "normal");
+    g_tried_header = 1;
+  } else if (!g_tried_header_clear) {
+    g_header_clear = otanim_load(g_dir, "header/common_0", "clear");
+    g_tried_header_clear = 1;
+  } else if (!g_tried_scene) {
+    g_scene = otanim_load(g_dir, "scene/common_0", "normal");
+    g_tried_scene = 1;
+  } else if (!g_tried_scene_clear) {
+    g_scene_clear = otanim_load(g_dir, "clear/common_0", "clear");
+    g_tried_scene_clear = 1;
+  } else if (!g_dn_ready) {
+    dn_load_rigs();
+  } else if (!g_tried_footer) {
+    g_footer = otanim_load(g_dir, "footer/common_0", "normal");
+    g_tried_footer = 1;
+  } else if (!g_crowd_tried) {
+    g_crowd_full = otanim_load(g_dir, "crowd/common_0", "full");
+    g_crowd_release = otanim_load(g_dir, "crowd/common_0", "release");
+    g_crowd_tried = 1;
+  } else if (!g_renda_tried) {
+    renda_load();
+  } else {
+    return 0;
+  }
+  return 1;
+}
+
 void stage_draw(double seconds, double bpm, double gauge_ratio) {
   stage_draw_ex(seconds, bpm, gauge_ratio, 0.0f, 0, 0);
 }
@@ -267,6 +298,7 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
   if (clear_alpha < 0.0f) clear_alpha = 0.0f;
   if (clear_alpha > 1.0f) clear_alpha = 1.0f;
   g_renda_now = seconds;
+  while (stage_load_step()) {}  // the loading screen has usually done it
 
   // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
   if (g_picture) {
@@ -278,16 +310,8 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
   }
 
   // Header band (1920x276 design = screen 0,2 960x138). StageBandView.cs keeps the normal layers
-  // and the clear overlay resident from Use(): both clips of header/common_0 load once at song
-  // start (behind the intro curtain), so crossing the clear line never parses a file mid-frame.
-  if (!g_tried_header) {
-    g_header = otanim_load(g_dir, "header/common_0", "normal");
-    g_tried_header = 1;
-  }
-  if (!g_tried_header_clear) {
-    g_header_clear = otanim_load(g_dir, "header/common_0", "clear");
-    g_tried_header_clear = 1;
-  }
+  // and the clear overlay resident from Use(): stage_load_step has loaded both clips of
+  // header/common_0, so crossing the clear line never parses a file mid-frame.
   // StageBandView: the header set common_0 is syncClear=true (catalog.json), so its clear clip
   // stays in phase with the normal layers -- both sample at Seconds, not from the clear start.
   // The normal layers hide once the clear overlay is fully opaque.
@@ -302,14 +326,6 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
   // with the player's clear flag; StageBandView replaces the normal clip with the clear file's
   // "clear" clip (clear/common_0.otanim) over the same 0.25 s fade. common_0 has no syncClear,
   // so the clear clip runs from its own start (ClearSeconds) and restarts after a full fade-out.
-  if (!g_tried_scene) {
-    g_scene = otanim_load(g_dir, "scene/common_0", "normal");
-    g_tried_scene = 1;
-  }
-  if (!g_tried_scene_clear) {
-    g_scene_clear = otanim_load(g_dir, "clear/common_0", "clear");
-    g_tried_scene_clear = 1;
-  }
   if (!g_picture && g_scene && clear_alpha < 1.0f)
     otanim_draw(g_scene, seconds, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f);
   if (!g_picture && g_scene_clear && clear_alpha > 0.0f)
@@ -333,7 +349,6 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
 
   // Dancers (DancerTroupeView.cs): CountFor(gauge relative to the clear line, clear). The
   // troupe's own clock only runs forward; a song restart (seconds jumps back) builds it anew.
-  if (!g_dn_ready) dn_load_rigs();
   if (g_dn_members > 0) {
     const float g = (float)gauge_ratio;
     const int want = is_clear ? 5
@@ -352,20 +367,11 @@ void stage_draw_ex(double seconds, double bpm, double gauge_ratio, float clear_a
   }
 
   // Footer sparkles over the scene (LOWER)
-  if (!g_tried_footer) {
-    g_footer = otanim_load(g_dir, "footer/common_0", "normal");
-    g_tried_footer = 1;
-  }
   if (g_footer) otanim_draw(g_footer, seconds, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f);
 
   // Crowd (StageView: crowd.Cleared = GaugeFull; Bpm = bpm>0?bpm:120; StageBandView's release
   // path): the full clip plays on the beat count while the gauge is full; leaving full resets the
   // beats and plays "release" while the beat counter has not passed the release clip's length.
-  if (!g_crowd_tried) {
-    g_crowd_full = otanim_load(g_dir, "crowd/common_0", "full");
-    g_crowd_release = otanim_load(g_dir, "crowd/common_0", "release");
-    g_crowd_tried = 1;
-  }
   {
     double delta = 0.0;
     if (!isnan(g_crowd_prev_s) && seconds > g_crowd_prev_s) delta = seconds - g_crowd_prev_s;

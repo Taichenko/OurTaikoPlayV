@@ -1038,3 +1038,76 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 难度选择里 × 直接回到轮盘；音色只有太鼓和静音；旧存档没有良 / 可 / 不可数。
 - 过长文字上游只横向压扁，这里等比缩小（vita2d 字体不能单独缩放横向）；半透明描边文字略偏暗。
 - vita2d 按字而不按字号存字形：先以小字号出现过的字，放大后会发虚。要彻底解决得自己写字形缓存。
+
+## 搜索、触摸滑动、登录、在线曲库、评分询问、偏移校准与 Vita3K 实测（2026-12-23 04:1x，macOS）
+
+这一轮第一次在 Vita3K 里跑通了整个流程。没有真机。双人界面按决定不做，过长文字保持等比缩小（也是决定，不再算差异）。
+
+### 上游依据
+- 偏移校准：`Core/TimingCalibration.cs` 14–49（修正量是平均偏差的一半，A / B 各只能应用一次）、`PlaySettings` 的两个偏移。
+- 评分询问：`Scenes/ResultScene.Rating.cs` 34–80（只有在线谱面、且这个账号还没有评过才问）、`Scenes/ChartRatingPrompt.cs`、
+  `Online/OnlineClient.Votes.cs` 53。
+- 搜索：`SongSearchQuery` / `SongSearchOrder`（难度、星级、三种排序）、`Scenes/SongSearchView.cs`。
+- 触摸滑动：`Scenes/SongSelectScene.Swipe.cs`（逐行跟手、惯性、停下时对齐）。
+- 登录：`Core/LoginPanelFlow.cs` 19–42、`Scenes/LoginPanel.cs` 546–564（面板与账号环的尺寸）、`Core/QrCode.cs`、
+  `Online/OurTaikoAccounts.cs`、`Scenes/PlateUi.cs`。
+- 在线曲库：`Online/OnlineClient*.cs`、`Online/PlayableTja.cs`、`Online/Distribution.cs`；过场至少 2 秒取自 `SongLoadingScene`。
+
+### 改动
+- 结算页：△ 应用音频偏移 A，□ 应用判定偏移 B；入口新增“游戏设置”，只有这两个偏移。
+- 结算后对在线谱面弹出评分询问；本地谱面不弹。
+- 选曲：搜索 / 排序板和对话框（关键词用系统键盘）；上下滑动轮盘，点按歌曲板。
+- 入口：账号面板，访客、本机账号、扫码登录新账号。授权在玩家自己的手机上完成，本机不输入密码。
+- 在线曲库：OurTaiko Database 与 OurTaiko Fanmade 的列表、试听、下载与演奏；下载过的歌留在存储卡，断网也能玩。
+- 新模块：`net.cpp`、`net_crypto.cpp`、`online.cpp`、`json.cpp`、`qr.c`、`login.c`、`search.c`、`settings.c`、`prompts.c`、`panel.c`、
+  `keyboard_vita.c`、`bench_vita.c`。Windows 主机预览用 `net_none.cpp` 代替联网部分（没有在 Windows 上跑过）。
+- 去掉入口的“双人游玩”一行。
+
+### Vita3K 暴露的问题（真机上前两条同样会出错）
+- `std::mutex` 从来没有真正上锁：libstdc++ 靠弱符号 `pthread_cancel` 判断有没有线程，静态链接不会把它带进来。链接时强制引入。
+- 贴图在 GPU 还在读的时候就被释放，开场幕布结束时崩溃。现在延后 4 帧再释放。
+- 演奏中第一次用到的图片现场解码，会卡一下。现在在过场里逐帧预读约 94 张图和舞台动画，读完才开始。
+- 只在 Vita3K 出现：它的 `sceNetInetPton` 对域名返回错误值，curl 误当成 IP，HTTPS 证书校验失败。包装了 `inet_pton`。
+
+### 性能
+`port/scripts/run-vita3k-mac.sh` 按 Vita 的分辨率、垂直同步和高精度设置启动 Vita3K；`--bench` 按脚本自动操作并记录每帧 CPU 时间，
+`--slow` 只用 Mac 的能效核。基准程序同时测出 CPU 与 444 MHz Cortex-A9 的速度比：默认约 2.7–4.8 倍，`--slow` 约 0.75–1.5 倍（有波动）。
+
+每帧 CPU 时间中位数（更新 / Don / 绘制，ms）：
+
+| 画面 | 优化前，默认 | 优化后，默认 | 优化后，`--slow` |
+|---|---|---|---|
+| 选曲 | 0.03 / 2.10 / 2.60 | 0.03 / 1.83 / 1.62 | 0.20 / 7.20 / 4.15，合计 11.4 |
+| 演奏 | 0.02 / 1.83 / 1.81 | 0.02 / 1.60 / 1.34 | 0.13 / 3.96 / 4.47，合计 8.6 |
+| 结算 | 0.01 / 2.25 / 1.12 | 0.01 / 1.89 / 0.98 | 没有跑到 |
+
+- 默认速度下各画面约 60 fps。`--slow` 的 CPU 时间低于 16.7 ms 的一帧预算，但它的帧率（7–13 fps）不能参考：模拟器自己的 GPU 转译也被拖慢了。
+- 两次相同的运行之间，Don 一项会差到 0.5 ms 左右，小于这个数的变化不能当真。
+- 做法：Don 的蒙皮按骨骼组合并矩阵，顶点不再来回复制；一段文字连同八次描边合成一次绘制（原来一个字九次）；皮肤图片按哈希查找；
+  `.otanim` 只读需要的剪辑，并以压缩形式留在内存（演奏时堆内存 49.4 → 约 40 MB）。
+- 这些不是真机数字：GPU、存储卡和内存带宽都是 Mac 的。
+
+### 验证
+- 在 Vita3K 里自动跑完：入口 → 账号面板 → 自动演奏 → 在线曲库（3007 首的 Database）→ 下载 → 演奏 → 结算 → 回到选曲。
+  结算 1000480，良 141、可 0、不可 0、连打 22、最大连击 141。画面人工看过。扫码页显示了二维码和验证码；搜索对话框能弹出键盘。
+- 单元测试（AddressSanitizer）：`wheel_test` 78 项、`online_test` 70 项、`result_seq_test` 38 项、`branch_test`、`note_kinds_test`（含 IrohaUta）、
+  `ui_font_test`、`don_scene_test` 全过。
+- 主机 preview `build/verify42`，57 张。与优化前的 `build/verify40` 相比，Don 的优化使 43 张图有个别像素（每张最多 7 个，相差不超过 16）不同，来自浮点舍入；
+  其余优化没有改变任何像素。
+- AUTO 回归不变：TEST PULSE `score=1000900 good=131 ... rolls=53 max_combo=131`；文件夹测试曲库 `score=1000230 good=77 ... max_combo=77`；
+  都是 `Result -> wheel OK`。456 良的基准谱面仍不在这台 Mac 上。
+- VPK：**64,581,894 字节，SHA-256 `399a19e5ab5104f313fd84b1a786497a3d82dfb84dc5dbf7902d9491a142d9e9`**，719 条目。已装进 Vita3K 并启动，安装后的 `eboot.bin` 与 VPK 内的 SHA-256 一致
+  （`cf05690210c1ba03e46d2ab6123dd6146214c9b2eba61fa34086d418279bc8dd`）。
+
+### 没有验证
+- 登录只走到显示二维码，没有人授权过；授权之后的步骤只有对着假服务器的单元测试。
+- 没有向服务器投过票；评分询问在主机上看过，提交只在单元测试里跑过。
+- 键盘输入文字后搜索：Vita3K 里只看到键盘弹出，没有自动输入；搜索本身由单元测试和主机 preview 覆盖。
+
+### 仍存差异
+- 登录只有扫码一种方式；账号环用首字母代替 Don 立绘。
+- 不显示封面（WebP）、头像、影片、歌词；MP3 歌曲（Fanmade 847 首中 38 首）提示无法解码。成绩不上传。
+- 设置只有两个偏移，上游的设置页大得多；面板没有背景模糊。
+- 账号文件用 OpenPsId 加密。Vita3K 没有实现这个接口，在模拟器里等于没有绑定本机。
+- 仍有的停顿（默认速度下测得）：进入选曲和入口的第一帧约 0.45 s（在遮罩后面）；第一次显示某个分类 20–50 ms；难度面板约 80–110 ms；
+  演奏结束时第一张结尾图约 40 ms。真机会更长。

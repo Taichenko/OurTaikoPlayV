@@ -5,6 +5,10 @@
 #include "branch.h"
 #include "result_seq.h"
 #include "wheel.h"
+#include "settings.h"
+#include "search.h"
+#include "login.h"
+#include "prompts.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT } OtpvMusic;
 
@@ -94,6 +98,7 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_RESULT_SUCCESS,
   OTPV_ACT_SFX_VOICE_RESULT_PERFECT,
   OTPV_ACT_STOP_COUNT_LOOP,
+  OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
 } OtpvActionType;
 
 typedef struct {
@@ -115,11 +120,16 @@ typedef struct {
   OtpvScreen screen;
   float time_sec;
 
-  // Library
-  OtpvSongEntry songs[OTPV_MAX_SONGS];
-  int song_count;
+  // Library: the songs of the device, then the online servers' (online.h) once their lists are here.
+  OtpvSongEntry* songs;
+  int song_count, local_songs;
   OtpvFolder folders[OTPV_MAX_FOLDERS];
-  int folder_count;
+  int folder_count, local_folders;
+  int* local_lists;
+  OnlineLibrary* online;
+  char scores_path[256], settings_path[256];
+
+  OtpvSettings settings;
   int sel_song;       // the song whose courses were last opened
   int sel_course;     // index into its courses
 
@@ -131,14 +141,33 @@ typedef struct {
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
   int jacket_song, jacket_shown;  // the song whose picture is wanted, and the one drawn (-1: none)
   float jacket_alpha;
-  int table_folder;   // the folder the score table counts, -1 before the first
+  int table_folder;   // the folder the score table counts, OTPV_MAX_FOLDERS for all, -1 before the first
   int table_counts[10];
   float table_alpha;
   int best_song;      // whose best scores are listed, -1 for none
   double best_since;
 
+  // Search (SongSelectManager.Search): the wheel shows its results instead of the library.
+  SearchPanel search;
+  int searching;
+  SearchQuery query;
+  int search_scope, search_home;  // the source searched and the folder that was open, -1 for none
+  OtpvFolder* found_folders;
+  int* found_songs;
+  int found_count;
+
+  // The finger on the screen, in design px.
+  struct {
+    int down, dragging, spent;  // spent: this touch stopped the wheel and is no tap
+    int start_x, start_y, x, y;
+  } pointer;
+
   // Entry menu
-  int entry_auto_mode;     // the board in focus: 0 plays, 1 lets AUTO play
+  int entry_focus;         // the board in focus: 0 plays, 1 lets AUTO play, 2 the settings
+  int entry_auto_mode;
+  LoginPanel login;
+  SettingsPanel settings_panel;
+  char player_name[64];    // the account's, "" for a guest
   int entry_joined;
   double entry_ms;         // the scene's clock; the times below are on it, -1 before they come
   double entry_joined_at, entry_shown_at, entry_selected_at;
@@ -147,7 +176,7 @@ typedef struct {
     float from[2], to[2];  // its slide between list slots
     double slide_at, open_at;
     int opening;
-  } entry_board[2];
+  } entry_board[3];
 
   // SceneSwitcher's cover between scenes: 0 none, 1 closing, 2 opening. No input while it is up.
   int cover;
@@ -187,6 +216,10 @@ typedef struct {
   int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
   float opt_nudge_timer; // counts down from 0.25s
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
+  int loading_step;      // how many of the play screen's pictures are in, -1 once all are
+  int loading_files;     // an online song's: 0 none to wait for, 1 on their way
+  float loading_error;   // seconds a failure has been shown, -1 for none
+  char loading_status[192];
   float intro_curtain_t; // SongTransition opening half over the play scene
   int intro_curtain;
   int ending_active;     // EndingView clip over the stopped play screen
@@ -278,6 +311,9 @@ typedef struct {
   // Timing offset diagnostics (for ResultAnalysisView TimingPage)
   double offset_sum;
   int offset_count;
+  OtpvSettings played;       // the offsets this play ran with
+  TimingCalibration calibration;
+  int calibration_failed[2];  // the setting could not be saved
   float hit_offsets[4096];
   int hit_offset_count;      // every judged press, 不可 too
 
@@ -292,11 +328,15 @@ typedef struct {
   int res_high_diff;   // ScoreDifference shown by the high-score plate (0 = no record)
   int res_page;       // 0 = 成绩, 1 = 判定详情
   float res_page_t;   // transition progress 0..1
+  RatingPrompt rating;
+  int rating_due;     // the play was a record on an online chart, and nothing was asked yet
 
   // What the caller should be playing: the menus' music and song select's preview.
   int music;           // OtpvMusic
   int music_muted;
   int preview_song;    // a song, or -1
+  char preview_path[256];
+  double preview_start;
 
   // Set by the caller before each game_update: the buttons held down, and whether the voice of
   // Entry's join or of a decided song still plays.
@@ -307,14 +347,20 @@ typedef struct {
   OtpvCallbacks cb;
 } OtpvGame;
 
-void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, OtpvCallbacks cb);
+// NULL paths keep the scores and settings in memory.
+void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
+               OtpvCallbacks cb);
 void game_fini(OtpvGame* g);
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed_mask);
 // Call before game_render, outside the frame's GPU scene: draws what has a target of its own.
 void game_prepare(const OtpvGame* g);
 void game_render(const OtpvGame* g);
-void game_touch(OtpvGame* g, int design_x, int design_y);
+// The front touch panel's first finger, in design px.
+typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
+void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);
+// The keyboard OTPV_ACT_TYPE_KEYWORD asked for is gone; NULL when it was cancelled.
+void game_typed(OtpvGame* g, const char* text);
 
 // Helpers for host preview & result formatting
 const char* game_rank_name(int rank);

@@ -33,19 +33,9 @@ int wheel_in_folder(const Wheel* w, int folder, int outer) {
   return 0;
 }
 
-int wheel_folder_songs(const Wheel* w, int folder) {
-  int n = 0;
-  for (int i = 0; i < w->song_count; ++i) n += wheel_in_folder(w, w->songs[i].folder, folder);
-  return n;
-}
+int wheel_folder_songs(const Wheel* w, int folder) { return w->totals[folder]; }
 
-int wheel_current_folder(const Wheel* w) { return w->open_count ? w->open[w->open_count - 1] : 0; }
-
-static int own_songs(const Wheel* w, int folder) {
-  int n = 0;
-  for (int i = 0; i < w->song_count; ++i) n += w->songs[i].folder == folder;
-  return n;
-}
+int wheel_current_folder(const Wheel* w) { return w->open_count ? w->open[w->open_count - 1] : -1; }
 
 static int is_open(const Wheel* w, int folder) {
   for (int i = 0; i < w->open_count; ++i)
@@ -66,13 +56,22 @@ static int find_board(const Wheel* w, int kind, int folder, int song) {
   return -1;
 }
 
+// The board of a song, first of all in the innermost open folder: a playlist's songs are in other
+// folders too.
+static int find_song(const Wheel* w, int song) {
+  if (w->open_count) {
+    const int at = find_board(w, WHEEL_SONG, w->open[w->open_count - 1], song);
+    if (at >= 0) return at;
+  }
+  for (int i = 0; i < w->count; ++i)
+    if (w->boards[i].kind == WHEEL_SONG && w->boards[i].song == song) return i;
+  return -1;
+}
+
 // The first back board of the innermost open folder, where its own board was.
 static int anchor_of(const Wheel* w, int folder) { return find_board(w, WHEEL_BACK, folder, 0); }
 
 // ---------------------------------------------------------------- building the wheel
-
-static WheelBoard g_before[WHEEL_MAX];
-static int g_before_count;
 
 static void add_board(Wheel* w, int kind, int folder, int ordinal, int song, int genre) {
   if (w->count >= WHEEL_MAX) return;
@@ -83,6 +82,7 @@ static void add_board(Wheel* w, int kind, int folder, int ordinal, int song, int
   b->ordinal = ordinal;
   b->song = song;
   b->genre = genre;
+  b->born = w->change;
   b->move_start = b->open_start = b->close_start = b->fade_start = -1;
   b->fade_from = b->fade_to = 1;
 }
@@ -95,7 +95,7 @@ static void add_contents(Wheel* w, int folder) {
   int subs = 0;
   for (int f = 0; f < w->folder_count; ++f) subs += w->folders[f].parent == folder;
   // A folder of songs alone draws one of them.
-  const int random = !subs && own_songs(w, folder) > 1;
+  const int random = !subs && w->folders[folder].song_count > 1;
   int placed = 0;
   // Only the innermost open folder carries back boards: its first, then one before every seventh.
 #define BEFORE_BOARD()                                                                         \
@@ -106,15 +106,20 @@ static void add_contents(Wheel* w, int folder) {
     }                                                                                          \
     ++placed;                                                                                  \
   } while (0)
+  // A source starts with a search of it alone; a search's results have none.
+  if (w->folders[folder].parent < 0 && !w->searching) {
+    BEFORE_BOARD();
+    add_board(w, WHEEL_SEARCH, folder, 0, -1, genre);
+  }
   for (int f = 0; f < w->folder_count; ++f) {
     if (w->folders[f].parent != folder) continue;
     BEFORE_BOARD();
     add_folder(w, f);
   }
-  for (int i = 0; i < w->song_count; ++i) {
-    if (w->songs[i].folder != folder) continue;
+  for (int i = 0; i < w->folders[folder].song_count; ++i) {
+    const int song = w->folders[folder].songs[i];
     BEFORE_BOARD();
-    add_board(w, WHEEL_SONG, folder, 0, i, w->songs[i].genre_frame);
+    add_board(w, WHEEL_SONG, folder, 0, song, w->songs[song].genre_frame);
   }
   if (placed % BACK_EVERY == 0) BEFORE_BOARD();  // the loop runs once past the last board
 #undef BEFORE_BOARD
@@ -130,7 +135,7 @@ static int same_board(const WheelBoard* a, const WheelBoard* b) {
 }
 
 // SongSelectManager.Rebuild: every folder at the root, an open one as its block, then the root's
-// back board while nothing is open. A board that was on the wheel keeps its motion.
+// search and back boards while nothing is open. A board that was on the wheel keeps its motion.
 static void rebuild(Wheel* w) {
   static WheelBoard old[WHEEL_MAX];
   const int old_count = w->count;
@@ -138,13 +143,23 @@ static void rebuild(Wheel* w) {
   w->count = 0;
   for (int f = 0; f < w->folder_count; ++f)
     if (w->folders[f].parent < 0) add_folder(w, f);
+  if (!w->open_count || w->searching) add_board(w, WHEEL_SEARCH, -1, 0, -1, 0);
   if (!w->open_count) add_board(w, WHEEL_BACK, -1, 0, -1, 0);
-  for (int i = 0; i < w->count; ++i)
-    for (int k = 0; k < old_count; ++k)
-      if (same_board(&w->boards[i], &old[k])) {
-        w->boards[i] = old[k];
-        break;
-      }
+  // The boards kept are in the same order as before, so the next match is mostly the next one.
+  char listed[OTPV_MAX_FOLDERS] = {0};
+  for (int k = 0; k < old_count; ++k)
+    if (old[k].kind == WHEEL_SONG) listed[old[k].folder] = 1;
+  int next = 0;
+  for (int i = 0; i < w->count; ++i) {
+    if (w->boards[i].kind == WHEEL_SONG && !listed[w->boards[i].folder]) continue;
+    for (int n = 0; n < old_count; ++n) {
+      const int k = (next + n) % old_count;
+      if (!same_board(&w->boards[i], &old[k])) continue;
+      w->boards[i] = old[k];
+      next = (k + 1) % old_count;
+      break;
+    }
+  }
 }
 
 // ---------------------------------------------------------------- motion
@@ -176,7 +191,7 @@ static double board_frame(WheelBoard* b, int focused, double now) {
 }
 
 // The focused board leaves: select_off from where it is, not from fully open.
-static void close_board(WheelBoard* b, double now) {
+static void close_board(Wheel* w, WheelBoard* b, double now) {
   const double open = open_amount(b, board_frame(b, 1, now));
   b->open_start = b->close_start = -1;
   if (open <= 0) return;
@@ -185,6 +200,7 @@ static void close_board(WheelBoard* b, double now) {
   while (frame < from + span && open_amount(b, frame) > open) frame += 0.25;
   // A start before the scene's first moment would read as "not closing".
   b->close_start = fmax(0, now - (frame - from) / 0.06);
+  w->closing_until = now + CLOSE_MS;
 }
 
 static void open_focused(Wheel* w, double hold, double now) {
@@ -203,13 +219,27 @@ static void move_board(WheelBoard* b, double position, double cross, double ms, 
   b->move_ms = ms;
 }
 
+// Where the board's slide has it.
+static void slide(WheelBoard* b, double now) {
+  if (b->move_start < 0) return;
+  const double p = cubic_out((now - b->move_start) / b->move_ms);
+  b->position = b->move_from + (b->move_to - b->move_from) * p;
+  b->cross = b->cross_from + (b->cross_to - b->cross_from) * p;
+  if (now - b->move_start >= b->move_ms) b->move_start = -1;
+}
+
+// Rows from the focus, the short way round.
+static double row_of(const Wheel* w, int i) {
+  const double row = i - w->focused;
+  return row > w->count / 2.0 ? row - w->count : row < -w->count / 2.0 ? row + w->count : row;
+}
+
 // Navigator::set_positions
 static void set_positions(Wheel* w, int snap, double ms, double now) {
   for (int i = 0; i < w->count; ++i) {
     WheelBoard* b = &w->boards[i];
-    double offset = i - w->focused;
-    if (offset > w->count / 2.0) offset -= w->count;
-    else if (offset < -w->count / 2.0) offset += w->count;
+    slide(b, w->updated_at);  // the far ones have not been looked at since
+    const double offset = row_of(w, i);
     const double position = CENTRE_Y + offset * ROW_PITCH, cross = CENTRE_X + offset * ROW_CURVE;
     // A board that goes round the wheel appears at the other end.
     const double moved = fabs(position - b->position);
@@ -234,6 +264,29 @@ static void fade_board(WheelBoard* b, double to, double now) {
   b->fade_start = now;
 }
 
+// SongSelectScene.GapReserve
+static double gap_reserve(const Wheel* w, double now) {
+  return w->reserve_from + (w->reserve_to - w->reserve_from) * cubic_out((now - w->reserve_at) / MOVE_MS);
+}
+static void reserve_gap(Wheel* w, double to, double now) {
+  if (w->reserve_to == to) return;
+  w->reserve_from = gap_reserve(w, now);
+  w->reserve_to = to;
+  w->reserve_at = now;
+}
+
+static void momentum_stop(Wheel* w) {
+  w->swipe.dragging = w->swipe.holding = w->swipe.sample_count = 0;
+  w->swipe.velocity = w->swipe.carry = w->swipe.offset = 0;
+}
+
+// Keys, taps, folders and the course panel take the wheel from a swipe.
+static void cancel_swipe(Wheel* w, double now) {
+  momentum_stop(w);
+  if (w->swipe.layout) reserve_gap(w, 1, now);
+  w->swipe.layout = 0;
+}
+
 static void change_genre(Wheel* w, double now) {
   w->previous_genre = w->genre;
   w->genre = w->boards[w->focused].genre;
@@ -242,19 +295,77 @@ static void change_genre(Wheel* w, double now) {
 
 // ---------------------------------------------------------------- commands
 
-void wheel_reset(Wheel* w, const OtpvSongEntry* songs, int song_count, const OtpvFolder* folders,
-                 int folder_count) {
-  memset(w, 0, sizeof *w);
-  w->songs = songs;
-  w->song_count = song_count;
+static void set_folders(Wheel* w, const OtpvFolder* folders, int folder_count) {
   w->folders = folders;
   w->folder_count = folder_count;
+  memset(w->totals, 0, sizeof w->totals);
+  for (int f = 0; f < folder_count; ++f)
+    for (int outer = f; outer >= 0; outer = folders[outer].parent)
+      if (outer == f || !folders[f].playlist) w->totals[outer] += folders[f].song_count;
+}
+
+void wheel_reset(Wheel* w, const OtpvSongEntry* songs, const OtpvFolder* folders, int folder_count) {
+  memset(w, 0, sizeof *w);
+  w->songs = songs;
+  w->reserve_from = w->reserve_to = 1;
+  wheel_show(w, folders, folder_count, 0);
+}
+
+void wheel_show(Wheel* w, const OtpvFolder* folders, int folder_count, int searching) {
+  set_folders(w, folders, folder_count);
+  w->searching = searching;
   w->reopen = -1;
+  w->count = w->focused = w->open_count = 0;
+  memset(w->open_index, 0, sizeof w->open_index);
+}
+
+static void loaded(Wheel* w, double now) {
+  w->choosing = 0;
+  w->swipe.layout = 0;
+  momentum_stop(w);
+  w->reserve_from = w->reserve_to = 1;
+  w->closing_until = 0;
+  w->updated_at = now;
+  w->genre = w->previous_genre = w->boards[w->focused].genre;
+  w->genre_at = w->scrolled_at = now - 10000;
+  set_positions(w, 1, 0, now);
+  open_focused(w, 0, now);
+  wheel_update(w, now);
+}
+
+void wheel_load_search(Wheel* w, double now) {
+  w->count = w->focused = w->open_count = 0;
+  if (w->folder_count == 1) w->open[w->open_count++] = w->reopen = 0;
+  ++w->change;
+  rebuild(w);
+  if (w->open_count) w->focused = anchor_of(w, 0) + 1;
+  loaded(w, now);
+}
+
+void wheel_focus_search(Wheel* w, int folder, double now) {
+  int at = find_board(w, WHEEL_SEARCH, folder, 0);
+  for (int i = 0; i < w->count && at < 0; ++i)
+    if (w->boards[i].kind == WHEEL_SEARCH) at = i;
+  if (at < 0) return;
+  w->focused = at;
+  loaded(w, now);
+}
+
+void wheel_extend(Wheel* w, const OtpvSongEntry* songs, const OtpvFolder* folders, int folder_count, double now) {
+  const WheelBoard focused = w->boards[w->focused];
+  w->songs = songs;
+  set_folders(w, folders, folder_count);
+  cancel_swipe(w, now);
+  ++w->change;
+  rebuild(w);
+  for (int i = 0; i < w->count; ++i)
+    if (same_board(&w->boards[i], &focused)) w->focused = i;
+  set_positions(w, 1, 0, now);
 }
 
 void wheel_load(Wheel* w, int song, double now) {
   w->count = w->open_count = w->focused = 0;
-  w->choosing = 0;
+  ++w->change;
   for (int f = w->reopen; f >= 0 && w->open_count < WHEEL_DEPTH; f = w->folders[f].parent) {
     memmove(w->open + 1, w->open, sizeof(int) * (size_t)w->open_count);
     w->open[0] = f;
@@ -263,14 +374,10 @@ void wheel_load(Wheel* w, int song, double now) {
   rebuild(w);
   if (w->open_count) {
     int at = -1;
-    if (song >= 0) at = find_board(w, WHEEL_SONG, w->songs[song].folder, song);
+    if (song >= 0) at = find_song(w, song);
     w->focused = at >= 0 ? at : anchor_of(w, w->reopen);
   }
-  w->genre = w->previous_genre = w->boards[w->focused].genre;
-  w->genre_at = w->scrolled_at = -10000;
-  set_positions(w, 1, 0, now);
-  open_focused(w, 0, now);
-  wheel_update(w, now);
+  loaded(w, now);
 }
 
 const WheelBoard* wheel_focus(const Wheel* w) { return &w->boards[w->focused]; }
@@ -280,33 +387,27 @@ int wheel_scrolling(const Wheel* w, double now) { return now - w->scrolled_at < 
 void wheel_navigate(Wheel* w, int delta, double now) {
   if (!w->count) return;
   const int before = w->focused;
+  cancel_swipe(w, now);
   w->focused = ((w->focused + delta) % w->count + w->count) % w->count;
   w->scrolled_at = now;
-  if (w->boards[before].open_start >= 0) close_board(&w->boards[before], now);
+  if (w->boards[before].open_start >= 0) close_board(w, &w->boards[before], now);
   set_positions(w, 0, MOVE_MS, now);
   open_focused(w, OPEN_HOLD_MS, now);
   change_genre(w, now);
 }
 
 int wheel_go_to_song(Wheel* w, int song, double now) {
-  const int at = find_board(w, WHEEL_SONG, w->songs[song].folder, song);
+  const int at = find_song(w, song);
   if (at < 0) return 0;
   wheel_navigate(w, at - w->focused, now);
   return 1;
-}
-
-static void remember(const Wheel* w) {
-  g_before_count = w->count;
-  memcpy(g_before, w->boards, sizeof(WheelBoard) * (size_t)w->count);
 }
 
 // SongSelectScene.OnFolderChanged: the new boards start on the anchor's slot, songs fading in.
 static void place_added(Wheel* w, double position, double cross, double now) {
   for (int i = 0; i < w->count; ++i) {
     WheelBoard* b = &w->boards[i];
-    int kept = 0;
-    for (int k = 0; k < g_before_count && !kept; ++k) kept = same_board(b, &g_before[k]);
-    if (kept) continue;
+    if (b->born != w->change) continue;
     b->position = position;
     b->cross = cross;
     if (is_song(b)) {
@@ -334,7 +435,8 @@ static void collapse_innermost(Wheel* w) {
 void wheel_open_folder(Wheel* w, double now) {
   const WheelBoard board = w->boards[w->focused];
   if (board.kind != WHEEL_FOLDER || w->open_count >= WHEEL_DEPTH) return;
-  remember(w);
+  cancel_swipe(w, now);
+  ++w->change;
   while (w->open_count &&
          !wheel_in_folder(w, w->folders[board.folder].parent, w->open[w->open_count - 1]))
     collapse_innermost(w);
@@ -354,7 +456,8 @@ void wheel_open_folder(Wheel* w, double now) {
 
 void wheel_close_folder(Wheel* w, double now) {
   if (!w->open_count) return;
-  remember(w);
+  cancel_swipe(w, now);
+  ++w->change;
   const WheelBoard previous = w->boards[w->focused];
   const WheelBoard anchor = w->boards[anchor_of(w, w->open[w->open_count - 1])];
   const int inside = holder(w, &previous), folder = inside >= 0 ? inside : w->open[0];
@@ -372,11 +475,13 @@ void wheel_close_folder(Wheel* w, double now) {
 }
 
 void wheel_enter_courses(Wheel* w, double now) {
+  cancel_swipe(w, now);
   w->choosing = 1;
   w->chosen_at = now;
   // Navigator::enter_diff_select: the other boards on screen leave and fade out.
   for (int i = 0; i < w->count; ++i) {
     WheelBoard* b = &w->boards[i];
+    slide(b, w->updated_at);
     if (i == w->focused || b->position < -100 || b->position > 1180) continue;
     move_board(b, b->position < CENTRE_Y ? -150 : 1080 + 150, b->cross, COURSE_ENTER_MS, now);
     fade_board(b, 0, now);
@@ -395,35 +500,179 @@ int wheel_song_opened(const Wheel* w, double now) {
   return is_song(b) && b->open_start >= 0 && now - b->open_start >= b->hold + OPEN_GROW_MS;
 }
 
+// ---------------------------------------------------------------- swipes (WheelMomentum, SongSelectScene.Swipe)
+#define FLICK_SPEED 3.0
+#define STOP_SPEED 1.5
+#define MAX_SPEED 60.0
+#define FRICTION 2.2
+#define BRAKE 3.0
+#define SAMPLE_WINDOW_MS 100.0
+#define SAMPLES ((int)(sizeof ((Wheel*)0)->swipe.samples / sizeof *((Wheel*)0)->swipe.samples))
+
+int wheel_swiping(const Wheel* w) { return w->swipe.dragging || w->swipe.holding || w->swipe.velocity != 0; }
+
+int wheel_press(Wheel* w) {
+  if (w->swipe.velocity != 0) {
+    w->swipe.carry = w->swipe.velocity;
+    w->swipe.velocity = 0;
+    w->swipe.holding = 1;
+    return 1;
+  }
+  if (!w->swipe.dragging) w->swipe.carry = 0;
+  return 0;
+}
+
+void wheel_drag_begin(Wheel* w, double now) {
+  if (w->swipe.velocity != 0) w->swipe.carry = w->swipe.velocity;
+  w->swipe.velocity = 0;
+  w->swipe.dragging = 1;
+  w->swipe.holding = 0;
+  w->swipe.travel = 0;
+  w->swipe.sample_count = 1;
+  w->swipe.samples[0].time = now;
+  w->swipe.samples[0].travel = 0;
+}
+
+void wheel_drag(Wheel* w, double rows, double now) {
+  if (!w->swipe.dragging) return;
+  w->swipe.offset += rows;
+  w->swipe.travel += rows;
+  int drop = w->swipe.sample_count == SAMPLES;
+  while (w->swipe.sample_count - drop > 1 && w->swipe.samples[drop + 1].time <= now - SAMPLE_WINDOW_MS) ++drop;
+  w->swipe.sample_count -= drop;
+  memmove(w->swipe.samples, w->swipe.samples + drop, sizeof *w->swipe.samples * (size_t)w->swipe.sample_count);
+  w->swipe.samples[w->swipe.sample_count].time = now;
+  w->swipe.samples[w->swipe.sample_count++].travel = w->swipe.travel;
+}
+
+void wheel_release(Wheel* w, double now) {
+  if (w->swipe.dragging) {
+    // from the newest sample at least a window old, or the first
+    int from = 0;
+    for (int i = 0; i < w->swipe.sample_count; ++i)
+      if (w->swipe.samples[i].time <= now - SAMPLE_WINDOW_MS) from = i;
+    const double span = fmax((now - w->swipe.samples[from].time) / 1000.0, 1 / 60.0);
+    const double speed = (w->swipe.travel - w->swipe.samples[from].travel) / span;
+    w->swipe.velocity = fabs(speed) >= FLICK_SPEED ? fmax(-MAX_SPEED, fmin(MAX_SPEED, speed + w->swipe.carry)) : 0;
+    w->swipe.ticked_at = now;
+    w->swipe.dragging = 0;
+  }
+  w->swipe.holding = 0;
+  w->swipe.carry = 0;
+}
+
+static void settle_swipe(Wheel* w, double now) {
+  w->swipe.layout = 0;
+  w->swipe.offset = 0;
+  reserve_gap(w, 1, now);
+  set_positions(w, 0, MOVE_MS, now);
+  open_focused(w, OPEN_HOLD_MS, now);
+}
+
+void wheel_swipe_stop(Wheel* w, double now) {
+  momentum_stop(w);
+  if (w->swipe.layout) settle_swipe(w, now);
+}
+
+static void choose_near(Wheel* w);
+
+int wheel_swipe(Wheel* w, double now) {
+  const double dt = fmax(0, now - w->swipe.ticked_at) / 1000.0;
+  w->swipe.ticked_at = now;
+  if (w->swipe.velocity != 0 && dt > 0) {
+    const double speed = fabs(w->swipe.velocity), sign = w->swipe.velocity > 0 ? 1 : -1;
+    const double slowed = speed - (FRICTION * speed + BRAKE) * dt;
+    w->swipe.offset += sign * (speed + fmax(slowed, 0)) / 2 * dt;
+    w->swipe.velocity = slowed < STOP_SPEED ? 0 : sign * slowed;
+  }
+  if ((!wheel_swiping(w) && !w->swipe.layout) || !w->count) return 0;
+  if (!w->swipe.layout) {
+    // The boards blend from wherever they are into the swipe's layout.
+    w->swipe.layout = 1;
+    w->swipe.started_at = now;
+    for (int i = 0; i < w->count; ++i) {
+      WheelBoard* b = &w->boards[i];
+      slide(b, w->updated_at);
+      b->move_from = b->position;
+      b->cross_from = b->cross;
+      b->move_start = -1;
+    }
+    WheelBoard* focus = &w->boards[w->focused];
+    if (focus->open_start >= 0) close_board(w, focus, now);
+    focus->open_start = -1;
+    reserve_gap(w, 0, now);
+  }
+  const int rows = (int)rint(w->swipe.offset);
+  if (rows) {
+    w->swipe.offset -= rows;
+    w->focused = ((w->focused + rows) % w->count + w->count) % w->count;
+    change_genre(w, now);
+  }
+  choose_near(w);
+  const double blend = cubic_out((now - w->swipe.started_at) / MOVE_MS);
+  for (int k = 0; k < w->near_count; ++k) {
+    WheelBoard* b = &w->boards[w->near[k]];
+    const double row = row_of(w, w->near[k]) - w->swipe.offset;
+    b->position = b->move_from + (CENTRE_Y + row * ROW_PITCH - b->move_from) * blend;
+    b->cross = b->cross_from + (CENTRE_X + row * ROW_CURVE - b->cross_from) * blend;
+  }
+  if (!wheel_swiping(w)) settle_swipe(w, now);
+  return rows;
+}
+
 // ---------------------------------------------------------------- each frame
 
-void wheel_update(Wheel* w, double now) {
-  double others = 0;
-  for (int i = 0; i < w->count; ++i) {
-    WheelBoard* b = &w->boards[i];
-    if (b->move_start >= 0) {
-      const double p = cubic_out((now - b->move_start) / b->move_ms);
-      b->position = b->move_from + (b->move_to - b->move_from) * p;
-      b->cross = b->cross_from + (b->cross_to - b->cross_from) * p;
-      if (now - b->move_start >= b->move_ms) b->move_start = -1;
-    }
-    b->frame = board_frame(b, i == w->focused, now);
-    b->open = open_amount(b, b->frame);
-    if (i != w->focused) others += b->open;
+static void choose_near(Wheel* w) {
+  w->near_count = 0;
+  if (w->count <= 2 * WHEEL_NEAR + 1) {
+    while (w->near_count < w->count) { w->near[w->near_count] = w->near_count; ++w->near_count; }
+    return;
   }
+  // Round the wheel's end the last boards are in it too; they come after the first ones.
+  const int first = w->focused - WHEEL_NEAR, last = w->focused + WHEEL_NEAR;
+#define ADD(from, to) for (int i = (from); i <= (to); ++i) w->near[w->near_count++] = i
+  if (last >= w->count) ADD(0, last - w->count);
+  ADD(first < 0 ? 0 : first, last >= w->count ? w->count - 1 : last);
+  if (first < 0) ADD(w->count + first, w->count - 1);
+#undef ADD
+}
+
+static void advance(Wheel* w, int i, double now) {
+  WheelBoard* b = &w->boards[i];
+  slide(b, now);
+  b->frame = board_frame(b, i == w->focused, now);
+  b->open = open_amount(b, b->frame);
+}
+
+void wheel_update(Wheel* w, double now) {
   // LayOutGaps: the rows part as far as the boards are open, and the focused board takes over what
   // the closing ones let go of.
+  struct { double position, weight; } gaps[64];
+  int gap_count = 0;
+  double others = 0;
+  w->updated_at = now;
+  choose_near(w);
+  const int everywhere = now <= w->closing_until;
+  const int looked = everywhere ? w->count : w->near_count;
+  for (int k = 0; k < looked; ++k) {
+    const int i = everywhere ? k : w->near[k];
+    const WheelBoard* b = &w->boards[i];
+    advance(w, i, now);
+    if (i == w->focused || b->open <= 0 || gap_count == 63) continue;
+    others += b->open;
+    gaps[gap_count].position = b->position;
+    gaps[gap_count++].weight = b->open;
+  }
+  if (!w->count) return;
   const WheelBoard* focus = &w->boards[w->focused];
-  const double focus_gap = fmax(focus->open, fmin(1, fmax(0, 1 - others)));
-  for (int i = 0; i < w->count; ++i) {
-    WheelBoard* b = &w->boards[i];
+  gaps[gap_count].position = focus->position;
+  gaps[gap_count++].weight = fmax(focus->open, fmin(gap_reserve(w, now), fmax(0, 1 - others)));
+  for (int k = 0; k < w->near_count; ++k) {
+    WheelBoard* b = &w->boards[w->near[k]];
     double shift = 0;
-    for (int k = 0; k < w->count; ++k) {
-      const WheelBoard* at = &w->boards[k];
-      const double weight = k == w->focused ? focus_gap : at->open;
-      if (weight <= 0) continue;
-      const double d = b->position - at->position;
-      shift += (d > 0 ? 1 : d < 0 ? -1 : 0) * weight * EXPAND_GAP;
+    for (int g = 0; g < gap_count; ++g) {
+      const double d = b->position - gaps[g].position;
+      shift += (d > 0 ? 1 : d < 0 ? -1 : 0) * gaps[g].weight * EXPAND_GAP;
     }
     b->x = b->cross;
     b->y = b->position + shift;

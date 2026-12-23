@@ -133,7 +133,7 @@ typedef struct {
 } OtpvCourseInfo;
 
 #define OTPV_MAX_COURSES 5
-#define OTPV_MAX_SONGS 200
+#define OTPV_MAX_LOCAL_SONGS 600
 
 typedef struct {
   char title[96];
@@ -151,15 +151,26 @@ typedef struct {
   int builtin_idx;      // >= 0 if built-in fallback chart
   int num_courses;
   OtpvCourseInfo courses[OTPV_MAX_COURSES];
+  // What a search looks through, one text a line: titles, subtitles, makers; "#n" is a number a
+  // keyword must equal. Its owner is the library the song came with.
+  const char* search;
+  // A chart of an online source (online.h): its source from 1 on, 0 for a local song, and its id.
+  // ogg_path and tja_path are filled in once its files are here, and OFFSET is the server's.
+  int server;
+  char online_id[33];
 } OtpvSongEntry;
 
 // SongFolder: folder 0 is the Local source; the others are the library's box.def folders, each
-// followed by the folders inside it.
-#define OTPV_MAX_FOLDERS 64
+// followed by the folders inside it. The online sources follow, each with its categories and playlists.
+#define OTPV_MAX_FOLDERS 192
 typedef struct {
   char title[96];
   int genre;   // GenreFrame, 0 for none
-  int parent;  // -1 for the source folder
+  int parent;  // -1 for a source folder
+  int playlist;          // its songs are listed in other folders of the source too
+  int search;            // a source's part of a search's results
+  const int* songs;      // the songs right in it, as indices into the library
+  int song_count;
 } OtpvFolder;
 
 typedef struct {
@@ -194,6 +205,12 @@ typedef struct {
 
 int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvFolder* folders,
                  int* folder_count);
+// Lists each folder's songs from their `folder`. The lists live in the array returned, for free().
+int* songlib_link_folders(const OtpvSongEntry* songs, int count, OtpvFolder* folders, int folder_count);
+// OnlineManager.GenreFrame.
+int songlib_genre_frame(const char* genre);
+// One of a song's courses, its score kept under `key`.
+void songlib_set_course(OtpvCourseInfo* c, int course_id, double level, const char* key);
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out);
 void songlib_free_chart(OtpvLoadedChart* c);
 // NoteMoji.Assign, after the options changed the notes' kinds (PlayOptions.cs).

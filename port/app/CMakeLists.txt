@@ -67,7 +67,19 @@ add_executable(${PROJECT_NAME}
   src/result_seq.c
   src/ui_font.c
   src/lumen.c
+  src/panel.c
+  src/search.c
+  src/settings.c
+  src/prompts.c
+  src/login.c
+  src/qr.c
+  src/keyboard_vita.c
+  src/bench_vita.c
   src/songlib.cpp
+  src/online.cpp
+  src/json.cpp
+  src/net.cpp
+  src/net_crypto.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja/tja.cpp
 )
 
@@ -76,7 +88,23 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja
 )
 
+target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB)
+# For runs nobody plays (port/scripts/run-vita3k-mac.sh): presses, touches and pictures by a script.
+option(OTPV_BENCH "Follow ux0:data/ourtaiko/bench.txt" OFF)
+if(OTPV_BENCH)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE OTPV_BENCH)
+endif()
+
+# libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
+# pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton
+    -Wl,--wrap=vita2d_draw_texture_tint_part_scale)
+
 target_link_libraries(${PROJECT_NAME}
+  curl
+  ssl
+  crypto
+  zstd
   vita2d
   vorbisfile
   vorbis
@@ -97,7 +125,16 @@ target_link_libraries(${PROJECT_NAME}
   ScePower_stub
   SceCommonDialog_stub
   SceAppMgr_stub
+  SceNet_stub
+  SceNetCtl_stub
+  SceAppUtil_stub
+  SceRtc_stub
+  SceSysmem_stub
+  SceIofilemgr_stub
+  SceProcessmgr_stub
+  SceKernelModulemgr_stub
   SceLibKernel_stub
+  pthread
   m
 )
 
@@ -142,5 +179,6 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE ${STAGE_DIR}/data/skin data/skin
   FILE ${STAGE_DIR}/data/stage data/stage
   FILE ${STAGE_DIR}/data/fonts data/fonts
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/assets/cacert.pem data/cacert.pem
   ${SOUND_ARGS}
 )

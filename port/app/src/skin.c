@@ -9,6 +9,7 @@
 
 typedef struct {
   char rel[160];
+  unsigned int hash;   // of rel: a frame looks up a few hundred
   GfxTexture* tex;
   unsigned int used;   // LRU stamp
   unsigned int bytes;  // RGBA estimate for the budget
@@ -23,6 +24,12 @@ static unsigned int g_bytes = 0;
 // Keep the decoded-texture cache inside a fixed budget instead of letting it grow with every
 // genre backdrop visited. The active set of a screen is far below this (play ~30 MB).
 #define SKIN_BUDGET_BYTES (64u * 1024u * 1024u)
+
+static unsigned int hash_of(const char* s) {
+  unsigned int h = 2166136261u;
+  while (*s) h = (h ^ (unsigned char)*s++) * 16777619u;
+  return h;
+}
 
 static void entry_remove(int idx) {
   if (g_entries[idx].tex) gfx_texture_free(g_entries[idx].tex);
@@ -117,8 +124,9 @@ void skin_shutdown(void) {
 GfxTexture* skin_get(const char* rel) {
   if (!rel || !*rel) return NULL;
   ++g_clock;
+  const unsigned int hash = hash_of(rel);
   for (int i = 0; i < g_count; ++i) {
-    if (strcmp(g_entries[i].rel, rel) == 0) {
+    if (g_entries[i].hash == hash && strcmp(g_entries[i].rel, rel) == 0) {
       g_entries[i].used = g_clock;
       return g_entries[i].tex;
     }
@@ -136,6 +144,7 @@ GfxTexture* skin_get(const char* rel) {
     evict_oldest();
 
   snprintf(g_entries[g_count].rel, sizeof g_entries[g_count].rel, "%s", rel);
+  g_entries[g_count].hash = hash;
   g_entries[g_count].tex = t;
   g_entries[g_count].used = g_clock;
   g_entries[g_count].bytes = bytes;

@@ -1,0 +1,143 @@
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "draw.h"
+#include "ui_font.h"
+
+#define CORNER_STEPS 10
+
+void panel_box(float x, float y, float w, float h, float radius, uint32_t color) {
+  gfx_round_rect(DSX(x), DSY(y), DSW(w), DSH(h), DSW(radius), color);
+}
+
+// The band between two closed outlines of the same number of points.
+static void band(const float* outer, const float* inner, int points, uint32_t color) {
+  float xy[4 * (CORNER_STEPS + 1) * 12];
+  int n = 0;
+  for (int i = 0; i < points; ++i) {
+    const int k = (i + 1) % points;
+    const float* quad[6] = {outer + 2 * i, outer + 2 * k, inner + 2 * i, inner + 2 * i, outer + 2 * k, inner + 2 * k};
+    for (int v = 0; v < 6; ++v) {
+      xy[n++] = quad[v][0];
+      xy[n++] = quad[v][1];
+    }
+  }
+  gfx_solid_tris(xy, n / 2, color);
+}
+
+void panel_rim(float x, float y, float w, float h, float radius, uint32_t color) {
+  const float r = DSW(fminf(radius, fminf(w, h) * 0.5f)), thick = DSW(radius) * 14.0f / 64.0f;
+  const float left = DSX(x) + r, right = DSX(x + w) - r, top = DSY(y) + r, bottom = DSY(y + h) - r;
+  const float cx[4] = {right, left, left, right}, cy[4] = {bottom, bottom, top, top};
+  float outer[8 * (CORNER_STEPS + 1)], inner[8 * (CORNER_STEPS + 1)];
+  int n = 0;
+  for (int c = 0; c < 4; ++c)
+    for (int s = 0; s <= CORNER_STEPS; ++s, ++n) {
+      const float a = 1.5707963f * ((float)c + (float)s / CORNER_STEPS), ca = cosf(a), sa = sinf(a);
+      outer[2 * n] = cx[c] + ca * r;
+      outer[2 * n + 1] = cy[c] + sa * r;
+      inner[2 * n] = cx[c] + ca * (r - thick);
+      inner[2 * n + 1] = cy[c] + sa * (r - thick);
+    }
+  band(outer, inner, n, color);
+}
+
+static void ellipse(float cx, float cy, float w, float h, float out[2 * 4 * (CORNER_STEPS + 1)]) {
+  const int points = 4 * (CORNER_STEPS + 1);
+  for (int i = 0; i < points; ++i) {
+    const float a = 6.2831853f * (float)i / (float)points;
+    out[2 * i] = DSX(cx + w * 0.5f * cosf(a));
+    out[2 * i + 1] = DSY(cy + h * 0.5f * sinf(a));
+  }
+}
+
+void panel_dot(float cx, float cy, float w, float h, uint32_t color) {
+  const int points = 4 * (CORNER_STEPS + 1);
+  float edge[8 * (CORNER_STEPS + 1)], xy[6 * 4 * (CORNER_STEPS + 1)];
+  ellipse(cx, cy, w, h, edge);
+  for (int i = 0; i < points; ++i) {
+    const int k = (i + 1) % points;
+    const float tri[6] = {DSX(cx), DSY(cy), edge[2 * i], edge[2 * i + 1], edge[2 * k], edge[2 * k + 1]};
+    memcpy(xy + 6 * i, tri, sizeof tri);
+  }
+  gfx_solid_tris(xy, 3 * points, color);
+}
+
+void panel_ring(float cx, float cy, float w, float h, uint32_t color) {
+  float outer[8 * (CORNER_STEPS + 1)], inner[8 * (CORNER_STEPS + 1)];
+  ellipse(cx, cy, w * 63.0f / 64.0f, h * 63.0f / 64.0f, outer);
+  ellipse(cx, cy, w * 53.0f / 64.0f, h * 53.0f / 64.0f, inner);
+  band(outer, inner, 4 * (CORNER_STEPS + 1), color);
+}
+
+void panel_stroke(float x, float y, float length, float thick, float degrees, uint32_t color) {
+  const float a = degrees * 0.0174532925f, c = cosf(a), s = sinf(a), t = thick * 0.5f;
+  const float px[4] = {x - s * t, x + c * length - s * t, x + c * length + s * t, x + s * t};
+  const float py[4] = {y + c * t, y + s * length + c * t, y + s * length - c * t, y - c * t};
+  static const int order[6] = {0, 1, 2, 0, 2, 3};
+  float xy[12];
+  for (int i = 0; i < 6; ++i) {
+    xy[2 * i] = DSX(px[order[i]]);
+    xy[2 * i + 1] = DSY(py[order[i]]);
+  }
+  gfx_solid_tris(xy, 6, color);
+}
+
+void panel_glass(float x, float y, float w, float h, float alpha) {
+  gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, with_alpha(OTPV_RGBA(3, 5, 13, 87), alpha));
+  panel_box(x, y, w, h, GLASS_CORNER, with_alpha(OTPV_RGBA(20, 26, 43, 230), alpha));
+  panel_rim(x, y, w, h, GLASS_CORNER, with_alpha(GLASS_RIM, alpha));
+}
+
+static float text_width(float size, const char* s) { return gfx_text_width(size / 36.0f, s) * 2.0f; }
+
+void panel_text_left(float x, float cy, float size, float max_w, uint32_t col, const char* s) {
+  if (!s || !*s) return;
+  gfx_set_font(ui_font_pick(s));
+  float w = text_width(size, s);
+  if (max_w > 0 && w > max_w) {
+    size *= max_w / w;
+    w = max_w;
+  }
+  sel_text_c(x + w * 0.5f, cy, size, col, 0, s);
+}
+
+int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, const char* s) {
+  const float pitch = size * 81.75f / 64.0f;  // PangWa SDF's line height
+  char line[256];
+  int used = 0, lines = 0;
+  float width = 0;
+  if (!s) return 0;
+  const int face = ui_font_pick(s);
+  while (*s) {
+    int n = 1;
+    while ((s[n] & 0xC0) == 0x80) ++n;
+    char one[8] = {0};
+    memcpy(one, s, (size_t)(n < 7 ? n : 7));
+    gfx_set_font(face);
+    const float w = text_width(size, one);
+    if (*s == '\n' || (used && width + w > max_w) || used + n >= (int)sizeof line) {
+      line[used] = 0;
+      sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, 0, line);
+      ++lines;
+      used = 0;
+      width = 0;
+      if (*s == '\n') { ++s; continue; }
+    }
+    memcpy(line + used, s, (size_t)n);
+    used += n;
+    width += w;
+    s += n;
+  }
+  if (used) {
+    line[used] = 0;
+    sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, 0, line);
+    ++lines;
+  }
+  return lines;
+}
+
+int panel_hit(int x, int y, float left, float top, float w, float h) {
+  return (float)x >= left && (float)x < left + w && (float)y >= top && (float)y < top + h;
+}
