@@ -8,6 +8,7 @@
 #include "gfx.h"
 #include "skin.h"
 #include "stage.h"
+#include "ui_font.h"
 #include "don3d.h"
 #include "ending_clips.h"
 #include "result_clips.h"
@@ -268,7 +269,6 @@ static void start_song(OtpvGame* g) {
   g->offset_sum = 0.0;
   g->offset_count = 0;
   g->hit_offset_count = 0;
-  g->res_early = g->res_late = g->res_exact = 0;
   g->res_high_diff = 0;
   g->res_page = 0;
   g->res_page_t = 1.0f;
@@ -361,12 +361,19 @@ static void finish_song(OtpvGame* g) {
       g->sel_course < g->songs[g->sel_song].num_courses)
     prev_best = g->songs[g->sel_song].courses[g->sel_course].best_score;
   g->res_high_diff = (!g->auto_play && g->score > prev_best) ? g->score - prev_best : 0;
+  // PlayResult.StoredCrown: a full combo is kept even when the gauge failed; the screen shows none.
+  const int full_combo = g->bad == 0 && g->mines == 0 && g->good + g->ok > 0;
+  const int stored = full_combo ? (g->ok == 0 ? 3 : 2) : g->res_crown;
   if (!g->auto_play)
     emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, &g->songs[g->sel_song], g->sel_course,
-         g->score, g->res_crown, g->res_rank);
+         g->score, stored, g->res_rank);
   g->ending_active = 0;
   g->screen = OTPV_SCREEN_RESULT;
-  g->end_timer = 0;
+  g->end_timer = g->res_ms = 0;
+  g->res_reveal_at = g->res_success_at = g->res_fuji_at = -1;
+  g->res_page_dir = 1;
+  result_seq_begin(&g->res_seq, (int)fmin(50, floor(g->gauge / 200.0 + 1e-4)), g->res_clear,
+                   g->gauge >= 10000.0, g->res_rank > 0, g->res_high_diff > 0);
   g->res_page = 0;
   g->res_page_t = 1.0f;
   skin_evict("game/");
@@ -413,14 +420,9 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
 
   int add_score = 0;
   const double* gauge_inc = g->gauge_inc[branch_gauge_route(&g->branch, &g->chart.notes[note_idx])];
-  if (kind == 1 || kind == 2) {
-    if (!g->auto_play) {
-      if (g->hit_offset_count < 4096) g->hit_offsets[g->hit_offset_count++] = (float)offset_ms;
-      if (offset_ms < -0.5) g->res_early++;
-      else if (offset_ms > 0.5) g->res_late++;
-      else g->res_exact++;
-    }
-  }
+  // PlaySession.HitTimings: every press judged on a note, 不可 too
+  if (!g->auto_play && !mine && !g->chart.notes[note_idx].missed && g->hit_offset_count < 4096)
+    g->hit_offsets[g->hit_offset_count++] = (float)offset_ms;
   const double prev_points = g->gauge;
   if (kind == 1) {
     if (note_kind == OTPV_NOTE_ADLIB) g->adlib_good++; else g->good++;
@@ -1222,16 +1224,6 @@ static void drive_play_don(OtpvGame* g) {
               (g->kusudama_active && !g->kusudama_popped) ? 1 : 0);
 }
 
-// ResultSequence.cs: when the values start landing (after the fade, the gauge and a wait), and row r.
-static float result_score_start(const OtpvGame* g) {
-  int cells = (int)floorf((float)(g->gauge / 200.0));
-  cells = cells < 0 ? 0 : cells > 50 ? 50 : cells;
-  return 0.4166667f + 0.8333333f + (float)cells * 0.0583333f + 0.8333333f;
-}
-static float result_row_land(const OtpvGame* g, int r) {
-  return result_score_start(g) + (float)r * 0.4166667f;
-}
-
 // EntryDons.Drop: how far below its rest a joining Don is, ms after the join.
 static float entry_don_drop(double ms) {
   const double rise_ms = 317.0, settle_ms = 500.0;
@@ -1281,12 +1273,92 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
       g->don_option_open = open;
       don3d_set_anim(open ? DON_ANIM_SELECT_PANEL_UP : DON_ANIM_SELECT_PANEL_DOWN);
     }
-  } else if (!g->res_clear && !g->don_result_miss && g->end_timer >= result_row_land(g, 4)) {
+  } else if (!g->res_clear && !g->don_result_miss && g->res_seq.rows_landed >= RESULT_ROWS) {
     // ResultBoard.DrawDon: a failed gauge sulks once the five rows have landed
     g->don_result_miss = 1;
     don3d_set_anim(DON_ANIM_MISS6);
   }
   don3d_update(g->don_ms);
+}
+
+// ---------------------------------------------------------------- Result (ResultScene.cs)
+// How far the clear backdrop has come in.
+static float result_clear(const OtpvGame* g) {
+  if (g->res_success_at < 0) return 0.0f;
+  return lumen_sample(&otpv_success_a, OTPV_SUCCESS_START + (float)((g->res_ms - g->res_success_at) * 0.06), 1);
+}
+
+// PlayResult.Message: 0 miss, 1 near, 2 success, 3 perfect
+static int result_message(const OtpvGame* g) {
+  return g->res_seq.full ? 3 : g->res_clear ? 2 : g->gauge > 3000.0 ? 1 : 0;
+}
+
+// ResultScene.PlayCue
+static void play_result_cues(OtpvGame* g, unsigned cues) {
+  if (cues & RESULT_CUE_LOOP_START) sfx(g, OTPV_ACT_SFX_COUNT_LOOP);
+  if (cues & RESULT_CUE_LOOP_STOP) sfx(g, OTPV_ACT_STOP_COUNT_LOOP);
+  if (cues & RESULT_CUE_SOUL) sfx(g, OTPV_ACT_SFX_ACHIEVE_SOUL);
+  if (cues & RESULT_CUE_ROW) sfx(g, OTPV_ACT_SFX_COUNT_STOP);
+  if (cues & RESULT_CUE_SCORE) sfx(g, OTPV_ACT_SFX_DON_BIG);
+  if (cues & RESULT_CUE_HIGH_SCORE) sfx(g, OTPV_ACT_SFX_VOICE_HIGH_SCORE);
+  if (cues & RESULT_CUE_RANK) sfx(g, OTPV_ACT_SFX_SCORE_RANK);
+  if (cues & RESULT_CUE_CROWN) {
+    sfx(g, g->res_crown == 3   ? OTPV_ACT_SFX_CROWN_DFC
+           : g->res_crown == 2 ? OTPV_ACT_SFX_CROWN_FC
+                               : OTPV_ACT_SFX_CROWN_CLEAR);
+    if (g->res_crown >= 2) sfx(g, OTPV_ACT_SFX_VOICE_FULL_COMBO);
+  }
+  if (cues & RESULT_CUE_MESSAGE)
+    sfx(g, (OtpvActionType)(OTPV_ACT_SFX_VOICE_RESULT_MISS + result_message(g)));
+  if (cues & RESULT_CUE_SUCCESS) {
+    g->res_success_at = g->res_ms;
+    sfx(g, OTPV_ACT_SFX_ATMOS_CLEAR);
+  }
+}
+
+static int skip_result(OtpvGame* g) {
+  if (!result_seq_skip(&g->res_seq)) return 0;
+  play_result_cues(g, result_seq_update(&g->res_seq, g->res_seq.now));
+  sfx(g, OTPV_ACT_STOP_COUNT_LOOP);
+  return 1;
+}
+
+// A don lands the whole reveal, and leaves once it is over.
+static void result_don(OtpvGame* g) {
+  if (g->cover || g->res_seq.now < RESULT_FADE_END_MS) return;
+  if (!g->res_seq.message_done) {
+    if (!skip_result(g)) return;
+    sfx(g, OTPV_ACT_SFX_OK);
+    sfx(g, OTPV_ACT_SFX_DON_BIG);
+  } else {
+    sfx(g, OTPV_ACT_SFX_OK);
+    switch_scene(g, OTPV_SCREEN_SELECT);
+  }
+}
+
+// ShowPage: the first turn lands the reveal too.
+static void result_page(OtpvGame* g, int page, int direction) {
+  if (g->cover || g->res_seq.now < RESULT_FADE_END_MS || g->res_page_t < 1.0f || g->res_page == page) return;
+  if (!g->res_seq.message_done && !skip_result(g)) return;
+  g->res_page = page;
+  g->res_page_dir = direction;
+  g->res_page_t = 0.0f;
+}
+
+static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  g->res_ms += dt_sec * 1000.0;
+  if (g->res_page_t < 1.0f) g->res_page_t = fminf(1.0f, g->res_page_t + dt_sec / 0.16f);
+  if (g->res_fuji_at < 0 && result_clear(g) > 0) g->res_fuji_at = g->res_ms;
+  if (g->res_reveal_at < 0) {  // once the cover has opened
+    if (g->cover) return;
+    g->res_reveal_at = g->res_ms;
+  }
+  const double now = g->res_ms - g->res_reveal_at;
+  g->end_timer = now / 1000.0;
+  play_result_cues(g, result_seq_update(&g->res_seq, now));
+  if (pressed & (OTPV_BTN_RIGHT | OTPV_BTN_R)) result_page(g, !g->res_page, 1);
+  else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_L)) result_page(g, !g->res_page, -1);
+  else if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START)) result_don(g);
 }
 
 // ---------------------------------------------------------------- Entry
@@ -1443,22 +1515,11 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   }
 
   if (g->screen == OTPV_SCREEN_RESULT) {
-    g->end_timer += dt_sec;
-    if (g->res_page_t < 1.0f) g->res_page_t = fminf(1.0f, g->res_page_t + dt_sec / 0.16f);
-    if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_RIGHT | OTPV_BTN_L | OTPV_BTN_R)) {
-      g->res_page = !g->res_page;
-      g->res_page_t = 0.0f;
-      emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
-      return;
-    }
-    if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START)) {
-      switch_scene(g, OTPV_SCREEN_SELECT);
-      emit(g, OTPV_ACT_SFX_OK, NULL, 0, NULL, 0, 0, 0, 0);
-    }
+    update_result(g, dt_sec, pressed);
     return;
   }
 
-// ---------------------------------------------------------------- Play
+  // ---------------------------------------------------------------- Play
   if (g->ending_active) {
     g->ending_t += dt_sec;
     g->song_ms += dt_sec * 1000.0;
@@ -1659,6 +1720,16 @@ void game_touch(OtpvGame* g, int x, int y) {
     return;
   }
   if (g && g->cover) return;
+  if (g && g->screen == OTPV_SCREEN_RESULT) {
+    // ResultPointerControl: the button and the page switch's four parts
+    if (abs(x - 960) < 192 && abs(y - 1028) < 33) result_don(g);
+    else if (abs(y - 1027) >= 24) return;
+    else if (abs(x - 396) < 20) result_page(g, !g->res_page, -1);
+    else if (abs(x - 728) < 20) result_page(g, !g->res_page, 1);
+    else if (abs(x - 489) < 73) result_page(g, 0, -1);
+    else if (abs(x - 635) < 73) result_page(g, 1, 1);
+    return;
+  }
   if (!g || g->screen != OTPV_SCREEN_SELECT || !g->song_count || !select_accepts(g)) return;
   if (g->option_open) {
     if (g->option_closing) return;
@@ -1808,27 +1879,12 @@ static void atlas_sprite(const char* sheet, const char* name, float x, float y, 
   dtex_uv(sheet, r->x, r->y, r->w, r->h, x, y, r->w, r->h, tint);
 }
 
-// Text placed in design pixels; `size` is the design font size (cap height ~ 0.75*size).
-static void dtext(float x, float y, uint32_t col, uint32_t shadow, float size, int align,
-                  const char* s) {
-  if (!s || !*s) return;
-  const float sc = size / 36.0f;
-  if (align == 1) {
-    gfx_text_center_shadow(DSX(x), DSY(y), col, shadow, sc, s);
-  } else if (align == 2) {
-    const float w = gfx_text_width(sc, s);
-    gfx_text_shadow(DSX(x) - w, DSY(y), col, shadow, sc, s);
-  } else {
-    gfx_text_shadow(DSX(x), DSY(y), col, shadow, sc, s);
-  }
-}
-
 // ---------------------------------------------------------------- Entry
 static void sel_tex(const char* rel, float x, float y, float w, float h, uint32_t tint);
-static void sel_text_c(float,float,float,uint32_t,int,int,const char*);
+static void sel_text_c(float,float,float,uint32_t,int,const char*);
 static uint32_t white_a(float a);
 static uint32_t with_alpha(uint32_t c, float a);
-static void sel_text_fit(float,float,float,float,uint32_t,int,int,const char*);
+static void sel_text_fit(float,float,float,float,uint32_t,int,const char*);
 static float anim_curve(const float (*pts)[2], int count, float t);
 static const char* visible_subtitle(const char* s) {
   return s && ((s[0]=='-' && s[1]=='-') || (s[0]=='+' && s[1]=='+')) ? s+2 : s;
@@ -1839,8 +1895,8 @@ static void player_tag(float x, float y, float alpha) {
   gfx_round_rect(DSX(x),DSY(y),161,37,18,with_alpha(OTPV_RGB(0,0,0),alpha));
   gfx_round_rect(DSX(x+6),DSY(y+6),155,31,15,white);
   gfx_circle(DSX(x+37),DSY(y+37),15,with_alpha(OTPV_RGB(185,52,26),alpha));
-  sel_text_c(x+37,y+37,25,white,1,GFX_FONT_UI,"1P");
-  sel_text_c(x+186,y+37,34,white,1,GFX_FONT_TITLE,"Don-chan");
+  sel_text_c(x+37,y+37,25,white,1,"1P");
+  sel_text_c(x+186,y+37,34,white,1,"Don-chan");
 }
 // ---------------------------------------------------------------- Song Select
 static void sel_uv(const char* rel, float u0, float v0, float u1, float v1, float x, float y,
@@ -1856,10 +1912,10 @@ static void sel_tex(const char* rel, float x, float y, float w, float h, uint32_
   sel_uv(rel, 0.0f, 0.0f, 1.0f, 1.0f, x, y, w, h, tint);
 }
 
-static void sel_text_c(float cx, float cy, float size, uint32_t col, int outline, int face,
+static void sel_text_c(float cx, float cy, float size, uint32_t col, int outline,
                        const char* s) {
   if (!s || !*s) return;
-  gfx_set_font(face);
+  gfx_set_font(ui_font_pick(s));
   const float sc = size / 36.0f;
   const float w = gfx_text_width(sc, s);
   const float x = DSX(cx) - w * 0.5f;
@@ -1875,18 +1931,16 @@ static void sel_text_c(float cx, float cy, float size, uint32_t col, int outline
     }
   }
   gfx_text(x, y, col, sc, s);
-  gfx_set_font(GFX_FONT_UI);
 }
 
 static void sel_text_fit(float cx, float cy, float size, float max_w, uint32_t col, int outline,
-                         int face, const char* s) {
+                         const char* s) {
   if (!s || !*s) return;
-  gfx_set_font(face);
+  gfx_set_font(ui_font_pick(s));
   const float sc = size / 36.0f;
   const float w_design = gfx_text_width(sc, s) * 2.0f;
   if (w_design > max_w && w_design > 0.0f) size *= max_w / w_design;
-  gfx_set_font(GFX_FONT_UI);
-  sel_text_c(cx, cy, size, col, outline, face, s);
+  sel_text_c(cx, cy, size, col, outline, s);
 }
 
 static uint32_t white_a(float a) {
@@ -2112,8 +2166,8 @@ static void draw_course_guide(double ms, float alpha) {
   guide_put("glow", GUIDE_DECIDE_X + x, y, a, scale, 0, 0);
   guide_taps(f, "");
   const uint32_t ink = OTPV_RGBA(40, 40, 40, (uint32_t)(alpha * 255.0f));
-  sel_text_c(904, 980, 24, ink, 0, GFX_FONT_UI, "选择");
-  sel_text_c(1077, 980, 24, ink, 0, GFX_FONT_UI, "决定");
+  sel_text_c(904, 980, 24, ink, 0, "选择");
+  sel_text_c(1077, 980, 24, ink, 0, "决定");
 }
 
 // One frame of a flip-book whose picture has its top left at (x, y).
@@ -2121,53 +2175,6 @@ static void draw_cell(const OtpvCells* book, int frame, float x, float y, float 
   const int k = book->order[frame];
   dtex_uv(book->sheet, (float)(k % book->columns) * book->pitch_x + 1, (float)(k / book->columns) * book->pitch_y + 1,
           book->cell_w, book->cell_h, x + book->x, y + book->y, book->w, book->h, white_a(alpha));
-}
-
-static void draw_result_clouds(float frame, int clear) {
-  static const struct {
-    int cloud;
-    float y, scale;
-    int mirror;
-    float x0, a0;
-    int nkeys;
-    float keys[6][3];
-  } layers[11] = {
-      {0, 162.60f, 1.0f, 0, 1705.70f, 0, 5, {{0, 1705.7f, 0}, {39, 1701.2f, 1}, {506, 1648.2f, 1}, {586, 1648.2f, 0}, {719, 1648.2f, 0}}},
-      {1, 905.25f, 1.0f, 0, 1240.00f, 0, 4, {{0, 1240, 0}, {60, 1214.6f, 1}, {660, 960.45f, 1}, {719, 935.45f, 0}}},
-      {1, 934.00f, 1.2f, 1, 1106.30f, 0, 6, {{0, 1106.3f, 0}, {60, 1077.2f, 1}, {585, 786.35f, 1}, {590, 783.85f, 0.914f}, {644, 757.75f, 0}, {719, 757.75f, 0}}},
-      {2, 622.00f, 1.0f, 0, 1382.90f, 1, 6, {{0, 1382.9f, 1}, {561, 1224.6f, 1}, {601, 1210.8f, 0}, {669, 1210.8f, 0}, {670, 1415.2f, 0}, {719, 1382.9f, 1}}},
-      {3, 873.25f, 1.0f, 0, -272.10f, 1, 6, {{0, -272.1f, 1}, {507, -530.15f, 1}, {601, -543.95f, 0}, {643, -543.95f, 0}, {644, -235.3f, 0}, {719, -272.1f, 1}}},
-      {4, 873.25f, 1.0f, 0, 668.65f, 0, 4, {{0, 668.65f, 0}, {68, 616, 1}, {660, 158.15f, 1}, {719, 112.45f, 0}}},
-      {5, 595.25f, 1.0f, 0, 468.00f, 0, 5, {{0, 468, 0}, {91, 437.85f, 1}, {624, 214.25f, 1}, {704, 200.45f, 0}, {719, 200.45f, 0}}},
-      {6, -17.70f, 1.0f, 0, 1645.00f, 1, 6, {{0, 1645, 1}, {421, 1589.8f, 1}, {480, 1571.4f, 0}, {565, 1571.4f, 0}, {566, 1663.4f, 0}, {719, 1645, 1}}},
-      {2, 75.10f, 0.6f, 1, 346.40f, 0, 4, {{0, 346.4f, 0}, {50, 328, 1}, {660, 19, 1}, {719, -10.2f, 0}}},
-      {6, 214.30f, 1.0f, 0, 767.80f, 1, 6, {{0, 767.8f, 1}, {551, 505.2f, 1}, {610, 482.2f, 0}, {679, 482.2f, 0}, {680, 786.2f, 0}, {719, 767.8f, 1}}},
-      {7, 400.75f, 1.0f, 0, -190.35f, 0, 4, {{0, -190.35f, 0}, {60, -201.4f, 1}, {660, -454.6f, 1}, {719, -468.4f, 0}}},
-  };
-  char path[64];
-  for (int i = 0; i < 11; ++i) {
-    float tx = layers[i].x0, a = layers[i].a0;
-    for (int k = 0; k + 1 < layers[i].nkeys; ++k) {
-      if (frame >= layers[i].keys[k][0] && frame <= layers[i].keys[k + 1][0]) {
-        const float f0 = layers[i].keys[k][0], f1 = layers[i].keys[k + 1][0];
-        const float t = (f1 > f0) ? (frame - f0) / (f1 - f0) : 0.0f;
-        tx = layers[i].keys[k][1] + (layers[i].keys[k + 1][1] - layers[i].keys[k][1]) * t;
-        a = layers[i].keys[k][2] + (layers[i].keys[k + 1][2] - layers[i].keys[k][2]) * t;
-        break;
-      }
-    }
-    if (a <= 0.004f) continue;
-    snprintf(path, sizeof path, "result/background/%s%d.png",
-             clear ? "bg_cloud_clear_" : "bg_cloud_", layers[i].cloud);
-    GfxTexture* t = skin_get(path);
-    if (!t) continue;
-    // Cloud textures are stored at 0.5x of design resolution.
-    const float dw = (float)gfx_texture_width(t) * 2.0f * layers[i].scale;
-    const float dh = (float)gfx_texture_height(t) * 2.0f * layers[i].scale;
-    const float dx = layers[i].mirror ? (tx - dw) : tx;
-    sel_flip(path, dx, layers[i].y, dw, dh, layers[i].mirror,
-             OTPV_RGBA(255, 255, 255, (uint32_t)(a * 255.0f)));
-  }
 }
 
 static const char* const COURSE_NAMES[5] = {"简单", "普通", "困难", "魔王", "里魔王"};
@@ -2220,7 +2227,7 @@ static void draw_plates(const OtpvGame* g, const OtpvSongEntry* s, float cx, flo
     snprintf(path, sizeof path, "song_select/yellow_box/level_number/%d.png", id * 11 + course_level(c) - 1);
     sel_tex(path, x + 37, py - 24, 48, 48, tint);
     if (c->has_branch) sel_tex("song_select/yellow_box/branch_indicator.png", x - 89, py - 43, 40, 40, tint);
-    sel_text_fit(x - 42, py + 30, 18, 84, tint, 1, GFX_FONT_TITLE, COURSE_NAMES[id]);
+    sel_text_fit(x - 42, py + 30, 18, 84, tint, 1, COURSE_NAMES[id]);
   }
 }
 
@@ -2233,7 +2240,7 @@ static void draw_course_card(const OtpvSongEntry* s, int id, float x, int changi
   if (i < 0) return;
   const OtpvCourseInfo* c = &s->courses[i];
   const uint32_t tint = white_a(alpha);
-  sel_text_fit(x, 632, 34, 174, tint, 1, GFX_FONT_TITLE, COURSE_NAMES[id]);
+  sel_text_fit(x, 632, 34, 174, tint, 1, COURSE_NAMES[id]);
   if (changing) return;
   snprintf(path, sizeof path, "song_select/diff_select/difficulty_crown/%d.png", c->best_crown < 0 || c->best_crown > 3 ? 0 : c->best_crown);
   sel_tex(path, x - 78, 425, 40, 40, tint);
@@ -2266,7 +2273,7 @@ static float option_slide_out_ms(float ms) {
 }
 
 static void option_text_left(float x, float cy, float size, uint32_t col, const char* s) {
-  gfx_set_font(GFX_FONT_UI);
+  gfx_set_font(ui_font_pick(s));
   const float sc = size / 36.0f;
   const float sx = DSX(x), sy = DSY(cy) - size * 0.25f;
   for (int i = 0; i < 8; ++i) {
@@ -2274,7 +2281,6 @@ static void option_text_left(float x, float cy, float size, uint32_t col, const 
     gfx_text(sx + 2.0f * cosf(a), sy + 2.0f * sinf(a), OTPV_RGB(0, 0, 0), sc, s);
   }
   gfx_text(sx, sy, col, sc, s);
-  gfx_set_font(GFX_FONT_UI);
 }
 
 static const char* option_badge_path(const OtpvGame* g, int row) {
@@ -2315,7 +2321,7 @@ static void draw_option_panel(const OtpvGame* g) {
   const float py = g->option_closing ? 532.0f + option_slide_out_ms(ms) : 1080.0f - option_slide_in_ms(ms);
   dtex_r("song_select/modifier/top.png", 5.0f, py, 420.0f, 538.0f);
   dtex_r("song_select/modifier/1p.png", 32.0f, py + 17.0f, 64.0f, 64.0f);
-  sel_text_fit(215.0f, py + 49.0f, 32.0f, 330.0f, WHITE, 1, GFX_FONT_TITLE,
+  sel_text_fit(215.0f, py + 49.0f, 32.0f, 330.0f, WHITE, 1,
                "演奏选项");
   static const char* const names[7] = {"自动", "速度", "隐身", "反转",
                                        "随机", "跳过演奏", "音色"};
@@ -2364,7 +2370,7 @@ static void draw_option_panel(const OtpvGame* g) {
       case 5: snprintf(val, sizeof val, "关"); break;
       case 6: snprintf(val, sizeof val, "%s", g->opt_mute ? "静音" : "太鼓"); break;
     }
-    sel_text_fit(300.0f, cy, 26.0f, 170.0f, WHITE, 1, GFX_FONT_UI, val);
+    sel_text_fit(300.0f, cy, 26.0f, 170.0f, WHITE, 1, val);
     if (row == 5)  // the greyed row's scrim, over everything on it
       gfx_rect(DSX(31.0f), DSY(cy - 28.0f), DSW(368.0f), DSH(56.0f), OTPV_RGBA(0, 0, 0, 128));
   }
@@ -2420,8 +2426,8 @@ static void draw_song_board(const OtpvGame* g, const WheelBoard* b) {
   }
   const OtpvCourseInfo* ranked = best_course(s, 1);
   if (ranked) draw_rank_icon(ranked->best_rank, x - 425.0f, y + 27.0f - 69.0f * open, 72.0f * scale, fade);
-  sel_text_fit(x, y - 70.0f * open, 42, 860, white_a(alpha), 1, GFX_FONT_TITLE, s->title);
-  if (info > 0) sel_text_fit(x, y - 28.0f, 24, 860, white_a(info * alpha), 1, GFX_FONT_UI, visible_subtitle(s->subtitle));
+  sel_text_fit(x, y - 70.0f * open, 42, 860, white_a(alpha), 1, s->title);
+  if (info > 0) sel_text_fit(x, y - 28.0f, 24, 860, white_a(info * alpha), 1, visible_subtitle(s->subtitle));
 }
 
 static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
@@ -2431,7 +2437,7 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
   draw_board_glow(g, b);
   if (b->kind == WHEEL_BACK) {
     draw_board_panel("song_select/box/bar_genre_back.png", b, alpha);
-    sel_text_fit(x, y, 42, 860, white_a(alpha), 1, GFX_FONT_TITLE, "返回");
+    sel_text_fit(x, y, 42, 860, white_a(alpha), 1, "返回");
     return;
   }
   const char* title = "随机选曲";
@@ -2439,7 +2445,7 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
     draw_board_panel("song_select/box/bar_random.png", b, alpha);
     char count[64];
     snprintf(count, sizeof count, "从这 %d 首里随机一首", wheel_folder_songs(&g->wheel, b->folder));
-    if (intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 860, white_a(intro * alpha), 1, GFX_FONT_TITLE, count);
+    if (intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 860, white_a(intro * alpha), 1, count);
   } else {
     title = g->folders[b->folder].title;
     // folder_graphic, the closed look fading out over it, and the two characters sliding in
@@ -2457,7 +2463,7 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
       sel_uv(path, 0.5f, 0, 1.0f, 1, x + 480.0f - (450.0f + tx) - 480.0f, y - 240.0f, 960, 480, white_a(a));
     }
   }
-  sel_text_fit(x, y - 94.0f * open, 42, 860, white_a(alpha), 1, GFX_FONT_TITLE, title);
+  sel_text_fit(x, y - 94.0f * open, 42, 860, white_a(alpha), 1, title);
 }
 
 // BoardBalloons: how many songs a folder holds, who charted a song, on the open board's top edge.
@@ -2477,7 +2483,7 @@ static void draw_board_balloon(const OtpvGame* g, const WheelBoard* b) {
   if (alpha <= 0.001f) return;
   const float cy = (float)b->y - panel_height(b) * 0.5f + 18.0f - 43.0f;
   sel_tex("song_select/box/song_count_balloon.png", (float)b->x - 432.0f, cy - 72.0f, 864, 144, white_a(alpha));
-  sel_text_fit((float)b->x, cy, 40, 780, white_a(alpha), 1, GFX_FONT_UI, text);
+  sel_text_fit((float)b->x, cy, 40, 780, white_a(alpha), 1, text);
 }
 
 static void draw_jacket(const OtpvGame* g) {
@@ -2514,7 +2520,7 @@ static void draw_best_score(const OtpvGame* g) {
   sel_nineslice("game/judge_counter/panel.png", x, y, 310, 300, 24, 64, 64);
   dtex_uv("game/lane/lane_difficulty.png", 0, (float)c->course_id * 96.0f, 132, 96, x + 10, y + 12, 64, 48, WHITE);
   sel_nineslice("game/judge_counter/bar.png", x + 76, y + 18, 216, 34, 17, 68, 34);
-  sel_text_c(x + 184, y + 35, 28, WHITE, 1, GFX_FONT_UI, "个人最佳");
+  sel_text_c(x + 184, y + 35, 28, WHITE, 1, "个人最佳");
   score_digits(c->best_score, x + 288, y + 81, 42, 0, WHITE);
   if (!c->has_counts) return;  // a record from before the counts were kept
   static const char* const labels[4] = {"良", "可", "不可", "连打"};
@@ -2522,7 +2528,7 @@ static void draw_best_score(const OtpvGame* g) {
   for (int i = 0; i < 4; ++i) {
     const float cy = y + 106.0f + k * (35.0f + 45.0f * (float)i);
     sel_nineslice("game/judge_counter/bar.png", x + k * 26.0f, cy - k * 17.0f, k * 174.0f, k * 34.0f, k * 17.0f, k * 68.0f, k * 34.0f);
-    sel_text_c(x + k * 113.0f, cy, 28.0f * k, WHITE, 1, GFX_FONT_UI, labels[i]);
+    sel_text_c(x + k * 113.0f, cy, 28.0f * k, WHITE, 1, labels[i]);
     score_digits(c->best_counts[i], x + k * 300.0f, cy, 38.0f * k, 0, WHITE);
   }
 }
@@ -2534,7 +2540,7 @@ static void draw_ura_button(int shows_ura, float alpha) {
   gfx_round_rect(DSX(x), DSY(y), DSW(250), DSH(64), DSH(32), with_alpha(OTPV_RGB(0x1e, 0x16, 0x1a), alpha));
   gfx_round_rect(DSX(x + 5), DSY(y + 5), DSW(240), DSH(54), DSH(27),
                  with_alpha(shows_ura ? OTPV_RGB(0xe4, 0x2c, 0x8f) : OTPV_RGB(0x6c, 0x4a, 0xdc), alpha));
-  sel_text_fit(1390, 803, 29, 211.6f, white_a(alpha), 1, GFX_FONT_UI, shows_ura ? "切换到表谱面" : "切换到里谱面");
+  sel_text_fit(1390, 803, 29, 211.6f, white_a(alpha), 1, shows_ura ? "切换到表谱面" : "切换到里谱面");
 }
 
 static void draw_course_panel(const OtpvGame* g) {
@@ -2567,8 +2573,8 @@ static void draw_course_panel(const OtpvGame* g) {
     const int cell = (int)(turn / 1500.0 * 90.0);
     draw_cell(g->diff_ura ? &otpv_ura_to_ura : &otpv_ura_to_oni, cell > 89 ? 89 : cell, 1220, 373, fade);
   }
-  sel_text_fit(960, 178, 48, 1000, tint, 1, GFX_FONT_TITLE, s->title);
-  sel_text_fit(960, 242, 30, 1000, tint, 1, GFX_FONT_UI, visible_subtitle(s->subtitle));
+  sel_text_fit(960, 178, 48, 1000, tint, 1, s->title);
+  sel_text_fit(960, 242, 30, 1000, tint, 1, visible_subtitle(s->subtitle));
   if (!hidden) sel_tex("song_select/diff_select/1p_balloon.png", x - 62, 308, 124, 124, tint);
   if (course_index(s, 3) >= 0 && course_index(s, 4) >= 0 && !g->option_open) draw_ura_button(g->diff_ura, fade);
 }
@@ -2635,10 +2641,10 @@ static void draw_entry_credit(float alpha, float frame, float flash) {
     const float y = 504.0f + 176.0f * (float)i;
     const char* label = i ? "双人游玩" : "单人游玩";
     sel_tex("entry/side_select/credit_pill.png", 380, y - 100, 1160, 200, white_a(alpha));
-    gfx_set_font(GFX_FONT_TITLE);
+    gfx_set_font(ui_font_pick(label));
     const float w = gfx_text_width(56.0f / 36.0f, label) * 2.0f;
-    sel_text_c(517 + w * 0.5f, y, 56, with_alpha(OTPV_RGB(0, 0, 0), alpha), 0, GFX_FONT_TITLE, label);
-    sel_text_c(1150, y, 56, white_a(alpha * message), 1, GFX_FONT_TITLE, "敲击太鼓开始！");
+    sel_text_c(517 + w * 0.5f, y, 56, with_alpha(OTPV_RGB(0, 0, 0), alpha), 0, label);
+    sel_text_c(1150, y, 56, white_a(alpha * message), 1, "敲击太鼓开始！");
     if (i == 0 && flash > 0.002f)
       sel_tex("entry/side_select/credit_flash.png", 380, y - 100, 1160, 200, white_a(alpha * flash));
   }
@@ -2690,13 +2696,12 @@ static void draw_entry_boards(const OtpvGame* g) {
     if (open < 0.999f) sel_tex("entry/mode_select/box/1.png", x, y, 1160, 460, white_a(alpha * (1 - open)));
     if (open > 0.001f) sel_tex("entry/mode_select/box/0.png", x, y, 1160, 460, white_a(alpha * open));
     if (info > 0.001f) {
-      sel_text_c(cx, 568 + at[1], 34, white_a(alpha * info), 1, GFX_FONT_TITLE,
+      sel_text_c(cx, 568 + at[1], 34, white_a(alpha * info), 1,
                  i ? "由 AUTO 示范演奏，" : "自由选择喜欢的歌曲");
-      sel_text_c(cx, 621 + at[1], 34, white_a(alpha * info), 1, GFX_FONT_TITLE,
+      sel_text_c(cx, 621 + at[1], 34, white_a(alpha * info), 1,
                  i ? "成绩不会记录！" : "和难度来游玩！");
     }
-    sel_text_c(cx, 539 - 101 * open + at[1], 72, white_a(entering && selected ? alpha * info : alpha), 1,
-               GFX_FONT_TITLE, TITLES[i]);
+    sel_text_c(cx, 539 - 101 * open + at[1], 72, white_a(entering && selected ? alpha * info : alpha), 1, TITLES[i]);
     const float c = (float)(chosen * 0.06);
     if (selected && chosen >= 0 && c <= 34.0f) {
       const float flash = lumen_sample(&otpv_mode_flash_a, OTPV_MODE_CHOOSE + c, 0);
@@ -3288,12 +3293,10 @@ static void render_play(const OtpvGame* g) {
     const char* lines[]={s->title,visible_subtitle(s->subtitle)};
     for(int j=0;j<2;++j) {
       float size=j?36:57;
-      int face=j?GFX_FONT_UI:GFX_FONT_TITLE;
-      gfx_set_font(face);
+      gfx_set_font(ui_font_pick(lines[j]));
       float w=fminf(1170,gfx_text_width(size/36,lines[j])*2);
-      sel_text_fit(1878-w/2,j?125:66,size,1170,WHITE,1,face,lines[j]);
+      sel_text_fit(1878-w/2,j?125:66,size,1170,WHITE,1,lines[j]);
     }
-    gfx_set_font(GFX_FONT_UI);
     // 3D Don (DonLaneDriver): its 640x640 area stands at lane (248,29) = design (-72,-207),
     // drawn over the header and under the lane. While it holds a balloon it moves to the
     // balloon spot above the lane and is drawn after the lane foreground (see below).
@@ -3746,7 +3749,7 @@ static void render_play(const OtpvGame* g) {
     const uint32_t col = off < 0.0 ? OTPV_RGB(55, 155, 255)
                        : off > 0.0 ? OTPV_RGB(255, 75, 65) : OTPV_RGB(255, 255, 255);
     sel_text_c(396.0f, LANE_TOP_D - 42.0f, 38.0f,
-               (col & 0x00FFFFFFu) | ((uint32_t)(talpha * 255.0f) << 24), 1, GFX_FONT_UI, tbuf);
+               (col & 0x00FFFFFFu) | ((uint32_t)(talpha * 255.0f) << 24), 1, tbuf);
   }
 
   // Balloon swelling / pop bubble over judge (BalloonCounterView.cs). Unpopped: the body frame is
@@ -3833,85 +3836,6 @@ static void render_play(const OtpvGame* g) {
 // judge labels from max_combo_ja.png; judge_num cells 36x48 at x=842..718, rows y=290..538;
 // crown (308,425) 168x168 with shine (232,349) 320x320; message (410,626) 520x340.
 
-static void draw_result_soul_gauge(const OtpvGame* g, int shown_cells) {
-  const int clear_cell = clear_cells(g);
-  const float scale = 0.7f;
-  const float shift = (float)(clear_cell - 30) * 21.0f;
-  const float shift_r = shift * scale;
-  const float gx = 74.0f, gy = 209.0f;
-
-  GfxTexture* empty = skin_get("game/gauge/1p_unfilled.png");
-  const float pieces[][3] = {
-      {0.0f, 18.0f, 18.0f}, {20.0f, 24.0f, 597.0f + shift}, {26.0f, 55.0f, 29.0f},
-      {57.0f, 61.0f, 418.0f - shift}, {63.0f, 65.0f, 2.0f}, {67.0f, 71.0f, 136.0f}};
-  if (empty) {
-    float x = gx;
-    const float eh = (float)gfx_texture_height(empty);
-    for (int i = 0; i < 6; ++i) {
-      const float from = pieces[i][0], to = pieces[i][1], w = pieces[i][2] * scale;
-      gfx_texture_draw_uv(empty, from, 0.0f, to - from, eh, DSX(x), DSY(gy), DSW(w),
-                          DSH(eh * scale), WHITE);
-      x += w;
-    }
-  }
-
-  const int solid = shown_cells < 0 ? 0 : (shown_cells > 50 ? 50 : shown_cells);
-  const int is_clear = solid >= clear_cell;
-  const float bar_x = 87.0f;
-  const float cell_w = 21.0f * scale;  // 14.7 px
-  for (int cell = 0; cell < solid && cell < clear_cell - 1; ++cell) {
-    dtex_r("game/gauge/1p_bar.png", bar_x + (float)cell * cell_w, 240.0f, cell_w, 23.1f);
-  }
-  if (is_clear) {
-    dtex_r("game/gauge/bar_clear_transition.png", bar_x + (float)(clear_cell - 1) * cell_w,
-           215.0f, 16.8f, 50.4f);
-  }
-  for (int cell = clear_cell; cell < solid; ++cell) {
-    const float cx = bar_x + (float)cell * cell_w;
-    dtex_r("game/gauge/bar_clear_top.png", cx, 217.0f, cell_w, 23.8f);
-    dtex_r("game/gauge/bar_clear_bottom.png", cx, 241.0f, cell_w, 22.4f);
-  }
-
-  if (solid == 50) {
-    const char* rainbow = clear_cell == 30 ? "result/gauge/rainbow_easy.png" :
-                          clear_cell == 35 ? "result/gauge/rainbow_normal.png" : "result/gauge/rainbow_hard.png";
-    const float phase = (float)g->end_timer / 0.075f;
-    const int frame = (int)phase % 8;
-    for (int layer = 0; layer < 2; ++layer) {
-      const float a = layer ? (phase - floorf(phase)) : 1.0f;
-      dtex_uv(rainbow, 0.0f, 78.0f * ((frame + layer) % 8), 1057.0f, 78.0f, 82.0f, 212.0f,
-              739.9f, 54.6f, OTPV_RGBA(255, 255, 255, (int)(a * 255.0f)));
-    }
-  }
-
-  GfxTexture* tick = skin_get("game/gauge/tick.png");
-  if (tick) {
-    const float tw = (float)gfx_texture_width(tick), th = (float)gfx_texture_height(tick);
-    for (int cell = 0; cell <= 50; ++cell) {
-      const float cut = (cell >= clear_cell) ? 0.0f : 33.0f;
-      gfx_texture_draw_uv(tick, 0.0f, cut, tw, th - cut,
-                          DSX(gx + (12.0f + (float)cell * 21.0f) * scale),
-                          DSY(gy + (12.0f + cut) * scale), DSW(tw * scale),
-                          DSH((th - cut) * scale), OTPV_RGBA(255, 255, 255, 173));
-    }
-  }
-
-  // Result.Enso.unity Clear label sits at x=663 for Oni (clear_cell=40).
-  dtex_r(is_clear ? "result/gauge/clear_ja.png" : "result/gauge/clear_dark_ja.png",
-         663.0f + (float)(clear_cell - 40) * cell_w, 210.0f, 84.0f, 28.0f);
-  if (solid == 50) {
-    char fire[64];
-    const int flame = (int)(fmax(0.0, g->end_timer) / 0.05) % 8;
-    snprintf(fire, sizeof fire, "result/gauge/tamashii_fire/%d.png", flame);
-    dtex_r(fire, 794.0f, 118.0f, 179.2f, 179.2f);
-  }
-  dtex_r(is_clear ? "game/gauge/tamashii.png" : "game/gauge/tamashii_dark.png",
-         823.0f, 207.0f, 61.6f, 61.6f);
-  (void)shift_r;
-}
-
-// SongTransition.cs / loading_song.txt: the Nijiiro rainbow curtain.
-// f = loading_song frame (5..109), info = title/band alpha, second = opening half over play.
 static float st_poly(float f, const float* keys, int count) {
   // keys: frame, value pairs
   if (count <= 0) return 0.0f;
@@ -4010,9 +3934,9 @@ static void draw_song_transition(const OtpvGame* g, float f, float info, int sec
   if (g->song_count > 0) {
     const OtpvSongEntry* s = &g->songs[g->sel_song];
     const uint32_t ta = (uint32_t)(info * 255.0f);
-    sel_text_fit(960.0f, 382.0f, 64.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1, GFX_FONT_TITLE,
+    sel_text_fit(960.0f, 382.0f, 64.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1,
                  s->title);
-    sel_text_fit(960.0f, 462.0f, 40.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1, GFX_FONT_UI,
+    sel_text_fit(960.0f, 462.0f, 40.0f, 1920.0f, OTPV_RGBA(255, 255, 255, ta), 1,
                  visible_subtitle(s->subtitle));
   }
 }
@@ -4030,132 +3954,8 @@ static void render_loading(const OtpvGame* g) {
   draw_song_transition(g, f, info, 0);
 }
 
-static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
-  if (alpha <= 0.01f) return;
-  const uint32_t wht = OTPV_RGBA(255, 255, 255, (uint32_t)(alpha * 255.0f));
-  const uint32_t ink = OTPV_RGBA(40, 32, 28, (uint32_t)(alpha * 255.0f));
-  const uint32_t sub = OTPV_RGBA(110, 96, 86, (uint32_t)(alpha * 255.0f));
-  // Matches ScorePage board footprint (40, 180) 903x847 using result/analysis_rounded.png.
-  const float bx = 40.0f + ox, by = 180.0f, bw = 903.0f, bh = 847.0f;
-  gfx_round_rect(DSX(bx - 4.0f), DSY(by - 4.0f), DSW(bw + 8.0f), DSH(bh + 8.0f), DSW(32.0f),
-                 OTPV_RGBA(30, 22, 26, (uint32_t)(alpha * 255.0f)));
-  gfx_round_rect(DSX(bx + 6.0f), DSY(by + 6.0f), DSW(bw - 12.0f), DSH(bh - 12.0f), DSW(26.0f),
-                 OTPV_RGBA(250, 246, 238, (uint32_t)(alpha * 255.0f)));
-  sel_nineslice("result/analysis_rounded.png", bx + 20.0f, by + 18.0f, bw - 40.0f, 70.0f, 16.0f, 64.0f, 64.0f);
-  gfx_round_rect(DSX(bx + 22.0f), DSY(by + 20.0f), DSW(bw - 44.0f), DSH(66.0f), DSW(18.0f),
-                 OTPV_RGBA(232, 86, 46, (uint32_t)(alpha * 255.0f)));
-  sel_text_fit(bx + bw * 0.5f, by + 53.0f, 40.0f, 600.0f, wht, 1, GFX_FONT_TITLE, "判定详情");
-
-  // Compute statistics from recorded manual hits.
-  const int n = g->auto_play ? 0 : g->hit_offset_count;
-  double mean = 0.0, var = 0.0, abs_sum = 0.0;
-  if (n > 0) {
-    for (int i = 0; i < n; ++i) {
-      mean += g->hit_offsets[i];
-      abs_sum += fabs((double)g->hit_offsets[i]);
-    }
-    mean /= n;
-    for (int i = 0; i < n; ++i) {
-      const double d = g->hit_offsets[i] - mean;
-      var += d * d;
-    }
-    var = sqrt(var / n);
-    abs_sum /= n;
-  }
-
-  // 3 metric boxes (Result.Enso.unity TimingPage MetricCaption0..2 / MetricValue0..2)
-  static const char* const mcap[3] = {"平均偏移", "标准差", "绝对平均"};
-  char mval[3][32];
-  if (n > 0) {
-    snprintf(mval[0], sizeof mval[0], "%+.1f ms", mean);
-    snprintf(mval[1], sizeof mval[1], "%.1f ms", var);
-    snprintf(mval[2], sizeof mval[2], "%.1f ms", abs_sum);
-  } else {
-    snprintf(mval[0], sizeof mval[0], "—");
-    snprintf(mval[1], sizeof mval[1], "—");
-    snprintf(mval[2], sizeof mval[2], "—");
-  }
-  for (int i = 0; i < 3; ++i) {
-    const float mx = bx + 28.0f + (float)i * 288.0f, my = by + 108.0f;
-    gfx_round_rect(DSX(mx), DSY(my), DSW(270.0f), DSH(118.0f), DSW(16.0f),
-                   OTPV_RGBA(232, 224, 210, (uint32_t)(alpha * 255.0f)));
-    sel_text_c(mx + 135.0f, my + 30.0f, 26.0f, sub, 0, GFX_FONT_UI, mcap[i]);
-    sel_text_fit(mx + 135.0f, my + 78.0f, 40.0f, 240.0f, ink, 0, GFX_FONT_TITLE, mval[i]);
-  }
-
-  // Timing offset histogram (-110..+110 ms, 45 bins)
-  const float hx = bx + 68.0f, hy = by + 288.0f, hw = 770.0f, hh = 290.0f;
-  gfx_round_rect(DSX(hx), DSY(hy), DSW(hw), DSH(hh), DSW(12.0f),
-                 OTPV_RGBA(34, 30, 38, (uint32_t)(alpha * 235.0f)));
-  // Good (±25ms) / Ok (±75ms) / Bad (±108ms) window bands
-  const float px_per_ms = hw / 220.0f;
-  const float cx = hx + hw * 0.5f;
-  gfx_rect(DSX(cx - 75.0f * px_per_ms), DSY(hy + 8.0f), DSW(150.0f * px_per_ms), DSH(hh - 16.0f),
-           OTPV_RGBA(235, 190, 60, (uint32_t)(alpha * 42.0f)));
-  gfx_rect(DSX(cx - 25.0f * px_per_ms), DSY(hy + 8.0f), DSW(50.0f * px_per_ms), DSH(hh - 16.0f),
-           OTPV_RGBA(80, 215, 120, (uint32_t)(alpha * 60.0f)));
-  gfx_rect(DSX(cx - 1.0f), DSY(hy + 8.0f), DSW(2.0f), DSH(hh - 16.0f),
-           OTPV_RGBA(255, 255, 255, (uint32_t)(alpha * 140.0f)));
-
-  sel_text_c(hx + 95.0f, hy - 22.0f, 24.0f, OTPV_RGBA(55, 140, 235, (uint32_t)(alpha * 255.0f)), 0, GFX_FONT_UI, "← 偏早 (Early)");
-  sel_text_c(hx + hw - 95.0f, hy - 22.0f, 24.0f, OTPV_RGBA(230, 75, 60, (uint32_t)(alpha * 255.0f)), 0, GFX_FONT_UI, "偏晚 (Late) →");
-
-  if (n > 0) {
-    int bins[45] = {0}, max_bin = 1;
-    for (int i = 0; i < n; ++i) {
-      int b = (int)((g->hit_offsets[i] + 110.0f) / 220.0f * 45.0f);
-      if (b < 0) b = 0;
-      if (b > 44) b = 44;
-      if (++bins[b] > max_bin) max_bin = bins[b];
-    }
-    const float bw_col = (hw - 16.0f) / 45.0f;
-    for (int b = 0; b < 45; ++b) {
-      if (!bins[b]) continue;
-      const float frac = (float)bins[b] / (float)max_bin;
-      const float bh_col = frac * (hh - 32.0f);
-      const float ms_mid = -110.0f + (b + 0.5f) * (220.0f / 45.0f);
-      const uint32_t bc = fabsf(ms_mid) <= 25.0f ? OTPV_RGBA(255, 195, 55, (uint32_t)(alpha * 255.0f))
-                        : fabsf(ms_mid) <= 75.0f ? OTPV_RGBA(95, 200, 255, (uint32_t)(alpha * 255.0f))
-                                                 : OTPV_RGBA(255, 95, 80, (uint32_t)(alpha * 255.0f));
-      gfx_rect(DSX(hx + 8.0f + b * bw_col + 1.0f), DSY(hy + hh - 12.0f - bh_col),
-               DSW(fmaxf(2.0f, bw_col - 2.0f)), DSH(bh_col), bc);
-    }
-    const float mx = cx + (float)fmax(-108.0, fmin(108.0, mean)) * px_per_ms;
-    gfx_rect(DSX(mx - 2.0f), DSY(hy + 8.0f), DSW(4.0f), DSH(hh - 16.0f),
-             OTPV_RGBA(255, 255, 255, (uint32_t)(alpha * 240.0f)));
-  } else {
-    sel_text_c(hx + hw * 0.5f, hy + hh * 0.5f, 32.0f,
-               OTPV_RGBA(230, 224, 218, (uint32_t)(alpha * 255.0f)), 0, GFX_FONT_UI,
-               g->auto_play ? "自动演奏模式无判定偏移数据" : "暂无有效击打记录");
-  }
-
-  // Axis ticks
-  static const int ticks[5] = {-100, -50, 0, 50, 100};
-  for (int i = 0; i < 5; ++i) {
-    char tb[16];
-    snprintf(tb, sizeof tb, "%+dms", ticks[i]);
-    if (ticks[i] == 0) snprintf(tb, sizeof tb, "0ms");
-    sel_text_c(cx + ticks[i] * px_per_ms, hy + hh + 24.0f, 22.0f, sub, 0, GFX_FONT_UI, tb);
-  }
-
-  // Counts & Early/Late footer summary
-  char line1[128], line2[128];
-  snprintf(line1, sizeof line1, "良 %d    可 %d    不可 %d    连打 %d    最大连击 %d",
-           g->good, g->ok, g->bad, g->rolls, g->max_combo);
-  snprintf(line2, sizeof line2, "偏早 %d    准确 %d    偏晚 %d",
-           g->res_early, g->res_exact, g->res_late);
-  sel_text_fit(bx + bw * 0.5f, by + 668.0f, 30.0f, bw - 80.0f, ink, 0, GFX_FONT_UI, line1);
-  sel_text_fit(bx + bw * 0.5f, by + 728.0f, 28.0f, bw - 80.0f, sub, 0, GFX_FONT_UI, line2);
-  sel_text_c(bx + bw * 0.5f, by + 774.0f, 24.0f, sub, 0, GFX_FONT_UI, "← / →  或  L / R 切换成绩与判定详情");
-}
-
-// ResultBoard.cs samples the Lumen timelines with frame = first + ms*0.06 (the cabinet's 60 fps
-// container clock) and linear interpolation between rows; values clamp outside the clip.
-
-// A number's landing pop: its scale from the clip's first frame at the landing moment; 1 once
-// the clip has run out (ResultBoard.Pop).
-static float lumen_pop(const OtpvLumen* c, float land_sec, float now_sec) {
-  const float f = c->first + (now_sec - land_sec) * 1000.0f * 0.06f;
+static float lumen_pop(const OtpvLumen* c, float land_ms, float now_ms) {
+  const float f = c->first + (now_ms - land_ms) * 0.06f;
   return f > c->last ? 1.0f : lumen_sample(c, f, 1.0f);
 }
 
@@ -4192,11 +3992,12 @@ static void draw_rot_sprite(const char* rel, float px, float py, float w, float 
 // Kiwami). Layer rows are drawn from the root (181.1, 500.7) in design pixels; a row with any of
 // the seven rank-icon shapes draws this rank's icon (s74..s86), 36/46 draw s36/s46; pivot, size,
 // anchored position, scale and rotation (-rot) all come from the table. Kiwami shifts +17,-5.
-static void draw_rank_anim(const OtpvGame* g, float score_ox, float rank_time, float rt) {
+static void draw_rank_anim(const OtpvGame* g, float score_ox, float alpha) {
   const int rank = g->res_rank;
-  if (rank < 1 || rank > 7 || rt < rank_time) return;
+  const ResultSeq* q = &g->res_seq;
+  if (rank < 1 || rank > 7 || q->rank_ms < 0 || q->now < q->rank_ms) return;
   const OtpvRankAnim* anim = &otpv_rank_anims[rank == 7 ? 1 : 0];
-  int fi = (int)((rt - rank_time) * 60.0f);
+  int fi = q->skipped ? anim->nframes - 1 : (int)((q->now - q->rank_ms) * 0.06);
   if (fi < 0) fi = 0;
   if (fi >= anim->nframes) fi = anim->nframes - 1;
   const OtpvRankFrame* fr = &anim->frames[fi];
@@ -4224,283 +4025,422 @@ static void draw_rank_anim(const OtpvGame* g, float score_ox, float rank_time, f
     const float pu = sh->w > 0.0f ? sh->ox / sh->w : 0.5f;
     const float pv = sh->h > 0.0f ? sh->oy / sh->h : 0.5f;
     draw_rot_sprite(rel, rcx + row->tx + shift_x, rcy + row->ty + shift_y, w, h, pu, pv,
-                    -row->rot, OTPV_RGBA(255, 255, 255, (uint32_t)(row->alpha * 255.0f)),
+                    -row->rot, white_a(row->alpha * alpha),
                     row->blend == 8);
   }
 }
 
-static void render_result(const OtpvGame* g) {
-  const int clear = g->res_clear;
-
-  // Background: Sky0 and horizontally mirrored Sky1 (Result.Enso.unity SkyClear0/1).
-  const char* skypath = clear ? "result/background/bg_sky_clear.png" : "result/background/background_1p.png";
-  sel_flip(skypath, 0.0f, 0.0f, 960.0f, 1080.0f, 0, WHITE);
-  sel_flip(skypath, 960.0f, 0.0f, 960.0f, 1080.0f, 1, WHITE);
-
-  // result_bg_fuji.txt: clear Mt. Fuji squash-and-stretch entrance (0..89 frames @ 60 fps).
-  const float bg_frame = fmodf(200.0f + (float)g->end_timer * 60.0f, 720.0f);
-  float fuji_y = 280.0f, fuji_sy = 1.0f;
-  if (clear) {
-    static const float ft[7][2] = {{0, 280}, {22, 442}, {35, 120}, {50, 40}, {60, 361}, {74, 200}, {89, 280}};
-    static const float fs[7][2] = {{0, 1.0f}, {22, 0.8f}, {35, 1.2f}, {50, 1.3f}, {60, 0.9f}, {74, 1.1f}, {89, 1.0f}};
-    const float ff = (float)g->end_timer * 60.0f;
-    if (ff < 89.0f) {
-      fuji_y = anim_curve(ft, 7, ff);
-      fuji_sy = anim_curve(fs, 7, ff);
+// ---------------------------------------------------------------- Result (ResultBackground.cs, ResultBoard.cs)
+// The sky, Mt Fuji, the clouds on their 720-frame loop and the header, the clear variant `clear` in.
+static void draw_result_background(const OtpvGame* g, float clear, float alpha) {
+  static const struct { int cloud; float y, scale; int mirror; const OtpvLumen *tx, *a; } CLOUDS[11] = {
+      {0, 162.60f, 1.0f, 0, &otpv_cloud0_tx, &otpv_cloud0_a},
+      {1, 905.25f, 1.0f, 0, &otpv_cloud1_tx, &otpv_cloud1_a},
+      {1, 934.00f, 1.2f, 1, &otpv_cloud2_tx, &otpv_cloud2_a},
+      {2, 622.00f, 1.0f, 0, &otpv_cloud3_tx, &otpv_cloud3_a},
+      {3, 873.25f, 1.0f, 0, &otpv_cloud4_tx, &otpv_cloud4_a},
+      {4, 873.25f, 1.0f, 0, &otpv_cloud5_tx, &otpv_cloud5_a},
+      {5, 595.25f, 1.0f, 0, &otpv_cloud6_tx, &otpv_cloud6_a},
+      {6, -17.70f, 1.0f, 0, &otpv_cloud7_tx, &otpv_cloud7_a},
+      {2, 75.10f, 0.6f, 1, &otpv_cloud8_tx, &otpv_cloud8_a},
+      {6, 214.30f, 1.0f, 0, &otpv_cloud9_tx, &otpv_cloud9_a},
+      {7, 400.75f, 1.0f, 0, &otpv_cloud10_tx, &otpv_cloud10_a},
+  };
+  if (clear < 1.0f) {
+    sel_flip("result/background/background_1p.png", 0, 0, 960, 1080, 0, white_a(alpha));
+    sel_flip("result/background/background_1p.png", 960, 0, 960, 1080, 1, white_a(alpha));
+  }
+  if (clear > 0.0f) {
+    sel_flip("result/background/bg_sky_clear.png", 960, 0, 960, 1080, 0, white_a(alpha * clear));
+    sel_flip("result/background/bg_sky_clear.png", 0, 0, 960, 1080, 1, white_a(alpha * clear));
+  }
+  if (clear < 1.0f)
+    sel_tex("result/background/bg_fuji.png", 583, 280, 1336, 800, white_a(alpha * (1 - clear)));
+  if (clear > 0.0f) {
+    // one squash and stretch from when the clear state starts
+    const float f = g->res_fuji_at < 0 ? 0.0f : (float)((g->res_ms - g->res_fuji_at) * 0.06);
+    const float ty = lumen_sample(&otpv_fuji_ty, f, 280) - lumen_sample(&otpv_fuji_ty, 0, 280);
+    const float sy = lumen_sample(&otpv_fuji_sy, f, 1) / lumen_sample(&otpv_fuji_sy, 0, 1);
+    sel_tex("result/background/bg_fuji_clear.png", 584.65f, 280 + ty, 1336, 800 * sy, white_a(alpha * clear));
+  }
+  const float frame = (float)fmod(g->res_ms * 0.06, 720.0);
+  for (int i = 0; i < 11; ++i) {
+    const float x = lumen_sample(CLOUDS[i].tx, frame, 0), a = lumen_sample(CLOUDS[i].a, frame, 0) * alpha;
+    for (int lit = 0; lit < 2; ++lit) {
+      const float shown = a * (lit ? clear : 1.0f - clear);
+      if (shown <= 0.004f) continue;
+      char path[64];
+      snprintf(path, sizeof path, "result/background/%s%d.png", lit ? "bg_cloud_clear_" : "bg_cloud_", CLOUDS[i].cloud);
+      GfxTexture* t = skin_get(path);
+      if (!t) continue;
+      const float w = (float)gfx_texture_width(t) * 2.0f * CLOUDS[i].scale;  // stored at half size
+      const float h = (float)gfx_texture_height(t) * 2.0f * CLOUDS[i].scale;
+      sel_flip(path, CLOUDS[i].mirror ? x - w : x, CLOUDS[i].y, w, h, CLOUDS[i].mirror, white_a(shown));
     }
   }
-  dtex_r(clear ? "result/background/bg_fuji_clear.png" : "result/background/bg_fuji.png",
-         583.0f, fuji_y, 1336.0f, 800.0f * fuji_sy);
-  draw_result_clouds(bg_frame, clear);
-  dtex_r("result/background/bg_header.png", 0.0f, 0.0f, 1920.0f, 176.0f);
-  if (clear) {
-    dtex_r("result/background/footer_1p.png",76,176,1796,896);
-  }
+  sel_tex("result/background/bg_header.png", 0, 0, 1920, 176, white_a(alpha));
+}
 
-  if (g->song_count > 0) {
-    const OtpvSongEntry* s = &g->songs[g->sel_song];
-    sel_text_fit(960,86,58,1400,WHITE,1,GFX_FONT_TITLE,s->title);
-  }
+// A picture `scale` of its size about (cx, cy).
+static void result_sprite(const char* rel, int cell, int cells, float cx, float cy, float w, float h,
+                          float scale, float alpha) {
+  if (alpha <= 0.002f) return;
+  sel_uv(rel, (float)cell / (float)cells, 0, (float)(cell + 1) / (float)cells, 1, cx - w * scale * 0.5f,
+         cy - h * scale * 0.5f, w * scale, h * scale, white_a(alpha));
+}
 
-  // Page slide transition (ResultAnalysisView: CubicOut 0.16s, ±65 px)
-  const float raw_t = fminf(1.0f, fmaxf(0.0f, g->res_page_t));
-  const float ease = 1.0f - (1.0f - raw_t) * (1.0f - raw_t) * (1.0f - raw_t);
-  const float score_a = g->res_page == 0 ? ease : (1.0f - ease);
-  const float detail_a = g->res_page == 1 ? ease : (1.0f - ease);
-  const float score_ox = g->res_page == 0 ? -65.0f * (1.0f - ease) : -65.0f * ease;
-  const float detail_ox = g->res_page == 1 ? 65.0f * (1.0f - ease) : 65.0f * ease;
+// ResultBoard.DrawGauge, on the play lane's empty cells at 0.7.
+static void draw_result_soul_gauge(const OtpvGame* g, float ox, float alpha) {
+  const ResultSeq* q = &g->res_seq;
+  const int clear_cell = clear_cells(g), art = clear_cell == 30 ? 0 : clear_cell == 35 ? 1 : 2;
+  const float scale = 0.7f, unit = 21.0f * scale, shift = (float)(clear_cell - 30) * 21.0f;
+  const float gx = 74.0f + ox, gy = 209.0f, bar_x = 87.0f + ox;
+  const uint32_t tint = white_a(alpha);
+  if (q->now < RESULT_FADE_END_MS) return;
 
-  // ResultSequence.cs timings (script frames at 120 fps):
-  // fade 100+316.67 ms, wait gauge 100f, 7f/cell, wait score 100f, rows every 50f,
-  // score 100f after row 4, rank 2 s, crown 500f, action 150f.
-  const float rt = (float)g->end_timer;
-  const float FADE_END = 0.4166667f, WAIT_GAUGE = 0.8333333f, CELL = 0.0583333f;
-  const float WAIT_SCORE = 0.8333333f, ROW = 0.4166667f, SCORE_MS = 0.8333333f;
-  // ResultSequence.cs (upstream): RankDurationMs = 77.5 * (1000/60) = 1.2916667 s.
-  const float SCORE_TO_CROWN = 4.1666667f, RANK_DUR = 1.2916667f, CROWN_TO_ACTION = 1.25f;
-  int target_cells = (int)floorf((float)(g->gauge / 200.0));
-  if (target_cells < 0) target_cells = 0;
-  if (target_cells > 50) target_cells = 50;
-  const float gauge_start = FADE_END + WAIT_GAUGE;
-  int gauge_cells = rt > gauge_start ? (int)floorf((rt - gauge_start) / CELL) : 0;
-  if (gauge_cells < 0) gauge_cells = 0;
-  if (gauge_cells > target_cells) gauge_cells = target_cells;
-  const float gauge_done = gauge_start + (float)target_cells * CELL;
-  const float score_start = gauge_done + WAIT_SCORE;
-  float row_land[5];
-  for (int r = 0; r < 5; ++r) row_land[r] = score_start + (float)r * ROW;
-  const float score_land = score_start + 4.0f * ROW + SCORE_MS;
-  const float rank_time = score_start + SCORE_TO_CROWN;
-  const float crown_time = rank_time + (g->res_rank > 0 ? RANK_DUR : 0.0f);
-  const float message_time = crown_time + (g->res_clear ? CROWN_TO_ACTION : 0.0f);
-
-  if (score_a > 0.01f) {
-  dtex_r("result/score/overlay/0.png",40+score_ox,180,903,847);
-  // Result.Enso.unity: DonBack is a still sprite; the Don stands right above the nameplate
-  // (ResultBoard.PlaceDon, beside: true) and slides with the page.
-  dtex_r("result/bottom/chara_0/0.png",59+score_ox,606,845,355);
-  player_tag(45+score_ox,933,1);
-  don3d_draw_at(score_ox, 1.0f);
-  draw_result_soul_gauge(g, gauge_cells);
-  // ScoreRankAnimation.Show: the rank entrance table drives the icon and its rays; the base
-  // ScoreRankView image is disabled on the result screen, so there is no static icon beside it.
-  draw_rank_anim(g, score_ox, rank_time, rt);
-
-  // Difficulty badge (ResultDifficulty0..4 = 320x96 cells in difficulty.png 1600x96).
-  {
-    int cid = g->sel_course;
-    if (g->has_chart) cid = g->chart.course_id;
-    if (cid < 0) cid = 0;
-    if (cid > 4) cid = 4;
-    dtex_uv("result/score/difficulty.png", (float)(cid * 320), 0.0f, 320.0f, 96.0f, 7.0f+score_ox, 156.0f,
-            320.0f, 96.0f, WHITE);
-  }
-  // ResultBoard.DrawHighScore: the plate drops in at ScoreLandMs only for a recordable
-  // improvement; best_score.txt #196@0 ty offsets it (drop, rebound, overshoot, settle) and a
-  // fades it; the digits show the ScoreDifference, not the new best.
-  const float hs_f = OTPV_HS_START + (rt - score_land) * 1000.0f * 0.06f;
-  const float hs_ty = lumen_sample(&otpv_hs_ty, hs_f, 0.0f);
-  const float hs_a = lumen_sample(&otpv_hs_a, hs_f, 1.0f);
-  const int high_score_shown = (rt >= score_land) && g->res_high_diff > 0;
-  if (high_score_shown) {
-    const uint32_t ht = OTPV_RGBA(255, 255, 255, (uint32_t)(hs_a * 255.0f));
-    const float hy = hs_ty;
-    GfxTexture* hsp = skin_get("result/score/high_score.png");
-    if (hsp) gfx_texture_draw_uv(hsp, 0, 0, (float)gfx_texture_width(hsp), (float)gfx_texture_height(hsp),
-                                 DSX(64.0f+score_ox), DSY(266.0f+hy), DSW(448.0f), DSH(64.0f), ht);
-    GfxTexture* hss = skin_get("result/score/score_shinuchi_ja.png");
-    if (hss) gfx_texture_draw_uv(hss, 0, 0, (float)gfx_texture_width(hss), (float)gfx_texture_height(hss),
-                                 DSX(74.0f+score_ox), DSY(274.0f+hy), DSW(420.0f), DSH(48.0f), ht);
-    char b[16];
-    const int n = snprintf(b, sizeof b, "%d", g->res_high_diff);
-    GfxTexture* hsn = skin_get("result/score/high_score_num.png");
-    if (hsn && n > 0) {
-      for (int i = 0; i < n && i < 10; ++i) {
-        const int d = b[n - 1 - i] - '0';
-        gfx_texture_draw_uv(hsn, (float)(d * 16), 0.0f, 16.0f, 20.0f,
-                            DSX(449.0f + score_ox - (float)i * 14.0f), DSY(286.0f + hy),
-                            DSW(16.0f), DSH(20.0f), ht);
-      }
+  GfxTexture* empty = skin_get("game/gauge/1p_unfilled.png");
+  const float pieces[][3] = {
+      {0.0f, 18.0f, 18.0f}, {20.0f, 24.0f, 597.0f + shift}, {26.0f, 55.0f, 29.0f},
+      {57.0f, 61.0f, 418.0f - shift}, {63.0f, 65.0f, 2.0f}, {67.0f, 71.0f, 136.0f}};
+  if (empty) {
+    float x = gx;
+    const float eh = (float)gfx_texture_height(empty);
+    for (int i = 0; i < 6; ++i) {
+      const float w = pieces[i][2] * scale;
+      gfx_texture_draw_uv(empty, pieces[i][0], 0.0f, pieces[i][1] - pieces[i][0], eh, DSX(x), DSY(gy), DSW(w),
+                          DSH(eh * scale), tint);
+      x += w;
     }
   }
 
-  // Score: total_score_outlines (0..9) under fills (10..19), ones digit at x=392; the landing
-  // pop scales both layers (result_digit_score.txt #225@0 sx, ResultBoard.DrawScore).
-  if (rt >= score_land) {
-    const int shown = g->score < 0 ? 0 : g->score;
-    char b[16];
-    const int n = snprintf(b, sizeof b, "%d", shown);
-    const float s = lumen_pop(&otpv_score_sx, score_land, rt);
-    const float dw = 64.0f * s, dh = 82.0f * s;
-    GfxTexture* sn = skin_get("result/score/score_num.png");
-    for (int i = 0; i < n && i < 8; ++i) {
-      const int d = b[n - 1 - i] - '0';
-      const float x = 392.0f + score_ox - (float)i * 46.0f - (dw - 64.0f) * 0.5f;
-      const float y = 322.0f - (dh - 82.0f) * 0.5f;
-      gfx_texture_draw_uv(sn, (float)(d * 64), 0.0f, 64.0f, 82.0f, DSX(x), DSY(y), DSW(dw), DSH(dh),
-                          WHITE);
-      gfx_texture_draw_uv(sn, (float)((d + 10) * 64), 0.0f, 64.0f, 82.0f, DSX(x), DSY(y), DSW(dw),
-                          DSH(dh), WHITE);
+  const int shown = q->cells_shown, full = q->full && shown >= 50;
+  const int lit = shown >= clear_cell - 1 && q->cleared;
+  if (!full) {
+    for (int cell = 0; cell < shown && cell < clear_cell - 1; ++cell)
+      sel_tex("game/gauge/1p_bar.png", bar_x + (float)cell * unit, 240.0f, unit, 23.1f, tint);
+    if (lit)
+      sel_tex("game/gauge/bar_clear_transition.png", bar_x + (float)(clear_cell - 1) * unit, 215.0f, 16.8f, 50.4f, tint);
+    for (int cell = clear_cell; q->cleared && cell < shown; ++cell) {
+      sel_tex("game/gauge/bar_clear_top.png", bar_x + (float)cell * unit, 217.0f, unit, 23.8f, tint);
+      sel_tex("game/gauge/bar_clear_bottom.png", bar_x + (float)cell * unit, 241.0f, unit, 22.4f, tint);
+    }
+  } else if (q->rainbow_ms >= 0) {
+    // gauge_rainbow: each cel holds while the next fades in; two at most
+    static const OtpvLumen* const CELS[9] = {&otpv_rainbow0_a, &otpv_rainbow1_a, &otpv_rainbow2_a,
+                                             &otpv_rainbow3_a, &otpv_rainbow4_a, &otpv_rainbow5_a,
+                                             &otpv_rainbow6_a, &otpv_rainbow7_a, &otpv_rainbow8_a};
+    static const char* const SHEETS[3] = {"result/gauge/rainbow_easy.png", "result/gauge/rainbow_normal.png",
+                                          "result/gauge/rainbow_hard.png"};
+    const float f = (float)fmod((q->now - q->rainbow_ms) * 0.06, 40.0), fi = floorf(f);
+    for (int i = 0, used = 0; i < 9 && used < 2; ++i) {
+      if (fi < CELS[i]->first || fi > CELS[i]->last) continue;
+      const float a = lumen_sample(CELS[i], f, 0);
+      if (a <= 0) continue;
+      dtex_uv(SHEETS[art], 0.0f, 78.0f * (float)(i % 8), 1057.0f, 78.0f, 82.0f + ox, 212.0f, 739.9f, 54.6f,
+              white_a(a * alpha));
+      ++used;
     }
   }
 
-  // Judge labels from max_combo_ja.png (sprite rects from its .meta).
-  {
-    static const float lab[5][6] = {
-        {13, 250, 42, 49, 527, 288}, {13, 187, 43, 47, 527, 353},
-        {12, 124, 76, 47, 526, 416}, {8, 63, 123, 47, 522, 477},
-        {10, 1, 204, 48, 524, 538}};
-    for (int i = 0; i < 5; ++i)
-      dtex_uv("result/score/max_combo_ja.png", lab[i][0], 300-lab[i][1]-lab[i][3], lab[i][2], lab[i][3],
-              lab[i][4]+score_ox, lab[i][5], lab[i][2], lab[i][3], WHITE);
-  }
-
-  // Judge values: Judge0_0..Judge4_4, ones digit at x=842 (pitch 31), rows y = 290 + 62*r.
-  {
-    const int vals[5] = {g->good, g->ok, g->bad, g->rolls, g->max_combo};
-    for (int r = 0; r < 5; ++r) {
-      if (rt < row_land[r]) continue;
-      char b[16];
-      const int n = snprintf(b, sizeof b, "%d", vals[r] < 0 ? 0 : vals[r]);
-      const float y = 290.0f + (float)r * 62.0f;
-      // ResultBoard.DrawRows: each row's digits pop (result_digit_judge.txt #147@0 sx).
-      const float s = lumen_pop(&otpv_judge_sx, row_land[r], rt);
-      const float dw = 36.0f * s, dh = 48.0f * s;
-      for (int i = 0; i < n && i < 5; ++i) {
-        const int d = b[n - 1 - i] - '0';
-        gfx_texture_draw_uv(skin_get("result/score/judge_num.png"), (float)(d * 36), 0.0f,
-                            36.0f, 48.0f, DSX(842.0f + score_ox - (float)i * 31.0f - (dw - 36.0f) * 0.5f),
-                            DSY(y - (dh - 48.0f) * 0.5f), DSW(dw), DSH(dh), WHITE);
-      }
+  GfxTexture* tick = skin_get("game/gauge/tick.png");
+  if (tick) {
+    const float tw = (float)gfx_texture_width(tick), th = (float)gfx_texture_height(tick);
+    for (int cell = 0; cell <= 50; ++cell) {
+      const float top = (cell >= clear_cell) ? 0.0f : 33.0f;
+      gfx_texture_draw_uv(tick, 0.0f, top, tw, th - top, DSX(gx + (12.0f + (float)cell * 21.0f) * scale),
+                          DSY(gy + (12.0f + top) * scale), DSW(tw * scale), DSH((th - top) * scale),
+                          white_a(0.68f * alpha));
     }
   }
 
-  // ResultBoard.DrawCrown: crown_mc on the 60 fps container clock from CrownAtMs -- the crown
-  // pops from 3x scale with a fade, a ghost expands over it (frames 13..42), and once the clip
-  // nears its end the crown_loop shine sweep picks a gleam cel.
-  if (g->res_crown >= 1 && rt >= crown_time) {
-    const float t = (rt - crown_time) * 60.0f;
-    const float f = OTPV_CROWN_START + t;
-    const float ccx = 308.0f + 84.0f + score_ox, ccy = 425.0f + 84.0f;
-    const char* crown_png = g->res_crown == 3 ? "result/crown/crown_dfc.png"
-                          : g->res_crown == 2 ? "result/crown/crown_fc.png"
-                                              : "result/crown/crown_clear.png";
-    const float cs = lumen_sample(&otpv_crown_sx, f, 1.0f);
-    const float ca = lumen_sample(&otpv_crown_a, f, 1.0f);
-    GfxTexture* ci = skin_get(crown_png);
-    if (ci && ca > 0.004f)
-      gfx_texture_draw_uv(ci, 0, 0, (float)gfx_texture_width(ci), (float)gfx_texture_height(ci),
-                          DSX(ccx - 84.0f * cs), DSY(ccy - 84.0f * cs), DSW(168.0f * cs),
-                          DSH(168.0f * cs), OTPV_RGBA(255, 255, 255, (uint32_t)(ca * 255.0f)));
-    if (t >= 13.0f && t <= 42.0f) {
-      const float gs = lumen_sample(&otpv_cfx_sx, f, 1.0f);
-      const float ga = lumen_sample(&otpv_cfx_a, f, 0.0f);
-      GfxTexture* gf = skin_get("result/crown/crown_fade.png");
-      if (gf && ga > 0.004f)
-        gfx_texture_draw_uv(gf, 0, 0, (float)gfx_texture_width(gf), (float)gfx_texture_height(gf),
-                            DSX(ccx - 84.0f * gs), DSY(ccy - 84.0f * gs), DSW(168.0f * gs),
-                            DSH(168.0f * gs), OTPV_RGBA(255, 255, 255, (uint32_t)(ga * 255.0f)));
-    }
-    if (f >= OTPV_CROWN_END - 5.0f) {
-      const float span = OTPV_LOOP_LAST - OTPV_LOOP_FIRST + 1.0f;
-      const float k = fmodf(f - (OTPV_CROWN_END - 5.0f), span);
-      int cel = -1;
-      for (int i = 0; i < 3; ++i)
-        if (floorf(k) >= otpv_loop_win[i][0] && floorf(k) <= otpv_loop_win[i][1]) cel = i;
-      // ResultScene.ShineFrame (upstream 49f200d): the crown's own shine art swept by the light
-      // band (crown/shine_clear, shine_fc, shine_dfc -- three 320 px sweep frames each), not the
-      // plain gleam cel.
-      if (cel >= 0) {
-        const char* sh = g->res_crown == 3 ? "result/crown/shine_dfc.png"
-                       : g->res_crown == 2 ? "result/crown/shine_fc.png"
-                                           : "result/crown/shine_clear.png";
-        GfxTexture* gl = skin_get(sh);
-        if (gl) {
-          gfx_set_blend(GFX_BLEND_ADD);
-          gfx_texture_draw_uv(gl, (float)(cel * 320), 0.0f, 320.0f, 320.0f,
-                              DSX(ccx - 160.0f), DSY(ccy - 160.0f), DSW(320.0f), DSH(320.0f),
-                              OTPV_RGBA(255, 255, 255, 210));
-          gfx_set_blend(GFX_BLEND_ALPHA);
-        }
-      }
+  static const float CAPTION_X[3] = {518, 585, 663};
+  sel_tex(lit ? "result/gauge/clear_ja.png" : "result/gauge/clear_dark_ja.png", CAPTION_X[art] + ox, 210, 84, 28, tint);
+  float sheen = 0;
+  if (lit && full && q->rainbow_ms >= 0) {
+    // fever_fire: the flames, one cel at a time, and the sheen over the soul
+    static const OtpvLumen* const FLAMES[8] = {&otpv_fire0_a, &otpv_fire1_a, &otpv_fire2_a, &otpv_fire3_a,
+                                               &otpv_fire4_a, &otpv_fire5_a, &otpv_fire6_a, &otpv_fire7_a};
+    float f = OTPV_FIRE_START + (float)((q->now - q->rainbow_ms) * 0.06);
+    if (f >= OTPV_FIRE_LOOP) f = OTPV_FIRE_LOOP + fmodf(f - OTPV_FIRE_LOOP, OTPV_FIRE_END - OTPV_FIRE_LOOP);
+    const float fi = floorf(f);
+    for (int i = 0; i < 8; ++i) {
+      if (fi < FLAMES[i]->first || fi > FLAMES[i]->last) continue;
+      char path[64];
+      snprintf(path, sizeof path, "result/gauge/tamashii_fire/%d.png", i);
+      sel_tex(path, 794 + ox, 118, 179.2f, 179.2f, white_a(lumen_sample(FLAMES[i], f, 1) * alpha));
+      if (fi < OTPV_FIRE_LOOP) sheen = lumen_sample(&otpv_fire_sheen_a, f, 0);
+      else if ((int)(fi - OTPV_FIRE_LOOP) % 4 < 2)
+        sheen = lumen_sample(&otpv_fire_sheen_a, (OTPV_FIRE_LOOP + OTPV_FIRE_END) * 0.5f, 0.5f);
+      break;
     }
   }
+  sel_tex(lit ? "game/gauge/tamashii.png" : "game/gauge/tamashii_dark.png", 823 + ox, 207, 61.6f, 61.6f, tint);
+  if (sheen > 0.002f) sel_tex("game/gauge/tamashii_overlay.png", 823 + ox, 207, 61.6f, 61.6f, white_a(sheen * alpha));
+}
 
-  // ResultBoard.DrawMessage: msg_L_mc pops from half size to a 1.2 overshoot in 66.7 ms and
-  // settles at 150 ms (result_msg.txt #277@0), image and text together.
-  if (rt >= message_time) {
-    int mi;
-    const char* msg;
-    if (g->res_crown == 3) { mi = 3; msg = "DONDERFUL COMBO"; }
-    else if (g->res_crown == 2) { mi = 2; msg = "FULL COMBO"; }
-    else if (g->res_crown == 1) { mi = 2; msg = "做得好哦！"; }
-    else { mi = 0; msg = "再接再厉！"; }
-    const float mf = OTPV_MSG_START + (rt - message_time) * 60.0f;
-    const float ms = lumen_sample(&otpv_msg_sx, mf, 1.0f);
-    const float ma = lumen_sample(&otpv_msg_a, mf, 1.0f);
-    const uint32_t mt = OTPV_RGBA(255, 255, 255, (uint32_t)(ma * 255.0f));
+// ResultBoard.DrawCrown: crown_mc from its start, then crown_loop's shine sweep.
+static void draw_result_crown(const OtpvGame* g, float ox, float alpha) {
+  static const char* const CROWNS[3] = {"result/crown/crown_clear.png", "result/crown/crown_fc.png",
+                                        "result/crown/crown_dfc.png"};
+  static const char* const SHINES[3] = {"result/crown/shine_clear.png", "result/crown/shine_fc.png",
+                                        "result/crown/shine_dfc.png"};
+  const ResultSeq* q = &g->res_seq;
+  if (!q->cleared || g->res_crown < 1 || q->crown_ms < 0 || q->now < q->crown_ms) return;
+  const float t = (float)((q->now - q->crown_ms) * 0.06), f = OTPV_CROWN_START + t;
+  const float cx = 392 + ox, cy = 509;
+  result_sprite(CROWNS[g->res_crown - 1], 0, 1, cx, cy, 168, 168, lumen_sample(&otpv_crown_sx, f, 1),
+                lumen_sample(&otpv_crown_a, f, 1) * alpha);
+  if (t >= 13 && t <= 42)
+    result_sprite("result/crown/crown_fade.png", 0, 1, cx, cy, 168, 168, lumen_sample(&otpv_cfx_sx, f, 1),
+                  lumen_sample(&otpv_cfx_a, f, 0) * alpha);
+  if (t >= 13 && t <= 49) {
+    const float a = lumen_sample(&otpv_b1_a, f, 0) * alpha;
+    gfx_set_blend(GFX_BLEND_ADD);
+    result_sprite("result/crown/gleam.png", 3, 5, cx, cy, 320, 320, lumen_sample(&otpv_b1_sx, f, 0.1f), a);
+    result_sprite("result/crown/gleam.png", 3, 5, cx, cy, 320, 320, lumen_sample(&otpv_b0_sx, f, 0.1f), a);
+    gfx_set_blend(GFX_BLEND_ALPHA);
+  }
+  if (t >= 17 && t <= 119)
+    result_sprite("result/crown/gleam.png", 4, 5, cx + lumen_sample(&otpv_st_tx, f, 30.2f),
+                  cy + lumen_sample(&otpv_st_ty, f, -2.2f), 320, 320, lumen_sample(&otpv_st_sx, f, 0.5f),
+                  lumen_sample(&otpv_st_a, f, 1) * alpha);
+  if (f >= OTPV_CROWN_END - 5.0f) {
+    const float span = (float)(OTPV_LOOP_LAST - OTPV_LOOP_FIRST + 1.0);
+    const float k = floorf(fmodf(f - (OTPV_CROWN_END - 5.0f), span));
+    for (int i = 0; i < 3; ++i)
+      if (k >= otpv_loop_win[i][0] && k <= otpv_loop_win[i][1])
+        result_sprite(SHINES[g->res_crown - 1], i, 3, cx, cy, 320, 320, 1, alpha);
+  }
+}
+
+// A number of `cells`-wide digits on a sheet, ones first at (cx, cy) and `pitch` apart to the left.
+static void result_digits(const char* sheet, int first, int cells, int value, float cx, float cy, float w,
+                          float h, float pitch, float scale, float alpha) {
+  char b[16];
+  const int n = snprintf(b, sizeof b, "%d", value < 0 ? 0 : value);
+  for (int i = 0; i < n; ++i)
+    result_sprite(sheet, first + b[n - 1 - i] - '0', cells, cx - (float)i * pitch, cy, w, h, scale, alpha);
+}
+
+#define RESULT_LINE_EM 1.277f  // PangWa SDF.asset: m_LineHeight 81.75 at m_PointSize 64
+static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, float clear) {
+  const ResultSeq* q = &g->res_seq;
+  const float now = (float)q->now;
+  const uint32_t tint = white_a(alpha);
+  if (clear > 0) sel_tex("result/background/footer_1p.png", 76 + ox, 176, 1796, 896, white_a(clear * alpha));
+  sel_tex("result/score/overlay/0.png", 40 + ox, 180, 903, 847, tint);
+  sel_tex("result/bottom/chara_0/0.png", 59 + ox, 606, 845, 355, tint);
+
+  // BindOptions: the played options' badges on a plate as wide as their count
+  const char* badges[4];
+  int shown = 0;
+  for (int row = 1; row <= 4; ++row) {
+    const char* badge = option_badge_path(g, row);
+    if (badge) badges[shown++] = badge;
+  }
+  if (shown)
+    result_sprite("result/score/mod_sanbai.png", shown - 1, 5, 382 + ox, 209, 268, 64, 1, alpha);
+  const int course = g->has_chart ? g->chart.course_id : 3;
+  result_sprite("result/score/difficulty.png", course < 0 ? 0 : course > 4 ? 4 : course, 5, 167 + ox, 204, 320, 96, 1, alpha);
+  for (int i = 0; i < shown; ++i)
+    result_sprite(badges[i], 0, 1, 299.5f + 43.0f * (float)i + ox, 209, 39, 38, 1, alpha);
+
+  static const float LABELS[5][6] = {  // max_combo_ja.png's rects (y up) and where they stand
+      {13, 250, 42, 49, 527, 288}, {13, 187, 43, 47, 527, 353}, {12, 124, 76, 47, 526, 416},
+      {8, 63, 123, 47, 522, 477}, {10, 1, 204, 48, 524, 538}};
+  const int values[5] = {g->good, g->ok, g->bad, g->rolls, g->max_combo};
+  for (int r = 0; r < 5; ++r) {
+    const float* l = LABELS[r];
+    dtex_uv("result/score/max_combo_ja.png", l[0], 300 - l[1] - l[3], l[2], l[3], l[4] + ox, l[5], l[2], l[3], tint);
+  }
+  for (int r = 0; r < 5 && r < q->rows_landed; ++r)
+    result_digits("result/score/judge_num.png", 0, 10, values[r], 860 + ox, 314 + 62 * (float)r, 36, 48, 31,
+                  lumen_pop(&otpv_judge_sx, (float)q->row_ms[r], now), alpha);
+  sel_tex("result/score/score_shinuchi_ja.png", 74 + ox, 274, 420, 48, tint);
+  if (q->now >= RESULT_FADE_END_MS && q->score_ms >= 0) {  // the outlines under the fills
+    const float s = lumen_pop(&otpv_score_sx, (float)q->score_ms, now);
+    result_digits("result/score/score_num.png", 0, 20, g->score, 424 + ox, 363, 64, 82, 46, s, alpha);
+    result_digits("result/score/score_num.png", 10, 20, g->score, 424 + ox, 363, 64, 82, 46, s, alpha);
+  }
+  if (q->high_score_ms >= 0) {  // best_score: drops in, rebounds and settles
+    const float f = OTPV_HS_START + (float)((q->now - q->high_score_ms) * 0.06);
+    const float y = lumen_sample(&otpv_hs_ty, f, 0), a = lumen_sample(&otpv_hs_a, f, 1) * alpha;
+    sel_tex("result/score/high_score.png", 64 + ox, 266 + y, 448, 64, white_a(a));
+    sel_text_c(218.4f + ox, 292.6f + y, 24, white_a(a), 1, "最高分更新！");
+    result_digits("result/score/high_score_num.png", 0, 10, g->res_high_diff, 457 + ox, 296 + y, 16, 20, 14, 1, a);
+  }
+
+  draw_rank_anim(g, ox, alpha);
+  draw_result_crown(g, ox, alpha);
+  if (q->message_done) {  // result_msg: half size to an overshoot, settled at 150 ms
+    static const char* const TEXTS[4][2] = {{"再加把劲", "咚!"}, {"好可惜咚", NULL}, {"节奏很棒咚", NULL}, {"做得好咚！", NULL}};
+    const int message = result_message(g);
+    const float f = OTPV_MSG_START + (float)((q->now - q->message_ms) * 0.06);
+    const float s = lumen_sample(&otpv_msg_sx, f, 1), a = lumen_sample(&otpv_msg_a, f, 1) * alpha;
     char path[64];
-    snprintf(path, sizeof path, "result/crown/message/%d.png", mi);
-    GfxTexture* mi_img = skin_get(path);
-    if (mi_img && ma > 0.004f)
-      gfx_texture_draw_uv(mi_img, 0, 0, (float)gfx_texture_width(mi_img),
-                          (float)gfx_texture_height(mi_img),
-                          DSX(410.0f+score_ox+260.0f-260.0f*ms), DSY(626.0f+170.0f-170.0f*ms),
-                          DSW(520.0f*ms), DSH(340.0f*ms), mt);
-    sel_text_fit(670.0f+score_ox, 806.0f, 50.0f*ms, 380.0f, mt, 1, GFX_FONT_TITLE, msg);
+    snprintf(path, sizeof path, "result/crown/message/%d.png", message);
+    result_sprite(path, 0, 1, 670 + ox, 796, 520, 340, s, a);
+    const float line = TEXTS[message][1] ? 52 * RESULT_LINE_EM * s : 0;
+    for (int i = 0; i < 2 && TEXTS[message][i]; ++i)
+      sel_text_c(670 + ox, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, TEXTS[message][i]);
   }
-  } // end score page
+  draw_result_soul_gauge(g, ox, alpha);
+  player_tag(45 + ox, 933, alpha);
+  don3d_draw_at(ox, alpha);
+}
 
-  if (detail_a > 0.01f) draw_result_timing_page(g, detail_ox, detail_a);
+static void result_box(float cx, float cy, float w, float h, float radius, uint32_t color) {
+  gfx_round_rect(DSX(cx - w * 0.5f), DSY(cy - h * 0.5f), DSW(w), DSH(h), DSW(radius), color);
+}
 
-  // ResultScene FadeIn: 100 ms delay + 316.67 ms fade from black.
-  if (rt < FADE_END) {
-    const float fades = 1.0f - rt / FADE_END;
-    gfx_rect(0.0f, 0.0f, 960.0f, 544.0f,
-             OTPV_RGBA(0, 0, 0, (uint32_t)(fmaxf(0.0f, fminf(1.0f, fades)) * 255.0f)));
+// TimingHistogramGraphic: the judgment windows, a column per 5 ms, the zero line and the mean.
+// Returns the axis' top.
+#define TIMING_BIN_MS 5.0
+static int draw_timing_histogram(float x, float y, float w, float h, const float* offsets, int count, double mean,
+                                 const double windows[3], double range, float alpha) {
+  static const uint32_t BANDS[3] = {OTPV_RGB(255, 246, 188), OTPV_RGB(255, 236, 218), OTPV_RGB(211, 230, 246)};
+  const float per_ms = w / (float)(2 * range), middle = x + w * 0.5f;
+  gfx_rect(DSX(x), DSY(y), DSW(w), DSH(h), with_alpha(OTPV_RGB(232, 228, 222), alpha));
+  for (int i = 2; i >= 0 && offsets; --i) {
+    const float half = (float)windows[i] * per_ms;
+    gfx_rect(DSX(middle - half), DSY(y), DSW(half * 2), DSH(h), with_alpha(BANDS[i], alpha));
+  }
+  int bins[128] = {0}, peak = 0, step = 1;
+  const int n = (int)lround(2 * range / TIMING_BIN_MS);
+  for (int i = 0; i < count; ++i) {
+    int b = (int)floor((offsets[i] + range) / TIMING_BIN_MS);
+    b = b < 0 ? 0 : b >= n ? n - 1 : b;
+    if (++bins[b] > peak) peak = bins[b];
+  }
+  while (step * 4 < peak) {  // four steps of 1, 2, 5, 10, ...
+    int power = 1;
+    while (power * 10 <= step) power *= 10;
+    step = step < 2 * power ? 2 * power : step < 5 * power ? 5 * power : 10 * power;
+  }
+  for (int i = 0; i <= 4; ++i)
+    gfx_rect(DSX(x), DSY(y + h * (float)i / 4 - 1), DSW(w), 1, OTPV_RGBA(120, 112, 98, (uint32_t)(60 * alpha)));
+  for (int i = 0; i < n; ++i) {
+    if (!bins[i]) continue;
+    const float left = x + (float)(i * TIMING_BIN_MS) * per_ms + 1, top = h * (float)bins[i] / (float)(step * 4);
+    gfx_rect(DSX(left), DSY(y + h - top), DSW((float)TIMING_BIN_MS * per_ms - 2), DSH(top),
+             with_alpha(OTPV_RGB(226, 83, 38), alpha));
+  }
+  gfx_rect(DSX(middle - 1), DSY(y), DSW(2), DSH(h), with_alpha(OTPV_RGB(55, 50, 45), alpha));
+  if (count)
+    for (float up = 0; up < h; up += 18) {
+      const float len = fminf(10, h - up);
+      gfx_rect(DSX(middle + (float)mean * per_ms - 2), DSY(y + h - up - len), DSW(4), DSH(len),
+               with_alpha(OTPV_RGB(133, 38, 135), alpha));
+    }
+  return step * 4;
+}
+
+// ResultAnalysisView's details page. Its offset adjustments are left out: the port has no offsets to set.
+static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
+  const uint32_t ink = with_alpha(OTPV_RGB(44, 37, 31), alpha), cream = with_alpha(OTPV_RGB(255, 250, 232), alpha);
+  const int n = g->auto_play ? 0 : g->hit_offset_count;
+  double mean = 0, m2 = 0, absolute = 0, windows[3];
+  int early = 0, late = 0, missed = 0;
+  for (int i = 0; i < n; ++i) {
+    const double v = g->hit_offsets[i], delta = v - mean;
+    mean += delta / (i + 1);
+    m2 += delta * (v - mean);
+    absolute += fabs(v);
+    early += v < 0;
+    late += v > 0;
+  }
+  if (!g->auto_play && g->has_chart)
+    for (int i = 0; i < g->chart.note_count; ++i)
+      missed += g->chart.notes[i].missed && g->chart.notes[i].kind != OTPV_NOTE_MINE;
+  play_windows(g, &windows[0], &windows[1], &windows[2]);
+  const double half = TIMING_BIN_MS / 2;
+  const double range = fmax(132.5, half + (floor((windows[2] - half) / TIMING_BIN_MS) + 1) * TIMING_BIN_MS);
+
+  result_box(482 + ox, 590, 884, 776, 30, ink);
+  result_box(482 + ox, 590, 866, 758, 30 / 1.4736842f, cream);
+  result_box(482 + ox, 255, 848, 70, 30 / 2.8f, with_alpha(OTPV_RGB(235, 77, 31), alpha));
+  sel_text_c(482 + ox, 255, 42, white_a(alpha), 1, "判定详情");
+
+  static const char* const CAPTIONS[3] = {"平均偏差", "标准差", "平均绝对偏差"};
+  char value[3][32] = {"—", "—", "—"}, text[128];
+  if (n) {
+    snprintf(value[0], sizeof value[0], fabs(mean) < 0.05 ? "0.0 ms" : "%+.1f ms", mean);
+    if (n > 1) snprintf(value[1], sizeof value[1], "%.1f ms", sqrt(fmax(0, m2 / n)));
+    snprintf(value[2], sizeof value[2], "%.1f ms", absolute / n);
+  }
+  for (int i = 0; i < 3; ++i) {
+    sel_text_c(204 + 278 * (float)i + ox, 330, 28, ink, 0, CAPTIONS[i]);
+    sel_text_c(204 + 278 * (float)i + ox, 379, 40, ink, 0, value[i]);
   }
 
-  // Upstream PR #230 segmented page pill: ‹ 成绩 | 判定详情 › (x=372..752) + 返回选曲 (x=772..1148).
+  const int top = draw_timing_histogram(135 + ox, 460, 744, 248, g->auto_play ? NULL : g->hit_offsets, n, mean,
+                                        windows, range, alpha);
+  sel_text_c(112 + ox, 432, 24, ink, 0, "次数");
+  for (int i = 0; i <= 4; ++i) {
+    snprintf(text, sizeof text, "%d", top * i / 4);
+    sel_text_c(98 + ox, 708 - 62 * (float)i, 24, ink, 0, text);
+  }
+  for (int i = -2; i <= 2; ++i) {
+    snprintf(text, sizeof text, i ? "%+d" : "%d", i * 50);
+    sel_text_c(507 + (float)(i * 50 * 372 / range) + ox, 732, 24, ink, 0, text);
+  }
+  sel_text_c(507 + ox, 774, 25, ink, 0, "早 ← 偏差 ms → 晚    每格 5 ms");
   {
-    const float px = 372.0f, py = 1002.0f, pw = 380.0f, ph = 54.0f;
-    gfx_round_rect(DSX(px), DSY(py), DSW(pw), DSH(ph), DSH(ph * 0.5f), OTPV_RGB(30, 22, 26));
-    gfx_round_rect(DSX(px + 4.0f), DSY(py + 4.0f), DSW(pw - 8.0f), DSH(ph - 8.0f),
-                   DSH(ph * 0.5f - 4.0f), OTPV_RGB(246, 240, 228));
-    const float slide_p = g->res_page == 1 ? ease : (1.0f - ease);
-    const float hx = px + 40.0f + slide_p * 150.0f;
-    gfx_round_rect(DSX(hx), DSY(py + 7.0f), DSW(150.0f), DSH(ph - 14.0f), DSH(20.0f),
-                   OTPV_RGB(238, 82, 39));
-    sel_text_c(px + 22.0f, py + 27.0f, 24.0f, OTPV_RGB(50, 38, 32), 0, GFX_FONT_UI, "‹");
-    sel_text_c(px + 115.0f, py + 27.0f, 24.0f, g->res_page == 0 ? WHITE : OTPV_RGB(80, 66, 58),
-               0, GFX_FONT_UI, "成绩");
-    sel_text_c(px + 265.0f, py + 27.0f, 24.0f, g->res_page == 1 ? WHITE : OTPV_RGB(80, 66, 58),
-               0, GFX_FONT_UI, "判定详情");
-    sel_text_c(px + pw - 22.0f, py + 27.0f, 24.0f, OTPV_RGB(50, 38, 32), 0, GFX_FONT_UI, "›");
-    gfx_round_rect(DSX(772.0f), DSY(py), DSW(376.0f), DSH(ph), DSW(16.0f), OTPV_RGB(0, 0, 0));
-    gfx_round_rect(DSX(776.0f), DSY(py + 4.0f), DSW(368.0f), DSH(ph - 8.0f), DSW(12.0f),
-                   OTPV_RGB(165, 110, 38));
-    sel_text_c(960.0f, py + 27.0f, 32.0f, WHITE, 1, GFX_FONT_TITLE, "返回选曲");
+    static const struct { const char* s; uint32_t color; } RUNS[6] = {
+        {"底色：", OTPV_RGB(44, 37, 31)}, {"良", OTPV_RGB(0x9A, 0x77, 0x00)}, {" / ", OTPV_RGB(44, 37, 31)},
+        {"可", OTPV_RGB(0xB4, 0x53, 0x29)}, {" / ", OTPV_RGB(44, 37, 31)}, {"不可", OTPV_RGB(0x39, 0x75, 0xA0)}};
+    float widths[6], x = 317 + ox;
+    gfx_set_font(GFX_FONT_ZH);
+    for (int i = 0; i < 6; ++i) x -= (widths[i] = gfx_text_width(23 / 36.0f, RUNS[i].s) * 2) * 0.5f;
+    for (int i = 0; i < 6; ++i) {
+      sel_text_c(x + widths[i] * 0.5f, 432, 23, with_alpha(RUNS[i].color, alpha), 0, RUNS[i].s);
+      x += widths[i];
+    }
   }
+  snprintf(text, sizeof text, "虚线：平均偏差%s", !n ? "" : mean < 0 ? " · 偏早" : mean > 0 ? " · 偏晚" : " · 居中");
+  sel_text_c(676 + ox, 432, 23, with_alpha(OTPV_RGB(133, 38, 135), alpha), 0, text);
+  snprintf(text, sizeof text, "有效击打 %d    漏打 %d", n, missed);
+  sel_text_c(482 + ox, 815, 28, ink, 0, text);
+  snprintf(text, sizeof text, "早 %d    晚 %d", early, late);
+  if (n > early + late) snprintf(text, sizeof text, "早 %d    晚 %d    零偏差 %d", early, late, n - early - late);
+  sel_text_c(482 + ox, 850, 28, ink, 0, text);
+  if (!n)
+    sel_text_c(507 + ox, 584, 32, ink, 0, g->auto_play ? "自动演奏不统计手动偏差" : "暂无有效击打");
+}
+
+// ResultNavigation: the page switch and the button.
+static void draw_result_navigation(const OtpvGame* g, float ease) {
+  const uint32_t ink = OTPV_RGB(44, 37, 31);
+  const float marker = 489 + 146 * (g->res_page ? ease : 1 - ease);
+  result_box(562, 1031, 380, 56, 28, OTPV_RGBA(0, 0, 0, 77));
+  result_box(562, 1027, 380, 56, 28, ink);
+  result_box(562, 1027, 372, 48, 24, OTPV_RGB(255, 250, 232));
+  result_box(marker, 1027, 140, 40, 20, OTPV_RGB(238, 82, 39));
+  sel_text_c(396, 1027, 44, ink, 0, "‹");
+  sel_text_c(728, 1027, 44, ink, 0, "›");
+  sel_text_c(489, 1027, 24, g->res_page ? ink : WHITE, 0, "成绩");
+  sel_text_c(635, 1027, 24, g->res_page ? WHITE : ink, 0, "判定详情");
+  sel_vslice("song_select/box/bar_genre_back.png", 768, 995.2f, 384, 65.6f, 22.4f, 140.8f, WHITE);
+  sel_text_c(960, 1028, 34, WHITE, 1, g->res_seq.message_done ? "返回选曲" : "跳过演出");
+}
+
+static void render_result(const OtpvGame* g) {
+  const float clear = result_clear(g);
+  // FadeIn: a copy of the backdrop over everything, gone 100 + 316.67 ms into the reveal
+  const float cover = g->res_reveal_at < 0 ? 1.0f
+      : 1.0f - (float)fmax(0, fmin(1, (g->res_seq.now - RESULT_FADE_DELAY_MS) / RESULT_FADE_MS));
+  draw_result_background(g, clear, 1);
+  if (cover >= 1.0f) return;
+  if (g->song_count > 0)
+    sel_text_fit(960, 82, 56, 1730, WHITE, 1, g->songs[g->sel_song].title);
+
+  // ResultAnalysisView.DrawPages: CubicOut over 0.16 s and 65 px
+  const float left = 1.0f - fminf(1.0f, fmaxf(0.0f, g->res_page_t)), ease = 1.0f - left * left * left;
+  const float in = (float)g->res_page_dir * (1 - ease) * 65, out = -(float)g->res_page_dir * ease * 65;
+  if (!g->res_page || ease < 1) draw_result_score_page(g, g->res_page ? out : in, g->res_page ? 1 - ease : ease, clear);
+  if (g->res_page || ease < 1) draw_result_timing_page(g, g->res_page ? in : out, g->res_page ? ease : 1 - ease);
+  draw_result_navigation(g, ease);
+  if (cover > 0) draw_result_background(g, clear, cover);
 }
 
 void game_prepare(const OtpvGame* g) {

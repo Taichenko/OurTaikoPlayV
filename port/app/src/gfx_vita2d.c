@@ -3,6 +3,7 @@
 #include <math.h>
 #include <psp2/gxm.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,7 +42,18 @@ struct GfxTexture {
 static void model_fini(void);
 
 static vita2d_pvf* g_pvf = NULL;
-static vita2d_font* g_fonts[GFX_FONT_FACES] = {NULL, NULL};
+static vita2d_font* g_fonts[GFX_FONT_FACES];
+// vita2d keeps each font's glyphs in one 512x512 atlas that never lets go of any, and silently skips
+// the characters that no longer fit. Every character is counted here at the size it came in with, and
+// a font whose atlas is nearly full is opened afresh between frames (refresh_fonts).
+#define ATLAS_FULL (512 * 512 * 6 / 10)
+#define REFRESH_US 2000000u  // no more often than this, should one screen hold too much by itself
+static struct {
+  char path[128];
+  uint32_t seen[0x10000 / 32];
+  int area;
+  uint64_t opened;
+} g_atlas[GFX_FONT_FACES];
 static int g_cur_face = 0;
 
 static void init_blend_programs(void) {
@@ -113,6 +125,34 @@ void gfx_font_load(int face, const char* path) {
   if (face < 0 || face >= GFX_FONT_FACES || !path) return;
   if (g_fonts[face]) { vita2d_free_font(g_fonts[face]); g_fonts[face] = NULL; }
   g_fonts[face] = vita2d_load_font_file(path);
+  if (path != g_atlas[face].path) snprintf(g_atlas[face].path, sizeof g_atlas[face].path, "%s", path);
+  memset(g_atlas[face].seen, 0, sizeof g_atlas[face].seen);
+  g_atlas[face].area = 0;
+  g_atlas[face].opened = sceKernelGetProcessTimeWide();
+}
+
+static void count_glyphs(const char* utf8, int px) {
+  for (const uint8_t* p = (const uint8_t*)utf8; *p;) {
+    uint32_t c = *p++;
+    if (c >= 0xC0) {
+      c &= c < 0xE0 ? 0x1F : 0x0F;
+      while ((*p & 0xC0) == 0x80) c = c << 6 | (*p++ & 0x3Fu);
+    }
+    c &= 0xFFFF;
+    uint32_t* word = &g_atlas[g_cur_face].seen[c >> 5];
+    if (*word >> (c & 31) & 1) continue;
+    *word |= 1u << (c & 31);
+    g_atlas[g_cur_face].area += (px + 2) * (px + 2);
+  }
+}
+
+static void refresh_fonts(void) {
+  const uint64_t now = sceKernelGetProcessTimeWide();
+  for (int i = 0; i < GFX_FONT_FACES; ++i) {
+    if (!g_fonts[i] || g_atlas[i].area < ATLAS_FULL || now - g_atlas[i].opened < REFRESH_US) continue;
+    vita2d_wait_rendering_done();
+    gfx_font_load(i, g_atlas[i].path);
+  }
 }
 
 void gfx_set_font(int face) {
@@ -144,6 +184,7 @@ void gfx_vita_fini(void) {
 }
 
 void gfx_vita_begin(void) {
+  refresh_fonts();
   vita2d_start_drawing();
   vita2d_clear_screen();
 }
@@ -277,8 +318,9 @@ void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8) {
   vita2d_font* f = g_fonts[g_cur_face];
   if (f) {
     const unsigned int px = (unsigned int)(scale * 18.0f + 0.5f);
+    count_glyphs(utf8, (int)px);
     // vita2d_font_draw_text takes the baseline; our callers pass the top of the em box.
-    vita2d_font_draw_text(f, (int)x, (int)(y + (float)px * 0.8f), color, px < 4 ? 4 : px, utf8);
+    vita2d_font_draw_text(f, (int)x, (int)(y + (float)px * GFX_FONT_BASELINE(g_cur_face) + 0.5f), color, px < 4 ? 4 : px, utf8);
     return;
   }
   if (!g_pvf) return;
@@ -297,6 +339,7 @@ float gfx_text_width(float scale, const char* utf8) {
   vita2d_font* f = g_fonts[g_cur_face];
   if (f) {
     const unsigned int px = (unsigned int)(scale * 18.0f + 0.5f);
+    count_glyphs(utf8, (int)px);
     return (float)vita2d_font_text_width(f, px < 4 ? 4 : px, utf8);
   }
   if (!g_pvf) return 0.0f;

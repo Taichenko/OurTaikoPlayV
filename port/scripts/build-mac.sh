@@ -32,7 +32,7 @@ python=$build/venv/bin/python
   "$python" -m pip install -q cmake ninja pillow numpy fonttools
 export PATH=$VITASDK/bin:$build/venv/bin:$PATH
 
-if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/skin/don/don3d.bin || ! -f $OTPV_ASSETS/skin/select/guide_ka.png ]]; then
+if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/skin/don/don3d.bin || ! -f $OTPV_ASSETS/skin/select/guide_ka.png || ! -f $OTPV_ASSETS/fonts/faces.bin ]]; then
   "$python" "$root/port/tools/make_fonts.py" --out "$build/fonts"
   "$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" \
     --stage "$game/Resources/Stage" --fonts "$build/fonts" --out "$OTPV_ASSETS"

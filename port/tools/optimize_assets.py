@@ -7,7 +7,7 @@ Only pictures that the game draws whole (never by pixel UV coordinates) are down
 
 usage:
   python optimize_assets.py --skin <OTPlayNijiiroSkin/Graphics> --stage <OurTaikoPlay/.../Resources/Stage>
-                            --fonts <dir with ui.ttf and title.ttf> --out <output dir>
+                            --fonts <make_fonts.py's output> --out <output dir>
 """
 import argparse
 import io
@@ -222,7 +222,7 @@ def main() -> int:
     stage_stage_assets(a.stage, a.out)
     font_dst = os.path.join(a.out, "fonts")
     os.makedirs(font_dst, exist_ok=True)
-    for name in ("ui.ttf", "title.ttf"):
+    for name in ("ui.ttf", "title.ttf", "zh.ttf", "faces.bin"):
         src = os.path.join(a.fonts, name)
         if os.path.exists(src):
             shutil.copyfile(src, os.path.join(font_dst, name))

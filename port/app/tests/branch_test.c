@@ -4,6 +4,7 @@
 // The cases and the values wanted are upstream's: Tests/Finished/EditMode/BranchTests.cs,
 // Tests/Finished/PlayMode/BranchLaneFlowTests.cs and TJAParser's LaneAlphaTests.cs.
 #include "play_test.h"
+#include "ui_font.h"
 
 #define ROUTES "\n#N\n1000,\n#E\n2200,\n#M\n3434,\n#BRANCHEND\n"
 #define LEAD "1111,\n0000,\n0000,"
@@ -233,7 +234,10 @@ int main(int argc, char** argv) {
     gfx_font_load(GFX_FONT_UI, path);
     snprintf(path, sizeof path, "%s/title.ttf", argv[4]);
     gfx_font_load(GFX_FONT_TITLE, path);
-    gfx_set_font(GFX_FONT_UI);
+    snprintf(path, sizeof path, "%s/zh.ttf", argv[4]);
+    gfx_font_load(GFX_FONT_ZH, path);
+    snprintf(path, sizeof path, "%s/faces.bin", argv[4]);
+    ui_font_load_table(path);
     pictures(argv[5]);
   }
   game_fini(&g);

@@ -115,10 +115,276 @@ static const float otpv_msg_a_keys[] = {
 };
 static const OtpvLumen otpv_msg_a = {otpv_msg_a_keys, 10, 35.0f, 44.0f};
 
+static const float otpv_cloud0_tx_keys[] = {
+   0.0000f,1705.7000f,39.0000f,1701.2000f,506.0000f,1648.2000f,586.0000f,1648.2000f,719.0000f,
+   1648.2000f,
+};
+static const OtpvLumen otpv_cloud0_tx = {otpv_cloud0_tx_keys, 5, 0.0f, 719.0f};
+
+static const float otpv_cloud0_a_keys[] = {
+   0.0000f,0.0000f,39.0000f,1.0000f,506.0000f,1.0000f,586.0000f,0.0000f,719.0000f,0.0000f,
+};
+static const OtpvLumen otpv_cloud0_a = {otpv_cloud0_a_keys, 5, 0.0f, 719.0f};
+
+static const float otpv_cloud1_tx_keys[] = {
+   0.0000f,1240.0000f,60.0000f,1214.6000f,660.0000f,960.4500f,719.0000f,935.4500f,
+};
+static const OtpvLumen otpv_cloud1_tx = {otpv_cloud1_tx_keys, 4, 0.0f, 719.0f};
+
+static const float otpv_cloud1_a_keys[] = {
+   0.0000f,0.0000f,60.0000f,1.0000f,660.0000f,1.0000f,719.0000f,0.0000f,
+};
+static const OtpvLumen otpv_cloud1_a = {otpv_cloud1_a_keys, 4, 0.0f, 719.0f};
+
+static const float otpv_cloud2_tx_keys[] = {
+   0.0000f,1106.3000f,60.0000f,1077.2000f,62.0000f,1076.2000f,585.0000f,786.3500f,590.0000f,
+   783.8500f,644.0000f,757.7500f,719.0000f,757.7500f,
+};
+static const OtpvLumen otpv_cloud2_tx = {otpv_cloud2_tx_keys, 7, 0.0f, 719.0f};
+
+static const float otpv_cloud2_a_keys[] = {
+   0.0000f,0.0000f,60.0000f,1.0000f,62.0000f,1.0000f,585.0000f,1.0000f,590.0000f,0.9141f,
+   644.0000f,0.0000f,719.0000f,0.0000f,
+};
+static const OtpvLumen otpv_cloud2_a = {otpv_cloud2_a_keys, 7, 0.0f, 719.0f};
+
+static const float otpv_cloud3_tx_keys[] = {
+   0.0000f,1382.9000f,557.0000f,1225.8000f,561.0000f,1224.6000f,601.0000f,1210.8000f,669.0000f,
+   1210.8000f,670.0000f,1415.2000f,719.0000f,1382.9000f,
+};
+static const OtpvLumen otpv_cloud3_tx = {otpv_cloud3_tx_keys, 7, 0.0f, 719.0f};
+
+static const float otpv_cloud3_a_keys[] = {
+   0.0000f,1.0000f,557.0000f,1.0000f,561.0000f,1.0000f,601.0000f,0.0000f,669.0000f,0.0000f,
+   670.0000f,0.0000f,719.0000f,1.0000f,
+};
+static const OtpvLumen otpv_cloud3_a = {otpv_cloud3_a_keys, 7, 0.0f, 719.0f};
+
+static const float otpv_cloud4_tx_keys[] = {
+   0.0000f,-272.1000f,507.0000f,-530.1500f,601.0000f,-543.9500f,643.0000f,-543.9500f,644.0000f,
+   -235.3000f,719.0000f,-272.1000f,
+};
+static const OtpvLumen otpv_cloud4_tx = {otpv_cloud4_tx_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud4_a_keys[] = {
+   0.0000f,1.0000f,507.0000f,1.0000f,601.0000f,0.0000f,643.0000f,0.0000f,644.0000f,0.0000f,
+   719.0000f,1.0000f,
+};
+static const OtpvLumen otpv_cloud4_a = {otpv_cloud4_a_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud5_tx_keys[] = {
+   0.0000f,668.6500f,68.0000f,616.0000f,660.0000f,158.1500f,719.0000f,112.4500f,
+};
+static const OtpvLumen otpv_cloud5_tx = {otpv_cloud5_tx_keys, 4, 0.0f, 719.0f};
+
+static const float otpv_cloud5_a_keys[] = {
+   0.0000f,0.0000f,68.0000f,1.0000f,660.0000f,1.0000f,719.0000f,0.0000f,
+};
+static const OtpvLumen otpv_cloud5_a = {otpv_cloud5_a_keys, 4, 0.0f, 719.0f};
+
+static const float otpv_cloud6_tx_keys[] = {
+   0.0000f,468.0000f,90.0000f,438.2500f,91.0000f,437.8500f,624.0000f,214.2500f,704.0000f,
+   200.4500f,719.0000f,200.4500f,
+};
+static const OtpvLumen otpv_cloud6_tx = {otpv_cloud6_tx_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud6_a_keys[] = {
+   0.0000f,0.0000f,90.0000f,1.0000f,91.0000f,1.0000f,624.0000f,1.0000f,704.0000f,0.0000f,
+   719.0000f,0.0000f,
+};
+static const OtpvLumen otpv_cloud6_a = {otpv_cloud6_a_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud7_tx_keys[] = {
+   0.0000f,1645.0000f,421.0000f,1589.8000f,480.0000f,1571.4000f,565.0000f,1571.4000f,566.0000f,
+   1663.4000f,719.0000f,1645.0000f,
+};
+static const OtpvLumen otpv_cloud7_tx = {otpv_cloud7_tx_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud7_a_keys[] = {
+   0.0000f,1.0000f,421.0000f,1.0000f,480.0000f,0.0000f,565.0000f,0.0000f,566.0000f,0.0000f,
+   719.0000f,1.0000f,
+};
+static const OtpvLumen otpv_cloud7_a = {otpv_cloud7_a_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud8_tx_keys[] = {
+   0.0000f,346.4000f,50.0000f,328.0000f,660.0000f,19.0000f,661.0000f,18.4000f,719.0000f,
+   -10.2000f,
+};
+static const OtpvLumen otpv_cloud8_tx = {otpv_cloud8_tx_keys, 5, 0.0f, 719.0f};
+
+static const float otpv_cloud8_a_keys[] = {
+   0.0000f,0.0000f,50.0000f,1.0000f,660.0000f,1.0000f,661.0000f,0.9844f,719.0000f,0.0000f,
+};
+static const OtpvLumen otpv_cloud8_a = {otpv_cloud8_a_keys, 5, 0.0f, 719.0f};
+
+static const float otpv_cloud9_tx_keys[] = {
+   0.0000f,767.8000f,551.0000f,505.2000f,610.0000f,482.2000f,679.0000f,482.2000f,680.0000f,
+   786.2000f,719.0000f,767.8000f,
+};
+static const OtpvLumen otpv_cloud9_tx = {otpv_cloud9_tx_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud9_a_keys[] = {
+   0.0000f,1.0000f,551.0000f,1.0000f,610.0000f,0.0000f,679.0000f,0.0000f,680.0000f,0.0000f,
+   719.0000f,1.0000f,
+};
+static const OtpvLumen otpv_cloud9_a = {otpv_cloud9_a_keys, 6, 0.0f, 719.0f};
+
+static const float otpv_cloud10_tx_keys[] = {
+   0.0000f,-190.3500f,60.0000f,-201.4000f,659.0000f,-454.2000f,660.0000f,-454.6000f,719.0000f,
+   -468.4000f,
+};
+static const OtpvLumen otpv_cloud10_tx = {otpv_cloud10_tx_keys, 5, 0.0f, 719.0f};
+
+static const float otpv_cloud10_a_keys[] = {
+   0.0000f,0.0000f,60.0000f,1.0000f,659.0000f,1.0000f,660.0000f,1.0000f,719.0000f,0.0000f,
+};
+static const OtpvLumen otpv_cloud10_a = {otpv_cloud10_a_keys, 5, 0.0f, 719.0f};
+
+static const float otpv_fuji_ty_keys[] = {
+   0.0000f,280.0000f,1.0000f,280.3000f,3.0000f,283.0000f,5.0000f,288.3500f,7.0000f,296.4000f,
+   8.0000f,301.4500f,10.0000f,313.4500f,11.0000f,320.5000f,13.0000f,336.6000f,15.0000f,
+   355.3400f,16.0000f,365.6900f,17.0000f,376.7400f,19.0000f,400.8400f,21.0000f,427.5900f,
+   22.0000f,441.9900f,23.0000f,394.3900f,24.0000f,350.4900f,25.0000f,310.5000f,26.0000f,
+   274.3500f,27.0000f,241.9000f,28.0000f,213.3000f,29.0000f,188.5500f,30.0000f,167.6000f,
+   31.0000f,150.4500f,32.0000f,137.1500f,33.0000f,127.6000f,34.0000f,121.8500f,35.0000f,
+   119.9500f,36.0000f,109.6500f,38.0000f,91.0990f,39.0000f,82.9490f,40.0000f,75.4990f,42.0000f,
+   62.6490f,44.0000f,52.7490f,46.0000f,45.6000f,48.0000f,41.4000f,50.0000f,39.9000f,51.0000f,
+   43.1000f,52.0000f,52.7990f,53.0000f,68.8490f,54.0000f,91.2990f,55.0000f,120.2000f,56.0000f,
+   155.5000f,57.0000f,197.2500f,58.0000f,245.4000f,59.0000f,299.9500f,60.0000f,360.8900f,
+   61.0000f,338.8000f,62.0000f,318.3000f,63.0000f,299.4500f,64.0000f,282.3000f,65.0000f,
+   266.7500f,66.0000f,252.8000f,67.0000f,240.5500f,68.0000f,229.8500f,69.0000f,220.8500f,
+   70.0000f,213.5000f,71.0000f,207.8000f,72.0000f,203.6500f,73.0000f,201.2500f,74.0000f,
+   200.3500f,75.0000f,201.0500f,76.0000f,203.2000f,77.0000f,206.8000f,78.0000f,211.8000f,
+   79.0000f,218.2000f,80.0000f,226.0000f,81.0000f,235.2500f,82.0000f,246.0000f,83.0000f,
+   258.1500f,84.0000f,271.7000f,85.0000f,286.7000f,86.0000f,303.0500f,87.0000f,320.9000f,
+   88.0000f,340.1500f,89.0000f,360.8900f,
+};
+static const OtpvLumen otpv_fuji_ty = {otpv_fuji_ty_keys, 76, 0.0f, 89.0f};
+
+static const float otpv_fuji_sy_keys[] = {
+   0.0000f,1.0000f,1.0000f,0.9996f,3.0000f,0.9963f,5.0000f,0.9897f,7.0000f,0.9797f,8.0000f,
+   0.9735f,10.0000f,0.9587f,11.0000f,0.9500f,13.0000f,0.9302f,15.0000f,0.9070f,16.0000f,0.8942f,
+   17.0000f,0.8806f,19.0000f,0.8508f,21.0000f,0.8177f,22.0000f,0.8000f,23.0000f,0.8591f,
+   24.0000f,0.9135f,25.0000f,0.9633f,26.0000f,1.0082f,27.0000f,1.0484f,28.0000f,1.0840f,
+   29.0000f,1.1147f,30.0000f,1.1408f,31.0000f,1.1621f,32.0000f,1.1786f,33.0000f,1.1905f,
+   34.0000f,1.1976f,35.0000f,1.2000f,36.0000f,1.2128f,38.0000f,1.2359f,39.0000f,1.2462f,
+   40.0000f,1.2555f,42.0000f,1.2715f,44.0000f,1.2840f,46.0000f,1.2928f,48.0000f,1.2982f,
+   50.0000f,1.3000f,51.0000f,1.2959f,52.0000f,1.2839f,53.0000f,1.2639f,54.0000f,1.2359f,
+   55.0000f,1.1999f,56.0000f,1.1559f,57.0000f,1.1039f,58.0000f,1.0439f,59.0000f,0.9759f,
+   60.0000f,0.9000f,61.0000f,0.9275f,62.0000f,0.9530f,63.0000f,0.9765f,64.0000f,0.9979f,
+   65.0000f,1.0173f,66.0000f,1.0346f,67.0000f,1.0499f,68.0000f,1.0632f,69.0000f,1.0744f,
+   70.0000f,1.0836f,71.0000f,1.0907f,72.0000f,1.0959f,73.0000f,1.0989f,74.0000f,1.1000f,
+   75.0000f,1.0990f,76.0000f,1.0964f,77.0000f,1.0919f,78.0000f,1.0857f,79.0000f,1.0777f,
+   80.0000f,1.0679f,81.0000f,1.0564f,82.0000f,1.0431f,83.0000f,1.0279f,84.0000f,1.0110f,
+   85.0000f,0.9924f,86.0000f,0.9719f,87.0000f,0.9497f,88.0000f,0.9257f,89.0000f,0.9000f,
+};
+static const OtpvLumen otpv_fuji_sy = {otpv_fuji_sy_keys, 76, 0.0f, 89.0f};
+
+static const float otpv_success_a_keys[] = {
+   5.0000f,0.0000f,14.0000f,1.0000f,
+};
+static const OtpvLumen otpv_success_a = {otpv_success_a_keys, 2, 5.0f, 14.0f};
+
+static const float otpv_fire_sheen_a_keys[] = {
+   0.0000f,0.0000f,1.0000f,0.0000f,5.0000f,0.6016f,39.0000f,0.6016f,44.0000f,0.0000f,
+};
+static const OtpvLumen otpv_fire_sheen_a = {otpv_fire_sheen_a_keys, 5, 0.0f, 44.0f};
+
+static const float otpv_fire0_a_keys[] = {
+   1.0000f,0.0000f,2.0000f,0.4375f,3.0000f,0.7500f,4.0000f,0.9375f,5.0000f,1.0000f,8.0000f,
+   1.0000f,10.0000f,1.0000f,12.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire0_a = {otpv_fire0_a_keys, 8, 1.0f, 12.0f};
+
+static const float otpv_fire1_a_keys[] = {
+   13.0000f,1.0000f,15.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire1_a = {otpv_fire1_a_keys, 2, 13.0f, 15.0f};
+
+static const float otpv_fire2_a_keys[] = {
+   16.0000f,1.0000f,18.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire2_a = {otpv_fire2_a_keys, 2, 16.0f, 18.0f};
+
+static const float otpv_fire3_a_keys[] = {
+   19.0000f,1.0000f,21.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire3_a = {otpv_fire3_a_keys, 2, 19.0f, 21.0f};
+
+static const float otpv_fire4_a_keys[] = {
+   22.0000f,1.0000f,24.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire4_a = {otpv_fire4_a_keys, 2, 22.0f, 24.0f};
+
+static const float otpv_fire5_a_keys[] = {
+   25.0000f,1.0000f,27.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire5_a = {otpv_fire5_a_keys, 2, 25.0f, 27.0f};
+
+static const float otpv_fire6_a_keys[] = {
+   28.0000f,1.0000f,30.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire6_a = {otpv_fire6_a_keys, 2, 28.0f, 30.0f};
+
+static const float otpv_fire7_a_keys[] = {
+   31.0000f,1.0000f,34.0000f,1.0000f,37.0000f,1.0000f,39.0000f,1.0000f,40.0000f,1.0000f,
+   41.0000f,1.0000f,42.0000f,1.0000f,43.0000f,1.0000f,44.0000f,1.0000f,
+};
+static const OtpvLumen otpv_fire7_a = {otpv_fire7_a_keys, 9, 31.0f, 44.0f};
+
+static const float otpv_rainbow0_a_keys[] = {
+   0.0000f,1.0000f,5.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow0_a = {otpv_rainbow0_a_keys, 2, 0.0f, 5.0f};
+
+static const float otpv_rainbow1_a_keys[] = {
+   0.0000f,0.0000f,5.0000f,1.0000f,10.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow1_a = {otpv_rainbow1_a_keys, 3, 0.0f, 10.0f};
+
+static const float otpv_rainbow2_a_keys[] = {
+   0.0000f,0.0000f,5.0000f,0.0000f,10.0000f,1.0000f,15.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow2_a = {otpv_rainbow2_a_keys, 4, 0.0f, 15.0f};
+
+static const float otpv_rainbow3_a_keys[] = {
+   0.0000f,0.0000f,10.0000f,0.0000f,15.0000f,1.0000f,20.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow3_a = {otpv_rainbow3_a_keys, 4, 0.0f, 20.0f};
+
+static const float otpv_rainbow4_a_keys[] = {
+   0.0000f,0.0000f,15.0000f,0.0000f,20.0000f,1.0000f,25.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow4_a = {otpv_rainbow4_a_keys, 4, 0.0f, 25.0f};
+
+static const float otpv_rainbow5_a_keys[] = {
+   0.0000f,0.0000f,20.0000f,0.0000f,25.0000f,1.0000f,30.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow5_a = {otpv_rainbow5_a_keys, 4, 0.0f, 30.0f};
+
+static const float otpv_rainbow6_a_keys[] = {
+   0.0000f,0.0000f,25.0000f,0.0000f,30.0000f,1.0000f,35.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow6_a = {otpv_rainbow6_a_keys, 4, 0.0f, 35.0f};
+
+static const float otpv_rainbow7_a_keys[] = {
+   0.0000f,0.0000f,30.0000f,0.0000f,35.0000f,1.0000f,40.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow7_a = {otpv_rainbow7_a_keys, 4, 0.0f, 40.0f};
+
+static const float otpv_rainbow8_a_keys[] = {
+   0.0000f,0.0000f,35.0000f,0.0000f,40.0000f,1.0000f,
+};
+static const OtpvLumen otpv_rainbow8_a = {otpv_rainbow8_a_keys, 3, 0.0f, 40.0f};
+
 #define OTPV_HS_START 5.0f
 #define OTPV_CROWN_START 5.0f
 #define OTPV_CROWN_END 120.0f
 #define OTPV_MSG_START 35.0f
+#define OTPV_SUCCESS_START 5.0f
+#define OTPV_FIRE_START 1.0f
+#define OTPV_FIRE_LOOP 10.0f
+#define OTPV_FIRE_END 34.0f
 
 #define OTPV_LOOP_FIRST 0.0
 #define OTPV_LOOP_LAST 179.0

@@ -987,3 +987,54 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 ### 仍存差异
 - 按键没有先后时间：一帧内同时按两色时，总是先算咔。
 - 谱面有纵向 `#SCROLL` 时，上游会把连打条转向尾部，这里仍是水平的。
+
+## 选曲、难度选择、加载过场、结算、菜单音乐与入口（2026-12-23 02:3x，macOS）
+
+没有 Vita3K / 真机：画面来自主机渲染器；声音引擎、GXM 和 vita2d 字体的改动只编译过，没有听过、看过。
+
+### 上游依据
+- 选曲：`Scenes/SongSelectScene*.cs`、`SongBoardView.cs`，剪辑 folder_board / song_board / cursor_glow / song_board_ura。
+- 难度与选项：`Core/DifficultyCursor.cs`、`Scenes/OptionPanel.cs`、`OptionPanelView.cs`。
+- 过场：`Scenes/SongTransition.cs` 17–18（0.532 s，帧 5→55→60→109）、`SongLoadingScene.cs`、`SceneSwitcher.cs`。
+- 入口：`Scenes/EntryScene.cs` 与 Entry 场景；只做了移植端已有功能对应的部分。
+- 结算：`Core/ResultSequence.cs` 22–170（全部时间）、`Scenes/ResultBoard.cs`（魂槽 165、彩虹 209、最高分 232、皇冠 244、气泡 289）、
+  `ResultScene.cs`（输入 318 / 364、声音 381）、`ResultBackground.cs`、`ResultAnalysisView.cs`、`TimingHistogramGraphic.cs`、
+  `Core/PlayResult.cs`、`Result.Enso.unity`、`Localization/Strings/Result.csv`。
+- 字体：`Text/UiFontSet.cs` 89（Pick）、`Text/TextScripts.cs` 38（Classify）、`Resources/UiFonts/`。
+
+### 改动
+- 选曲（`wheel.c`、`game.c`）：轮盘带文件夹、返回和随机选曲板；移动、展开、收起、光标发光按上游时间与剪辑。
+- 难度选择：进出动画、表里谱面切换、选项面板滑入滑出；选项语音。
+- 过场：场景遮罩和彩虹幕布的开合时长、曲名淡入淡出。
+- 入口：敲鼓加入、模式板滑动和确定闪白、名牌淡入。
+- 音乐（`audio_vita.c`）：选曲 / 入口 / 结算 BGM 与选曲试听改为流式播放；修掉音效表的一处越界写。
+- 结算：
+  - 新增 `result_seq.c`：魂槽、各行、分数、评级、皇冠、气泡的先后与时间；咚跳过整段演出，演出结束后才离开；翻页也会先跳过。
+  - 13 种提示音与语音：计数循环、落定、魂满、最高分、评级、皇冠、全连、四种评语、过关背景。
+  - 背景先是未过关样式，气泡出现时才换成过关样式，富士山有一次伸缩；开场是背景淡出，不是黑幕。
+  - 满槽彩虹逐帧叠化、魂的火焰和闪光；选项徽章板；气泡按魂槽量选四种；皇冠的闪光改回普通混合。
+  - 判定详情：5 ms 一格、判定窗底色、坐标轴、平均线、早 / 晚 / 零偏差；按不可也计入。
+  - 魂槽没过但全连时，存档记全连皇冠，画面不显示（`StoredCrown` / `ResultCrown`）。
+- 字体：每段文字按上游规则选字体。新增 `zh.ttf`（上游中文首选的方正胖娃）和字符表 `faces.bin`；含假名或日文字形的用勘亭流。
+  行内居中按三种字体各自的上下沿计算。主机预览原来把 `ui.ttf` 画小了约三成，与 Vita 不一致，已改为同一算法。
+- `gfx_vita2d.c`：vita2d 每个字体只有一张 512×512 字形图，满了以后新字直接不画（反汇编 `generic_font_draw_text` 确认）。
+  现在数着用量，快满时在两帧之间重新打开该字体，最多 2 秒一次。
+- 新工具 `port/tools/select_bake.py`（选曲素材）；`lumen_bake.py` 现在输出 `result_clips.h`、`select_clips.h`、`menu_clips.h` 三个文件。
+  Windows 上手动打包时，除 `don_bake.py` 外还要跑 `make_fonts.py` 和 `select_bake.py`。`preview.ps1` 的源文件列表已补上，没有在 Windows 上跑过。
+
+### 验证
+- 单元测试：`wheel_test` 59 项、`result_seq_test` 38 项、`ui_font_test`、`branch_test`、`note_kinds_test`、`don_scene_test` 全过，AddressSanitizer 无报错。
+- 主机 preview `build/verify38`：入口到结算 41 张截图，人工看过；结算含淡入、满槽、分数、评级、皇冠、气泡、跳过、翻页，
+  以及一局手动失败的样例（分数与偏差是造的）。没有对应的 PC 截图，所以没有像素差数据。
+- AUTO 回归不变：TEST PULSE `score=1000900 good=131 ok=0 bad=0 rolls=53 max_combo=131`；`Tests/Shared/Songs~` 同样 131 良；
+  文件夹测试曲库 `score=1000230 good=77 ... max_combo=77`；三次都 `Result -> wheel OK`。456 良的基准谱面仍不在这台 Mac 上。
+- VPK：**62,667,785 字节，SHA-256 `ffd6d1431065a9023305365a1051edc0e938b27a6bb8b1ccbba2135b1f30017d`**，712 条目，`unzip -t` 全过。比上一版大约 10 MB，来自菜单音乐、语音、素材和字体。
+  未部署，未做 eboot 对比。
+
+### 仍存差异
+- 结算：没有偏移校准按钮（移植端没有这两个设置）、评分询问、2P 面板；难度牌和各行标签仍是日文图。
+- 入口：没有登录、邀请、2P 和其它模式板；2P 的投币行只是画出来。“自动演奏”板是移植端自己的模式，借用演奏板的图。
+- 选曲：没有搜索板、触摸滑动和本地化曲名；随机选曲的随机数不同；上 / 下键移动轮盘、SELECT 切自动演奏是移植端自己的操作。
+- 难度选择里 × 直接回到轮盘；音色只有太鼓和静音；旧存档没有良 / 可 / 不可数。
+- 过长文字上游只横向压扁，这里等比缩小（vita2d 字体不能单独缩放横向）；半透明描边文字略偏暗。
+- vita2d 按字而不按字号存字形：先以小字号出现过的字，放大后会发虚。要彻底解决得自己写字形缓存。

@@ -6,6 +6,7 @@
 #include "gfx.h"
 #include "skin.h"
 #include "stage.h"
+#include "ui_font.h"
 #include "don3d.h"
 
 extern void gfx_soft_clear(uint32_t color);
@@ -61,7 +62,10 @@ int main(int argc, char** argv) {
   gfx_font_load(GFX_FONT_UI, fpath);
   snprintf(fpath, sizeof fpath, "%s/title.ttf", font_dir);
   gfx_font_load(GFX_FONT_TITLE, fpath);
-  gfx_set_font(GFX_FONT_UI);
+  snprintf(fpath, sizeof fpath, "%s/zh.ttf", font_dir);
+  gfx_font_load(GFX_FONT_ZH, fpath);
+  snprintf(fpath, sizeof fpath, "%s/faces.bin", font_dir);
+  ui_font_load_table(fpath);
   char path[512];
 
   OtpvCallbacks cb = {noop_action, NULL};
@@ -253,31 +257,59 @@ int main(int argc, char** argv) {
   }
   int finished = game.screen == OTPV_SCREEN_RESULT;
   if (finished) {
-    snprintf(path, sizeof path, "%s/result_open.png", out_dir);
-    save_frame(&game, path);
-    for (int f=0; f<60; ++f) game_update(&game,1.f/60,0,0,0);
-    snprintf(path, sizeof path, "%s/result.png", out_dir);
-    save_frame(&game, path);
-    double stopped = game.song_ms;
-    for (int f=0; f<10; ++f) game_update(&game,1.f/60,0,0,0);
-    if (game.screen != OTPV_SCREEN_RESULT || game.song_ms != stopped) return 9;
-    snprintf(path, sizeof path, "%s/result_shine.png", out_dir);
-    save_frame(&game, path);
-    // Toggle Result TimingPage (判定详情)
-    game_update(&game, 1.f/60, 0, 0, OTPV_BTN_RIGHT);
-    for (int f=0; f<15; ++f) game_update(&game, 1.f/60, 0, 0, 0);
+    shot("result_open.png");
+    // The reveal, second by second (ResultSequence.cs): a full gauge fills at 4.17, the rows land from
+    // 5.0, the score at 7.5, the rank at 9.17, the crown at 10.46 and the message at 11.71.
+    static const struct { double at; const char* name; } SHOTS[] = {
+        {0.25, "result_fade.png"},  {2.5, "result_gauge.png"},  {4.4, "result_full.png"},
+        {6.05, "result_rows.png"},  {7.6, "result_score.png"},  {9.6, "result_rank.png"},
+        {10.8, "result_crown.png"}, {11.78, "result_message.png"}, {14.0, "result.png"}};
+    const double stopped = game.song_ms;
+    static OtpvGame filling;
+    for (int i = 0; i < (int)(sizeof SHOTS / sizeof *SHOTS); ++i) {
+      for (int f = 0; f < 60 * 20 && game.end_timer < SHOTS[i].at; ++f) game_update(&game, 1.f / 60, 0, 0, 0);
+      shot(SHOTS[i].name);
+      if (i == 1) filling = game;
+    }
+    if (game.screen != OTPV_SCREEN_RESULT || game.song_ms != stopped || !game.res_seq.message_done) return 9;
+    press(OTPV_BTN_RIGHT);
+    run(4);
+    shot("result_turn.png");
+    run(15);
     if (game.res_page != 1) return 14;
-    snprintf(path, sizeof path, "%s/result_detail.png", out_dir);
-    save_frame(&game, path);
-    game_update(&game, 1.f/60, 0, 0, OTPV_BTN_LEFT);
-    for (int f=0; f<15; ++f) game_update(&game, 1.f/60, 0, 0, 0);
-    // ResultBoard timeline frames: crown pop and message pop.
-    for (int f=0; f<60*14 && game.end_timer < 10.2f; ++f) game_update(&game,1.f/60,0,0,0);
-    snprintf(path, sizeof path, "%s/result_crown.png", out_dir);
-    save_frame(&game, path);
-    for (int f=0; f<60*10 && game.end_timer < 17.5f; ++f) game_update(&game,1.f/60,0,0,0);
-    snprintf(path, sizeof path, "%s/result_message.png", out_dir);
-    save_frame(&game, path);
+    shot("result_detail.png");
+    // A don while the gauge fills lands everything and stays; so does turning the page.
+    const OtpvGame settled = game;
+    game = filling;
+    press(OTPV_BTN_CIRCLE);
+    if (!game.res_seq.message_done || game.cover || game.screen != OTPV_SCREEN_RESULT) return 15;
+    run(60);
+    shot("result_skip.png");
+    // A play by hand that failed with a new best: its bubble, its plate and its timing page.
+    game = settled;
+    game.auto_play = 0;
+    game.opt_speed = 20;
+    game.opt_display = 1;
+    game.res_clear = game.res_crown = 0;
+    game.res_high_diff = 1234;
+    game.gauge = 2500;
+    game.res_success_at = game.res_fuji_at = -1;
+    game.res_page = 0;
+    for (int i = 0; i < 200; ++i)
+      game.hit_offsets[i] = (float)((i * 37 % 61) + (i * 17 % 43) - 58);
+    game.hit_offset_count = 200;
+    result_seq_begin(&game.res_seq, 12, 0, 0, 1, 1);
+    game.res_reveal_at = -1;
+    for (int f = 0; f < 60 * 20 && !game.res_seq.message_done; ++f) press(0);
+    run(60);
+    shot("result_failed.png");
+    press(OTPV_BTN_RIGHT);
+    run(15);
+    shot("result_timing.png");
+    game = settled;
+    press(OTPV_BTN_LEFT);
+    run(15);
+    if (game.res_page != 0) return 14;
   } else fprintf(stderr, "Expected Result, got screen %d\n", game.screen);
 
   printf("songs=%d  final_screen=%d  score=%d  good=%d ok=%d bad=%d rolls=%d max_combo=%d\n",

@@ -9,6 +9,8 @@ The source (ResultBoard.cs) samples these with `frame = first + (ms - cue) * 0.0
   crown_mc.txt           crown, crown_effect, #38@0, #38@1, #50@4  crown pop + shine loop
   crown_loop.txt         #65@1,#67@1,#69@1 windows -> gleam cels
   result_msg.txt         #277@0 sx,a message bubble pop
+  result_bg / result_bg_fuji / result_bg_success      the backdrop and its clear variant
+  fever_fire / gauge_rainbow                          the full gauge
 
   folder_board / song_board / cursor_glow / song_board_ura / credit_side   song select
 
@@ -44,11 +46,59 @@ WANTS = [
     ("crown_mc.txt", "#50@4", "a", "ST_A"),
     ("result_msg.txt", "#277@0", "sx", "MSG_SX"),
     ("result_msg.txt", "#277@0", "a", "MSG_A"),
+    # ResultBackground.Layers, back to front
+    ("result_bg.txt", "#67@3", "tx", "CLOUD0_TX"),
+    ("result_bg.txt", "#67@3", "a", "CLOUD0_A"),
+    ("result_bg.txt", "#69@4", "tx", "CLOUD1_TX"),
+    ("result_bg.txt", "#69@4", "a", "CLOUD1_A"),
+    ("result_bg.txt", "#69@5", "tx", "CLOUD2_TX"),
+    ("result_bg.txt", "#69@5", "a", "CLOUD2_A"),
+    ("result_bg.txt", "#71@6", "tx", "CLOUD3_TX"),
+    ("result_bg.txt", "#71@6", "a", "CLOUD3_A"),
+    ("result_bg.txt", "#73@7", "tx", "CLOUD4_TX"),
+    ("result_bg.txt", "#73@7", "a", "CLOUD4_A"),
+    ("result_bg.txt", "#75@8", "tx", "CLOUD5_TX"),
+    ("result_bg.txt", "#75@8", "a", "CLOUD5_A"),
+    ("result_bg.txt", "#77@9", "tx", "CLOUD6_TX"),
+    ("result_bg.txt", "#77@9", "a", "CLOUD6_A"),
+    ("result_bg.txt", "#79@10", "tx", "CLOUD7_TX"),
+    ("result_bg.txt", "#79@10", "a", "CLOUD7_A"),
+    ("result_bg.txt", "#71@11", "tx", "CLOUD8_TX"),
+    ("result_bg.txt", "#71@11", "a", "CLOUD8_A"),
+    ("result_bg.txt", "#79@12", "tx", "CLOUD9_TX"),
+    ("result_bg.txt", "#79@12", "a", "CLOUD9_A"),
+    ("result_bg.txt", "#81@13", "tx", "CLOUD10_TX"),
+    ("result_bg.txt", "#81@13", "a", "CLOUD10_A"),
+    ("result_bg_fuji.txt", "huji_1p_l_mc/#84@0", "ty", "FUJI_TY"),
+    ("result_bg_fuji.txt", "huji_1p_l_mc/#84@0", "sy", "FUJI_SY"),
+    ("result_bg_success.txt", "crear_1P_l", "a", "SUCCESS_A"),
+    ("fever_fire.txt", "#39@2", "a", "FIRE_SHEEN_A"),
+    ("fever_fire.txt", "#40@0", "a", "FIRE0_A"),
+    ("fever_fire.txt", "#44@0", "a", "FIRE1_A"),
+    ("fever_fire.txt", "#46@0", "a", "FIRE2_A"),
+    ("fever_fire.txt", "#48@0", "a", "FIRE3_A"),
+    ("fever_fire.txt", "#50@0", "a", "FIRE4_A"),
+    ("fever_fire.txt", "#52@0", "a", "FIRE5_A"),
+    ("fever_fire.txt", "#54@0", "a", "FIRE6_A"),
+    ("fever_fire.txt", "#56@0", "a", "FIRE7_A"),
+    ("gauge_rainbow.txt", "#15@0", "a", "RAINBOW0_A"),
+    ("gauge_rainbow.txt", "#17@1", "a", "RAINBOW1_A"),
+    ("gauge_rainbow.txt", "#19@2", "a", "RAINBOW2_A"),
+    ("gauge_rainbow.txt", "#21@3", "a", "RAINBOW3_A"),
+    ("gauge_rainbow.txt", "#23@4", "a", "RAINBOW4_A"),
+    ("gauge_rainbow.txt", "#25@5", "a", "RAINBOW5_A"),
+    ("gauge_rainbow.txt", "#27@6", "a", "RAINBOW6_A"),
+    ("gauge_rainbow.txt", "#29@7", "a", "RAINBOW7_A"),
+    ("gauge_rainbow.txt", "#15@8", "a", "RAINBOW8_A"),
 ]
 LABELS = [("best_score.txt", "HS_START", "start"),
           ("crown_mc.txt", "CROWN_START", "start"),
           ("crown_mc.txt", "CROWN_END", "end"),
-          ("result_msg.txt", "MSG_START", "success")]
+          ("result_msg.txt", "MSG_START", "success"),
+          ("result_bg_success.txt", "SUCCESS_START", "success"),
+          ("fever_fire.txt", "FIRE_START", "fever_start"),
+          ("fever_fire.txt", "FIRE_LOOP", "fever"),
+          ("fever_fire.txt", "FIRE_END", "fever_end")]
 # Song select (SongSelectScene): the song and folder boards, their glow, the Oni / Ura plates and
 # the 2P invite.
 SELECT_OUT = os.path.join(APP_SRC, "select_clips.h")

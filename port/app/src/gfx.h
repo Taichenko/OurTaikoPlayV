@@ -40,7 +40,10 @@ enum {
 void gfx_set_blend(int mode);
 
 // Font faces: the UI face (ResourceHanRoundedCN) and the song-title face (大江户勘亭流).
-enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_FACES = 2 };
+enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };
+// The baseline below gfx_text's y, in ems: y is half an em above the line's middle, which lies halfway
+// between the face's ascent and descent as TextMesh Pro centres it (UiFonts/*SDF.asset).
+#define GFX_FONT_BASELINE(face) (0.5f + ((face) == GFX_FONT_UI ? 0.436f : (face) == GFX_FONT_TITLE ? 0.38f : 0.385f))
 void gfx_font_load(int face, const char* path);
 void gfx_set_font(int face);
 int gfx_font_loaded(int face);

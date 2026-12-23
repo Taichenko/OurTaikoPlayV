@@ -11,6 +11,7 @@
 #include "skin.h"
 #include "stage.h"
 #include "don3d.h"
+#include "ui_font.h"
 
 extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
@@ -75,7 +76,10 @@ int main(int argc, char** argv) {
   gfx_font_load(GFX_FONT_UI, p);
   snprintf(p, sizeof p, "%s/title.ttf", argv[2]);
   gfx_font_load(GFX_FONT_TITLE, p);
-  gfx_set_font(GFX_FONT_UI);
+  snprintf(p, sizeof p, "%s/zh.ttf", argv[2]);
+  gfx_font_load(GFX_FONT_ZH, p);
+  snprintf(p, sizeof p, "%s/faces.bin", argv[2]);
+  ui_font_load_table(p);
   const OtpvCallbacks cb = {act, NULL};
   game_init(&g, NULL, NULL, cb);
 

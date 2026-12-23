@@ -1,8 +1,18 @@
 # OurTaikoPlayV 当前待办清单
 
-更新时间：2026-12-23 01:4x（macOS）
-当前快照：`build/vita/OurTaikoPlayV.vpk`，52,539,330 字节，SHA-256 `e4b06828ece36f5dad2d30cbbbcc5a3136e933160c037230fb1726f679cff2d7`
+更新时间：2026-12-23 02:3x（macOS）
+当前快照：`build/vita/OurTaikoPlayV.vpk`，62,667,785 字节，SHA-256 `ffd6d1431065a9023305365a1051edc0e938b27a6bb8b1ccbba2135b1f30017d`
 （macOS 构建，未部署到 Vita3K / 真机）
+
+## 第十九轮：选曲、难度、过场、结算、菜单音乐、入口（2026-12-23 02:3x，见 pc28/README.md 同名小节）
+
+- [x] 选曲轮盘与文件夹 / 返回 / 随机板；难度选择、表里切换、选项面板；场景遮罩与彩虹幕布
+- [x] 结算 ResultSequence、跳过、提示音与语音、过关背景、满槽火焰、判定详情
+- [x] 菜单与结算 BGM、选曲试听；入口加入与模式板（仅已有功能）
+- [x] 文字按上游规则选字体（zh.ttf、faces.bin）
+- [ ] 真机：新的流式音频引擎、`refresh_fonts` 重开字体时的停顿、三个字体的内存
+- [ ] 按字号缓存字形，替代 vita2d_font（现在小字放大后发虚）
+- [ ] 音频 / 判定偏移设置，以及结算页的校准按钮
 
 ## 第十八轮：Mine / AdLib / Kadon 与音符表情（2026-12-23 01:4x，见 pc28/README.md 同名小节）
 
@@ -105,7 +115,7 @@
 - [x] 舞台舞者 DancerTroupe 状态机精确移植；gauge 相对过线值；is_clear 传入
 - [x] 难度面板按钮光标改用场景原图 s_crown_clear.png 168×168（去掉自创呼吸圆角矩形）
 - [x] BALLOON 缺省 5、显式 0 保留（tja.cpp/songlib.cpp）
-- [ ] 选曲轮盘/光标 CubicOut 动画、CourseFade 400/483ms、UraChange 1500/450ms
+- [x] （第十九轮）选曲轮盘/光标 CubicOut 动画、CourseFade 400/483ms、UraChange 1500/450ms
 - [ ] 结算魂槽美术比例、TimingPage 直方图、Don 弹跳；演奏 HUD 逐 prefab 核对
 - [ ] Stage crowd/renda；TJA 分支路线计数影响魂槽/计分
 
@@ -217,16 +227,16 @@
 - [ ] 搜索、排序对话框
 - [ ] 段位道场（Dan）全流程
 - [ ] 对战、故事、双人模式
-- [ ] 完整 90 帧里魔王翻面 `ura_change`
+- [x] （第十九轮）完整 90 帧里魔王翻面 `ura_change`
 - [ ] 2P 光标、2P 邀请云/加入流程
 - [ ] 选曲页剩余逐帧动画（crown/box_chara/展开等）
 - [ ] 曲库扫描优化：200 首上限、启动同步扫描、海量曲库性能
 
 ## P1：演奏表现与素材
 
-- [ ] 原版菜单 BGM / 选曲 BGM / 预览音乐 / Result BGM
+- [x] （第十九轮，真机未听）原版菜单 BGM / 选曲 BGM / 预览音乐 / Result BGM
 - [ ] 完整 Neiro 0–20 打击音色切换
-- [ ] 剩余 voice 语音与结果页语音
+- [x] （第十九轮）结果页语音；其余未接的语音随对应功能再补
 - [ ] 缺失的小动画：`CellFade`、`GaugeHitEffect` 完整三阶段等
 - [ ] 部分日文图集汉化（difficulty.png、max_combo_ja.png 等）
 - [ ] 3D 咚酱模型与表情状态机（当前为 2D 静态图）

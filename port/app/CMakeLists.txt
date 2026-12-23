@@ -64,6 +64,8 @@ add_executable(${PROJECT_NAME}
   src/don3d.c
   src/branch.c
   src/wheel.c
+  src/result_seq.c
+  src/ui_font.c
   src/lumen.c
   src/songlib.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja/tja.cpp

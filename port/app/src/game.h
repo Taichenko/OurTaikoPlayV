@@ -3,6 +3,7 @@
 
 #include "songlib.h"
 #include "branch.h"
+#include "result_seq.h"
 #include "wheel.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT } OtpvMusic;
@@ -278,13 +279,16 @@ typedef struct {
   double offset_sum;
   int offset_count;
   float hit_offsets[4096];
-  int hit_offset_count;
-  int res_early, res_late, res_exact;
+  int hit_offset_count;      // every judged press, 不可 too
 
   // Result snapshot & page switch (ScorePage <-> TimingPage)
   int res_crown;
   int res_rank;
   int res_clear;
+  ResultSeq res_seq;
+  double res_ms;       // the scene's clock
+  double res_reveal_at, res_success_at, res_fuji_at;  // on it, -1 before they come
+  int res_page_dir;    // the side the shown page came in from: 1 right, -1 left
   int res_high_diff;   // ScoreDifference shown by the high-score plate (0 = no record)
   int res_page;       // 0 = 成绩, 1 = 判定详情
   float res_page_t;   // transition progress 0..1

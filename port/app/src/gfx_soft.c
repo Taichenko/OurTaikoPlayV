@@ -331,7 +331,7 @@ float gfx_text_width(float scale, const char* utf8) {
   HostFont* hf = &g_hfonts[g_hcur_face];
   if (hf->ready) {
     const float px = scale * 18.0f;
-    const float s = stbtt_ScaleForPixelHeight(&hf->info, px < 4.0f ? 4.0f : px);
+    const float s = stbtt_ScaleForMappingEmToPixels(&hf->info, px < 4.0f ? 4.0f : px);
     float w = 0.0f;
     int prev = 0;
     const char* p = utf8; uint32_t cp;
@@ -357,10 +357,8 @@ void gfx_text(float x, float y, uint32_t color, float scale, const char* utf8) {
   HostFont* hf = &g_hfonts[g_hcur_face];
   if (hf->ready) {
     const float px = scale * 18.0f;
-    const float s = stbtt_ScaleForPixelHeight(&hf->info, px < 4.0f ? 4.0f : px);
-    int ascent = 0, descent = 0, linegap = 0;
-    stbtt_GetFontVMetrics(&hf->info, &ascent, &descent, &linegap);
-    const float baseline = y + (float)ascent * s;
+    const float s = stbtt_ScaleForMappingEmToPixels(&hf->info, px < 4.0f ? 4.0f : px);
+    const float baseline = y + px * GFX_FONT_BASELINE(g_hcur_face);
     float pen = x;
     int prev = 0;
     const char* p = utf8; uint32_t cp;

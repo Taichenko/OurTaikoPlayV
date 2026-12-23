@@ -12,6 +12,7 @@
 #include "gfx.h"
 #include "skin.h"
 #include "stage.h"
+#include "ui_font.h"
 #include "don3d.h"
 
 #define DATA_ROOT   "ux0:data/ourtaiko"
@@ -137,7 +138,8 @@ int main(void) {
   gfx_vita_init();
   gfx_font_load(GFX_FONT_UI, "app0:/data/fonts/ui.ttf");
   gfx_font_load(GFX_FONT_TITLE, "app0:/data/fonts/title.ttf");
-  gfx_set_font(GFX_FONT_UI);
+  gfx_font_load(GFX_FONT_ZH, "app0:/data/fonts/zh.ttf");
+  ui_font_load_table("app0:/data/fonts/faces.bin");
   stage_set_root("app0:/data/stage");
   don3d_set_root("app0:/data/skin");
 
