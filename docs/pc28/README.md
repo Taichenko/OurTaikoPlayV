@@ -1380,3 +1380,21 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
     good=131 ok=0 bad=0 rolls=99 max_combo=131`、`Result -> wheel OK`、`practice OK`，与文档
     中的基准一致。旧的 `-Songs C:/Temp/otp-reference01/Songs`（6 首）不适用于这一版的滑动
     测试步骤（`main_host.c:334`，exit 18）；那一版测试按内置谱面 / 文件夹曲库两组设计。
+
+
+## 真机安装 0x8010113D：LiveArea 图片格式（2026-12-24）
+
+真机 VitaShell 安装 77 MB 的包时报 0x8010113D（停在 99% 左右）。原因在 port/vita/sce_sys 的
+LiveArea 占位图，Vita3K 不检查这些：真机要求 icon0.png 128×128、livearea/contents/bg.png
+840×500、livearea/contents/startup.png 280×158，三者都是 **8-bit 索引色 PNG（color type 3）**，
+其中 icon0 / bg 不能带 alpha（只有 startup 可以）。原先是 icon0 RGBA 128×128、bg RGB 960×544。
+
+- 已把 icon0.png / g.png 量化成 8-bit 索引色并改到 840×500；startup.png 本来就是 280×158 索引色。
+- 新增 port/tools/check_livearea.py 校验这三张图。
+- Windows 重新构建后的 VPK：**77,020,055 字节，SHA-256
+  974821CA33B40D44931049356C8A2A9EAD801BF57969C42E639BE186234E6370**（eboot.bin 不变，仍与
+  macOS 构建的 7025efd4… 一致），已通过 FTP 重新传到 ux0:/OurTaikoPlayV.vpk，读回校验哈希一致。
+- 主机 preview（内置谱面）不受影响：score=1005500 good=131 ok=0 bad=0 rolls=99 max_combo=131、
+  Result -> wheel OK、practice OK。
+
+（参考：<https://github.com/Hammerill/livearea-specs>，以及各 Vita 移植项目的 0x8010113D 记录。）
