@@ -207,7 +207,7 @@
 - [x] （第十八轮）Mine 音符 `C`：解析、绘制、误击扣分
 - [x] （第十八轮）AdLib 音符 `F`：隐藏奖励音符语义
 - [x] （第十八轮）Kadon 音符 `G`：Note16 紫色外观与特殊规则
-- [ ] `#LYRIC` 歌词显示
+- [ ] 歌词：上游不读 `#LYRIC` 命令，只读 `LYRICS:` 头列出的外部文件（`Core/LyricFile.cs`、`LyricAss.cs`、`Play/LyricsView.cs`）；按这个移植
 - [ ] `#SUDDEN` 对 BarLine 等对象的完整覆盖
 - [ ] 练习模式完整设置：measure / speed / route / 练习段落循环
 - [ ] 剩余 TJA 边界行为与 More 谱面样本验证
