@@ -53,10 +53,12 @@ static void dump_raw(const ot::tja::Song& s) {
     for (const ot::tja::Note& n : c.notes)
       nums("n", {(double)(int)n.kind, n.time_ms, n.end_ms, n.beat, n.bpm, n.scroll, n.scroll_y,
                  (double)n.scroll_mode, n.scroll_clock16, n.end_scroll_clock16, n.sudden_show,
-                 n.sudden_move, (double)n.balloon_hits, (double)n.moji, (double)n.branch, (double)n.route});
+                 n.sudden_move, (double)n.balloon_hits, (double)n.moji, (double)n.branch, (double)n.route,
+                 (double)n.number});
     for (const ot::tja::BarLine& b : c.bars)
       nums("b", {b.time_ms, b.bpm, b.scroll, b.scroll_y, (double)b.scroll_mode, b.scroll_clock16,
-                 (double)b.visible, (double)b.branch, (double)b.route, (double)b.branch_start});
+                 (double)b.visible, (double)b.branch, (double)b.route, (double)b.branch_start,
+                 (double)b.number});
     for (const ot::tja::Branch& b : c.branches)
       nums("br", {b.time_ms, b.end_ms, b.decision_ms, (double)(int)b.condition, b.expert, b.master,
                   (double)b.big_only, (double)b.less, (double)b.hold[0], (double)b.hold[1],
@@ -69,6 +71,8 @@ static void dump_raw(const ot::tja::Song& s) {
       nums("t", {t.time_ms, t.bpm, t.beat, t.resume_ms, (double)t.branch, (double)t.route});
     for (const ot::tja::ClockPoint& p : c.clocks)
       nums("c", {p.time_ms, p.raw_ms, p.clock16, p.bpm, (double)p.branch, (double)p.route});
+    for (const ot::tja::JudgeMove& j : c.judge_moves)
+      nums("j", {j.time_ms, j.duration_ms, j.move_x, j.move_y, j.from_x, j.from_y});
     for (const ot::tja::LaneAlpha& a : c.lane_alphas)
       nums("a", {a.start_ms, a.end_ms, a.alpha, (double)a.branch, (double)a.route});
   }

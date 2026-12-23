@@ -46,6 +46,7 @@ typedef struct {
   int moji;        // NoteMoji frame of the text under it, -1 for none
   int branch;      // the branch it stands in, -1 for the common part
   int route;       // 0 Normal, 1 Expert, 2 Master
+  int number;      // its place in upstream's list of the notes, by which a replay names it
 } OtpvNote;
 
 typedef struct {

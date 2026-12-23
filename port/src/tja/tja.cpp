@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ot {
@@ -13,6 +14,97 @@ namespace tja {
 namespace {
 
 // ---------------------------------------------------------------- small helpers
+
+// Upstream sorts its notes, and its bar lines, with List<T>.Sort, which leaves those of one time (the
+// routes of a branch) in an order of its own. A replay names notes by their place in that list, so the
+// sort is followed step by step (.NET's ArraySortHelper: introspective sort, by comparisons alone).
+struct ListSort {
+  struct Item { double time; int index; };
+  std::vector<Item> v;
+
+  bool less(const Item& a, const Item& b) const { return a.time < b.time; }
+  void order(int a, int b) { if (a != b && less(v[b], v[a])) std::swap(v[a], v[b]); }
+
+  void insertion(int lo, int hi) {
+    for (int i = lo; i < hi; ++i) {
+      const Item t = v[i + 1];
+      int j = i;
+      for (; j >= lo && less(t, v[j]); --j) v[j + 1] = v[j];
+      v[j + 1] = t;
+    }
+  }
+
+  void down_heap(int i, int n, int lo) {
+    const Item d = v[lo + i - 1];
+    while (i <= n / 2) {
+      int child = 2 * i;
+      if (child < n && less(v[lo + child - 1], v[lo + child])) ++child;
+      if (!less(d, v[lo + child - 1])) break;
+      v[lo + i - 1] = v[lo + child - 1];
+      i = child;
+    }
+    v[lo + i - 1] = d;
+  }
+
+  void heap(int lo, int hi) {
+    const int n = hi - lo + 1;
+    for (int i = n / 2; i >= 1; --i) down_heap(i, n, lo);
+    for (int i = n; i > 1; --i) {
+      std::swap(v[lo], v[lo + i - 1]);
+      down_heap(1, i - 1, lo);
+    }
+  }
+
+  int partition(int lo, int hi) {
+    const int middle = lo + (hi - lo) / 2;
+    order(lo, middle);
+    order(lo, hi);
+    order(middle, hi);
+    const Item pivot = v[middle];
+    std::swap(v[middle], v[hi - 1]);
+    int left = lo, right = hi - 1;
+    while (left < right) {
+      while (less(v[++left], pivot)) {}
+      while (less(pivot, v[--right])) {}
+      if (left >= right) break;
+      std::swap(v[left], v[right]);
+    }
+    if (left != hi - 1) std::swap(v[left], v[hi - 1]);
+    return left;
+  }
+
+  void intro(int lo, int hi, int depth) {
+    while (hi > lo) {
+      const int size = hi - lo + 1;
+      if (size == 2) return order(lo, hi);
+      if (size == 3) {
+        order(lo, hi - 1);
+        order(lo, hi);
+        return order(hi - 1, hi);
+      }
+      if (size <= 16) return insertion(lo, hi);
+      if (depth-- == 0) return heap(lo, hi);
+      const int p = partition(lo, hi);
+      intro(p + 1, hi, depth);
+      hi = p - 1;
+    }
+  }
+
+  void sort() {
+    int log2 = 0;
+    for (std::size_t n = v.size(); n; n >>= 1) ++log2;
+    if (v.size() > 1) intro(0, (int)v.size() - 1, 2 * log2);
+  }
+};
+
+template <class T>
+void number_as_listed(std::vector<T>& notes) {
+  ListSort list;
+  list.v.reserve(notes.size());
+  for (std::size_t i = 0; i < notes.size(); ++i) list.v.push_back({notes[i].time_ms, (int)i});
+  list.sort();
+  for (std::size_t i = 0; i < list.v.size(); ++i) notes[(std::size_t)list.v[i].index].number = (int)i;
+}
 
 std::string trim(const std::string& s) {
   std::size_t a = 0, b = s.size();
@@ -600,6 +692,8 @@ struct Parser {
     CourseChart& c = *chart();
     assign_moji(c.notes, c.branches.size());
     const auto by_time = [](const auto& a, const auto& b) { return a.time_ms < b.time_ms; };
+    number_as_listed(c.notes);
+    number_as_listed(c.bars);
     std::stable_sort(c.notes.begin(), c.notes.end(), by_time);
     std::stable_sort(c.bars.begin(), c.bars.end(), by_time);
     std::stable_sort(c.gogos.begin(), c.gogos.end(), by_time);

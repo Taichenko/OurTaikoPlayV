@@ -67,7 +67,7 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
     else if (score_status != 200) out.status = score_status, out.body = "{}";
     else out.body = "{\"id\":\"s9\",\"songId\":\"" + std::string(32, '1') + "\",\"course\":\"Oni\",\"side\":\"p1\",\"score\":777770,\"good\":3,\"ok\":1,\"bad\":0,"
                     "\"drumroll\":0,\"max_combo\":4,\"ClearStatus\":2,\"scoreRank\":4,\"isLatest\":true}";
-  } else if (r.url == "https://net.ourtaiko.org/api/v2/game/sources?parts=scores") {
+  } else if (r.url == "https://net.ourtaiko.org/api/v2/game/sources?parts=scores,playlists") {
     if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
     else out.body = pages[r.url];
   } else if (starts(r.url, "https://net.ourtaiko.org/api/v2/sources/fanmade/game/charts/")) {
@@ -181,6 +181,10 @@ static void build_plates() {
 
 static const std::string FIRST(32, '1'), SECOND(32, '2'), THIRD(32, '3');
 
+// What the account keeps on Fanmade: one with a chart twice and one nobody has, and one with nothing here.
+static const std::string OWN = "{\"id\":\"mine\",\"title\":\"Mine\",\"titleTranslations\":{},\"genre\":\"VOCALOID\",\"kind\":\"owned\",\"chartIds\":[\"" +
+    std::string(SECOND) + "\",\"gone\",\"" + SECOND + "\",\"" + FIRST + "\"]},{\"id\":\"bare\",\"title\":\"Bare\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"gone\"]}";
+
 static void build_site() {
   std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two", "audio/mpeg") + "," +
                        chart(THIRD, "Three", "pop", "audio three", "audio/flac");
@@ -190,8 +194,8 @@ static void build_site() {
                         "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
                         FIRST + "\"]}],\"genreFrame\":10,\"future\":{\"a\":[1,2.5e3,null,true]}}}]}");
   const std::string score = "{\"id\":\"s\",\"songId\":\"" + FIRST + "\",\"course\":\"Oni\",\"side\":\"p1\",\"good\":2,\"ok\":1,\"bad\":1,\"drumroll\":5,\"max_combo\":2,";
-  pages[SITE + "/api/v2/game/sources?parts=scores"] = gzip("{\"sources\":[{\"scores\":{\"scores\":[" + score + "\"score\":900000,\"ClearStatus\":3,\"scoreRank\":6,\"isLatest\":false}," +
-      score + "\"score\":500000,\"ClearStatus\":1,\"scoreRank\":2}," + score + "\"score\":400000,\"ClearStatus\":1}]},\"id\":\"fanmade\"},{\"id\":\"official\",\"scores\":{\"scores\":[]}}]}");
+  pages[SITE + "/api/v2/game/sources?parts=scores,playlists"] = gzip("{\"sources\":[{\"scores\":{\"scores\":[" + score + "\"score\":900000,\"ClearStatus\":3,\"scoreRank\":6,\"isLatest\":false}," +
+      score + "\"score\":500000,\"ClearStatus\":1,\"scoreRank\":2}," + score + "\"score\":400000,\"ClearStatus\":1}]},\"playlists\":{\"playlists\":[" + OWN + "]},\"id\":\"fanmade\"},{\"id\":\"official\",\"playlists\":null,\"scores\":{\"scores\":[]}}]}");
   pages[SITE + "/api/v2/distribution/source"] = "{\"baseUrl\":\"https://mirror.example/\"}";
 }
 
@@ -369,6 +373,16 @@ int main(int argc, char** argv) {
   CHECK(songs[0].courses[1].best_score == 500000 && songs[0].courses[1].best_crown == 1 && songs[0].courses[1].best_rank == 2 &&
         songs[0].courses[1].best_counts[3] == 5 && songs[0].courses[1].has_counts && !songs[0].courses[0].has_counts);
   CHECK(songs[1].courses[1].best_score == 0);
+  // its playlists: before the catalog's, without what the catalog does not have
+  OnlineLibrary* own = nullptr;
+  CHECK(wait_until([&] { return (own = online_take_library()) != nullptr; }));
+  if (own) {
+    CHECK(own->song_count == 3 && own->folder_count == 5 && !strcmp(own->songs[1].online_id, SECOND.c_str()));
+    CHECK(!strcmp(own->folders[3].title, "Mine") && own->folders[3].playlist && own->folders[3].parent == 0 && own->folders[3].genre == songlib_genre_frame("VOCALOID"));
+    CHECK(own->folders[3].song_count == 2 && own->folders[3].songs[0] == 1 && own->folders[3].songs[1] == 0);
+    CHECK(!strcmp(own->folders[4].title, "Hot") && own->folders[4].song_count == 2);
+  }
+  online_free_library(own);
   // a play goes up with its key, and what the server makes of it is the best
   const OnlineInput inputs[] = {{-12.25, 1}, {250.125, 2}, {500, 0}, {1e3, 3}};
   const int flipped[] = {1, 3};
@@ -443,6 +457,20 @@ int main(int argc, char** argv) {
   online_use_account(id.c_str());
   CHECK(wait_until([&] { return files_in(dir + "/online/scores", ".json") == 0; }) && times_asked(POST) == 5);
   CHECK(sent_keys.size() == 5 && sent_keys[3] == waiting && sent_keys[4] != waiting);
+  // the lists go with who leaves, and come back with them
+  auto lists_become = [&](int folders) {
+    return wait_until([&] {
+      OnlineLibrary* now = online_take_library();
+      const bool right = now && now->folder_count == folders;
+      online_free_library(now);
+      return right;
+    });
+  };
+  CHECK(lists_become(5));
+  online_use_guest();
+  CHECK(lists_become(4));
+  online_use_account(id.c_str());
+  CHECK(lists_become(5));
   // the audio was replaced since: kept aside without being sent
   const std::string at = SITE + "/api/v2/sources/fanmade/charts/" + FIRST;
   const std::string kept[2] = {pages[at + "?by=id"], pages[at + "/resources"]};

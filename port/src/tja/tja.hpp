@@ -77,6 +77,7 @@ struct Note {
   int branch = -1;        // the branch it stands in, -1 for the common part
   int route = 0;          // 0 Normal, 1 Expert, 2 Master; no meaning without a branch
   int moji = 0;           // NoteMoji frame of the text under it
+  int number = 0;         // its place in upstream's list of the notes, by which a replay names it
 };
 
 struct BarLine {
@@ -90,6 +91,7 @@ struct BarLine {
   int branch = -1;
   int route = 0;
   bool branch_start = false;  // the first bar line of a route
+  int number = 0;             // as Note.number
 };
 
 struct JudgeMove {

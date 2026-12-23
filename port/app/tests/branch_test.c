@@ -224,6 +224,35 @@ int main(int argc, char** argv) {
   want("after", alpha_at(4), 1);
   want("an unreadable one is dropped", g.chart.lane_alpha_count, 2);
 
+  // The servers' own hashes of charts with branches check the numbers themselves (tja_golden.py --served).
+  printf("The notes turned by random, as a replay names them\n");
+  open_branches("", "#BRANCHSTART p,50,80\n#N\n1212121212121212,\n1212,\n#E\n2222222222222222,\n1111,\n#M\n1122112211221122,\n1221,\n#BRANCHEND\n1212,", 1);
+  g.opt_random = 2;
+  apply_modifiers(&g);
+  submit_play(&g, 0);
+  {
+    const OtpvNote* by_place[256] = {0};
+    int turned = 0, named = 0, rising = 1, placed = 0, own_order = 1;
+    for (int i = 0; i < g.chart.note_count; ++i) {
+      const OtpvNote* n = &g.chart.notes[i];
+      if (n->number >= 0 && n->number < 256 && !by_place[n->number]) { by_place[n->number] = n; ++placed; }
+      own_order &= n->number == i;
+      turned += n->kind != n->plain_kind;
+    }
+    for (int i = 0; i < s_turned_count; ++i) {
+      named += by_place[s_turned[i]] && by_place[s_turned[i]]->kind != by_place[s_turned[i]]->plain_kind;
+      rising &= i == 0 || s_turned[i] > s_turned[i - 1];
+    }
+    for (int i = 1; i < placed; ++i) rising &= by_place[i]->time_ms >= by_place[i - 1]->time_ms;
+    want("every note has a place", placed, g.chart.note_count);
+    want("not the port's own order", own_order, 0);
+    want("the inputs go with it", s_recorded, 1);
+    want("some are turned", turned > 0, 1);
+    want("all of them are named", named, turned);
+    want("and no other", s_turned_count, turned);
+    want("in upstream's order", rising, 1);
+  }
+
   if (argc > 5) {
     char path[600];
     skin_set_root(argv[2]);

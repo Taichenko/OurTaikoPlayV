@@ -74,6 +74,14 @@ struct Best {
   bool latest = true;
 };
 
+struct Listing {  // a category or a playlist
+  std::string id, title;
+  int genre = 0;
+  std::vector<std::string> charts;  // a playlist's
+  bool operator==(const Listing& o) const { return id == o.id && title == o.title && genre == o.genre && charts == o.charts; }
+};
+typedef std::map<std::string, std::vector<Listing>> Playlists;  // by source
+
 struct State {
   std::mutex mutex;
   std::condition_variable wake;
@@ -99,6 +107,9 @@ struct State {
   bool bests_wanted = false, bests_ready = false;
   std::unordered_map<std::string, Best> bests;  // by best_key, of the account that plays
   int bests_version = 0;
+  Playlists own_lists;                 // that account's
+  bool relist_wanted = false;          // they changed
+  std::mutex publishing;               // the song list is made of catalog.json.gz, or that file is replaced
 
   int stars = -1;
   std::chrono::steady_clock::time_point stars_at;  // when they were last asked for
@@ -203,11 +214,6 @@ struct Chart {
   std::string search;
   std::vector<std::string> categories;
 };
-struct Listing {  // a category or a playlist
-  std::string id, title;
-  int genre = 0;
-  std::vector<std::string> charts;  // a playlist's
-};
 struct Catalog {
   std::string id, name;
   int genre = 0;
@@ -301,18 +307,35 @@ bool read_chart(JsonReader& in, Catalog* out) {
   return true;
 }
 
+Listing listing_of(const Json& v) {
+  Listing listing;
+  listing.id = v["id"].text;
+  listing.title = localized(v["titleTranslations"], v["title"].text);
+  listing.genre = songlib_genre_frame(v["genre"].text.c_str());
+  for (const Json& id : v["chartIds"].items) listing.charts.push_back(id.str());
+  return listing;
+}
+
 bool read_listings(JsonReader& in, std::vector<Listing>* out) {
   return in.array([&] {
     Json v;
     if (!in.value(&v)) return false;
-    Listing listing;
-    listing.id = v["id"].text;
-    listing.title = localized(v["titleTranslations"], v["title"].text);
-    listing.genre = songlib_genre_frame(v["genre"].text.c_str());
-    for (const Json& id : v["chartIds"].items) listing.charts.push_back(id.text);
-    out->push_back(std::move(listing));
+    out->push_back(listing_of(v));
     return true;
   });
+}
+
+// OnlineClient.ReadPersonalPlaylists: an account's own of one source; with one that cannot be read, none.
+std::vector<Listing> own_playlists(const Json& list) {
+  std::vector<Listing> out;
+  for (const Json& v : list.items) {
+    Listing listing = listing_of(v);
+    bool good = !listing.id.empty() && v["chartIds"].type == Json::ARRAY;
+    for (const Listing& other : out) good = good && other.id != listing.id;
+    if (!good) return {};
+    out.push_back(std::move(listing));
+  }
+  return out;
 }
 
 bool read_catalogs(const std::string& path, std::vector<Catalog>* out) {
@@ -411,7 +434,9 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
       folders[f].folder.playlist = 1;
       for (const std::string& id : playlist.charts) {
         const auto found = std::lower_bound(places.begin(), places.end(), std::make_pair(id, 0));
-        if (found != places.end() && found->first == id) folders[f].songs.push_back(found->second);
+        std::vector<int>& songs = folders[f].songs;
+        if (found != places.end() && found->first == id && std::find(songs.begin(), songs.end(), found->second) == songs.end())
+          songs.push_back(found->second);
       }
     }
   }
@@ -441,9 +466,18 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
   return out;
 }
 
+// With `publishing` held. OnlineClient.Playlists: the account's own come before the catalog's.
 bool publish_catalog(const std::string& path) {
   std::vector<Catalog> catalogs;
   if (!read_catalogs(path, &catalogs)) return false;
+  {
+    Lock lock(g.mutex);
+    g.relist_wanted = false;
+    for (Catalog& c : catalogs) {
+      const auto own = g.own_lists.find(c.id);
+      if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
+    }
+  }
   OnlineLibrary* library = build_library(catalogs);
   if (!library || !library->song_count) {
     online_free_library(library);
@@ -479,8 +513,10 @@ void* catalog_main(void*) {
 #endif
   const std::string path = g.dir + "/catalog.json.gz", next = path + ".tmp";
   static const std::atomic<bool> never{false};
+  Lock publishing(g.publishing);
   finish_replace(path);
   const bool had = publish_catalog(path);
+  publishing.unlock();
   if (!had) set_list_status("正在检查服务器…", false);
   NetClient net;
   for (double wait = 30; !g.stop; wait = std::min(wait * 2, 600.0)) {
@@ -496,9 +532,12 @@ void* catalog_main(void*) {
     const bool written = fclose(file) == 0;
     if (reply.status == 200 && written) {
       const bool same = had && hash_of_file(next) == hash_of_file(path);
-      if (same || publish_catalog(next)) {
-        if (same) remove(next.c_str());
-        else replace_file(next, path);
+      publishing.lock();
+      const bool good = same || publish_catalog(next);
+      if (same) remove(next.c_str());
+      else if (good) replace_file(next, path);
+      publishing.unlock();
+      if (good) {
         set_list_status("", true);
         return nullptr;
       }
@@ -1004,6 +1043,8 @@ void unseat() {
   g.bests.clear();
   g.bests_ready = g.bests_wanted = false;
   ++g.bests_version;
+  g.relist_wanted = g.relist_wanted || !g.own_lists.empty();
+  g.own_lists.clear();
 }
 
 // With the mutex held: the account centre refuses the account, which is no longer kept.
@@ -1238,7 +1279,7 @@ void add_best(int server, const Json& v, std::unordered_map<std::string, Best>* 
   if (!put_in.second && ((b.latest && !kept.latest) || (b.latest == kept.latest && b.score > kept.score))) kept = b;
 }
 
-// OnlineClient.UseAccountAsync: the account's scores on both servers. They may be many: read from a file.
+// OnlineClient.UseAccountAsync: the account's scores and playlists on both servers. The scores may be many: read from a file.
 void load_bests(NetClient& net) {
   std::string player;
   {
@@ -1251,13 +1292,14 @@ void load_bests(NetClient& net) {
   if (!file) return;
   long long size = 0;
   NetRequest request;
-  request.url = std::string(SITE) + "/api/v2/game/sources?parts=scores";
+  request.url = std::string(SITE) + "/api/v2/game/sources?parts=scores,playlists";
   request.timeout_sec = 60;
   request.gzip_as_is = true;
   request.sink = [&](const char* data, size_t n) { return (size += (long long)n) <= (32LL << 20) && fwrite(data, 1, n, file) == n; };
   const Answer answer = authorized(net, request, player);
   bool read = fclose(file) == 0 && answer.outcome == OK;
   std::unordered_map<std::string, Best> bests;
+  Playlists own;
   int sources = 0;
   if (read) {
     gzFile packed = gzopen(path.c_str(), "rb");
@@ -1267,6 +1309,7 @@ void load_bests(NetClient& net) {
       return in.array([&] {
         int server = 0;
         std::vector<Json> early;  // before the source has said its name
+        Json playlists;
         const bool whole = in.object([&](const std::string& key) {
           if (key == "id") {
             Json id;
@@ -1274,6 +1317,7 @@ void load_bests(NetClient& net) {
             server = server_number(id.text);
             return true;
           }
+          if (key == "playlists") return in.value(&playlists);
           if (key != "scores") return in.value(nullptr);
           return in.object([&](const std::string& part) {
             if (part != "scores") return in.value(nullptr);
@@ -1289,6 +1333,8 @@ void load_bests(NetClient& net) {
         });
         for (const Json& score : early)
           if (server) add_best(server, score, &bests);
+        std::vector<Listing> lists = own_playlists(playlists["playlists"]);
+        if (server && !lists.empty()) own[server_id(server)] = std::move(lists);
         return whole;
       });
     });
@@ -1301,6 +1347,10 @@ void load_bests(NetClient& net) {
     g.bests.swap(bests);
     g.bests_ready = true;
     ++g.bests_version;
+    if (own != g.own_lists) {
+      g.own_lists.swap(own);
+      g.relist_wanted = true;
+    }
   } else if (answer.outcome == OFFLINE || answer.status >= 500 || answer.status == 429) {
     g.bests_wanted = true;
     g.bests_at = std::chrono::steady_clock::now() + RETRY;
@@ -1373,7 +1423,7 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
 // With the mutex held.
 bool wants_worker() {
   return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || !g.votes.empty() || g.vote_ask_wanted ||
-         !g.logouts.empty() || g.preview_wanted || g.cover_wanted || g.stars_wanted;
+         !g.logouts.empty() || g.relist_wanted || g.preview_wanted || g.cover_wanted || g.stars_wanted;
 }
 
 // OnlineClient.DrainScoresAsync, which lets go when something else is wanted.
@@ -1466,6 +1516,11 @@ void* work_main(void*) {
       g.logouts.pop_back();
       lock.unlock();
       call(net, std::string(ISSUER) + "/api/v1/game/account/logout", g.stop, "POST", "{}", token);
+    } else if (g.relist_wanted) {
+      g.relist_wanted = false;
+      lock.unlock();
+      Lock publishing(g.publishing);
+      publish_catalog(g.dir + "/catalog.json.gz");
     } else if (g.preview_wanted) {
       g.preview_wanted = false;
       g.preview_cancel = false;
@@ -1526,7 +1581,8 @@ int online_start(const char* data_dir, const char* ca_file, const char* secret) 
   load_accounts();
   load_uploads();
   g.bests.clear();
-  g.bests_wanted = g.bests_ready = false;
+  g.own_lists.clear();
+  g.bests_wanted = g.bests_ready = g.relist_wanted = false;
   g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
   g.plate_wanted = true;
   if (!start_thread(&g.work_thread, work_main)) return 0;

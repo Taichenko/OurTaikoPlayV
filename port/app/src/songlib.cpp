@@ -570,6 +570,7 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
     d.moji = s.moji;
     d.branch = s.branch;
     d.route = s.route;
+    d.number = s.number;
   });
   copy_all(found->bars, &out->bars, &out->bar_count, [](const ot::tja::BarLine& s, OtpvBar& d) {
     d.time_ms = s.time_ms;

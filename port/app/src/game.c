@@ -581,23 +581,23 @@ static int clear_cells(const OtpvGame* g) {
   return g->chart.level<=0 || id>=3 ? 40 : id==0 ? 30 : 35;
 }
 
+static int by_number(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
+
 // ResultScene.SaveScore for a server's song, with PlayScene's PlayRecord.
 static void submit_play(OtpvGame* g, int crown) {
   const OtpvLoadedChart* c = &g->chart;
   const int judge = g->played.judge_offset_ms;
   int* flipped = (int*)malloc(sizeof(int) * (size_t)(c->note_count + 1));
-  int flips = 0, ties = 0;
+  int flips = 0;
   for (int i = 0; i < c->note_count; ++i) {
     const OtpvNote* n = &c->notes[i];
-    if (flipped && n->plain_kind >= 1 && n->plain_kind <= 4 && (n->kind != n->plain_kind) != (g->opt_inverse != 0)) flipped[flips++] = i;
-    ties |= i > 0 && n->time_ms == c->notes[i - 1].time_ms;
+    if (flipped && n->plain_kind >= 1 && n->plain_kind <= 4 && (n->kind != n->plain_kind) != (g->opt_inverse != 0)) flipped[flips++] = n->number;
   }
+  if (flips) qsort(flipped, (size_t)flips, sizeof *flipped, by_number);
   const OnlinePlay play = {
       .course = c->course_id, .good = g->good, .ok = g->ok, .bad = g->bad, .rolls = g->rolls, .max_combo = g->max_combo,
       .crown = crown, .adlib_good = g->adlib_good, .adlib_ok = g->adlib_ok, .mines = g->mines,
-      // The original's sort leaves notes of one time (a branch's routes) in an order of its own, so there the
-      // numbers of the turned ones would not be the same notes.
-      .inputs = !flipped || (flips && ties) || g->input_count > ONLINE_MAX_INPUTS ? NULL : g->inputs ? g->inputs : &(OnlineInput){0, 0},
+      .inputs = !flipped || g->input_count > ONLINE_MAX_INPUTS ? NULL : g->inputs ? g->inputs : &(OnlineInput){0, 0},
       .input_count = g->input_count,
       .audio_offset_ms = g->played.audio_offset_ms + judge, .visual_offset_ms = -judge,
       .speed = g->opt_speed, .inverse = g->opt_inverse, .display = g->opt_display, .random = g->opt_random,
@@ -1437,6 +1437,30 @@ static void switch_scene(OtpvGame* g, OtpvScreen to) {
   g->cover_to = to;
 }
 
+// Back from a song, with lists that came meanwhile (an account's playlists): the wheel opens the folder it
+// was in, on the song that was played.
+static void renew_lists(OtpvGame* g) {
+  if (g->searching) return;
+  const OtpvSongEntry played = g->songs[g->sel_song];
+  const int home = g->wheel.reopen;
+  char names[2][sizeof g->folders[0].title] = {"", ""};
+  if (home >= 0) snprintf(names[0], sizeof names[0], "%s", g->folders[home].title);
+  if (home >= 0 && g->folders[home].parent >= 0) snprintf(names[1], sizeof names[1], "%s", g->folders[g->folders[home].parent].title);
+  if (!take_online_library(g)) return;
+  for (int i = g->local_songs; played.server && i < g->song_count; ++i)
+    if (g->songs[i].server == played.server && !strcmp(g->songs[i].online_id, played.online_id)) g->sel_song = i;
+  if (g->sel_song >= g->song_count) g->sel_song = 0;
+  wheel_show(&g->wheel, g->folders, g->folder_count, 0);
+  g->wheel.songs = g->songs;
+  for (int f = 0; f < g->folder_count && home >= 0; ++f) {
+    const int parent = g->folders[f].parent;
+    if (!strcmp(g->folders[f].title, names[0]) && !strcmp(parent >= 0 ? g->folders[parent].title : "", names[1])) {
+      g->wheel.reopen = f;
+      break;
+    }
+  }
+}
+
 static void arrive(OtpvGame* g) {
   if (g->cover_to == OTPV_SCREEN_PLAY) {
     start_song(g);
@@ -1459,6 +1483,7 @@ static void arrive(OtpvGame* g) {
     stage_shutdown();
     curtain_free();
     g->paused = 0;
+    renew_lists(g);
     enter_select(g, g->sel_song);
   }
 }
