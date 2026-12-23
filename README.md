@@ -72,3 +72,8 @@ cmake --build C:/Temp/otpv-vita
 - [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（GPL-3.0）：原始游戏、解析器、素材与设计。
 - [TJAParser](https://github.com/MajdataPlay/TJAParser) / MajdataPlay、YataiDON 等原项目作者。
 - VitaSDK、vita2d、stb、vorbis 等开源依赖。
+
+## 维护者
+
+- Taichenko ([@Taichenko](https://github.com/Taichenko))
+
