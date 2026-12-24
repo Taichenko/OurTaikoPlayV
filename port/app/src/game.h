@@ -200,6 +200,7 @@ typedef struct {
   int select_phase;   // 1 = browsing, 2 = choosing a course, 3 = decided (the start voice plays)
   int select_drawing; // a random board's song is on its way
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
+  struct { int direction; double next_at; } select_skip;    // a held L (-1) or R (1), 0 for neither
   int strip, strip_from, strip_late;  // the backdrop, the one it fades in over; it had to be waited for
   int panel_ahead;                 // which of the course panel's pictures is looked after next
   int titled, titled_in;           // the focus and the wheel's state the titles about were last made for

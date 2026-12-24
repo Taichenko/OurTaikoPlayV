@@ -380,6 +380,14 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_LEFT);
   if (game.wheel.focused != first) return 5;
   run(60);
+  press(OTPV_BTN_R);  // it skips from rest
+  run(2);
+  shot("wheel_skip.png");
+  run(20);
+  if (game.wheel.focused == first) return 5;
+  press(OTPV_BTN_L);
+  if (game.wheel.focused != first) return 5;
+  run(60);
   shot("select.png");
 
   // A search from this folder: the dialog, a keyword, its results, and back.
@@ -406,6 +414,11 @@ int main(int argc, char** argv) {
     if (game.search.open || !game.searching || !game.found_count) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
     run(60);
     shot("search_results.png");
+    press(OTPV_BTN_CROSS);  // closes the source; the next one leaves the search
+    run(40);
+    shot("search_sources.png");
+    press(OTPV_BTN_CIRCLE);
+    run(40);
     // A finger drags the wheel a few rows, throws it, and stops it.
     const int from = game.wheel.focused;
     game_pointer(&game, OTPV_POINTER_DOWN, 960, 800);
@@ -455,6 +468,10 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_RIGHT);
   run(4);
   shot("option.png");
+  for (int i = 0; i < 5; ++i) press(OTPV_BTN_DOWN);
+  run(4);
+  shot("option_last.png");
+  for (int i = 0; i < 5; ++i) press(OTPV_BTN_UP);
   press(OTPV_BTN_LEFT);  // back to x1.0
   press(OTPV_BTN_CROSS);
   run(10);

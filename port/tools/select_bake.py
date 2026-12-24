@@ -1,40 +1,21 @@
 #!/usr/bin/env python
 """Pack song select's flip-book sheets at the Vita's scale, each distinct cell once.
 
-  global/indicator/background.png (4576x6900)   Generated/Clips/ControlGuide.anim, ControlGuideKa.anim
   song_select/yellow_box/s_crown_dfc.png, s_crown_fc.png (3400x3600)   SongSelectScene.UraFrames
 
-Whole, these are 126 MB and 49 MB each once decoded. Writes <out>/skin/select/{guide_ka,guide_don,
-ura_to_ura,ura_to_oni}.png and the cells' places as port/app/src/select_cells.h.
+Whole, these are 49 MB each once decoded. Writes <out>/skin/select/{ura_to_ura,ura_to_oni}.png and the
+cells' places as port/app/src/select_cells.h.
 
-usage: python select_bake.py --skin <DefaultSkin/Graphics> --clips <Generated/Clips> --out <staging dir>
+usage: python select_bake.py --skin <DefaultSkin/Graphics> --out <staging dir>
 """
 import argparse
 import os
-import re
 
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HEADER = os.path.join(HERE, "..", "app", "src", "select_cells.h")
-SHEET = "global/indicator/background.png"
 URA_CELLS, URA_COLUMNS, URA_SIZE = 90, 10, (340, 400)
-
-
-def guide_cells(sheet, meta, clip):
-    """The clip's cells in order, one per 30 fps key."""
-    rects = {}
-    for block in re.split(r"\n    - serializedVersion", meta)[1:]:
-        r = re.search(r"x: ([\d.]+)\s+y: ([\d.]+)\s+width: ([\d.]+)\s+height: ([\d.]+)", block)
-        i = re.search(r"internalID: (-?\d+)", block)
-        if r and i:
-            rects[i.group(1)] = [int(float(v)) for v in r.groups()]
-    cells = []
-    for key in re.findall(r"value: \{fileID: (-?\d+), guid", clip):
-        x, y, w, h = rects[key]
-        top = sheet.size[1] - y - h
-        cells.append(sheet.crop((x, top, x + w, top + h)))
-    return cells
 
 
 def ura_cells(sheet):
@@ -76,19 +57,12 @@ def pack(cells, path):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skin", required=True)
-    ap.add_argument("--clips", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     out = os.path.join(a.out, "skin", "select")
     os.makedirs(out, exist_ok=True)
     Image.MAX_IMAGE_PIXELS = None
-    sheet_path = os.path.join(a.skin, SHEET)
-    sheet = Image.open(sheet_path).convert("RGBA")
-    meta = open(sheet_path + ".meta", encoding="utf-8").read()
     books = []
-    for name, clip in (("guide_ka", "ControlGuideKa.anim"), ("guide_don", "ControlGuide.anim")):
-        text = open(os.path.join(a.clips, clip), encoding="utf-8").read()
-        books.append((name, pack(guide_cells(sheet, meta, text), os.path.join(out, name + ".png"))))
     for name, src in (("ura_to_ura", "s_crown_dfc.png"), ("ura_to_oni", "s_crown_fc.png")):
         cells = ura_cells(Image.open(os.path.join(a.skin, "song_select/yellow_box", src)).convert("RGBA"))
         books.append((name, pack(cells, os.path.join(out, name + ".png"))))

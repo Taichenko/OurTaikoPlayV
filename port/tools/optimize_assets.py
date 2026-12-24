@@ -30,7 +30,7 @@ SKIN_DIRS = [
     "game/branch", "game/kusudama", "game/judge_counter", "game/practice",
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
-    "global/course_guide", "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
+    "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
     "rating", "multi",
     "dan_select", "dan_loading", "dan_result", "game/dan_info", "game/gauge_dan", "song_select/dan_transition",
 ]
