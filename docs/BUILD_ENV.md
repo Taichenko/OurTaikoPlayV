@@ -164,7 +164,8 @@ port/scripts/run-vita3k.sh --vpk <别处的 bench 包> --out <目录> --bench <�
 ## 8. 应用图标、LiveArea 与启动画面
 
 `port/vita/sce_sys` 里的图由 `port/tools/make_livearea.py` 用上游的图标（`Assets/OurTaiko/Branding/AppIcon.png`）画出，
-已提交在仓库里，构建时不需要重画。改了样式才运行：
+已提交在仓库里，构建时不需要重画。LiveArea 按瑞士国际主义风格排版：米白、橙、黑三色，三栏网格（启动门占中栏），圆弧以启动门为圆心逐圈加倍变粗，
+文字左对齐，用 `port/tools/fonts` 里的 Inter（SIL OFL，许可证在旁边）。图标不按边框居中，而按 `BALANCE` 作视觉居中。改了样式才运行：
 
 ```bash
 build/venv/bin/python port/tools/make_livearea.py --preview build/livearea.png   # 顺带拼一张主机上的样子
