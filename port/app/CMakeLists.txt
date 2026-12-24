@@ -10,7 +10,11 @@ cmake_minimum_required(VERSION 3.16)
 #   python port/tools/make_fonts.py --out build/fonts
 #   python port/tools/optimize_assets.py --skin <skin/Graphics> \
 #        --stage <OurTaikoPlay/Assets/OurTaiko/Resources/Stage> --fonts build/fonts --out build/assets
+#   python port/tools/curtain_bake.py --skin <skin/Graphics> --out build/assets
 #   python port/tools/don_bake.py
+#   python port/tools/select_bake.py --skin <skin/Graphics> --out build/assets
+#   python port/tools/hint_icons.py --out build/assets
+#   python port/tools/nameplate_fetch.py --out build/assets/plate   (needs a network; may be left out)
 #   cmake -S port/app -B build/vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-inline-functions
 #   cmake --build build/vita
 #
@@ -44,6 +48,12 @@ set(OTPV_SOUND_DIR "${OTPV_ROOT}/ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/So
 
 if(NOT EXISTS "${OTPV_SKIN_DIR}/game/lane/drum.png")
   message(FATAL_ERROR "Staged skin not found at OTPV_SKIN_DIR=${OTPV_SKIN_DIR}")
+endif()
+if(NOT EXISTS "${OTPV_SKIN_DIR}/hints/buttons.png")
+  message(FATAL_ERROR "hints/buttons.png not found in OTPV_SKIN_DIR=${OTPV_SKIN_DIR} (run hint_icons.py)")
+endif()
+if(NOT EXISTS "${OTPV_SKIN_DIR}/pad/pad.png")
+  message(FATAL_ERROR "pad/pad.png not found in OTPV_SKIN_DIR=${OTPV_SKIN_DIR} (run optimize_assets.py)")
 endif()
 if(NOT EXISTS "${OTPV_STAGE_DIR}/header/common_0.otanim")
   message(FATAL_ERROR "Staged .otanim not found at OTPV_STAGE_DIR=${OTPV_STAGE_DIR} (run optimize_assets.py)")
