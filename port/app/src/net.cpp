@@ -4,6 +4,7 @@
 
 #ifdef __vita__
 #include <malloc.h>
+#include <netdb.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <psp2/kernel/clib.h>
@@ -107,6 +108,27 @@ extern "C" int __real_inet_pton(int family, const char* text, void* address);
 extern "C" int __wrap_inet_pton(int family, const char* text, void* address) {
   const int found = __real_inet_pton(family, text, address);
   return found < 0 ? 0 : found;
+}
+
+// VitaSDK's keeps the address it found in one place for all threads: of two that ask at once, one may be sent to the
+// other's server, whose certificate is then refused. Each thread has its own here. (--wrap=gethostbyname)
+extern "C" struct hostent* __wrap_gethostbyname(const char* name) {
+  static thread_local SceNetInAddr address;
+  static thread_local char* addresses[2];
+  static thread_local struct hostent host;
+  const int resolver = sceNetResolverCreate("otpv", nullptr, 0);
+  if (resolver < 0) return nullptr;
+  const int error = sceNetResolverStartNtoa(resolver, name, &address, 0, 0, 0);
+  sceNetResolverDestroy(resolver);
+  if (error < 0) return nullptr;
+  addresses[0] = (char*)&address;
+  addresses[1] = nullptr;
+  host.h_name = (char*)name;
+  host.h_aliases = nullptr;
+  host.h_addrtype = SCE_NET_AF_INET;
+  host.h_length = sizeof address;
+  host.h_addr_list = addresses;
+  return &host;
 }
 #endif
 

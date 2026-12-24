@@ -145,7 +145,7 @@ endif()
 
 # libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
 # pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
-target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton)
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton -Wl,--wrap=gethostbyname)
 # Room between the code and the data for what vita-elf-create puts there, or it may find none.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 
