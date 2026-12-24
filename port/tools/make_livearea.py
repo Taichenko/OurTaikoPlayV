@@ -109,7 +109,7 @@ def icon(mask, size):
 
 def startup(mask):
     # The console draws "Start" over the lower part, so the mark stands above it. The name is on the page.
-    sheet = Sheet((280, 158), BLACK)
+    sheet = Sheet((280, 158), ORANGE)
     sheet.mark(mask, 140, 62, 88, WHITE)
     return sheet.finish()
 
