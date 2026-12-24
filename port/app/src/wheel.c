@@ -401,6 +401,13 @@ void wheel_navigate(Wheel* w, int delta, double now) {
   change_genre(w, now);
 }
 
+void wheel_skip(Wheel* w, int direction, double now) {
+  int boards = (w->count - 1) / 2;
+  if (boards > WHEEL_SKIP) boards = WHEEL_SKIP;
+  if (boards < 1) boards = 1;
+  wheel_navigate(w, direction * boards, now);
+}
+
 int wheel_go_to_song(Wheel* w, int song, double now) {
   const int at = find_song(w, song);
   if (at < 0) return 0;
