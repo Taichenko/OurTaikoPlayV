@@ -284,9 +284,11 @@ int main(int argc, char** argv) {
   mkdir(seed.c_str(), 0777);
   build_site();
   build_plates();
+  hold_ms = 60000;  // the start may else be over before it is asked about
   CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret") && online_enabled());
   char doing[256] = "";
   CHECK(online_starting(doing, sizeof doing) && doing[0]);
+  hold_ms = 0;
 
   // the lists
   CHECK(wait_until([] { return online_connected() != 0; }));
