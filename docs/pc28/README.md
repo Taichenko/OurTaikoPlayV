@@ -1398,3 +1398,16 @@ LiveArea 占位图，Vita3K 不检查这些：真机要求 icon0.png 128×128、
   Result -> wheel OK、practice OK。
 
 （参考：<https://github.com/Hammerill/livearea-specs>，以及各 Vita 移植项目的 0x8010113D 记录。）
+
+## 真机安装 0x80104004：LiveArea template.xml（2026-12-24）
+
+修掉 0x8010113D 之后真机安装又报 `0x80104004`。查 vitasdk 的 livearea.h：
+`0x80104004 = SCE_LIVEAREA_ERROR_XML_FORMAT`（SceShell 解析不了 LiveArea 的 frame XML）。
+`port/vita/sce_sys/livearea/contents/template.xml` 里写的是 `<livearea style="a1" version="1.00">`，
+属性名不对；按 vitasdk/samples/hello_world 的模板改成：
+
+    <livearea style="a1" format-ver="01.00" content-rev="1">
+
+`port/tools/check_livearea.py` 增加对 template.xml 的检查（必须有 `format-ver="01.00"` 与 `content-rev`）。
+Windows 重新构建的 VPK：**77,020,049 字节，SHA-256
+`4A01AB0C565B8311461F418C262C724408FD80F69546F64781FB62FD19E50F1C`**（eboot 未变）。
