@@ -87,7 +87,7 @@ else
     mv -T "$(cd "$fetched/squashfs-root" && pwd -P)" "$HOME/.local/share/otpv-vita3k" 2>/dev/null || [[ -x $emulator ]] || die "no Vita3K in $fetched"
     rm -rf "$fetched"
   fi
-  [[ -n $script ]] && home=$(mktemp -d "${TMPDIR:-/tmp}/otpv-vita3k.XXXXXX") || home=$root/build/vita3k/home
+  if [[ -n $script ]]; then home=$(mktemp -d "${TMPDIR:-/tmp}/otpv-vita3k.XXXXXX"); else home=$root/build/vita3k/home; fi
   export XDG_CONFIG_HOME=$home/config XDG_DATA_HOME=$home/data XDG_CACHE_HOME=$home/cache
   card=$home/data/Vita3K/Vita3K/ux0 log=$home/cache/Vita3K/vita3k.log config=$home/config/Vita3K/config.yml
   mkdir -p "${config%/*}" "${log%/*}"
@@ -111,12 +111,15 @@ trap 'exit 130' INT TERM
 mkdir -p "$data" "$out"
 out=$(cd "$out" && pwd -P)
 rm -rf "$data/bench"
+# An earlier run's go, and only such a run's.
+[[ -f $out/emulator.txt || -f $out/log.txt || -z $(find "$out" -maxdepth 1 \( -name '*.png' -o -name '*.bmp' \) -print -quit) ]] ||
+  die "$out holds pictures that are no run's"
 rm -f "$out"/*.png "$out"/*.bmp "$out"/{sound.wav,log.txt,vita3k.log,emulator.txt}
 if [[ -z $mac ]]; then
   python=$root/build/venv/bin/python
   "$python" -c 'import PIL' 2>/dev/null || python=python3
   "$python" -c 'import PIL' 2>/dev/null || die "Python has no Pillow (build.sh makes a build/venv that has it)"
-  lavapipe=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1)
+  lavapipe=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1 || true)
   [[ -n $lavapipe ]] && command -v Xvfb xdotool > /dev/null || die "apt-get install xvfb xdotool mesa-vulkan-drivers"
   [[ -z $extra ]] || cp -R "$extra/." "$data/"
   songs=${songs:-$root/ref/OurTaikoPlay/Assets/OurTaiko/Tests/Shared/Songs~}

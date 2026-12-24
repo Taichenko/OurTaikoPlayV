@@ -274,7 +274,7 @@ static void pointer(void) {
   seen(SAMPLE({6, 900, 900}));
   want("comes off", g.pointer.down, 0);
   seen(SAMPLE({6, 900, 900}));
-  want("and the other is the pointer", g.pointer.down && g.pointer.x == 900, 1);
+  want("and the other is the pointer, though no tap", g.pointer.down && g.pointer.x == 900 && g.pointer.spent, 1);
   seen(NONE);
   const TouchSample tap[] = {SAMPLE({9, 60, 36}), NONE};
   touch_panel_read(&panel, &g, tap, 2, 1);

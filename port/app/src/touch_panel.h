@@ -14,7 +14,8 @@ typedef struct {
 
 typedef struct {
   int count;
-  struct { int id, taken; } finger[TOUCH_FINGERS];  // those on the panel; taken: no pointer until it is lifted
+  struct { int id, taken, stayed; } finger[TOUCH_FINGERS];  // those on the panel; taken: no pointer until it is lifted;
+                                                   // stayed: it was there in the sample before
   int down, id, x, y, moved;                        // the pointer
 } TouchPanel;
 
