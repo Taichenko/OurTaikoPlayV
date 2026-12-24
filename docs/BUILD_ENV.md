@@ -160,3 +160,23 @@ port/scripts/run-vita3k.sh --vpk <别处的 bench 包> --out <目录> --bench <�
 - `note xdotool …` 在模拟器窗口上动鼠标和键盘，由 `main_vita.c` 当成真的触摸、摇杆、按键读进来。
 - 帧率（空闲的 4 核机器上约 10～50，机器忙时个位数）与主机无关。脚本里的等待因此最好写成 `500ms` 这样的游戏时间，而不是帧数。
 - `emulator.txt` 里成片的 `Unhandled SIGSEGV` 是 Vita3K 跟踪内存写入的方式，不是崩溃。
+
+## 8. 应用图标、LiveArea 与启动画面
+
+`port/vita/sce_sys` 里的图由 `port/tools/make_livearea.py` 用上游的图标（`Assets/OurTaiko/Branding/AppIcon.png`）画出，
+已提交在仓库里，构建时不需要重画。改了样式才运行：
+
+```bash
+build/venv/bin/python port/tools/make_livearea.py --preview build/livearea.png   # 顺带拼一张主机上的样子
+build/venv/bin/python port/tools/check_livearea.py                               # 只检查
+```
+
+| 文件 | 尺寸 | 用处 |
+|---|---|---|
+| `icon0.png` | 128×128 | 主屏幕的泡泡，主机把它切成圆形 |
+| `pic0.png` | 960×544 | 启动时的全屏画面，到程序画出第一帧为止 |
+| `livearea/contents/bg.png` | 840×500 | LiveArea 背景；启动门盖住 (280,139)–(560,297) |
+| `livearea/contents/startup.png` | 280×158 | 启动门；“开始”按钮盖住底部约 40 像素 |
+
+真机的安装程序只收 8 位索引色、非隔行的 PNG，尺寸必须准确，除 `startup.png` 外不能带透明，否则在 99% 左右报 `0x8010113D`；
+Vita3K 不检查。`template.xml` 的根元素要写 `format-ver="01.00" content-rev="1"`，否则报 `0x80104004`。

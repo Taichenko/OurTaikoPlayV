@@ -200,6 +200,7 @@ typedef struct {
   int select_phase;   // 1 = browsing, 2 = choosing a course, 3 = decided (the start voice plays)
   int select_drawing; // a random board's song is on its way
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
+  struct { int direction; double next_at; } select_skip;    // a held L (-1) or R (1), 0 for neither
   int strip, strip_from, strip_late;  // the backdrop, the one it fades in over; it had to be waited for
   int panel_ahead;                 // which of the course panel's pictures is looked after next
   int titled, titled_in;           // the focus and the wheel's state the titles about were last made for
@@ -466,7 +467,7 @@ typedef struct {
   // and the touch drum's (DrumPad) since the last frame.
   struct { double due_ms; int faces; } presses[32];
   int press_count;
-  int pad_faces;
+  int pad_faces;  // and above the bits which of them was first
   double pad_at_ms[2];  // real_ms at which each side was struck: it squeezes
   // FpsCounter
   int fps_frames, fps;  // -1 before the first count
@@ -490,8 +491,8 @@ void game_prepare(const OtpvGame* g);
 void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.
 void game_count_frame(OtpvGame* g, float sec);
-// The front touch panel's first finger, in design px.
-// Every finger that comes down goes here first: 1 when the touch drum took it, and it is no pointer.
+// The front touch panel, in design px (touch_panel.h). Every finger that comes down goes to the drum first:
+// 1 when that took it, and it is no pointer.
 int game_touch_drum(OtpvGame* g, int design_x, int design_y);
 typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);

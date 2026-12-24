@@ -193,6 +193,26 @@ int main(void) {
   CHECK(wheel_current_folder(&w) == 6 && wheel_focus(&w)->song == n + 3799 && count_kind(WHEEL_SONG) == 1900);
   for (int i = 0; i < 400; ++i) { wheel_navigate(&w, 7, now); wheel_update(&w, now += 16); }
   CHECK(w.near_count > 0 && w.near_count <= 2 * WHEEL_NEAR + 1);
+
+  // a skip is seven boards, or as many as there are on that side of a small wheel
+  int from = w.focused;
+  wheel_skip(&w, 1, now);
+  CHECK(w.focused == (from + 7) % w.count && wheel_scrolling(&w, now + 119));
+  wheel_skip(&w, -1, now);
+  CHECK(w.focused == from);
+  static const int SKIPS[][2] = {{1, 0}, {2, 1}, {3, 1}, {4, 1}, {5, 2}, {7, 3}, {8, 3}, {14, 6}, {15, 7}, {16, 7}};
+  const int all = w.count;
+  for (int i = 0; i < (int)(sizeof SKIPS / sizeof *SKIPS); ++i) {
+    w.count = SKIPS[i][0];
+    w.focused = 0;
+    wheel_skip(&w, 1, now);
+    CHECK(w.focused == SKIPS[i][1]);
+    wheel_skip(&w, -1, now);
+    CHECK(w.focused == 0);
+  }
+  w.count = 0;
+  wheel_skip(&w, 1, now);
+  w.count = all;
   free(lists);
 
   printf("wheel_test: %d checks, %d failed\n", checks, failures);

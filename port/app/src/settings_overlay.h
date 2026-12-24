@@ -15,7 +15,7 @@ extern "C" {
 #define SETTINGS_TEXT 480
 
 typedef enum { ZONE_RAIL, ZONE_ROWS, ZONE_ADJUST, ZONE_SHEET, ZONE_CAPTURE } SettingsZone;
-typedef enum { SETTING_TOGGLE, SETTING_CHOICE, SETTING_LIST, SETTING_NUMBER, SETTING_SLIDER, SETTING_KEYS, SETTING_ACTION } SettingKind;
+typedef enum { SETTING_TOGGLE, SETTING_CHOICE, SETTING_LIST, SETTING_NUMBER, SETTING_SLIDER, SETTING_KEYS, SETTING_ACTION, SETTING_SCHEME } SettingKind;
 
 typedef struct {
   int id, kind;
@@ -40,6 +40,7 @@ typedef struct {
   int sheet;       // the focused option
   char texts[SETTINGS_MAX_ROWS][SETTINGS_TEXT];  // of the rows that say more than what is always the same
   char banner[SETTINGS_TEXT];
+  int own[KEYS], has_own;  // the last keys that were none of the schemes, to go back to from one
   char who[64];    // who is signed in, "" for a guest
   int running;     // the ONLINE_TASK_* it waits for
   int done;        // bits of those that are over

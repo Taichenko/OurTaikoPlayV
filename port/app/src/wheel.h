@@ -90,6 +90,10 @@ void wheel_load(Wheel* w, int song, double now);
 const WheelBoard* wheel_focus(const Wheel* w);
 int wheel_scrolling(const Wheel* w, double now);  // still sliding from the last move
 void wheel_navigate(Wheel* w, int delta, double now);
+// SongSelectManager.SkipBoards that way (-1 or 1). Upstream takes them round a smaller wheel too, where 7 of 8
+// boards end one behind the start, and 7 of 7 on it; here never more than what lies on that side of the focus.
+#define WHEEL_SKIP 7
+void wheel_skip(Wheel* w, int direction, double now);
 void wheel_open_folder(Wheel* w, double now);     // the focused one
 void wheel_close_folder(Wheel* w, double now);    // the one the focus is in
 int wheel_go_to_song(Wheel* w, int song, double now);  // a random board's draw
