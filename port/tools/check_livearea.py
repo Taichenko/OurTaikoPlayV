@@ -58,6 +58,19 @@ def main():
                                                        ", no alpha")))
         if not ok:
             bad += 1
+    # The frame XML itself: SceShell rejects a <livearea> without these attributes with
+    # 0x80104004 (SCE_LIVEAREA_ERROR_XML_FORMAT); 'version="1.00"' is not the same thing.
+    xml = os.path.join(base, "livearea", "contents", "template.xml")
+    if not os.path.isfile(xml):
+        print("missing livearea/contents/template.xml")
+        bad += 1
+    else:
+        text = open(xml, encoding="utf-8").read()
+        ok = ('format-ver="01.00"' in text and "content-rev=" in text and "<livearea" in text)
+        print("%-34s %s" % ("livearea/contents/template.xml", "OK" if ok else
+                            "BAD (livearea needs format-ver=\"01.00\" content-rev=...)"))
+        if not ok:
+            bad += 1
     return 1 if bad else 0
 
 
