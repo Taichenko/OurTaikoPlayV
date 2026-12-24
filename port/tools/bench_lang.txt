@@ -1,0 +1,44 @@
+# The interface's language: the console's at first (run-vita3k.sh --lang 1), then each of the settings' three, and
+# song select after it.
+1 until 0 3000
+500ms press circle
+700ms press left
+700ms press circle
+2000ms shot lang_entry
+1 press down
+300ms press down
+300ms press down
+300ms press down
+700ms press circle
+700ms press down
+300ms press down
+300ms press down
+300ms press circle
+500ms press circle
+700ms shot lang_sheet
+1 press down
+300ms press circle
+700ms shot lang_ja
+1 press circle
+700ms press down
+300ms press circle
+700ms shot lang_zh
+1 press circle
+700ms press up
+300ms press up
+300ms press circle
+700ms shot lang_en
+1 press circle
+700ms press down
+300ms press circle
+700ms press cross
+300ms press cross
+500ms press up
+300ms press up
+300ms press up
+300ms press up
+700ms shot lang_entry_ja
+1 press circle
+1 until 1 3000
+2000ms shot lang_select_ja
+1 quit

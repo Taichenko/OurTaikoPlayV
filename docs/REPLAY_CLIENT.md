@@ -3,7 +3,7 @@
 移植版上传成绩时附带的回放可以注明是在什么上面打的：
 
 ```json
-"replay_data": { "version": 2, "…": "…", "client": { "platform": "PS Vita", "version": "0.50" } }
+"replay_data": { "version": 2, "…": "…", "client": { "platform": "PS Vita", "version": "0.51" } }
 ```
 
 - `platform`：固定为 `PS Vita`。`version`：移植版的版本号，即 `port/app/src/version.h` 的 `OTPV_VERSION`。
