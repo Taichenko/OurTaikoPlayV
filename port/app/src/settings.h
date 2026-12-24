@@ -34,6 +34,7 @@ typedef struct {
   int drum_pad, drum_pad_sides, drum_pad_size;  // the touch drum: shown, one in each corner, percent
   int fps_counter, chara_3d, picture;
   int lyrics;           // display.lyrics
+  int language;         // general.language: a Lang, or LANG_SYSTEM
   int volume[VOLUMES];  // percent
   int server_line;      // ONLINE_LINE_*
   int speed, vanish, inverse, random, neiro;  // the options every song starts with

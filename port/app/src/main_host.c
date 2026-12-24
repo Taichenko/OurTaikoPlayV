@@ -6,6 +6,7 @@
 #include "game.h"
 #include "gfx.h"
 #include "keyscheme.h"
+#include "lang.h"
 #include "pictures.h"
 #include "skin.h"
 #include "stage.h"
@@ -168,6 +169,8 @@ static int title_page(const char* songs_dir, OtpvCallbacks cb) {
 
 int main(int argc, char** argv) {
   if (argc > 1) out_dir = argv[1];
+  const char* lang = getenv("OTPV_LANG");  // the pictures in "en" or "ja"; what is checked by a text is Chinese
+  if (lang) lang_set_system(!strcmp(lang, "en") ? LANG_EN : !strcmp(lang, "ja") ? LANG_JA : LANG_ZH);
   const char* skin_dir = (argc > 2) ? argv[2] : "ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics";
   const char* font_dir = (argc > 3) ? argv[3] : "build/assets/fonts";
   skin_set_root(skin_dir);

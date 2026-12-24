@@ -1222,6 +1222,7 @@ static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_pa
     songlib_keep_scan(scan);
   }
   settings_load(&g->settings, settings_path);
+  lang_choose(g->settings.language);
   g->own = g->settings;
   g->account_version = -1;
   g->fps = -1;

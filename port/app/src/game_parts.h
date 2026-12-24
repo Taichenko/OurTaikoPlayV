@@ -4,6 +4,7 @@
 
 #include "dan.h"
 #include "game.h"
+#include "lang.h"
 
 // ---- game.c ----
 void emit(OtpvGame* g, OtpvActionType act, const char* ogg, double off, OtpvSongEntry* song, int slot, int score,

@@ -96,6 +96,9 @@ else
   tests=("$root"/port/app/tests/*_test.c "$root"/port/app/tests/*_test.cpp)
 fi
 ((${#tests[@]})) || { echo "test: no such test" >&2; exit 1; }
+# The interface's texts are all in the tables.
+(($#)) || { limit; { python3 "$root/port/tools/strings.py" --check > "$out/strings.log" 2>&1 && echo "ok      strings.py" ||
+  { echo "FAILED  strings.py: $out/strings.log"; tail -5 "$out/strings.log"; touch "$out/failed"; }; } & }
 for t in "${tests[@]}"; do limit; { run "$t" || touch "$out/failed"; } & done
 wait
 [[ ! -e $out/failed ]]
