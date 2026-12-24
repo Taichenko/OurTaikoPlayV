@@ -2,9 +2,10 @@
 """Check the LiveArea images the VPK carries against what a real PS Vita installs.
 
 The Vita's package installer rejects a VPK with error 0x8010113D (usually at 99%) unless
-sce_sys/icon0.png is 128x128 and sce_sys/livearea/contents/bg.png is 840x500, both as 8-bit
-indexed PNGs (colour type 3) with no transparency; startup.png is 280x158, also 8-bit indexed
-(it may carry transparency). Vita3K does not check any of this.
+sce_sys/icon0.png is 128x128, sce_sys/pic0.png 960x544 (optional to the console, but ours has
+one) and sce_sys/livearea/contents/bg.png 840x500, all as 8-bit indexed PNGs (colour type 3)
+with no transparency; startup.png is 280x158, also 8-bit indexed (it may carry transparency).
+Vita3K does not check any of this. make_livearea.py draws them.
 
 usage: python check_livearea.py [folder holding icon0.png, livearea/contents/...]
        (default: port/vita/sce_sys next to this script)
@@ -15,6 +16,7 @@ import sys
 
 SPECS = [
     ("icon0.png", 128, 128, False),
+    ("pic0.png", 960, 544, False),
     ("livearea/contents/bg.png", 840, 500, False),
     ("livearea/contents/startup.png", 280, 158, True),
 ]
@@ -32,8 +34,8 @@ def has_transparency(data):
     return False
 
 
-def main():
-    base = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
+def main(args):
+    base = args[0] if args else os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "vita", "sce_sys")
     bad = 0
     for rel, want_w, want_h, allow_alpha in SPECS:
@@ -75,4 +77,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
