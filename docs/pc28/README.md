@@ -1070,7 +1070,7 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 - 只在 Vita3K 出现：它的 `sceNetInetPton` 对域名返回错误值，curl 误当成 IP，HTTPS 证书校验失败。包装了 `inet_pton`。
 
 ### 性能
-`port/scripts/run-vita3k-mac.sh` 按 Vita 的分辨率、垂直同步和高精度设置启动 Vita3K；`--bench` 按脚本自动操作并记录每帧 CPU 时间，
+`port/scripts/run-vita3k.sh` 按 Vita 的分辨率、垂直同步和高精度设置启动 Vita3K；`--bench` 按脚本自动操作并记录每帧 CPU 时间，
 `--slow` 只用 Mac 的能效核。基准程序同时测出 CPU 与 444 MHz Cortex-A9 的速度比：默认约 2.7–4.8 倍，`--slow` 约 0.75–1.5 倍（有波动）。
 
 每帧 CPU 时间中位数（更新 / Don / 绘制，ms）：

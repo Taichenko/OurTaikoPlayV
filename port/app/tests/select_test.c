@@ -381,7 +381,7 @@ static void entry(void) {
   enter_entry(&g);
   want("Entry: one button", hints_entry(&g, h) == 1 && h[0].icon == HINT_CIRCLE, 1);
   frames(20);
-  press(OTPV_BTN_CIRCLE);
+  finger(960, 1050, 960, 1050);  // which a tap on it does as well
   want("none until the list is up", g.entry_joined && !hints_entry(&g, h), 1);
   frames(90);
   want("three with the list", hints_entry(&g, h), 3);

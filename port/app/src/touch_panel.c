@@ -37,7 +37,11 @@ static void follow(TouchPanel* p, OtpvGame* g, const TouchSample* s) {
   p->id = s->finger[at].id;
   p->x = x;
   p->y = y;
-  if (!p->down) game_pointer(g, OTPV_POINTER_DOWN, x, y);
+  if (!p->down) {
+    game_pointer(g, OTPV_POINTER_DOWN, x, y);
+    // One that waited for another to go may drag on from here. To lift it as well is no tap.
+    if (p->finger[at].stayed) g->pointer.spent = 1;
+  }
   p->down = 1;
 }
 
@@ -50,6 +54,7 @@ void touch_panel_read(TouchPanel* p, OtpvGame* g, const TouchSample* samples, in
       int known = 0;
       while (known < before.count && before.finger[known].id != s->finger[i].id) ++known;
       p->finger[i].id = s->finger[i].id;
+      p->finger[i].stayed = known < before.count;
       p->finger[i].taken = known < before.count ? before.finger[known].taken : !ours || game_touch_drum(g, s->finger[i].x, s->finger[i].y);
     }
     if (ours) follow(p, g, s);
