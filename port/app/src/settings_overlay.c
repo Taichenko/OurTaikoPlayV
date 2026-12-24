@@ -138,9 +138,9 @@ static void add_number(SettingsOverlay* o, int kind, int id, const char* group, 
 // Its description is the next row's own.
 #define SAY(...) (snprintf(o->texts[o->row_count], SETTINGS_TEXT, __VA_ARGS__), o->texts[o->row_count])
 
-// The schemes, and the keys that are none of them, for as long as they are there to go back to.
-static void build_schemes(SettingsOverlay* o) {
-  for (int i = 0; i < SCHEMES + o->has_own; ++i) add(o, SETTING_SCHEME, ID_SCHEME + i, NULL, keyscheme_name(i), keyscheme_text(i));
+// The schemes, and the player's own keys once there have been any.
+static void build_schemes(SettingsOverlay* o, const OtpvSettings* s) {
+  for (int i = 0; i < SCHEMES + keyscheme_has_own(s); ++i) add(o, SETTING_SCHEME, ID_SCHEME + i, NULL, keyscheme_name(i), keyscheme_text(i));
 }
 
 static void build_play(SettingsOverlay* o, const OtpvSettings* s) {
@@ -209,13 +209,10 @@ static void list_pages(SettingsOverlay* o, const OtpvSettings* s) {
 }
 
 // SettingsNavigator.Refresh: the pages and rows there are now, the focus on the row it was on.
-static void refresh(SettingsOverlay* o, const OtpvSettings* s) {
+static void refresh(SettingsOverlay* o, OtpvSettings* s) {
   const int page = page_of(o), was = o->row < o->row_count && o->built == page ? o->rows[o->row].id : 0;
   const int closing = o->page == o->page_count && o->page_count;
-  if (keyscheme_of(s->keys) == SCHEME_CUSTOM) {
-    memcpy(o->own, s->keys, sizeof o->own);
-    o->has_own = 1;
-  }
+  keyscheme_keep(s);
   list_pages(o, s);
   int at = -1;
   for (int i = 0; i < o->page_count; ++i)
@@ -235,7 +232,7 @@ static void refresh(SettingsOverlay* o, const OtpvSettings* s) {
       for (int i = 0; i < KEYS; ++i)
         add(o, SETTING_KEYS, ID_KEY + i, i == 0 ? "1P 太鼓" : i == KEY_PAUSE ? "菜单" : NULL, KEY_NAMES[i], "已绑定到其他操作的按键会移到这里。");
       break;
-    case PAGE_SCHEME: build_schemes(o); break;
+    case PAGE_SCHEME: build_schemes(o, s); break;
     case PAGE_PLAY: build_play(o, s); break;
     case PAGE_DISPLAY:
       add(o, SETTING_TOGGLE, ID_FPS_COUNTER, "渲染", "帧率显示", "在画面角落显示帧率。");
@@ -543,12 +540,10 @@ static Result side(SettingsOverlay* o, OtpvSettings* s, int delta) {
   return r->kind == SETTING_TOGGLE ? change(o, s, delta > 0, RESULT_BUMPED) : RESULT_NONE;
 }
 
-// Their own keys come back whole: also what a scheme took from 暂停 and 重新开始.
 static Result use_scheme(SettingsOverlay* o, OtpvSettings* s) {
   const int scheme = o->rows[o->row].id - ID_SCHEME;
   if (keyscheme_of(s->keys) == scheme) return RESULT_BUMPED;
-  if (scheme == SCHEME_CUSTOM) memcpy(s->keys, o->own, sizeof o->own);
-  else keyscheme_apply(s, scheme);
+  keyscheme_apply(s, scheme);
   return RESULT_CHANGED;
 }
 
@@ -558,9 +553,8 @@ static Result edit_keys(SettingsOverlay* o, OtpvSettings* s) {
     o->zone = ZONE_CAPTURE;
     return RESULT_ENTERED;
   }
-  settings_set_key(s, key, o->sheet <= bound        ? buttons & ~(1 << bound_button(buttons, o->sheet - 1))
-                           : o->sheet == bound + 1 ? settings_default_key(key) : 0);
-  o->has_own = 0;  // these are, if they are none of the schemes
+  keyscheme_bind(s, key, o->sheet <= bound        ? buttons & ~(1 << bound_button(buttons, o->sheet - 1))
+                         : o->sheet == bound + 1 ? settings_default_key(key) : 0);
   o->zone = ZONE_ROWS;
   return RESULT_CHANGED;
 }
@@ -713,8 +707,7 @@ int settings_overlay_input(SettingsOverlay* o, OtpvSettings* s, uint32_t pressed
   if (o->zone == ZONE_CAPTURE) {
     if (!pressed) return 0;
     const int key = o->rows[o->row].id - ID_KEY;
-    settings_set_key(s, key, s->keys[key] | (int)(pressed & -pressed));
-    o->has_own = 0;
+    keyscheme_bind(s, key, s->keys[key] | (int)(pressed & -pressed));
     o->zone = ZONE_ROWS;
     return handle(o, s, RESULT_CHANGED, from);
   }
@@ -1264,7 +1257,7 @@ static void draw_scheme(const SettingsOverlay* o, const OtpvSettings* s, float t
   const int scheme = o->zone == ZONE_ROWS && o->row < o->row_count ? o->rows[o->row].id - ID_SCHEME : keyscheme_of(s->keys);
   const float cx = CONSOLE_X + CONSOLE_W * 0.5f, x = 2 * roundf((cx - PAD_DIAGRAM_W * 0.5f) * 0.5f), y = 2 * roundf((top + 72) * 0.5f);
   int keys[KEYS] = {0};
-  if (scheme == SCHEME_CUSTOM) memcpy(keys, o->own, sizeof keys);
+  if (scheme == SCHEME_CUSTOM) memcpy(keys, s->own_keys, sizeof keys);
   else for (int face = KEY_LEFT_DON; face <= KEY_RIGHT_KA; ++face) keys[face] = keyscheme_buttons(scheme, face);
   box(CONSOLE_X, top, CONSOLE_W, SCHEMES_H, 24, ROW_COLOR);
   words(cx, top + 42, 30, CONSOLE_W - 72, INK, keyscheme_text(scheme));
@@ -1360,6 +1353,18 @@ static float draw_hint(float x, const char* label, int key, int other) {
   return x - 154 - w - 30;
 }
 
+// What using a scheme does to the other two keys is said before it is used, and while it is.
+static void scheme_hint(const OtpvSettings* s, const SettingRow* r, char* out, size_t room) {
+  const int scheme = r->id - ID_SCHEME, used = get(s, r);
+  const int pause = keyscheme_takes(s, scheme, KEY_PAUSE) != 0, restart = keyscheme_takes(s, scheme, KEY_RESTART) != 0;
+  if (pause || restart)
+    snprintf(out, room, "%s  ·  %s%s%s%s的按键，换回原来的类型即恢复", r->label, used ? "正在使用，占用了" : "按 ○ 使用，会占用",
+             pause ? "「暂停」" : "", pause && restart ? "和" : "", restart ? "「重新开始」" : "");
+  else
+    snprintf(out, room, "%s  ·  %s", r->label, used ? "正在使用，可在「按键」中逐个更改"
+             : scheme == SCHEME_CUSTOM ? "按 ○ 使用，六项操作都恢复为自己的按键" : "按 ○ 使用，会替换「按键」中的咚和咔");
+}
+
 static void draw_footer(const SettingsOverlay* o, const OtpvSettings* s) {
   const float top = PANEL_B - FOOTER;
   const SettingRow* r = o->row < o->row_count ? &o->rows[o->row] : NULL;
@@ -1376,7 +1381,7 @@ static void draw_footer(const SettingsOverlay* o, const OtpvSettings* s) {
   } else if (r && r->kind == SETTING_KEYS) {
     snprintf(hint, sizeof hint, "%s  ·  %s", r->label, r->id == ID_KEY + KEY_PAUSE ? "未绑定时按 START 也会暂停" : "只在演奏时起作用，菜单的按键不变");
   } else if (r && r->kind == SETTING_SCHEME) {
-    snprintf(hint, sizeof hint, "%s  ·  %s", r->label, get(s, r) ? "正在使用，可在「按键」中逐个更改" : "按 ○ 使用，会替换「按键」中的咚和咔");
+    scheme_hint(s, r, hint, sizeof hint);
   } else if (r) {
     snprintf(hint, sizeof hint, "%s", r->label);
   }
