@@ -89,7 +89,7 @@ typedef struct {
 
 static char g_root[256] = "";
 static unsigned char* g_bin = NULL;
-static int g_loaded = 0;  // 0 not tried, 1 ready, -1 failed
+static int g_loaded = 0;  // 0 not tried, 2 read, 1 ready, -1 failed
 static int g_joints = 0, g_nmot = 0, g_nprim = 0, g_total_verts = 0;
 static DonMotion g_mot[32];
 static int g_slot[128];
@@ -535,9 +535,14 @@ static int make_sets(void) {
 }
 #endif
 
-static int load_all(void) {
-  if (g_loaded) return g_loaded > 0;
-  g_loaded = -1;
+// The sheets' pixels, from don3d_read to the textures.
+static struct { uint32_t* px; int w, h; } s_sheets[3][3];
+static void drop_sheets(void) {
+  for (int i = 0; i < 9; ++i) free(s_sheets[i / 3][i % 3].px);
+  memset(s_sheets, 0, sizeof s_sheets);
+}
+
+static int read_files(void) {
   char path[512];
   snprintf(path, sizeof path, "%s/don/don3d.bin", g_root);
   size_t len = 0;
@@ -601,19 +606,32 @@ static int load_all(void) {
   for (int t = 0; t < 3; ++t) {
     for (int i = 0; i < 3; ++i) {
       snprintf(path, sizeof path, "don/%s%s.png", tex_names[i], tint_names[t]);
-      g_tex[t][i] = skin_load(path);
-      if (!g_tex[t][i]) {
+      s_sheets[t][i].px = skin_read(path, &s_sheets[t][i].w, &s_sheets[t][i].h);
+      if (!s_sheets[t][i].px) {
         fprintf(stderr, "don3d: missing texture %s\n", path);
         return 0;
       }
     }
   }
+  printf("don3d: read %d joints, %d motions, %d prims, %d vertices (bin %u KB)\n", g_joints,
+         g_nmot, g_nprim, g_total_verts, (unsigned)(len / 1024));
+  return 1;
+}
+
+void don3d_read(void) {
+  if (!g_loaded) g_loaded = read_files() ? 2 : -1;
+}
+
+static int make_textures(void) {
+  g_loaded = -1;
+  for (int i = 0; i < 9; ++i)
+    if (!(g_tex[i / 3][i % 3] = gfx_texture_create(s_sheets[i / 3][i % 3].px, s_sheets[i / 3][i % 3].w, s_sheets[i / 3][i % 3].h))) break;
+  drop_sheets();
+  if (!g_tex[2][2]) return 0;
   const int fh = gfx_texture_height(g_tex[0][2]);
   g_face_count = fh > 0 ? (fh / DON_FACE_CELL) : 12;
   if (g_face_count < 1) g_face_count = 1;
   g_loaded = 1;
-  printf("don3d: loaded %d joints, %d motions, %d prims, %d vertices (bin %u KB)\n", g_joints,
-         g_nmot, g_nprim, g_total_verts, (unsigned)(len / 1024));
   return 1;
 }
 
@@ -626,7 +644,8 @@ static int s_shown = 1;
 void don3d_show(int on) { s_shown = on; }
 
 int don3d_ready(void) {
-  if (!g_loaded) load_all();
+  don3d_read();
+  if (g_loaded == 2) make_textures();
   return g_loaded > 0;
 }
 
@@ -637,6 +656,7 @@ void don3d_shutdown(void) {
       g_tex[t][i] = NULL;
     }
   }
+  drop_sheets();
   s_shown_ready = 0;
 #if DON_NEON
   free(s_fours);

@@ -1,6 +1,7 @@
 #include "songlib.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -453,6 +454,8 @@ bool read_entry(const std::string& path, OtpvSongEntry* e) {
   return true;
 }
 
+std::atomic<int> g_scanned{0};  // songs, by the scan at hand
+
 struct Library {
   OtpvSongEntry* songs;
   int count, max;
@@ -471,6 +474,7 @@ void collect(Library* lib, const std::string& dir, int folder, const std::string
     if (lib->count >= lib->max) return;
     if (!read_entry(base + name, &lib->songs[lib->count])) continue;
     lib->songs[lib->count++].folder = folder;
+    g_scanned = lib->count;
     lib->tops.push_back(top);
   }
   if (depth >= 8) return;
@@ -581,6 +585,8 @@ uint64_t songlib_hash(const std::string& text) { return fnv1a_64(text); }
 
 extern "C" {
 
+int songlib_scanned(void) { return g_scanned; }
+
 void songlib_keep_scan(const char* path) { g_memory_path = path ? path : ""; }
 
 int songlib_genre_frame(const char* genre) { return genre_frame(genre ? genre : ""); }
@@ -608,6 +614,7 @@ int* songlib_link_folders(const OtpvSongEntry* songs, int count, OtpvFolder* fol
 int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvFolder* folders,
                  int* folder_count) {
   Library lib = {out, 0, max_songs, {}, {}};
+  g_scanned = 0;
   OtpvFolder local = {};
   copy_str(local.title, sizeof local.title, "本地谱面");  // select.local
   local.parent = -1;

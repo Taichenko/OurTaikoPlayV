@@ -14,6 +14,7 @@
 #include "prompts.h"
 #include "pause_menu.h"
 #include "practice.h"
+#include "title.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT, OTPV_MUSIC_DAN_SELECT, OTPV_MUSIC_DAN_RESULT } OtpvMusic;
 
@@ -146,6 +147,7 @@ typedef enum {
   OTPV_ACT_SFX_DAN_ADVANCE_SHOGO,
   OTPV_ACT_SFX_VOICE_DAN_GLAD,
   OTPV_ACT_SFX_DAN_POPUP,
+  OTPV_ACT_SFX_VOICE_PRESENTED,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
@@ -478,6 +480,8 @@ typedef struct {
   int music_over;  // the song has played to its end, or there is none; the caller's to say
   int voice_playing;
 
+  TitleScreen title;
+
   // Callbacks
   OtpvCallbacks cb;
 } OtpvGame;
@@ -485,6 +489,9 @@ typedef struct {
 // NULL paths keep the scores and settings in memory.
 void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
                OtpvCallbacks cb);
+// The same, but it begins with the title page: a thread runs `also` (or NULL) and reads the songs behind it.
+void game_init_title(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
+                     OtpvCallbacks cb, void (*also)(void));
 void game_fini(OtpvGame* g);
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed_mask);
