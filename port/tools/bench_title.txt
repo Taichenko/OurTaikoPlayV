@@ -1,4 +1,8 @@
 # The title page from the program's start, what it does meanwhile, and Entry.
+1 shot title_first0
+1 shot title_first1
+1 shot title_first2
+1 shot title_first3
 500ms shot title_fade
 2000ms shot title_card
 1100ms shot title_turn

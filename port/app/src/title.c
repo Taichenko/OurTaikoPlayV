@@ -138,7 +138,8 @@ static int card_ahead(void) { return text_ahead_in(GFX_FONT_UI, DSH(44), 0, "Pre
 
 void title_update(OtpvGame* g, float dt_sec) {
   TitleScreen* t = &g->title;
-  if (t->ms == 0 && t->held_ms < 500 && !card_ahead()) {
+  // The start-up picture is on black, and so is the first frame.
+  if (t->ms == 0 && (t->held_ms == 0 || (t->held_ms < 500 && !card_ahead()))) {
     t->held_ms += dt_sec * 1000.0;
     return;
   }
