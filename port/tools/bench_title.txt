@@ -1,9 +1,10 @@
-# The title page from the program's start, what it does meanwhile, and Entry.
+# The start-up picture on its way out and the title page, from the program's start, what it does meanwhile, and Entry.
 1 shot title_first0
 1 shot title_first1
 1 shot title_first2
 1 shot title_first3
-500ms shot title_fade
+300ms shot title_poster
+600ms shot title_fade
 2000ms shot title_card
 1100ms shot title_turn
 1900ms shot title_people

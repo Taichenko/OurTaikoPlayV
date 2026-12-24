@@ -44,6 +44,9 @@ static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry
 static const OtpvCallbacks CB = {act, NULL};
 
 static void timeline(void) {
+  want("the start-up picture is whole", title_poster_alpha(0), 1);
+  want("half gone to the eye", title_poster_alpha(250), 0.25);
+  want("and gone", title_poster_alpha(500), 0);
   want("nothing at the start", title_page_alpha(0, 0), 0);
   want("the card halfway in", title_page_alpha(0, 600), 0.5);
   want("and there", title_page_alpha(0, 1200), 1);
@@ -108,6 +111,28 @@ static void go(double ms) {
   }
 }
 
+extern void gfx_soft_clear(uint32_t color);
+extern int gfx_soft_save_png(const char* path);
+// How many pixels of the frame at hand are not those of `like`, or not black without it.
+static int unlike(const uint32_t* like) {
+  char path[600];
+  static unsigned char file[4 << 20];
+  int w = 0, h = 0, n = 0;
+  gfx_soft_clear(OTPV_RGB(90, 0, 90));
+  skin_frame();
+  text_frame();
+  game_render(&g);
+  snprintf(path, sizeof path, "%s/frame.png", s_dir);
+  gfx_soft_save_png(path);
+  FILE* f = fopen(path, "rb");
+  const int size = f ? (int)fread(file, 1, sizeof file, f) : 0;
+  if (f) fclose(f);
+  uint32_t* px = pictures_decode(file, size, &w, &h);
+  for (int i = 0; px && i < w * h; ++i) n += ((px[i] ^ (like ? like[i] : 0)) & 0xFFFFFF) != 0;
+  free(px);
+  return px ? n : -1;
+}
+
 static pthread_t s_first;
 static int s_elsewhere;
 static int s_hold;
@@ -142,6 +167,22 @@ static void whole(void) {
   s_asking = 0;
   open_page();
   want("the title page comes first", g.screen, OTPV_SCREEN_TITLE);
+  int w = 0, h = 0, brighter = 0;
+  uint32_t* poster = skin_read(POSTER, &w, &h);
+  want("the start-up picture has the screen's size", poster && w == 960 && h == 544, 1);
+  if (!poster) return;
+  game_update(&g, 1.0f / 60, 0, 0, 0);
+  want("the first frame is the start-up picture", unlike(poster), 0);
+  free(poster);
+  double before = g.title.poster_ms;
+  while (g.title.ms == 0 && g.title.poster_ms < TITLE_POSTER_MS) {
+    game_update(&g, 1.0f / 60, 0, 0, OTPV_BTN_CIRCLE);
+    if (g.title.poster_ms == 0) usleep(1000);
+    brighter += g.title.poster_ms < before;
+    before = g.title.poster_ms;
+  }
+  want("which goes to black", brighter || unlike(NULL), 0);
+  want("before the pages begin", g.title.ms, 0);
   go(380);
   want("no voice yet", s_voices, 0);
   go(8900);

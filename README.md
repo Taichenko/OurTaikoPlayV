@@ -37,7 +37,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`hint_icons.py`（自绘 PSV 按键图标）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`title_bake.py`（标题页的贡献者头像与名单）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`make_livearea.py` / `check_livearea.py`（由上游图标画出应用图标、LiveArea 与启动画面，以及检查它们能否在真机安装）、`pad_diagram.py`（操作类型页的主机示意图，结果随源码提交，改了再跑）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`hint_icons.py`（自绘 PSV 按键图标）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`title_bake.py`（标题页的启动画面、贡献者头像与名单）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`make_livearea.py` / `check_livearea.py`（由上游图标画出应用图标、LiveArea 与启动画面，以及检查它们能否在真机安装）、`pad_diagram.py`（操作类型页的主机示意图，结果随源码提交，改了再跑）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
@@ -82,7 +82,7 @@ python port/tools/select_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/Default
 #    按键提示的图标（本项目自绘）
 python port/tools/hint_icons.py --out build/assets
 
-#    标题页的贡献者头像和名单（读上游的 Contributors.json，名单更新后重跑即可）
+#    标题页的启动画面（取自 port/vita/sce_sys/pic0.png）、贡献者头像和名单（取自上游的 Contributors.json），两者更新后重跑即可
 python port/tools/title_bake.py --font build/assets/fonts/ui.ttf --out build/assets
 
 #    命名牌素材（需要联网；没有它也能构建，主机联网后才会显示命名牌）

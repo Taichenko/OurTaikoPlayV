@@ -147,6 +147,11 @@ static int practise(void) {
 static int title_page(const char* songs_dir, OtpvCallbacks cb) {
   game_fini(&game);
   game_init_title(&game, songs_dir, NULL, NULL, cb, NULL);
+  press(0);
+  shot("title_poster.png");
+  while (game.title.poster_ms < 250) press(0);
+  shot("title_poster_fade.png");
+  while (!game.title.ms) press(0);
   static const struct { double ms; const char* name; } SHOTS[] = {
       {2500, "title_card.png"}, {3600, "title_fade.png"}, {5500, "title_people.png"}, {8500, "title_license.png"}};
   for (int i = 0; i < 4; ++i) {
