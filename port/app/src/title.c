@@ -18,6 +18,7 @@
 
 #define PAGE_MS 3000.0
 #define PEOPLE "title/people.png"
+#define POSTER "title/poster.png"  // the console's own start-up picture, pic0.png
 #define PER_ROW 5
 #define STEP_X 360.0f
 #define STEP_Y 300.0f
@@ -30,6 +31,12 @@ enum { TITLE_TEXTS, TITLE_PICTURES, TITLE_SONGS, TITLE_AHEAD, TITLE_DON, TITLE_R
 
 // ---------------------------------------------------------------- the time
 static float fade(double ms) { return ms <= 0 ? 0 : (float)fmin(1, ms / TITLE_FADE_MS); }
+
+// Even to the eye: what is drawn is blended in linear light.
+float title_poster_alpha(double ms) {
+  const double left = fmax(0, 1 - ms / TITLE_POSTER_MS);
+  return (float)(left * left);
+}
 
 float title_page_alpha(int page, double ms) {
   return fade(ms - page * PAGE_MS) * (page == TITLE_PAGES - 1 ? 1 : 1 - fade(ms - (page + 1) * PAGE_MS));
@@ -73,6 +80,7 @@ void title_begin(OtpvGame* g, void (*also)(void)) {
   g->screen = OTPV_SCREEN_TITLE;
   memset(&g->title, 0, sizeof g->title);
   expect_screen(OTPV_SCREEN_TITLE);
+  skin_get(POSTER);   // nothing is shown before it is here
   skin_want(PEOPLE);  // first; and Entry's are asked for before anything moves
   expect_screen(OTPV_SCREEN_ENTRY);
   s_opening.game = g;
@@ -133,16 +141,20 @@ static void tell(TitleScreen* t, int ready, int online, const char* activity) {
   t->told_ms = t->ms;
 }
 
-// The card fades in from the first frame on: its characters are made before, on the thread.
+// The card's characters are made before it fades in, on the thread.
 static int card_ahead(void) { return text_ahead_in(GFX_FONT_UI, DSH(44), 0, "Presented by") & text_ahead_in(GFX_FONT_UI, DSH(150), 0, "OurTaiko"); }
 
 void title_update(OtpvGame* g, float dt_sec) {
   TitleScreen* t = &g->title;
-  // The start-up picture is on black, and so is the first frame.
   if (t->ms == 0 && (t->held_ms == 0 || (t->held_ms < 500 && !card_ahead()))) {
     t->held_ms += dt_sec * 1000.0;
     return;
   }
+  if (t->ms == 0 && t->poster_ms < TITLE_POSTER_MS) {
+    t->poster_ms += dt_sec * 1000.0;
+    return;
+  }
+  if (t->ms == 0) skin_evict(POSTER);
   t->ms += dt_sec * 1000.0;
   if (t->left) return;
   if (!t->announced && t->ms >= TITLE_ANNOUNCE_MS) {
@@ -208,6 +220,12 @@ void title_draw(const OtpvGame* g) {
     draw_entry_ahead(g);
   }
   gfx_rect(0, 0, 960, 544, OTPV_RGB(0, 0, 0));
+  if (t->ms == 0) {  // the first frame is, pixel for pixel, what the console showed until now
+    GfxTexture* poster = t->poster_ms < TITLE_POSTER_MS ? skin_get(POSTER) : NULL;
+    gfx_whole_screen();
+    if (poster) gfx_texture_draw_uv(poster, 0, 0, 960, 544, 0, 0, 960, 544, white_a(title_poster_alpha(t->poster_ms)));
+    return;
+  }
   for (int page = 0; page < TITLE_PAGES; ++page) {
     const float alpha = title_page_alpha(page, t->ms);
     if (alpha > 0) draw_page(page, alpha);
