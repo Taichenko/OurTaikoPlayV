@@ -19,6 +19,7 @@
 #include "plate.h"
 #include "skin.h"
 #include "stage.h"
+#include "stick.h"
 #include "text.h"
 #include "ui_font.h"
 #include "don3d.h"
@@ -1937,23 +1938,6 @@ static int repeat_tick(OtpvGame* g, int side, int pressed) {
   return 1;
 }
 
-// L (-1) and R (1): at once, and held on after SKIP_HOLD_MS every SKIP_EVERY_MS, which lets the wheel (120 ms)
-// come to rest in between. Only a press made here begins it, and any other button ends it.
-#define SKIP_HOLD_MS 400.0
-#define SKIP_EVERY_MS 200.0
-static int skip_tick(OtpvGame* g, uint32_t pressed, uint32_t down) {
-  const int side = pressed & OTPV_BTN_L ? -1 : pressed & OTPV_BTN_R ? 1 : 0;
-  if (side) {
-    g->select_skip.direction = side;
-    g->select_skip.next_at = g->sel_ms + SKIP_HOLD_MS;
-    return side;
-  }
-  if (pressed || !(down & (g->select_skip.direction < 0 ? OTPV_BTN_L : OTPV_BTN_R))) g->select_skip.direction = 0;
-  if (!g->select_skip.direction || g->sel_ms < g->select_skip.next_at) return 0;
-  g->select_skip.next_at = g->sel_ms + SKIP_EVERY_MS;
-  return g->select_skip.direction;
-}
-
 static void select_input(OtpvGame* g, uint32_t pressed) {
   if (g->select_drawing) {
     if (wheel_scrolling(&g->wheel, g->sel_ms)) return;
@@ -1962,19 +1946,18 @@ static void select_input(OtpvGame* g, uint32_t pressed) {
     return;
   }
   if (pressed & OTPV_BTN_CROSS) { select_back(g); return; }
-  const uint32_t down = g->cover ? 0 : g->held | pressed;
+  const uint32_t down = g->cover ? 0 : g->menu_held | pressed;
   int left, right, skip = 0;
   if (g->select_phase == 1) {
-    // Browsing, up and down move the wheel as well; a held key steps once per slide.
+    // Browsing, up and down move the wheel as well; a held key steps once per slide. L and R skip once a press.
     left = right = 0;
-    skip = skip_tick(g, pressed, down);
+    skip = pressed & OTPV_BTN_L ? -1 : !!(pressed & OTPV_BTN_R);
     if (!wheel_scrolling(&g->wheel, g->sel_ms)) {
       left = repeat_tick(g, 0, !!(down & (OTPV_BTN_LEFT | OTPV_BTN_UP)));
       right = repeat_tick(g, 1, !!(down & (OTPV_BTN_RIGHT | OTPV_BTN_DOWN)));
     }
   } else {
     g->select_repeat[0].stage = g->select_repeat[1].stage = 0;
-    g->select_skip.direction = 0;
     left = !!(pressed & (OTPV_BTN_LEFT | OTPV_BTN_L));
     right = !!(pressed & (OTPV_BTN_RIGHT | OTPV_BTN_R)) && !left;
   }
@@ -2589,7 +2572,7 @@ static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
     return;
   }
   if (g->overlay.open) {
-    settings_act(g, settings_overlay_input(&g->overlay, &g->settings, pressed, g->held, dt_sec));
+    settings_act(g, settings_overlay_input(&g->overlay, &g->settings, pressed, g->menu_held, dt_sec));
     return;
   }
   if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_START)) entry_don(g);
@@ -3050,6 +3033,11 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     if (g->score_pop_timer > 0.0f) g->score_pop_timer -= dt_sec;
     show_stage_state(g, dt_sec);
   }
+  // The sticks are buttons of their own where they strike the drum, and where the settings wait for one to bind.
+  const int raw = (g->screen == OTPV_SCREEN_PLAY && !g->paused) ||
+                  (g->screen == OTPV_SCREEN_ENTRY && g->overlay.open && g->overlay.zone == ZONE_CAPTURE);
+  g->menu_held = g->held;
+  menu_buttons(&g->spent, !raw && !g->cover, &pressed, &g->menu_held);
   if (g->screen == OTPV_SCREEN_PLAY && g->intro_curtain) {
     g->intro_curtain_t += dt_sec;
     if (g->intro_curtain_t >= CURTAIN_SEC) {
@@ -3355,6 +3343,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
 // SongSelectManager.SelectItem, SelectCourse, TapOptionRow: what a tap at (x, y) does.
 static void tap(OtpvGame* g, int x, int y) {
   if (g->cover) return;
+  const int on_hints = hints_bar_covers(y) || hints_bar_covers(g->pointer.start_y);  // and not on what is under them
   if (g->screen == OTPV_SCREEN_ENTRY && g->page_card.open) {
     close_page_card(g);
     return;
@@ -3368,6 +3357,7 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (g->screen == OTPV_SCREEN_ENTRY) {
+    if (on_hints) return;
     // EntryScene.TapBackground, TapBoard: the open board is picked, another one moved to.
     if (!g->entry_joined) { entry_don(g); return; }
     if (!entry_ready(g) || g->entry_shown_at < 0) return;
@@ -3413,10 +3403,11 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (!select_accepts(g)) return;
-  if (g->option_open) {
+  if (g->option_open) {  // whose panel stands over the hints
     option_tap(g, x, y);
     return;
   }
+  if (on_hints) return;
   if (g->select_phase == 1) {
     // later boards are drawn over earlier ones
     for (int k = g->wheel.near_count - 1; k >= 0; --k) {
