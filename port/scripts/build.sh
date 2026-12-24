@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build OurTaikoPlayV.vpk on macOS. Everything is written under build/ (git-ignored).
+# Build OurTaikoPlayV.vpk on macOS or Linux. Everything is written under build/ (git-ignored).
 #
-#   port/scripts/build-mac.sh            prepare assets if they are missing, then build
-#   port/scripts/build-mac.sh --assets   prepare the assets again first
+#   port/scripts/build.sh            prepare assets if they are missing, then build
+#   port/scripts/build.sh --assets   prepare the assets again first
 #
 # Needs VitaSDK ($VITASDK, default ~/vitasdk) with:
 #   vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2 curl openssl-1.1.1 zstd
@@ -18,7 +18,7 @@ export OTPV_ASSETS=$build/assets
 game=$OTPV_UPSTREAM/Assets/OurTaiko
 skin=$game/DefaultSkin
 
-die() { printf 'build-mac: %s\n' "$*" >&2; exit 1; }
+die() { printf 'build: %s\n' "$*" >&2; exit 1; }
 
 [[ -x $VITASDK/bin/arm-vita-eabi-gcc ]] || die "no VitaSDK at $VITASDK"
 [[ -f $VITASDK/arm-vita-eabi/lib/libvita2d.a ]] || die "libvita2d is missing; see the vdpm line in this script"
@@ -46,7 +46,7 @@ fi
 # The nameplates are the site's, not the game's: without a network the build goes on with what it has, or without.
 if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/plate/nameplate-set.json ]]; then
   "$python" "$root/port/tools/nameplate_fetch.py" --out "$OTPV_ASSETS/plate" ||
-    printf 'build-mac: no new nameplates; continuing\n' >&2
+    printf 'build: no new nameplates; continuing\n' >&2
 fi
 
 # VitaSDK's vita_create_vpk splits its file list on spaces, so a checkout such as

@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.16)
 #  - Resources/Stage .otanim animations (rendered by src/otanim.c)
 #  - Fonts: ResourceHanRoundedCN-Heavy (UI) and 澶ф睙鎴峰嫎浜祦 (titles, converted OTF鈫扵TF)
 #
-# macOS: port/scripts/build-mac.sh runs everything below. By hand, from the repo root
+# macOS: port/scripts/build.sh runs everything below. By hand, from the repo root
 # (textures are also downsized 1:1 with the Vita's 0.5 scale):
 #   python port/tools/make_fonts.py --out build/fonts
 #   python port/tools/optimize_assets.py --skin <skin/Graphics> \

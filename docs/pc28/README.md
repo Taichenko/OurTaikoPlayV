@@ -825,7 +825,7 @@ VPK：`dist/OurTaikoPlayV.vpk` **55,380,836 字节，SHA-256
 
 ## 3D Don：逐像素深度、超采样与 DonComposite（2026-12-23 01:2x，macOS）
 
-本轮在 Mac 上做（`port/scripts/build-mac.sh`）。没有 Vita3K / 真机，所以 **GXM 路径只编译过，没有
+本轮在 Mac 上做（`port/scripts/build.sh`）。没有 Vita3K / 真机，所以 **GXM 路径只编译过，没有
 运行过**；下面的画面与数值都来自主机渲染器，它按同样的步骤实现。
 
 ### 审计：与 `docs/pc22/play10.png` 的差异及上游依据

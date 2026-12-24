@@ -2190,8 +2190,10 @@ static void titles_ahead(OtpvGame* g) {
 static void animate_select(OtpvGame* g, float dt_sec) {
   if (wheel_swipe(&g->wheel, g->sel_ms)) sfx(g, OTPV_ACT_SFX_MOVE);
   wheel_update(&g->wheel, g->sel_ms);
-  read_ahead(g);
-  titles_ahead(g);
+  if (g->wheel.count) {
+    read_ahead(g);
+    titles_ahead(g);
+  }
 
   // SongJacketView: the picture of a song whose board has opened, fading out before the next.
   const WheelBoard* focus = wheel_focus(&g->wheel);

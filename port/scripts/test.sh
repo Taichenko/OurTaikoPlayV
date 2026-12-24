@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Builds and runs the unit tests of port/app/tests on the host, several at once.
+#
+#   port/scripts/test.sh                 all of them
+#   port/scripts/test.sh settings wheel  settings_test and wheel_test
+#
+# OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer.
+# Logs and what the tests write are under build/tests.
+set -euo pipefail
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+src=$root/port/app/src
+assets=${OTPV_ASSETS:-$root/build/assets}
+out=$root/build/tests${OTPV_SANITIZE:+-asan}
+flags=(-O2 -g "-I$src" "-I$root/port/src/tja" ${OTPV_SANITIZE:+-fsanitize=address -fno-omit-frame-pointer})
+mkdir -p "$out/obj"
+
+jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+limit() { while (($(jobs -rp | wc -l) >= jobs)); do sleep 0.05; done; }
+
+# The host's game without its main, as port/tools/preview.ps1 lists it.
+names=$(sed -n "s/^\$objects=foreach(\$name in \(.*\)) {.*/\1/p" "$root/port/tools/preview.ps1" | tr -d "' " | tr ',' ' ')
+sources=()
+for n in $names; do [[ $n == main_host ]] || sources+=("$src/$n.c"); done
+for n in $(grep '^g++ ' "$root/port/tools/preview.ps1" | grep -o '\$src/[a-z_0-9]*\.cpp'); do sources+=("$src/${n#\$src/}"); done
+sources+=("$root/port/src/tja/tja.cpp" "$src/gpu_heap.c" "$src/mp3_file.c" "$src/song_clock.c")
+
+compile() {  # source, object
+  local tool=(gcc) std=()
+  [[ $1 == *.cpp ]] && { tool=(g++); std=(-std=c++17); }
+  local d=${2%.o}.d file stale=1
+  if [[ -f $2 && -f $d ]]; then
+    stale=0
+    for file in $(sed 's/^[^:]*://; s/\\$//' "$d"); do [[ $file -nt $2 || ! -e $file ]] && { stale=1; break; }; done
+  fi
+  ((stale)) || return 0
+  "${tool[@]}" ${std[@]+"${std[@]}"} "${flags[@]}" -MMD -MF "$d" -c "$1" -o "$2" 2> "${2%.o}.err" || { cat "${2%.o}.err" >&2; rm -f "$2"; return 1; }
+}
+rm -f "$out/failed"
+for s in "${sources[@]}"; do limit; { compile "$s" "$out/obj/$(basename "$s").o" || touch "$out/failed"; } & done
+wait
+[[ ! -e $out/failed ]] || { echo "test: the game does not compile" >&2; exit 1; }
+
+# What a test is run with; the ones that compare with files from elsewhere run only without them, or not at all.
+arguments() {
+  local dir=$out/$1.dir
+  case $1 in
+    branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
+    dan_play_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
+    don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
+    lyrics_test) echo "$assets/fonts $dir" ;;
+    text_test | ui_font_test) echo "$assets/fonts" ;;
+    dan_test | note_kinds_test | online_test | practice_test | scan_test | settings_test) echo "$dir" ;;
+    curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
+    *) echo ;;
+  esac
+}
+
+run() {
+  local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
+  name=$(basename "${source%.*}")
+  dir=$out/$name.dir
+  log=$out/$name.log
+  args=$(arguments "$name") || { echo "skipped $name"; return 0; }
+  compile "$source" "$out/obj/$name.o" > "$log" 2>&1 || { echo "FAILED  $name (compile): $log"; return 1; }
+  # A test that includes a source for its statics brings that one along, and a fake of the network its own.
+  for s in "${sources[@]}"; do
+    grep -qs "/src/$(basename "$s") \|/src/$(basename "$s")\$" "$out/obj/$name.d" && continue
+    [[ $name == online_test && $s == */net_none.cpp ]] && continue
+    objects+=("$out/obj/$(basename "$s").o")
+  done
+  if [[ $name == online_test ]]; then
+    compile "$src/net_crypto.cpp" "$out/obj/net_crypto.cpp.o" || { echo "FAILED  $name (net_crypto)"; return 1; }
+    objects+=("$out/obj/net_crypto.cpp.o")
+    [[ $(uname) == Darwin ]] || libraries+=(-lcrypto)
+  fi
+  g++ "${flags[@]}" "$out/obj/$name.o" "${objects[@]}" "${libraries[@]}" -o "$out/$name" >> "$log" 2>&1 ||
+    { echo "FAILED  $name (link): $log"; return 1; }
+  rm -rf "$dir"; mkdir -p "$dir"
+  # shellcheck disable=SC2086
+  if "$out/$name" $args >> "$log" 2>&1; then echo "ok      $name"; else echo "FAILED  $name: $log"; tail -5 "$log"; return 1; fi
+}
+
+tests=()
+if (($#)); then
+  for n in "$@"; do
+    for f in "$root/port/app/tests/${n%_test}_test.c" "$root/port/app/tests/${n%_test}_test.cpp"; do [[ -f $f ]] && tests+=("$f"); done
+  done
+else
+  tests=("$root"/port/app/tests/*_test.c "$root"/port/app/tests/*_test.cpp)
+fi
+((${#tests[@]})) || { echo "test: no such test" >&2; exit 1; }
+for t in "${tests[@]}"; do limit; { run "$t" || touch "$out/failed"; } & done
+wait
+[[ ! -e $out/failed ]]

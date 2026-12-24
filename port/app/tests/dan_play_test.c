@@ -106,7 +106,7 @@ static void choose(void) {
   point_at(DAN_CHOICE_YES);
 }
 
-static void select(void) {
+static void choose_dan(void) {
   open_select(1);
   WANT(g.dan->pages.pages[DAN_PAGE_LOCAL].count, 2);
   CHECK(!g.dan->music);
@@ -392,7 +392,7 @@ int main(int argc, char** argv) {
   pictures_at_once();
   game_init(&g, songs, scores, NULL, cb);
   g.music_over = 1;
-  select();
+  choose_dan();
   pass();
   passed_result();
   failed();
