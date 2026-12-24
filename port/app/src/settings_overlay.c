@@ -7,6 +7,7 @@
 #include "draw.h"
 #include "game.h"
 #include "keyscheme.h"
+#include "lang.h"
 #include "online.h"
 #include "pad_diagram.h"
 #include "text.h"
@@ -19,7 +20,7 @@ enum {
   ID_FPS_COUNTER, ID_CHARA_3D, ID_PICTURE, ID_LYRICS,
   ID_SERVER_LINE, ID_SIGN_OUT, ID_REFRESH_LIST, ID_REFRESH_LOGIN,
   ID_SPEED, ID_VANISH, ID_INVERSE, ID_RANDOM, ID_NEIRO,
-  ID_TABLE_COURSES, ID_TABLE_SCOPE, ID_TIMING_DISPLAY, ID_JUDGE_COUNTER, ID_PRACTICE_REVIEW,
+  ID_TABLE_COURSES, ID_TABLE_SCOPE, ID_TIMING_DISPLAY, ID_JUDGE_COUNTER, ID_PRACTICE_REVIEW, ID_LANGUAGE,
   ID_SCHEME = 30,  // and the SCHEME_*
   ID_VOLUME = 40,  // and the VOLUME_* on top
   ID_KEY = 50,     // and the KEY_*
@@ -27,31 +28,31 @@ enum {
 };
 
 static const int PAGE_ORDER[PAGES] = {PAGE_CONTROLS, PAGE_SCHEME, PAGE_PLAY, PAGE_DISPLAY, PAGE_SOUND, PAGE_ACCOUNTS, PAGE_PERSONAL, PAGE_SIDEBAR};
-static const char* const PAGE_TITLES[PAGES] = {"按键", "演奏", "画面", "声音", "账号", "个性化设置", "侧栏", "操作类型"};
+static const char* const PAGE_TITLES[PAGES] = {N_("按键"), N_("演奏"), N_("画面"), N_("声音"), N_("账号"), N_("个性化设置"), N_("侧栏"), N_("操作类型")};
 static const char* const PAGE_SUBTITLES[PAGES] = {
-    "演奏时的按键与摇杆", "偏移、判定与触屏", "帧率显示、咚酱与背景", "音量", "加入时登录；这里可以退出登录",
-    "可以跟随账号的设置在本机的默认值", "选择要在侧栏中显示的分类。", "按键与摇杆各敲哪一面，一次选好"};
+    N_("演奏时的按键与摇杆"), N_("偏移、判定与触屏"), N_("语言、帧率显示、咚酱与背景"), N_("音量"), N_("加入时登录；这里可以退出登录"),
+    N_("可以跟随账号的设置在本机的默认值"), N_("选择要在侧栏中显示的分类。"), N_("按键与摇杆各敲哪一面，一次选好")};
 
-static const char* const LAYOUTS[2] = {"中央", "左右两侧"};
-static const char* const LINES[3] = {"自动", "源站", "中国大陆"};
-static const char* const RANDOMS[3] = {"关", "随性", "乱来"};
-static const char* const COURSES[6] = {"魔王 + 里魔王", "简单", "普通", "困难", "魔王", "里魔王"};
-static const char* const SCOPES[2] = {"当前文件夹", "全部歌曲"};
-static const char* const TIMINGS[3] = {"良 + 可", "可", "关"};
-static const char* const JUDGES[3] = {"良", "可", "不可"};
+static const char* const LAYOUTS[2] = {N_("中央"), N_("左右两侧")};
+static const char* const LINES[3] = {NC_("line", "自动"), N_("源站"), N_("中国大陆")};
+static const char* const RANDOMS[3] = {NC_("setting", "关"), N_("随性"), N_("乱来")};
+static const char* const COURSES[6] = {N_("魔王 + 里魔王"), N_("简单"), N_("普通"), N_("困难"), N_("魔王"), N_("里魔王")};
+static const char* const SCOPES[2] = {N_("当前文件夹"), N_("全部歌曲")};
+static const char* const TIMINGS[3] = {N_("良 + 可"), N_("可"), NC_("setting", "关")};
+static const char* const JUDGES[3] = {N_("良"), N_("可"), N_("不可")};
 static const char* const SPEEDS[22] = {"0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0", "1.1",
                                        "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9", "2.0", "3.0", "4.0"};
 static const char* const NEIROS[NEIRO_SETS + 1] = {
-    "太鼓", "祭典", "猫狗", "豪华太鼓", "架子鼓", "铃鼓", "和田咚", "拍手", "康加鼓", "8 比特太鼓", "嘿哟",
-    "机械咚", "船梨精", "说唱", "细贝先生", "朱美酱", "合成鼓", "手里剑", "气泡膜", "电吉他", "鱼", "静音"};
-static const char* const KEY_NAMES[KEYS] = {"左咚", "右咚", "左咔", "右咔", "暂停", "重新开始"};
+    N_("太鼓"), N_("祭典"), N_("猫狗"), N_("豪华太鼓"), N_("架子鼓"), N_("铃鼓"), N_("和田咚"), N_("拍手"), N_("康加鼓"), N_("8 比特太鼓"), N_("嘿哟"),
+    N_("机械咚"), N_("船梨精"), N_("说唱"), N_("细贝先生"), N_("朱美酱"), N_("合成鼓"), N_("手里剑"), N_("气泡膜"), N_("电吉他"), N_("鱼"), N_("静音")};
+static const char* const KEY_NAMES[KEYS] = {N_("左咚"), N_("右咚"), N_("左咔"), N_("右咔"), NC_("key", "暂停"), NC_("key", "重新开始")};
 enum { ALL_BUTTONS = 20, FIRST_STICK = 12 };  // of OTPV_BTN_*
 static const char* const BUTTONS[ALL_BUTTONS] = {
     "←", "→", "↑", "↓", "○", "×", "□", "△", "L", "R", "START", "SELECT",
-    "左摇杆 ←", "左摇杆 →", "左摇杆 ↑", "左摇杆 ↓", "右摇杆 ←", "右摇杆 →", "右摇杆 ↑", "右摇杆 ↓"};
+    N_("左摇杆 ←"), N_("左摇杆 →"), N_("左摇杆 ↑"), N_("左摇杆 ↓"), N_("右摇杆 ←"), N_("右摇杆 →"), N_("右摇杆 ↑"), N_("右摇杆 ↓")};
 _Static_assert(1u << ALL_BUTTONS == OTPV_BTN_ALL + 1u && 1u << FIRST_STICK == OTPV_BTN_LS_LEFT, "a button without a name");
 
-const char* settings_neiro_name(int set) { return NEIROS[set < 0 || set > NEIRO_SETS ? NEIRO_SETS : set]; }
+const char* settings_neiro_name(int set) { return tr(NEIROS[set < 0 || set > NEIRO_SETS ? NEIRO_SETS : set]); }
 
 static int adjustable(const SettingRow* r) { return r->kind == SETTING_CHOICE || r->kind == SETTING_NUMBER || r->kind == SETTING_SLIDER; }
 static int speed_of(int choice) { return choice < 20 ? choice + 1 : choice == 20 ? 30 : 40; }
@@ -79,6 +80,7 @@ static int* place_of(OtpvSettings* s, int id) {
     case ID_TIMING_DISPLAY: return &s->timing_display;
     case ID_JUDGE_COUNTER: return &s->judge_counter;
     case ID_PRACTICE_REVIEW: return &s->practice_review;
+    case ID_LANGUAGE: return &s->language;
     default: return id >= ID_VOLUME && id < ID_VOLUME + VOLUMES ? &s->volume[id - ID_VOLUME] : NULL;
   }
 }
@@ -91,6 +93,7 @@ static int get(const OtpvSettings* s, const SettingRow* r) {
   }
   if (r->id == ID_NEIRO) return s->neiro < 0 ? NEIRO_SETS : s->neiro;
   if (r->kind == SETTING_SCHEME) return keyscheme_of(s->keys) == r->id - ID_SCHEME;
+  if (r->id == ID_LANGUAGE) return (int)lang_now();  // also of a player who has not picked one
   if (r->id >= ID_SHOW) return !(s->hidden_pages >> (r->id - ID_SHOW) & 1);
   const int* at = place_of((OtpvSettings*)s, r->id);
   return at ? *at : 0;
@@ -102,15 +105,18 @@ static void set(OtpvSettings* s, const SettingRow* r, int value) {
   else if (r->id >= ID_SHOW) s->hidden_pages = (s->hidden_pages & ~(1 << (r->id - ID_SHOW))) | !value << (r->id - ID_SHOW);
   else if (r->id >= ID_JUDGE_GOOD && r->id <= ID_JUDGE_BAD) settings_set_judge(s, r->id - ID_JUDGE_GOOD, value);
   else if (place_of(s, r->id)) *place_of(s, r->id) = value;
+  if (r->id == ID_LANGUAGE) lang_choose(value);
 }
 
 static int clamp(const SettingRow* r, int value) { return value < r->least ? r->least : value > r->most ? r->most : value; }
 static int step(const SettingRow* r, int value, int delta) { return clamp(r, value + delta * r->step); }
 
+static const char* option(const SettingRow* r, int i) { return trc(r->options[i]); }
+
 static void format(const SettingRow* r, int value, char* out, size_t room) {
-  if (r->options) snprintf(out, room, "%s", r->options[clamp(r, value)]);
+  if (r->options) snprintf(out, room, "%s", option(r, clamp(r, value)));
   else if (r->id == ID_AUDIO_OFFSET || r->id == ID_JUDGE_OFFSET) snprintf(out, room, value > 0 ? "+%d ms" : "%d ms", value);
-  else if (r->id == ID_INPUT_DELAY && !value) snprintf(out, room, "关");
+  else if (r->id == ID_INPUT_DELAY && !value) snprintf(out, room, "%s", TRC("setting", "关"));
   else if (r->kind == SETTING_SLIDER) snprintf(out, room, "%d%%", value);
   else snprintf(out, room, "%d ms", value);
 }
@@ -144,60 +150,60 @@ static void build_schemes(SettingsOverlay* o, const OtpvSettings* s) {
 }
 
 static void build_play(SettingsOverlay* o, const OtpvSettings* s) {
-  static const char* const ORDER[3] = {"调到超过可时，可也会一起调大。", "保持在良与不可之间，会带动它们一起移动。",
-                                       "超出此范围的击打不计。调到小于可时，可也会一起调小。"};
-  static const char* const WINDOWS[3] = {"良判定范围", "可判定范围", "不可判定范围"};
+  static const char* const ORDER[3] = {N_("调到超过可时，可也会一起调大。"), N_("保持在良与不可之间，会带动它们一起移动。"),
+                                       N_("超出此范围的击打不计。调到小于可时，可也会一起调小。")};
+  static const char* const WINDOWS[3] = {N_("良判定范围"), N_("可判定范围"), N_("不可判定范围")};
   static const int STANDARD[3] = {25, 75, 108};
-  add_number(o, SETTING_NUMBER, ID_AUDIO_OFFSET, "偏移", "偏移 A（音频）", "相对音乐移动谱面。负数：提前；正数：推迟。", -9999, 9999, 1, 0);
-  add_number(o, SETTING_NUMBER, ID_JUDGE_OFFSET, NULL, "偏移 B（判定）", "只移动判定范围。负数：提前；正数：推迟。", -9999, 9999, 1, 0);
-  add(o, SETTING_TOGGLE, ID_JUDGE_CUSTOM, NULL, "自定义判定范围",
-      "所有难度和模式都使用自定义的良/可/不可判定范围。关：各难度的标准范围。开启期间不保存也不上传成绩。");
+  add_number(o, SETTING_NUMBER, ID_AUDIO_OFFSET, tr("偏移"), tr("偏移 A（音频）"), tr("相对音乐移动谱面。负数：提前；正数：推迟。"), -9999, 9999, 1, 0);
+  add_number(o, SETTING_NUMBER, ID_JUDGE_OFFSET, NULL, tr("偏移 B（判定）"), tr("只移动判定范围。负数：提前；正数：推迟。"), -9999, 9999, 1, 0);
+  add(o, SETTING_TOGGLE, ID_JUDGE_CUSTOM, NULL, tr("自定义判定范围"),
+      tr("所有难度和模式都使用自定义的良/可/不可判定范围。关：各难度的标准范围。开启期间不保存也不上传成绩。"));
   for (int w = 0; w < 3 && s->judge_custom; ++w)
-    add_number(o, SETTING_NUMBER, ID_JUDGE_GOOD + w, NULL, WINDOWS[w],
-               SAY("距离音符前后不超过这么多毫秒的击打判为%s。%s", JUDGES[w], ORDER[w]), 1, 300, 1, STANDARD[w]);
-  add_number(o, SETTING_NUMBER, ID_INPUT_DELAY, "输入", "输入延迟", "像街机一样，在判定、声音和效果之前延迟击鼓输入。", 0, 100, 1, 0);
-  add(o, SETTING_TOGGLE, ID_DRUM_PAD, "触屏", "单人游玩触屏鼓", "在单人模式中显示触屏鼓，可以用触摸和点击敲击。");
-  add_options(o, SETTING_CHOICE, ID_DRUM_PAD_SIDES, NULL, "触屏鼓布局",
-              "中央：屏幕底部中间一面鼓。左右两侧：屏幕底部两角各一面鼓，宽屏上双手拇指更容易够到。鼓面内是咚，鼓面外是咔。", LAYOUTS, 2);
-  add_number(o, SETTING_SLIDER, ID_DRUM_PAD_SIZE, NULL, "触屏鼓大小", "触屏鼓的大小。100% 是原始大小，以鼓心为中心放大或缩小。", 50, 150, 5, 100);
+    add_number(o, SETTING_NUMBER, ID_JUDGE_GOOD + w, NULL, tr(WINDOWS[w]),
+               SAY(tr("距离音符前后不超过这么多毫秒的击打判为%s。%s"), tr(JUDGES[w]), tr(ORDER[w])), 1, 300, 1, STANDARD[w]);
+  add_number(o, SETTING_NUMBER, ID_INPUT_DELAY, tr("输入"), tr("输入延迟"), tr("像街机一样，在判定、声音和效果之前延迟击鼓输入。"), 0, 100, 1, 0);
+  add(o, SETTING_TOGGLE, ID_DRUM_PAD, tr("触屏"), tr("单人游玩触屏鼓"), tr("在单人模式中显示触屏鼓，可以用触摸和点击敲击。"));
+  add_options(o, SETTING_CHOICE, ID_DRUM_PAD_SIDES, NULL, tr("触屏鼓布局"),
+              tr("中央：屏幕底部中间一面鼓。左右两侧：屏幕底部两角各一面鼓，宽屏上双手拇指更容易够到。鼓面内是咚，鼓面外是咔。"), LAYOUTS, 2);
+  add_number(o, SETTING_SLIDER, ID_DRUM_PAD_SIZE, NULL, tr("触屏鼓大小"), tr("触屏鼓的大小。100% 是原始大小，以鼓心为中心放大或缩小。"), 50, 150, 5, 100);
 }
 
 static void build_accounts(SettingsOverlay* o) {
-  const char* const line = online_enabled() ? LINES[online_line()] : "离线";
-  add(o, SETTING_ACTION, ID_SIGN_OUT, "1P", "退出登录", "退出 1P 的登录，并把该账号从本机移除。");
-  add_options(o, SETTING_LIST, ID_SERVER_LINE, "服务器", "服务器线路",
-              SAY("连接 OurTaikoNET 时使用的地址，「自动」会按所在地区选择。当前使用：%s", line), LINES, 3);
-  add(o, SETTING_ACTION, ID_REFRESH_LIST, NULL, "刷新歌曲列表", "重新加载内置服务器的歌曲列表。");
-  add(o, SETTING_ACTION, ID_REFRESH_LOGIN, NULL, "刷新登录", "检查账号并重新登录内置服务器。");
+  const char* const line = online_enabled() ? trc(LINES[online_line()]) : tr("离线");
+  add(o, SETTING_ACTION, ID_SIGN_OUT, "1P", tr("退出登录"), tr("退出 1P 的登录，并把该账号从本机移除。"));
+  add_options(o, SETTING_LIST, ID_SERVER_LINE, tr("服务器"), tr("服务器线路"),
+              SAY(tr("连接 OurTaikoNET 时使用的地址，「自动」会按所在地区选择。当前使用：%s"), line), LINES, 3);
+  add(o, SETTING_ACTION, ID_REFRESH_LIST, NULL, tr("刷新歌曲列表"), tr("重新加载内置服务器的歌曲列表。"));
+  add(o, SETTING_ACTION, ID_REFRESH_LOGIN, NULL, tr("刷新登录"), tr("检查账号并重新登录内置服务器。"));
 }
 
 static void build_personal(SettingsOverlay* o) {
-  static const char OPTION[] = "本机每首歌开始时使用的%s。已登录的玩家在网站上有自己的设置时以它为准，在演奏选项面板里的改动只对当前这首歌有效。";
-  add_options(o, SETTING_LIST, ID_SPEED, "默认演奏选项", "速度", SAY(OPTION, "速度"), SPEEDS, 22);
-  add(o, SETTING_TOGGLE, ID_VANISH, NULL, "隐身", SAY(OPTION, "隐身"));
-  add(o, SETTING_TOGGLE, ID_INVERSE, NULL, "反转", SAY(OPTION, "反转"));
-  add_options(o, SETTING_CHOICE, ID_RANDOM, NULL, "随机", SAY(OPTION, "随机"), RANDOMS, 3);
-  add_options(o, SETTING_LIST, ID_NEIRO, NULL, "音色", SAY(OPTION, "音色"), NEIROS, NEIRO_SETS + 1);
-  add_options(o, SETTING_LIST, ID_TABLE_COURSES, "成绩统计板", "统计难度",
-              "选择本机选曲界面的成绩统计板统计哪个难度。已登录的玩家在网站上有自己的设置时以它为准。它显示统计范围内，最好成绩达到各个评价和各种王冠的谱面数。",
+  const char* const every = tr("本机每首歌开始时使用的%s。已登录的玩家在网站上有自己的设置时以它为准，在演奏选项面板里的改动只对当前这首歌有效。");
+  add_options(o, SETTING_LIST, ID_SPEED, tr("默认演奏选项"), tr("速度"), SAY(every, tr("速度")), SPEEDS, 22);
+  add(o, SETTING_TOGGLE, ID_VANISH, NULL, tr("隐身"), SAY(every, tr("隐身")));
+  add(o, SETTING_TOGGLE, ID_INVERSE, NULL, tr("反转"), SAY(every, tr("反转")));
+  add_options(o, SETTING_CHOICE, ID_RANDOM, NULL, tr("随机"), SAY(every, tr("随机")), RANDOMS, 3);
+  add_options(o, SETTING_LIST, ID_NEIRO, NULL, tr("音色"), SAY(every, tr("音色")), NEIROS, NEIRO_SETS + 1);
+  add_options(o, SETTING_LIST, ID_TABLE_COURSES, tr("成绩统计板"), tr("统计难度"),
+              tr("选择本机选曲界面的成绩统计板统计哪个难度。已登录的玩家在网站上有自己的设置时以它为准。它显示统计范围内，最好成绩达到各个评价和各种王冠的谱面数。"),
               COURSES, 6);
-  add_options(o, SETTING_CHOICE, ID_TABLE_SCOPE, NULL, "统计范围",
-              "选择本机选曲界面的成绩统计板只统计当前文件夹（包括其中的子文件夹），还是无论打开哪个文件夹都统计全部歌曲。已登录的玩家在网站上有自己的设置时以它为准。",
+  add_options(o, SETTING_CHOICE, ID_TABLE_SCOPE, NULL, tr("统计范围"),
+              tr("选择本机选曲界面的成绩统计板只统计当前文件夹（包括其中的子文件夹），还是无论打开哪个文件夹都统计全部歌曲。已登录的玩家在网站上有自己的设置时以它为准。"),
               SCOPES, 2);
-  add_options(o, SETTING_CHOICE, ID_TIMING_DISPLAY, "击打反馈", "偏差显示",
-              "选择哪些击打在轨道旁显示早（蓝）或晚（红）了多少毫秒。不可从不显示。", TIMINGS, 3);
-  add(o, SETTING_TOGGLE, ID_JUDGE_COUNTER, NULL, "判定统计", "演奏时在轨道旁显示良、可、不可、连打数和良率。练习模式自己的统计面板始终显示。");
-  add(o, SETTING_TOGGLE, ID_PRACTICE_REVIEW, "练习", "练习偏差回顾", "回看暂停或结束的练习时，显示每个音符的偏差和漏打标记。");
+  add_options(o, SETTING_CHOICE, ID_TIMING_DISPLAY, tr("击打反馈"), tr("偏差显示"),
+              tr("选择哪些击打在轨道旁显示早（蓝）或晚（红）了多少毫秒。不可从不显示。"), TIMINGS, 3);
+  add(o, SETTING_TOGGLE, ID_JUDGE_COUNTER, NULL, tr("判定统计"), tr("演奏时在轨道旁显示良、可、不可、连打数和良率。练习模式自己的统计面板始终显示。"));
+  add(o, SETTING_TOGGLE, ID_PRACTICE_REVIEW, tr("练习"), tr("练习偏差回顾"), tr("回看暂停或结束的练习时，显示每个音符的偏差和漏打标记。"));
 }
 
 static void build_sound(SettingsOverlay* o) {
-  static const char* const LABELS[VOLUMES] = {"总音量", "BGM", "歌曲", "太鼓", "音效", "语音"};
+  static const char* const LABELS[VOLUMES] = {N_("总音量"), "BGM", N_("歌曲"), NC_("volume", "太鼓"), N_("音效"), N_("语音")};
   static const char* const TEXTS[VOLUMES] = {
-      "整体音量。0% 为静音。", "菜单和成绩画面的音乐。0% 为静音。", "演奏中的歌曲和歌曲试听。0% 为静音。",
-      "演奏中的咚和咔。调整时会播放一声咚。0% 为静音。", "菜单操作音、气球破裂和成绩画面的音效。0% 为静音。",
-      "开始画面、选曲、连击和成绩画面的语音。0% 为静音。"};
+      N_("整体音量。0% 为静音。"), N_("菜单和成绩画面的音乐。0% 为静音。"), N_("演奏中的歌曲和歌曲试听。0% 为静音。"),
+      N_("演奏中的咚和咔。调整时会播放一声咚。0% 为静音。"), N_("菜单操作音、气球破裂和成绩画面的音效。0% 为静音。"),
+      N_("开始画面、选曲、连击和成绩画面的语音。0% 为静音。")};
   for (int i = 0; i < VOLUMES; ++i)
-    add_number(o, SETTING_SLIDER, ID_VOLUME + i, i ? NULL : "音量", LABELS[i], TEXTS[i], 0, 200, 5, 100);
+    add_number(o, SETTING_SLIDER, ID_VOLUME + i, i ? NULL : tr("音量"), trc(LABELS[i]), tr(TEXTS[i]), 0, 200, 5, 100);
 }
 
 static int page_of(const SettingsOverlay* o) { return o->page < o->page_count ? o->pages[o->page] : -1; }
@@ -230,15 +236,17 @@ static void refresh(SettingsOverlay* o, OtpvSettings* s) {
   switch (now) {
     case PAGE_CONTROLS:
       for (int i = 0; i < KEYS; ++i)
-        add(o, SETTING_KEYS, ID_KEY + i, i == 0 ? "1P 太鼓" : i == KEY_PAUSE ? "菜单" : NULL, KEY_NAMES[i], "已绑定到其他操作的按键会移到这里。");
+        add(o, SETTING_KEYS, ID_KEY + i, i == 0 ? tr("1P 太鼓") : i == KEY_PAUSE ? tr("菜单") : NULL, trc(KEY_NAMES[i]), tr("已绑定到其他操作的按键会移到这里。"));
       break;
     case PAGE_SCHEME: build_schemes(o, s); break;
     case PAGE_PLAY: build_play(o, s); break;
     case PAGE_DISPLAY:
-      add(o, SETTING_TOGGLE, ID_FPS_COUNTER, "渲染", "帧率显示", "在画面角落显示帧率。");
-      add(o, SETTING_TOGGLE, ID_CHARA_3D, NULL, "3D 咚酱", "在轨道旁、选曲、入场和结算画面显示 3D 咚酱。换装请到 net.ourtaiko.org。");
-      add(o, SETTING_TOGGLE, ID_PICTURE, "背景", "背景图片", "用谱面的背景图片（BGIMAGE）代替舞台。");
-      add(o, SETTING_TOGGLE, ID_LYRICS, "歌词", "歌词", "谱面指定了歌词文件（LYRICS：.lrc、.srt、.vtt、.ass）时显示歌词。");
+      // Upstream's General page has it, whose other rows the console has nothing behind.
+      add_options(o, SETTING_LIST, ID_LANGUAGE, tr("语言"), tr("系统语言"), tr("菜单、提示以及歌名和副标题的语言。没有翻译的歌曲显示原标题。"), LANG_NAMES, LANGUAGES);
+      add(o, SETTING_TOGGLE, ID_FPS_COUNTER, tr("渲染"), tr("帧率显示"), tr("在画面角落显示帧率。"));
+      add(o, SETTING_TOGGLE, ID_CHARA_3D, NULL, tr("3D 咚酱"), tr("在轨道旁、选曲、入场和结算画面显示 3D 咚酱。换装请到 net.ourtaiko.org。"));
+      add(o, SETTING_TOGGLE, ID_PICTURE, tr("背景"), tr("背景图片"), tr("用谱面的背景图片（BGIMAGE）代替舞台。"));
+      add(o, SETTING_TOGGLE, ID_LYRICS, tr("歌词"), tr("歌词"), tr("谱面指定了歌词文件（LYRICS：.lrc、.srt、.vtt、.ass）时显示歌词。"));
       break;
     case PAGE_SOUND: build_sound(o); break;
     case PAGE_ACCOUNTS: build_accounts(o); break;
@@ -246,7 +254,7 @@ static void refresh(SettingsOverlay* o, OtpvSettings* s) {
     case PAGE_SIDEBAR:
       for (int i = 0; i < PAGES; ++i) {
         const int shown = PAGE_ORDER[i];
-        if (shown != PAGE_SIDEBAR) add(o, SETTING_TOGGLE, ID_SHOW + shown, i ? NULL : "显示的分类", PAGE_TITLES[shown], PAGE_SUBTITLES[shown]);
+        if (shown != PAGE_SIDEBAR) add(o, SETTING_TOGGLE, ID_SHOW + shown, i ? NULL : tr("显示的分类"), tr(PAGE_TITLES[shown]), tr(PAGE_SUBTITLES[shown]));
       }
       break;
     default: break;
@@ -263,7 +271,7 @@ static void refresh(SettingsOverlay* o, OtpvSettings* s) {
   o->banner[0] = 0;
   if (now == PAGE_PERSONAL && o->who[0])
     snprintf(o->banner, sizeof o->banner,
-             "已登录：1P %s。已登录的玩家使用账号里的设置，建议到 net.ourtaiko.org 的「游戏设置」里修改。本页的设置用于未登录的玩家，以及账号里没有设置的项目。", o->who);
+             tr("已登录：1P %s。已登录的玩家使用账号里的设置，建议到 net.ourtaiko.org 的「游戏设置」里修改。本页的设置用于未登录的玩家，以及账号里没有设置的项目。"), o->who);
   if (o->built != now) o->scroll = o->scroll_to = 0;
   if (o->built != now || !same)  // a row just built is where it belongs
     for (int i = 0; i < SETTINGS_MAX_ROWS; ++i) o->expand[i] = o->height[i] = o->knob[i] = -1;
@@ -301,6 +309,7 @@ static void refresh(SettingsOverlay* o, OtpvSettings* s) {
 #define SECTION_H 48.0f
 #define DIAGRAM_H 300.0f
 #define TEXT_W 760.0f
+#define KEYS_TEXT_W 480.0f  // of a row with buttons
 #define SCHEMES_W 330.0f  // 操作类型: its rows, and beside them the console
 #define SCHEMES_H 600.0f
 #define CONSOLE_X (LIST_X + SCHEMES_W + 24)
@@ -310,6 +319,7 @@ static void refresh(SettingsOverlay* o, OtpvSettings* s) {
 #define OPTION_H 108.0f
 #define OPTION_PITCH (OPTION_H + 12.0f)
 #define CONTROL_R (LIST_X + LIST_W - 27)
+#define SLIDER_X (CONTROL_R - 114 - 18 - 420)
 #define LINE_EM (81.75f / 64.0f)                // the UI face's line height
 #define WRAPPED_EM (LINE_EM - 0.32f)            // WrappedSpacing
 #define BUMP_SEC 0.2f
@@ -342,7 +352,8 @@ static float toward(float dt, float rate) { return 1.0f - expf(-rate * dt); }
 // Chinese ends a line but one that must not stand at the start of the next; a word stays whole.
 static int is_wide(const char* s) { return (unsigned char)*s >= 0xE2; }
 static int no_start(const char* s) {
-  static const char* const MARKS[] = {"，", "。", "：", "；", "）", "」", "、", "？", "！", "”", "…", "·"};
+  static const char* const MARKS[] = {"，", "。", "：", "；", "）", "」", "、", "？", "！", "”", "…", "·",
+                                      "ー", "っ", "ゃ", "ゅ", "ょ", "ッ", "ャ", "ュ", "ョ", "ァ", "ィ", "ェ", "ォ", "々"};  // lang: keep
   for (size_t i = 0; i < sizeof MARKS / sizeof MARKS[0]; ++i)
     if (!strncmp(s, MARKS[i], strlen(MARKS[i]))) return 1;
   return *s == '/' || *s == ',' || *s == '.' || *s == ')' || *s == '%';
@@ -403,9 +414,24 @@ static float wrapped_height(const char* s, float size, float max_w) {
 }
 
 static int row_focused(const SettingsOverlay* o, int i) { return (o->zone == ZONE_ROWS || o->zone == ZONE_ADJUST) && o->row == i; }
+static float choices_width(const SettingRow* r);
+static const char* action_label(const SettingRow* r);
+static const char* action_status(const SettingsOverlay* o, int id);
+// How wide the line under a row's name may be: not under what the row is set with. The Chinese was written to end
+// before it.
+static float text_room(const SettingsOverlay* o, int i) {
+  const SettingRow* r = &o->rows[i];
+  float left = CONTROL_R;
+  if (lang_now() == LANG_ZH) return TEXT_W;
+  if (r->kind == SETTING_KEYS) return KEYS_TEXT_W;
+  if (r->kind == SETTING_CHOICE) left -= choices_width(r);
+  if (r->kind == SETTING_SLIDER) left = SLIDER_X - 26;
+  if (r->kind == SETTING_ACTION) left -= sel_text_width(30, action_label(r)) + 72 + 18 + fminf(520, sel_text_width(28, action_status(o, r->id)));
+  return fminf(TEXT_W, left - 18 - (LIST_X + 36));
+}
 static float row_goal(const SettingsOverlay* o, int i) {
   if (o->rows[i].kind == SETTING_SCHEME) return (SCHEMES_H + ROW_GAP) / (float)o->row_count - ROW_GAP;
-  return row_focused(o, i) ? fmaxf(ROW_H, 78 + wrapped_height(o->rows[i].text, 27, TEXT_W) + 24) : ROW_H;
+  return row_focused(o, i) ? fmaxf(ROW_H, 78 + wrapped_height(o->rows[i].text, 27, text_room(o, i)) + 24) : ROW_H;
 }
 static float banner_height(const SettingsOverlay* o) {
   return o->banner[0] ? fmaxf(84, wrapped_height(o->banner, 28, LIST_W - 60) + 36) : 0;
@@ -466,12 +492,12 @@ static int sheet_count(const SettingsOverlay* o, const OtpvSettings* s, int row)
 static void sheet_option(const SettingsOverlay* o, const OtpvSettings* s, int row, int i, char* out, size_t room) {
   const SettingRow* r = &o->rows[row];
   if (r->kind != SETTING_KEYS) {
-    snprintf(out, room, "%s", r->options[i]);
+    snprintf(out, room, "%s", option(r, i));
     return;
   }
   const int buttons = s->keys[r->id - ID_KEY], bound = bound_count(buttons);
-  if (i && i <= bound) snprintf(out, room, "移除 %s", BUTTONS[bound_button(buttons, i - 1)]);
-  else snprintf(out, room, "%s", !i ? "添加按键" : i == bound + 1 ? "恢复默认" : "全部清除");
+  if (i && i <= bound) snprintf(out, room, tr("移除 %s"), tr(BUTTONS[bound_button(buttons, i - 1)]));
+  else snprintf(out, room, "%s", !i ? tr("添加按键") : i == bound + 1 ? tr("恢复默认") : tr("全部清除"));
 }
 static float sheet_top(const SettingsOverlay* o, int row) { return VIEW_TOP + 102 + wrapped_height(o->rows[row].text, 27, SHEET_W - 72) + 18; }
 static float sheet_view(const SettingsOverlay* o, int row) { return VIEW_BOTTOM - sheet_top(o, row) - 24; }
@@ -481,11 +507,10 @@ static int sheet_open(const SettingsOverlay* o) { return o->zone == ZONE_SHEET |
 static float choice_width(const char* s) { return sel_text_width(30, s) + 60; }
 static float choices_width(const SettingRow* r) {
   float w = 6;
-  for (int i = 0; i <= r->most; ++i) w += choice_width(r->options[i]) + 6;
+  for (int i = 0; i <= r->most; ++i) w += choice_width(option(r, i)) + 6;
   return w;
 }
-static const char* action_label(const SettingRow* r) { return r->id == ID_SIGN_OUT ? "退出登录" : "刷新"; }
-#define SLIDER_X (CONTROL_R - 114 - 18 - 420)
+static const char* action_label(const SettingRow* r) { return r->id == ID_SIGN_OUT ? tr("退出登录") : tr("刷新"); }
 #define LESS_X (CONTROL_R - 84 - 18 - 210 - 18 - 84)
 
 // ---------------------------------------------------------------- SettingsNavigator, SettingsOverlay
@@ -495,7 +520,8 @@ typedef enum { RESULT_NONE, RESULT_MOVED, RESULT_BUMPED, RESULT_ENTERED, RESULT_
 static Result change(SettingsOverlay* o, OtpvSettings* s, int value, Result unchanged) {
   const SettingRow r = o->rows[o->row];
   value = clamp(&r, value);
-  if (value == get(s, &r)) return unchanged;
+  // Picking the language it is already in keeps it, whatever the console's is later.
+  if (value == get(s, &r) && !(r.id == ID_LANGUAGE && s->language == LANG_SYSTEM)) return unchanged;
   set(s, &r, value);
   refresh(o, s);
   return RESULT_CHANGED;
@@ -621,7 +647,7 @@ static Result set_row(SettingsOverlay* o, OtpvSettings* s, int index, int value)
 static void run_action(SettingsOverlay* o, int id) {
   const int task = id == ID_SIGN_OUT ? ONLINE_TASK_SIGN_OUT : id == ID_REFRESH_LIST ? ONLINE_TASK_LIST : ONLINE_TASK_LOGIN;
   if (o->running || !online_begin_task(task)) {
-    snprintf(o->status, sizeof o->status, "%s", online_enabled() ? "上一个请求仍在进行中。" : "联网功能没有启动。");
+    snprintf(o->status, sizeof o->status, "%s", online_enabled() ? tr("上一个请求仍在进行中。") : tr("联网功能没有启动。"));
     return;
   }
   o->running = task;
@@ -837,7 +863,7 @@ int settings_overlay_tap(SettingsOverlay* o, OtpvSettings* s, int x, int y) {
   if (r->kind == SETTING_CHOICE) {
     float left = CONTROL_R - choices_width(r) + 6;
     for (int k = 0; k <= r->most; ++k) {
-      const float w = choice_width(r->options[k]);
+      const float w = choice_width(option(r, k));
       if (panel_hit(x, y, left, middle - 39, w, 78)) return handle(o, s, set_row(o, s, i, k), from);
       left += w + 6;
     }
@@ -1058,7 +1084,7 @@ static void draw_key(float cx, float cy, float size, int button) {
 
 // What an action is bound to, from the right on up to its "+": as large as there is room beside the row's text,
 // and in two lines before they are too small to tell apart.
-#define CAPS_ROOM (LIST_W - 27 - 84 - 36 - 480)
+#define CAPS_ROOM (LIST_W - 27 - 84 - 36 - KEYS_TEXT_W)
 static void draw_caps(int buttons, float right, float cy) {
   int caps[ALL_BUTTONS], count = 0;
   for (int i = 0; i < ALL_BUTTONS; ++i) {
@@ -1096,17 +1122,17 @@ static void draw_caps(int buttons, float right, float cy) {
 
 static void draw_header(const SettingsOverlay* o) {
   const float cy = PANEL_Y + HEADER * 0.5f;
-  const float w = words_left(PANEL_X + 36, cy, 36, 220, INK, "设置");
+  const float w = words_left(PANEL_X + 36, cy, 36, 220, INK, tr("设置"));
   char text[96];
   if (o->page < o->page_count) {
-    snprintf(text, sizeof text, "›  %s", PAGE_TITLES[page_of(o)]);
+    snprintf(text, sizeof text, "›  %s", tr(PAGE_TITLES[page_of(o)]));
     words_left(PANEL_X + 36 + w + 21, cy, 27, 700, SECTION_INK, text);
   }
   const float x = PANEL_R - 36 - 330;
   box(x, cy - 36, 330, 72, 36, OTPV_RGBA(255, 255, 255, 15));
   dot(x + 35.5f, cy, 51, DON_RED);
   words(x + 35.5f, cy, 21, 51, INK, "1P");
-  words_left(x + 76, cy, 25, 238, o->who[0] ? INK : MUTED, o->who[0] ? o->who : "未登录");
+  words_left(x + 76, cy, 25, 238, o->who[0] ? INK : MUTED, o->who[0] ? o->who : tr("未登录"));
   rect(PANEL_X, VIEW_TOP - 1, PANEL_W, 1, LINE_COLOR);
 }
 
@@ -1121,7 +1147,7 @@ static void draw_rail(const SettingsOverlay* o) {
   clip(RAIL_TOP, RAIL_TOP + RAIL_H);
   for (int i = 0; i < o->page_count; ++i) {
     const float y = rail_y(o, i);
-    if (y > RAIL_TOP - RAIL_ITEM && y < RAIL_TOP + RAIL_H) draw_rail_item(y, i == o->page, PAGE_TITLES[o->pages[i]]);
+    if (y > RAIL_TOP - RAIL_ITEM && y < RAIL_TOP + RAIL_H) draw_rail_item(y, i == o->page, tr(PAGE_TITLES[o->pages[i]]));
   }
   for (int i = 0; i < 18; ++i) {  // RailScrollFade
     const uint32_t color = with_alpha(OTPV_RGB(0x0D, 0x14, 0x24), 1.0f - ((float)i + 0.5f) / 18);
@@ -1129,16 +1155,16 @@ static void draw_rail(const SettingsOverlay* o) {
     if (rail_height(o) - RAIL_H - o->rail_scroll > 0.5f) rect(PANEL_X, RAIL_TOP + RAIL_H - 2 * (float)(i + 1), RAIL_W, 2, color);
   }
   gfx_clip_off();
-  draw_rail_item(CLOSE_Y, o->page == o->page_count, "关闭");
+  draw_rail_item(CLOSE_Y, o->page == o->page_count, tr("关闭"));
 }
 
 static const char* action_status(const SettingsOverlay* o, int id) {
   static char text[96];
   const int task = id == ID_SIGN_OUT ? ONLINE_TASK_SIGN_OUT : id == ID_REFRESH_LIST ? ONLINE_TASK_LIST : ONLINE_TASK_LOGIN;
-  if (o->running == task) return "处理中…";
-  if (id != ID_SIGN_OUT) return o->done >> task & 1 ? "完成" : "";
-  if (!o->who[0]) return "未登录";
-  snprintf(text, sizeof text, "已登录：%s", o->who);
+  if (o->running == task) return tr("处理中…");
+  if (id != ID_SIGN_OUT) return o->done >> task & 1 ? tr("完成") : "";
+  if (!o->who[0]) return tr("未登录");
+  snprintf(text, sizeof text, tr("已登录：%s"), o->who);
   return text;
 }
 
@@ -1156,9 +1182,9 @@ static void draw_control(const SettingsOverlay* o, const OtpvSettings* s, int i,
       float x = CONTROL_R - w + 6;
       box(CONTROL_R - w, cy - 45, w, 90, 24, GROOVE);
       for (int k = 0; k <= r->most; ++k) {
-        const float each = choice_width(r->options[k]);
+        const float each = choice_width(option(r, k));
         if (k == value) box(x, cy - 39, each, 78, 21, INK);
-        words(x + each * 0.5f, cy, 30, each, k == value ? DARK : OTPV_RGB(0xB7, 0xC4, 0xDA), r->options[k]);
+        words(x + each * 0.5f, cy, 30, each, k == value ? DARK : OTPV_RGB(0xB7, 0xC4, 0xDA), option(r, k));
         x += each + 6;
       }
       break;
@@ -1190,7 +1216,7 @@ static void draw_control(const SettingsOverlay* o, const OtpvSettings* s, int i,
       box(x, cy - 42, 84, 84, 21, BUTTON);
       words(x + 42, cy, 42, 84, INK, "+");
       if (buttons) draw_caps(buttons, x, cy);
-      else words_right(x - 18, cy, 30, 200, MUTED, "未绑定");
+      else words_right(x - 18, cy, 30, 200, MUTED, tr("未绑定"));
       break;
     }
     case SETTING_ACTION: {
@@ -1221,15 +1247,15 @@ static void draw_diagram(const SettingsOverlay* o, const OtpvSettings* s, float 
   box(LIST_X, top, LIST_W, DIAGRAM_H, 24, ROW_COLOR);
   float x = LIST_X + 36;
   for (int i = 0; i < 3; ++i) {
-    x += words_left(x, top + 44, 30, 200, BANDS[i], JUDGES[i]) + sel_text_width(30, "一") * 0.5f;
+    x += words_left(x, top + 44, 30, 200, BANDS[i], tr(JUDGES[i])) + 30 * 0.5f;
     snprintf(text, sizeof text, "%d ms", (int)round(half[i]));
-    x += words_left(x, top + 44, 30, 200, INK, text) + sel_text_width(30, "一") * 1.5f;
+    x += words_left(x, top + 44, 30, 200, INK, text) + 30 * 1.5f;
   }
   if (offset != 0) {
-    snprintf(text, sizeof text, "偏移 B  %+d ms", now.judge_offset_ms);
+    snprintf(text, sizeof text, tr("偏移 B  %+d ms"), now.judge_offset_ms);
     words_left(x, top + 44, 30, 400, INK, text);
   }
-  words(x0 + w * 0.5f, top + 104 - 22 * LINE_EM * 0.5f, 22, 200, MUTED, "音符");
+  words(x0 + w * 0.5f, top + 104 - 22 * LINE_EM * 0.5f, 22, 200, MUTED, tr("音符"));
   box(x0, y0, w, 90, 10, GROOVE);
   for (int i = 2; i >= 0; --i) {
     const float inset = 12 * (float)(2 - i), from = AXIS(offset - half[i]), to = AXIS(offset + half[i]);
@@ -1239,7 +1265,7 @@ static void draw_diagram(const SettingsOverlay* o, const OtpvSettings* s, float 
     const double ms = range * (i - 2) / 2;
     if (i != 2) rect(AXIS(ms) - 1, y0, 2, 90, OTPV_RGBA(255, 255, 255, 31));
     const int rounded = (int)round(ms);
-    snprintf(text, sizeof text, !i ? "早  %d ms" : i == 4 ? "+%d ms  晚" : rounded > 0 ? "+%d ms" : "%d ms", rounded);
+    snprintf(text, sizeof text, !i ? tr("早  %d ms") : i == 4 ? tr("+%d ms  晚") : rounded > 0 ? "+%d ms" : "%d ms", rounded);
     const float ty = top + 206 + 22 * LINE_EM * 0.5f;
     if (!i) words_left(x0, ty, 22, 260, MUTED, text);
     else if (i == 4) words_right(x0 + w, ty, 22, 260, MUTED, text);
@@ -1247,13 +1273,13 @@ static void draw_diagram(const SettingsOverlay* o, const OtpvSettings* s, float 
   }
   rect(x0 + w * 0.5f - 2, y0 - 10, 4, 110, INK);
   words_left(LIST_X + 36, top + 266, 24, LIST_W - 72, now.judge_custom ? AMBER : MUTED,
-             now.judge_custom ? "所有难度使用自定义判定范围  ·  不保存也不上传成绩" : "魔王与里魔王的标准判定范围。简单和普通更宽：42 / 108 / 125 ms。");
+             now.judge_custom ? tr("所有难度使用自定义判定范围  ·  不保存也不上传成绩") : tr("魔王与里魔王的标准判定范围。简单和普通更宽：42 / 108 / 125 ms。"));
 #undef AXIS
 }
 
 // Beside the schemes' rows: the console, as the one the focus is on has it, or the keys there are.
 static void draw_scheme(const SettingsOverlay* o, const OtpvSettings* s, float top) {
-  static const struct { const char* name; uint32_t color; } FACES[2] = {{"咚", PAD_DIAGRAM_DON}, {"咔", PAD_DIAGRAM_KA}};
+  static const struct { const char* name; uint32_t color; } FACES[2] = {{N_("咚"), PAD_DIAGRAM_DON}, {N_("咔"), PAD_DIAGRAM_KA}};
   const int scheme = o->zone == ZONE_ROWS && o->row < o->row_count ? o->rows[o->row].id - ID_SCHEME : keyscheme_of(s->keys);
   const float cx = CONSOLE_X + CONSOLE_W * 0.5f, x = 2 * roundf((cx - PAD_DIAGRAM_W * 0.5f) * 0.5f), y = 2 * roundf((top + 72) * 0.5f);
   int keys[KEYS] = {0};
@@ -1267,7 +1293,7 @@ static void draw_scheme(const SettingsOverlay* o, const OtpvSettings* s, float t
     const float left = cx + (i ? 15.0f : -195.0f), cy = top + SCHEMES_H - 48;
     box(left - 4, cy - 34, 188, 68, 34, INK);
     box(left, cy - 30, 180, 60, 30, FACES[i].color);
-    words(left + 90, cy, 36, 160, INK, FACES[i].name);
+    words(left + 90, cy, 36, 160, INK, tr(FACES[i].name));
   }
 }
 
@@ -1279,10 +1305,12 @@ static void draw_scheme_row(const SettingsOverlay* o, const OtpvSettings* s, int
   ring_dot(LIST_X + 42, cy, 39, used ? CYAN : SECTION_INK);
   if (used) dot(LIST_X + 42, cy, 18, CYAN);
   text_moving(o->scroll != o->scroll_to || s_grown != 1.0f);
-  words_left(LIST_X + 78, cy, 33, 150, INK, r->label);
+  const float label = words_left(LIST_X + 78, cy, 33, 150, INK, r->label);
   if (r->id != ID_SCHEME + SCHEME_DEFAULT) return;
-  box(LIST_X + SCHEMES_W - 90, cy - 19.5f, 69, 39, 12, BUTTON);
-  words(LIST_X + SCHEMES_W - 55.5f, cy, 24, 63, OTPV_RGB(0xB7, 0xC4, 0xDA), "默认");
+  const char* const usual = tr("默认");
+  const float w = fminf(SCHEMES_W - 21 - 78 - label - 9, fmaxf(69, sel_text_width(24, usual) + 21));  // what the name leaves
+  box(LIST_X + SCHEMES_W - 21 - w, cy - 19.5f, w, 39, 12, BUTTON);
+  words(LIST_X + SCHEMES_W - 21 - w * 0.5f, cy, 24, w - 6, OTPV_RGB(0xB7, 0xC4, 0xDA), usual);
 }
 
 static void draw_row(const SettingsOverlay* o, const OtpvSettings* s, int i, float y) {
@@ -1298,7 +1326,7 @@ static void draw_row(const SettingsOverlay* o, const OtpvSettings* s, int i, flo
   const float seen = clampf((lit - 0.3f) / 0.7f, 0, 1);
   if (seen > 0) {  // cut at the row's edge while it grows
     clip(fmaxf(VIEW_TOP, y), fminf(VIEW_BOTTOM, y + h));
-    paragraph(LIST_X + 36, y + 62 + 16 * e, 27, TEXT_W, with_alpha(OTPV_RGB(0xA9, 0xB8, 0xD1), seen), r->text);
+    paragraph(LIST_X + 36, y + 62 + 16 * e, 27, text_room(o, i), with_alpha(OTPV_RGB(0xA9, 0xB8, 0xD1), seen), r->text);
     clip(VIEW_TOP, VIEW_BOTTOM);
   }
   draw_control(o, s, i, y + h * 0.5f);
@@ -1311,8 +1339,8 @@ static void draw_page(const SettingsOverlay* o, const OtpvSettings* s) {
   const float top = VIEW_TOP - o->scroll;
   clip(VIEW_TOP, VIEW_BOTTOM);
   text_moving(o->scroll != o->scroll_to || s_grown != 1.0f);
-  words_left(LIST_X, top + 36 + 54 * LINE_EM * 0.5f, 54, LIST_W, INK, PAGE_TITLES[page]);
-  words_left(LIST_X, top + 102 + 27 * LINE_EM * 0.5f, 27, LIST_W, MUTED, PAGE_SUBTITLES[page]);
+  words_left(LIST_X, top + 36 + 54 * LINE_EM * 0.5f, 54, LIST_W, INK, tr(PAGE_TITLES[page]));
+  words_left(LIST_X, top + 102 + 27 * LINE_EM * 0.5f, 27, LIST_W, MUTED, tr(PAGE_SUBTITLES[page]));
   if (o->banner[0]) {
     const float h = banner_height(o), text = wrapped_height(o->banner, 28, LIST_W - 60);
     box(LIST_X, top + 168, LIST_W, h, 24, OTPV_RGBA(255, 255, 255, 13));
@@ -1358,28 +1386,33 @@ static void scheme_hint(const OtpvSettings* s, const SettingRow* r, char* out, s
   const int scheme = r->id - ID_SCHEME, used = get(s, r);
   const int pause = keyscheme_takes(s, scheme, KEY_PAUSE) != 0, restart = keyscheme_takes(s, scheme, KEY_RESTART) != 0;
   if (pause || restart)
-    snprintf(out, room, "%s  ·  %s%s%s%s的按键，换回原来的类型即恢复", r->label, used ? "正在使用，占用了" : "按 ○ 使用，会占用",
-             pause ? "「暂停」" : "", pause && restart ? "和" : "", restart ? "「重新开始」" : "");
+    snprintf(out, room, "%s  ·  %s", r->label,
+             !used ? (!restart ? tr("按 ○ 使用，会占用「暂停」的按键，换回原来的类型即恢复")
+                      : !pause ? tr("按 ○ 使用，会占用「重新开始」的按键，换回原来的类型即恢复")
+                               : tr("按 ○ 使用，会占用「暂停」和「重新开始」的按键，换回原来的类型即恢复"))
+             : !restart ? tr("正在使用，占用了「暂停」的按键，换回原来的类型即恢复")
+             : !pause   ? tr("正在使用，占用了「重新开始」的按键，换回原来的类型即恢复")
+                        : tr("正在使用，占用了「暂停」和「重新开始」的按键，换回原来的类型即恢复"));
   else
-    snprintf(out, room, "%s  ·  %s", r->label, used ? "正在使用，可在「按键」中逐个更改"
-             : scheme == SCHEME_CUSTOM ? "按 ○ 使用，六项操作都恢复为自己的按键" : "按 ○ 使用，会替换「按键」中的咚和咔");
+    snprintf(out, room, "%s  ·  %s", r->label, used ? tr("正在使用，可在「按键」中逐个更改")
+             : scheme == SCHEME_CUSTOM ? tr("按 ○ 使用，六项操作都恢复为自己的按键") : tr("按 ○ 使用，会替换「按键」中的咚和咔"));
 }
 
 static void draw_footer(const SettingsOverlay* o, const OtpvSettings* s) {
   const float top = PANEL_B - FOOTER;
   const SettingRow* r = o->row < o->row_count ? &o->rows[o->row] : NULL;
-  char hint[256] = "", usual[32];
+  char hint[400] = "", usual[32];
   if (o->status[0]) {
     snprintf(hint, sizeof hint, "%s", o->status);
   } else if (o->zone == ZONE_RAIL) {
-    snprintf(hint, sizeof hint, "%s", o->page < o->page_count ? PAGE_SUBTITLES[page_of(o)] : "关闭设置");
+    snprintf(hint, sizeof hint, "%s", o->page < o->page_count ? tr(PAGE_SUBTITLES[page_of(o)]) : tr("关闭设置"));
   } else if (o->zone == ZONE_ADJUST) {
-    snprintf(hint, sizeof hint, "%s  ·  方向键调整，○ 确定，× 取消", r->label);
+    snprintf(hint, sizeof hint, tr("%s  ·  方向键调整，○ 确定，× 取消"), r->label);
   } else if (r && (r->kind == SETTING_NUMBER || r->kind == SETTING_SLIDER)) {
     format(r, r->usual, usual, sizeof usual);
-    snprintf(hint, sizeof hint, "%s  ·  默认 %s  ·  步长 %d%s", r->label, usual, r->step, r->kind == SETTING_SLIDER ? "%" : " ms");
+    snprintf(hint, sizeof hint, tr("%s  ·  默认 %s  ·  步长 %d%s"), r->label, usual, r->step, r->kind == SETTING_SLIDER ? "%" : " ms");
   } else if (r && r->kind == SETTING_KEYS) {
-    snprintf(hint, sizeof hint, "%s  ·  %s", r->label, r->id == ID_KEY + KEY_PAUSE ? "未绑定时按 START 也会暂停" : "只在演奏时起作用，菜单的按键不变");
+    snprintf(hint, sizeof hint, "%s  ·  %s", r->label, r->id == ID_KEY + KEY_PAUSE ? tr("未绑定时按 START 也会暂停") : tr("只在演奏时起作用，菜单的按键不变"));
   } else if (r && r->kind == SETTING_SCHEME) {
     scheme_hint(s, r, hint, sizeof hint);
   } else if (r) {
@@ -1388,17 +1421,17 @@ static void draw_footer(const SettingsOverlay* o, const OtpvSettings* s) {
   rect(PANEL_X, top, PANEL_W, FOOTER, OTPV_RGBA(8, 13, 26, 140));
   rect(PANEL_X, top, PANEL_W, 1, LINE_COLOR);
   words_left(PANEL_X + 36, top + FOOTER * 0.5f, 27, PANEL_W - 36 - 760, MUTED, hint);
-  const char* don = o->zone == ZONE_RAIL     ? (o->page == o->page_count ? "关闭" : "打开")
-                    : o->zone == ZONE_ADJUST ? "确定"
-                    : o->zone == ZONE_SHEET || !r ? "选择"
-                    : r->kind == SETTING_TOGGLE   ? "切换"
-                    : adjustable(r)               ? "调整"
-                    : r->kind == SETTING_ACTION   ? "执行"
-                    : r->kind == SETTING_SCHEME   ? "使用" : "选择";
+  const char* don = o->zone == ZONE_RAIL     ? (o->page == o->page_count ? tr("关闭") : tr("打开"))
+                    : o->zone == ZONE_ADJUST ? TRC("setting", "确定")
+                    : o->zone == ZONE_SHEET || !r ? TRC("setting", "选择")
+                    : r->kind == SETTING_TOGGLE   ? TRC("setting", "切换")
+                    : adjustable(r)               ? tr("调整")
+                    : r->kind == SETTING_ACTION   ? tr("执行")
+                    : r->kind == SETTING_SCHEME   ? tr("使用") : TRC("setting", "选择");
   float x = PANEL_R - 36;
-  x = draw_hint(x, "返回", 5, -1);
+  x = draw_hint(x, tr("返回"), 5, -1);
   x = draw_hint(x, don, 4, -1);
-  draw_hint(x, "移动", 2, 3);
+  draw_hint(x, tr("移动"), 2, 3);
 }
 
 static void draw_sheet(const SettingsOverlay* o, const OtpvSettings* s) {
@@ -1459,9 +1492,9 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
     char text[96];
     rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, OTPV_RGBA(5, 9, 18, 179));
     box(450, 330, 1020, 420, 36, OTPV_RGB(0x16, 0x21, 0x3A));
-    snprintf(text, sizeof text, "请按下 %s 的按键", o->rows[o->row].label);
+    snprintf(text, sizeof text, tr("请按下 %s 的按键"), o->rows[o->row].label);
     words_left(504, 378 + 45 * LINE_EM * 0.5f, 45, 912, INK, text);
-    paragraph(504, 468, 27, 912, MUTED, "任何按键都会被添加，包括 START、SELECT 和摇杆的四个方向。点击卡片外部可取消。");
+    paragraph(504, 468, 27, 912, MUTED, tr("任何按键都会被添加，包括 START、SELECT 和摇杆的四个方向。点击卡片外部可取消。"));
   } else {
     draw_ring(o);
   }

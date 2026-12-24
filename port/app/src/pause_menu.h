@@ -19,6 +19,7 @@ typedef enum {
   PAUSE_ROWS
 } PauseRow;
 
+#define PAUSE_WIDTH 498.0f    // the drawer's
 #define PAUSE_OPEN_SEC 0.18f  // OpenDuration
 #define PAUSE_FADE_SEC 0.5f   // FadeDuration
 
@@ -83,6 +84,7 @@ PauseEvent pause_menu_tap(PauseMenu* m, int x, int y);
 // A held arrow's next step.
 PauseEvent pause_menu_repeat(PauseMenu* m, float dt_sec);
 void pause_menu_draw(const PauseMenu* m);
+float pause_menu_hints_end(const PauseMenu* m);  // on the drawer, of the line along its foot
 
 #ifdef __cplusplus
 }

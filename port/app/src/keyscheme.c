@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "game.h"
+#include "lang.h"
 
 // The left hand has the pad, its stick and L, the right hand ○×△□, its stick and R; so a scheme is the ones that
 // are 咔 in each hand, and the others of those it uses are 咚.
@@ -21,20 +22,20 @@ static const struct {
   int sticks;       // whether they strike at all
   int left, right;  // 咔 but for L and R, which always are
 } ALL[SCHEMES] = {
-    [SCHEME_A] = {"类型 A", "方向键和右侧的四个按键都是咚。", 0, 0, 0},
-    [SCHEME_B] = {"类型 B", "方向键的上、左和 △、○ 是咔，其余是咚。", 0, B_LEFT, B_RIGHT},
-    [SCHEME_C] = {"类型 C", "方向键的上、右和 △、□ 是咔，其余是咚。", 0, C_LEFT, C_RIGHT},
-    [SCHEME_D] = {"类型 D", "按键同类型 A，两个摇杆推向任何方向都是咚。", 1, 0, 0},
-    [SCHEME_E] = {"类型 E", "按键同类型 B，摇杆的四个方向与同侧的按键一致。", 1, B_LEFT | OTPV_BTN_LS_UP | OTPV_BTN_LS_LEFT,
+    [SCHEME_A] = {N_("类型 A"), N_("方向键和右侧的四个按键都是咚。"), 0, 0, 0},
+    [SCHEME_B] = {N_("类型 B"), N_("方向键的上、左和 △、○ 是咔，其余是咚。"), 0, B_LEFT, B_RIGHT},
+    [SCHEME_C] = {N_("类型 C"), N_("方向键的上、右和 △、□ 是咔，其余是咚。"), 0, C_LEFT, C_RIGHT},
+    [SCHEME_D] = {N_("类型 D"), N_("按键同类型 A，两个摇杆推向任何方向都是咚。"), 1, 0, 0},
+    [SCHEME_E] = {N_("类型 E"), N_("按键同类型 B，摇杆的四个方向与同侧的按键一致。"), 1, B_LEFT | OTPV_BTN_LS_UP | OTPV_BTN_LS_LEFT,
                   B_RIGHT | OTPV_BTN_RS_UP | OTPV_BTN_RS_RIGHT},
-    [SCHEME_F] = {"类型 F", "按键同类型 C，摇杆的四个方向与同侧的按键一致。", 1, C_LEFT | OTPV_BTN_LS_UP | OTPV_BTN_LS_RIGHT,
+    [SCHEME_F] = {N_("类型 F"), N_("按键同类型 C，摇杆的四个方向与同侧的按键一致。"), 1, C_LEFT | OTPV_BTN_LS_UP | OTPV_BTN_LS_RIGHT,
                   C_RIGHT | OTPV_BTN_RS_UP | OTPV_BTN_RS_LEFT},
-    [SCHEME_G] = {"类型 G", "按键同类型 B，两个摇杆推向任何方向都是咚。", 1, B_LEFT, B_RIGHT},
+    [SCHEME_G] = {N_("类型 G"), N_("按键同类型 B，两个摇杆推向任何方向都是咚。"), 1, B_LEFT, B_RIGHT},
 };
 
-const char* keyscheme_name(int scheme) { return scheme >= 0 && scheme < SCHEMES ? ALL[scheme].name : "自定义"; }
+const char* keyscheme_name(int scheme) { return tr(scheme >= 0 && scheme < SCHEMES ? ALL[scheme].name : N_("自定义")); }
 const char* keyscheme_text(int scheme) {
-  return scheme >= 0 && scheme < SCHEMES ? ALL[scheme].text : "在「按键」中自行绑定的按键，连同暂停和重新开始。";
+  return tr(scheme >= 0 && scheme < SCHEMES ? ALL[scheme].text : N_("在「按键」中自行绑定的按键，连同暂停和重新开始。"));
 }
 
 int keyscheme_buttons(int scheme, int face) {

@@ -1,8 +1,11 @@
 // What the settings do: how they are kept, the overlay's focus (SettingsNavigator) and what each row is for in
-// play. Arguments: a folder to write to.
+// play, and that the lines of buttons fit in every language. Arguments: a folder to write to, the fonts.
 #include "play_test.h"
 
+#include "../src/hints.h"
 #include "../src/keyscheme.h"
+#include "../src/lang.h"
+#include "../src/ui_font.h"
 
 static SettingsOverlay o;
 static OtpvSettings s;
@@ -460,13 +463,110 @@ static void play(void) {
   want("back at the songs it is gone", g.opt_speed, 15);
 }
 
+// general.language, the first row of 画面.
+static void language(void) {
+  char path[600];
+  OtpvSettings b;
+  snprintf(path, sizeof path, "%s/language.txt", s_dir);
+  settings_defaults(&s);
+  lang_set_system(LANG_JA);
+  lang_choose(s.language);
+  settings_overlay_open(&o, &s);
+  go(PAGE_DISPLAY);
+  rest();
+  want("the language comes first, in the console's own", o.row == 0 && !strcmp(o.rows[0].label, "システム言語"), 1);
+  want("to have looked picks none", s.language, LANG_SYSTEM);
+  lang_set_system(LANG_EN);
+  lang_choose(s.language);  // the next start
+  settings_overlay_update(&o, &s, 1.0f / 60);
+  want("it goes on after the console's", !strcmp(o.rows[0].label, "System Language") && s.language == LANG_SYSTEM, 1);
+  key(OTPV_BTN_CIRCLE);
+  want("the list opens at the one in use", o.zone == ZONE_SHEET && o.sheet == LANG_EN, 1);
+  want("which to pick keeps it", (key(OTPV_BTN_CIRCLE) & SETTINGS_CHANGED) && s.language == LANG_EN, 1);
+  lang_set_system(LANG_JA);
+  lang_choose(s.language);
+  want("whatever the console's is then", lang_now(), LANG_EN);
+  key(OTPV_BTN_CIRCLE);
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_DOWN);
+  want("moving in the list changes nothing", lang_now(), LANG_EN);
+  want("another is picked", (key(OTPV_BTN_CIRCLE) & SETTINGS_CHANGED) && s.language == LANG_ZH, 1);
+  want("and the panel says so at once", lang_now() == LANG_ZH && !strcmp(o.rows[0].label, "系统语言"), 1);
+  want("the focus is where it was", o.zone == ZONE_ROWS && o.row == 0 && o.pages[o.page] == PAGE_DISPLAY, 1);
+  want("saved", settings_save(&s, path), 1);
+  settings_load(&b, path);
+  want("and read back", b.language, LANG_ZH);
+}
+
+static const char* const IN[LANGUAGES] = {"English", "Japanese", "Chinese"};
+static void fits(const char* what, int lang, float end, float limit) {
+  char text[96];
+  snprintf(text, sizeof text, "%s in %s ends by %g (%g)", what, IN[lang], limit, end);
+  want(text, end > 0 && end <= limit, 1);
+}
+
+// The lines of buttons with a word beside each, on plates that do not grow.
+static void button_lines(const char* fonts) {
+  static const char* const FACES[] = {"ui.ttf", "title.ttf", "zh.ttf"};
+  static const int SLOTS[] = {GFX_FONT_UI, GFX_FONT_TITLE, GFX_FONT_ZH};
+  char path[600];
+  for (int i = 0; i < 3; ++i) {
+    snprintf(path, sizeof path, "%s/%s", fonts, FACES[i]);
+    gfx_font_load(SLOTS[i], path);
+  }
+  snprintf(path, sizeof path, "%s/faces.bin", fonts);
+  ui_font_load_table(path);
+  open_chart("", "1111,\n1111,", 0);
+  for (int lang = 0; lang < LANGUAGES; ++lang) {
+    lang_set((Lang)lang);
+    float pause = 0, strip = 0;
+    for (int k = 0; k < 2 * 2 * PAUSE_ROWS; ++k) {
+      PauseMenu m = {0};
+      m.practice = k & 1;
+      m.adjusting = k >> 1 & 1;
+      m.focus = k >> 2;
+      pause = fmaxf(pause, pause_menu_hints_end(&m));
+    }
+    fits("the pause menu's foot", lang, pause, PAUSE_WIDTH - 12);
+
+    Hint hints[HINTS_MAX];
+    g.select_phase = 0;
+    for (g.searching = 0; g.searching < 2; ++g.searching)
+      for (g.auto_play = 0; g.auto_play < 2; ++g.auto_play) strip = fmaxf(strip, hints_width(hints, hints_wheel(&g, hints)));
+    g.searching = g.auto_play = 0;
+    strip = fmaxf(strip, hints_width(hints, hints_entry(&g, hints)));
+    g.select_phase = 2;
+    g.songs[g.sel_song].num_courses = 2;
+    g.songs[g.sel_song].courses[0].course_id = 3;
+    g.songs[g.sel_song].courses[1].course_id = 4;
+    for (g.diff_ura = 0; g.diff_ura < 2; ++g.diff_ura) {
+      float width = 0;
+      for (g.diff_focus = -2; g.diff_focus < 3; ++g.diff_focus) {
+        const float now = hints_width(hints, hints_courses(&g, hints));
+        if (width > 0 && fabsf(now - width) > 0.01f) want("the strip stays while the focus moves", 0, 1);
+        width = now;
+      }
+      g.diff_focus = 3;
+      strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
+    }
+    g.diff_ura = 0;
+    g.option_open = 1;
+    for (g.option_row = 0; g.option_row < 7; ++g.option_row) strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
+    g.option_open = 0;
+    fits("the strip along the bottom", lang, 960 + strip * 0.5f, 1662);  // where the frames' panel begins
+  }
+  lang_set(LANG_ZH);
+}
+
 int main(int argc, char** argv) {
-  if (argc < 2) return 2;
+  if (argc < 3) return 2;
   s_dir = argv[1];
   kept();
   brought_up_to_date();
   navigate();
+  language();
   play();
+  button_lines(argv[2]);
   game_fini(&g);
   printf(s_fail ? "settings: FAILED\n" : "settings: all as wanted\n");
   return s_fail;

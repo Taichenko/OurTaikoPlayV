@@ -7,6 +7,7 @@
 
 #include "draw.h"
 #include "game.h"
+#include "lang.h"
 
 // ---------------------------------------------------------------- SongSearchQuery
 
@@ -167,34 +168,34 @@ void search_panel_typed(SearchPanel* p, const char* text) {
 }
 
 void search_panel_draw(const SearchPanel* p) {
-  static const char* const LABELS[4] = {"关键词", "难度", "星级", "排序"};
-  static const char* const DIFFICULTIES[6] = {"全部", "简单", "普通", "困难", "魔王", "里魔王"};
-  static const char* const ORDERS[4] = {"通常", "未通关优先", "未全连优先", "未全良优先"};
+  static const char* const LABELS[4] = {N_("关键词"), N_("难度"), N_("星级"), N_("排序")};
+  static const char* const DIFFICULTIES[6] = {N_("全部"), N_("简单"), N_("普通"), N_("困难"), N_("魔王"), N_("里魔王")};
+  static const char* const ORDERS[4] = {N_("通常"), N_("未通关优先"), N_("未全连优先"), N_("未全良优先")};
   const float a = fminf(1.0f, p->shown_sec / PANEL_FADE_SEC);
   const uint32_t ink = with_alpha(GLASS_INK, a), muted = with_alpha(GLASS_MUTED, a);
   panel_glass(320, 140, 1280, 800, a);
-  sel_text_fit(960, 208, 48, 1100, ink, 0, "歌曲搜索");
-  if (p->too_long) sel_text_fit(960, 263, 24, 1100, muted, 0, "Keyword 过长（最多 200 字节）。");
+  sel_text_fit(960, 208, 48, 1100, ink, 0, tr("歌曲搜索"));
+  if (p->too_long) sel_text_fit(960, 263, 24, 1100, muted, 0, tr("Keyword 过长（最多 200 字节）。"));
   if (p->row <= SEARCH_ROW_ORDER) {
     panel_box(360, ROW_Y[p->row] - 48, 1200, 96, 24, with_alpha(GLASS_LIT, a));
     panel_rim(360, ROW_Y[p->row] - 48, 1200, 96, 24, with_alpha(GLASS_ACCENT, a));
   }
   for (int row = 0; row < 4; ++row) {
     const float y = ROW_Y[row];
-    sel_text_fit(560, y, 36, 300, ink, 0, LABELS[row]);
+    sel_text_fit(560, y, 36, 300, ink, 0, tr(LABELS[row]));
     panel_box(750, y - 38, 740, 76, 38, with_alpha(row ? GLASS_FAINT : OTPV_RGBA(0, 0, 0, 77), a));
     if (!row) {
       if (p->query.keyword[0]) panel_text_left(780, y, 36, 680, ink, p->query.keyword);
-      else panel_text_left(780, y, 30, 680, with_alpha(muted, 0.7f), "曲名 / 副标题 / 谱师");
+      else panel_text_left(780, y, 30, 680, with_alpha(muted, 0.7f), tr("曲名 / 副标题 / 谱师"));
       continue;
     }
     char stars[16];
     snprintf(stars, sizeof stars, "★ %d", p->query.level);
     sel_text_fit(1120, y, 36, 540, ink, 0,
-                 row == SEARCH_ROW_DIFFICULTY ? DIFFICULTIES[p->query.difficulty]
-                 : row == SEARCH_ROW_ORDER    ? ORDERS[p->query.order]
+                 row == SEARCH_ROW_DIFFICULTY ? tr(DIFFICULTIES[p->query.difficulty])
+                 : row == SEARCH_ROW_ORDER    ? tr(ORDERS[p->query.order])
                  : p->query.level             ? stars
-                                              : "全部");
+                                              : tr("全部"));
     panel_dot(795, y, 56, 56, with_alpha(GLASS_LIT, a));
     panel_dot(1445, y, 56, 56, with_alpha(GLASS_LIT, a));
     sel_text_c(795, y, 60, ink, 0, "‹");
@@ -202,10 +203,10 @@ void search_panel_draw(const SearchPanel* p) {
   }
   panel_box(415, 782, 500, 76, 38, with_alpha(GLASS_ACCENT, p->row == SEARCH_ROW_APPLY ? a : 0.5f * a));
   panel_box(1005, 782, 500, 76, 38, with_alpha(p->row == SEARCH_ROW_CLOSE ? OTPV_RGBA(255, 255, 255, 92) : GLASS_LIT, a));
-  sel_text_fit(665, 820, 36, 460, ink, 0, "搜索");
-  sel_text_fit(1255, 820, 36, 460, ink, 0, "返回");
+  sel_text_fit(665, 820, 36, 460, ink, 0, tr("搜索"));
+  sel_text_fit(1255, 820, 36, 460, ink, 0, tr("返回"));
   sel_text_fit(960, 899, 24, 1100, muted, 0,
-               p->typing                       ? "收起键盘，结束输入"
-               : p->row == SEARCH_ROW_KEYWORD ? "按 ○ 或再次点按关键词，开始输入"
-                                               : "↑↓ 选择 · ←→ 调整 · ○ 确认 · 点按箭头调整筛选");
+               p->typing                       ? tr("收起键盘，结束输入")
+               : p->row == SEARCH_ROW_KEYWORD ? tr("按 ○ 或再次点按关键词，开始输入")
+                                               : tr("↑↓ 选择 · ←→ 调整 · ○ 确认 · 点按箭头调整筛选"));
 }
