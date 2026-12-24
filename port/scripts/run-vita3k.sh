@@ -10,6 +10,7 @@
 #   --vpk <file>    another build, of another checkout for example
 #   --out <dir>     where the log and the pictures go
 #   --songs <dir>   (--bench on Linux) the songs; those of the original's tests if not given
+#   --lang <n>      the console's language, a SCE_SYSTEM_PARAM_LANG_*: 0 Japanese, 1 English, 11 Chinese (the usual)
 #   --data <dir>    (--bench on Linux) what else is in ux0:data/ourtaiko at the start, such as settings.txt
 #
 # macOS needs Vita3K.app in build/vita3k ($VITA3K for one elsewhere), started once before, and for the
@@ -37,13 +38,13 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 die() { printf 'run-vita3k: %s\n' "$*" >&2; exit 1; }
 [[ $OSTYPE == darwin* ]] && mac=1 || mac=
-slow=() script= seconds= vpk= songs= extra= out=$root/build/bench
+language=11 slow=() script= seconds= vpk= songs= extra= out=$root/build/bench
 while (($#)); do
   case $1 in
     --slow) slow=(taskpolicy -c background) ;;
-    --bench|--vpk|--out|--songs|--data)
+    --bench|--vpk|--out|--songs|--data|--lang)
       [[ -n ${2:-} ]] || die "$1 needs a value"
-      case $1 in --bench) script=$2 ;; --vpk) vpk=$2 ;; --out) out=$2 ;; --songs) songs=$2 ;; --data) extra=$2 ;; esac
+      case $1 in --bench) script=$2 ;; --vpk) vpk=$2 ;; --out) out=$2 ;; --songs) songs=$2 ;; --data) extra=$2 ;; --lang) language=$2 ;; esac
       shift ;;
     *[!0-9]*|'') die "what is '$1'?" ;;
     *) seconds=$1 ;;
@@ -61,7 +62,7 @@ vpk=$(cd "$(dirname "$vpk")" && pwd -P)/${vpk##*/}
 
 # What a run changes in config.yml, on both systems.
 settings=(resolution-multiplier:1 v-sync:true high-accuracy:true disable-surface-sync:false cpu-opt:false
-  turbo-mode:false sys-lang:11 discord-rich-presence:false)
+  turbo-mode:false sys-lang:$language discord-rich-presence:false)
 
 if [[ -n $mac ]]; then
   app=${VITA3K:-$root/build/vita3k/Vita3K.app}

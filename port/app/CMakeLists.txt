@@ -38,7 +38,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_TITLEID  "OTPV00002")
 set(VITA_APPNAME  "OurTaikoPlayV")
-set(VITA_VERSION  "00.50")
+set(VITA_VERSION  "00.51")
 
 get_filename_component(OTPV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(OTPV_SKIN_DIR  "${OTPV_ROOT}/build/assets/skin"  CACHE PATH "Staged OTPlayNijiiroSkin Graphics folder")
