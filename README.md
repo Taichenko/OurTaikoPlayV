@@ -60,7 +60,7 @@ port/scripts/build.sh            # 首次会自动准备素材；加 --assets �
 ```
 
 产物是 `build/vita/OurTaikoPlayV.vpk`。VitaSDK 默认取 `~/vitasdk`，Python 依赖与 CMake 装在 `build/venv`。
-在 Vita3K 里运行和计时用 `port/scripts/run-vita3k-mac.sh`，见 [`docs/BUILD_ENV.md`](docs/BUILD_ENV.md) 第 7 节。
+在 Vita3K 里运行和计时用 `port/scripts/run-vita3k.sh`，见 [`docs/BUILD_ENV.md`](docs/BUILD_ENV.md) 第 7 节。
 
 ### Windows
 

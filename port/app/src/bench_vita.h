@@ -2,13 +2,15 @@
 // frames, and the speed of the CPU it runs on is measured against the console's. Only in builds with
 // -DOTPV_BENCH=ON; otherwise nothing of it is there.
 //
-// Each line of bench.txt is a wait and an act:
+// Each line of bench.txt is a wait and an act. The wait is in frames or, as in "500ms", in the game's time,
+// which no frame takes further than 50 ms: that comes to the same where frames are slow.
 //   <frames> press <button>...      left right up down circle cross square triangle l r start select
 //   <frames> touch <x> <y> [<x2> <y2> <frames>]   a tap, or a drag, in design px
 //   <frames> shot <name>            writes bench/<name>.bmp
 //   <frames> still <n>              the game's time stands still for n frames
 //   <frames> until <screen> <max>   waits on for OtpvScreen number <screen>
-//   <frames> note <words>           to the log
+//   <frames> song <ms>              waits on for the song to be there, or the play screen left
+//   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H
 #define OTPV_BENCH_VITA_H
