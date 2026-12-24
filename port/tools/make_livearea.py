@@ -13,7 +13,7 @@ says what it wants. Everything is drawn large and scaled down, in flat colours, 
 without dithering.
 
 The page is laid out as the Swiss International Style has it: three colours, one grotesque set flush left,
-and a grid of three columns whose middle one is the gate, black like the splash that it grows into. Rings run around the gate as around a struck
+and a grid of three columns whose middle one is the gate. Rings run around the gate as around a struck
 drum, in the arcs that the icon's mark is made of, each twice as heavy as the one inside it.
 
 usage: python make_livearea.py [--preview <png>]      needs: pip install pillow numpy
@@ -80,6 +80,10 @@ class Sheet:
         edge = [(r, t) for r, way in ((outer, turn), (inner, turn[::-1])) for t in way]
         self.draw.polygon([((cx + r * np.cos(t)) * SCALE, (cy + r * np.sin(t)) * SCALE) for r, t in edge], fill=colour)
 
+    def rings(self, cx, cy):
+        for ring in RINGS:
+            self.ring(cx, cy, *ring)
+
     def mark(self, mask, cx, cy, height, colour):
         h = round(height * SCALE)
         w = round(h * mask.width / mask.height)
@@ -103,24 +107,30 @@ def icon(mask, size):
     return sheet.finish()
 
 
-def opening(mask, size, name):
-    """The gate and the splash. The gate grows until it fills the screen and the splash takes its place, and the
-    title page begins on black: so they are one picture at two sizes, with nothing that jumps or changes colour.
-    The console draws "Start" over the lower quarter of the gate; there the splash has the name instead."""
-    unit = size[0] / 960
-    sheet = Sheet(size, BLACK)
-    sheet.mark(mask, size[0] / 2, 212 * unit, 300 * unit, WHITE)
-    if name:
-        sheet.text(46 * unit, 496 * unit, round(40 * unit), WHITE, NAME)
+def startup(mask):
+    # The console draws "Start" over the lower part, so the mark stands above it. The name is on the page.
+    sheet = Sheet((280, 158), BLACK)
+    sheet.mark(mask, 140, 62, 88, WHITE)
     return sheet.finish()
 
 
 def background():
     sheet = Sheet((840, 500), PAPER)
-    for ring in RINGS:
-        sheet.ring(GATE[0] + GATE[2] / 2, GATE[1] + GATE[3] / 2, *ring)
+    sheet.rings(GATE[0] + GATE[2] / 2, GATE[1] + GATE[3] / 2)
     sheet.text(40, 384, 20, BLACK, WHAT)
     sheet.text(40, 452, 60, BLACK, NAME)
+    return sheet.finish()
+
+
+def splash(mask):
+    # The gate grows, and just before it fills the screen this cuts in: the page again as a poster, with the
+    # icon for the gate. The program's own first frame is this picture too, and fades from it.
+    sheet = Sheet((960, 544), PAPER)
+    sheet.rings(600, 218)
+    sheet.ring(600, 218, 0, 150, 0, 360, ORANGE)
+    sheet.mark(mask, 600, 218, 196, WHITE)
+    sheet.text(46, 424, 24, BLACK, WHAT)
+    sheet.text(46, 500, 76, BLACK, NAME)
     return sheet.finish()
 
 
@@ -189,9 +199,9 @@ def main():
     args = parser.parse_args()
     mask = mark()
     save(icon(mask, 128), os.path.join(SCE_SYS, "icon0.png"))
-    save(opening(mask, (960, 544), True), os.path.join(SCE_SYS, "pic0.png"))
+    save(splash(mask), os.path.join(SCE_SYS, "pic0.png"))
     save(background(), os.path.join(CONTENTS, "bg.png"))
-    save(opening(mask, (280, 158), False), os.path.join(CONTENTS, "startup.png"))
+    save(startup(mask), os.path.join(CONTENTS, "startup.png"))
     page_icon = icon(mask, 256)
     page_icon.putalpha(rounded(page_icon.size, 56))
     page_icon.save(os.path.join(ROOT, "docs", "icon.png"), optimize=True)
