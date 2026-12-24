@@ -51,7 +51,7 @@ arguments() {
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     title_test) echo "$dir $assets/skin $assets/fonts" ;;
-    dan_test | note_kinds_test | online_test | practice_test | scan_test | select_test | settings_test | touch_test) echo "$dir" ;;
+    dan_test | note_kinds_test | online_test | practice_test | result_test | scan_test | select_test | settings_test | touch_test) echo "$dir" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;
   esac
