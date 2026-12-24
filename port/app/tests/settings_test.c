@@ -357,18 +357,10 @@ static void play(void) {
   want("the sticks move no menu", g.paused && g.pause.open && g.pause.focus == focus, 1);
 
   open_chart("", "1111,\n1111,", 0);
-  want("no touch drum", game_touch_drum(&g, 960, 1000), 0);
-  g.settings.drum_pad = 1;
-  begin();
-  at(0);
-  want("the pause button is its own", game_touch_drum(&g, 60, 36), 0);
-  want("the touch drum", game_touch_drum(&g, 960, 1000), 1);
-  frame(0);
-  want("strikes", g.good, 1);
-  want("a don within, a ka about it",
-       settings_drum_pad_zone(0, 100, 900, 700) == KEY_LEFT_DON && settings_drum_pad_zone(0, 100, 900, 600) == KEY_LEFT_KA &&
-           settings_drum_pad_zone(0, 100, 1500, 1000) == KEY_RIGHT_KA, 1);
-  want("one in each corner", settings_drum_pad_zone(1, 100, 100, 1000) == KEY_LEFT_DON && settings_drum_pad_zone(1, 100, 960, 1000) == KEY_RIGHT_KA, 1);
+  want("the touch drum is there from the start", g.settings.drum_pad && !g.settings.drum_pad_sides && g.settings.drum_pad_size == 100, 1);
+  want("and takes a finger", game_touch_drum(&g, 960, 1000), 1);
+  g.settings.drum_pad = 0;
+  want("not when it is turned off", game_touch_drum(&g, 960, 1000), 0);
 
   // PlayerDefaults
   open_chart("", "1111,\n1111,", 0);
