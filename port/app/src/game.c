@@ -13,6 +13,7 @@
 
 #include "draw.h"
 #include "gfx.h"
+#include "hints.h"
 #include "online.h"
 #include "pictures.h"
 #include "plate.h"
@@ -162,7 +163,6 @@ static void evict_select_pictures(void) {
   pictures_free();
   skin_evict("song_select/");
   skin_evict("select");  // select/ and select_nijiiro/
-  skin_evict("global/course_guide/");
 }
 
 // The play screen's pictures are decoded one a frame while the loading screen is up: PNGs that first
@@ -293,14 +293,7 @@ static void preload_scene(const OtpvGame* g) {
   static const Pictures SELECT[] = {
       {"song_select/box/bar_random.png", 0}, {"song_select/box/bar_genre/%d.png", 13},
       {"song_select/yellow_box/frame_score/%d.png", 5}, {"song_select/yellow_box/star/%d.png", 5},
-      {"song_select/yellow_box/s_crown_clear.png", 0}, {"global/course_guide/panel.png", 0},
-      {"global/course_guide/pill.png", 0}, {"global/course_guide/drum.png", 0}, {"global/course_guide/glow.png", 0},
-      {"global/course_guide/flash.png", 0}, {"global/course_guide/rim_soft.png", 0}, {"global/course_guide/rim_sharp.png", 0},
-      {"global/course_guide/stick_up.png", 0}, {"global/course_guide/stick_up_outline.png", 0},
-      {"global/course_guide/stick_lift.png", 0}, {"global/course_guide/stick_lift_outline.png", 0},
-      {"global/course_guide/stick_drop.png", 0}, {"global/course_guide/stick_drop_outline.png", 0},
-      {"global/course_guide/tap_hold.png", 0}, {"global/course_guide/tap_hold_outline.png", 0},
-      {"global/course_guide/tap_raised.png", 0}, {"global/course_guide/tap_raised_outline.png", 0},
+      {"song_select/yellow_box/s_crown_clear.png", 0},
       {"song_select/diff_select/back_ja.png", 0}, {"song_select/diff_select/option_ja.png", 0},
       {"song_select/diff_select/difficulty_bar/%d.png", 5}, {"song_select/diff_select/difficulty_star.png", 0},
       {"song_select/diff_select/ura_oni_plate.png", 0}, {"song_select/diff_select/disable.png", 0},
@@ -1531,7 +1524,6 @@ static void leave_select(OtpvGame* g) {
   pictures_free();
   skin_evict("song_select/");
   skin_evict("select");  // select/ and select_nijiiro/
-  skin_evict("global/course_guide/");
   skin_evict("dan_select/");
   g->dan_mode = 0;
   enter_entry(g);
@@ -1836,14 +1828,11 @@ static void select_step(OtpvGame* g, int direction) {
   else course_right(g);
 }
 
-// CStageSongSelect: a ka while the wheel still scrolls skips seven boards.
-static void select_ka(OtpvGame* g, int direction) {
-  if (g->select_phase == 1 && select_accepts(g) && wheel_scrolling(&g->wheel, g->sel_ms)) {
-    sfx(g, OTPV_ACT_SFX_SKIP);
-    wheel_navigate(&g->wheel, direction * 7, g->sel_ms);
-  } else {
-    select_step(g, direction);
-  }
+// SongSelectManager.Ka skips seven boards on a ka while the wheel still scrolls. One thumb is not that quick on
+// L and R: here they skip at once, and the directional buttons go board by board.
+static void select_skip(OtpvGame* g, int direction) {
+  sfx(g, OTPV_ACT_SFX_SKIP);
+  wheel_skip(&g->wheel, direction, g->sel_ms);
 }
 
 static void draw_song(OtpvGame* g, int folder) {
@@ -1919,6 +1908,23 @@ static int repeat_tick(OtpvGame* g, int side, int pressed) {
   return 1;
 }
 
+// L (-1) and R (1): at once, and held on after SKIP_HOLD_MS every SKIP_EVERY_MS, which lets the wheel (120 ms)
+// come to rest in between. Only a press made here begins it, and any other button ends it.
+#define SKIP_HOLD_MS 400.0
+#define SKIP_EVERY_MS 200.0
+static int skip_tick(OtpvGame* g, uint32_t pressed, uint32_t down) {
+  const int side = pressed & OTPV_BTN_L ? -1 : pressed & OTPV_BTN_R ? 1 : 0;
+  if (side) {
+    g->select_skip.direction = side;
+    g->select_skip.next_at = g->sel_ms + SKIP_HOLD_MS;
+    return side;
+  }
+  if (pressed || !(down & (g->select_skip.direction < 0 ? OTPV_BTN_L : OTPV_BTN_R))) g->select_skip.direction = 0;
+  if (!g->select_skip.direction || g->sel_ms < g->select_skip.next_at) return 0;
+  g->select_skip.next_at = g->sel_ms + SKIP_EVERY_MS;
+  return g->select_skip.direction;
+}
+
 static void select_input(OtpvGame* g, uint32_t pressed) {
   if (g->select_drawing) {
     if (wheel_scrolling(&g->wheel, g->sel_ms)) return;
@@ -1928,22 +1934,23 @@ static void select_input(OtpvGame* g, uint32_t pressed) {
   }
   if (pressed & OTPV_BTN_CROSS) { select_back(g); return; }
   const uint32_t down = g->cover ? 0 : g->held | pressed;
-  int left, right;
+  int left, right, skip = 0;
   if (g->select_phase == 1) {
     // Browsing, up and down move the wheel as well; a held key steps once per slide.
     left = right = 0;
+    skip = skip_tick(g, pressed, down);
     if (!wheel_scrolling(&g->wheel, g->sel_ms)) {
       left = repeat_tick(g, 0, !!(down & (OTPV_BTN_LEFT | OTPV_BTN_UP)));
       right = repeat_tick(g, 1, !!(down & (OTPV_BTN_RIGHT | OTPV_BTN_DOWN)));
     }
   } else {
     g->select_repeat[0].stage = g->select_repeat[1].stage = 0;
-    left = !!(pressed & OTPV_BTN_LEFT);
-    right = !!(pressed & OTPV_BTN_RIGHT);
+    g->select_skip.direction = 0;
+    left = !!(pressed & (OTPV_BTN_LEFT | OTPV_BTN_L));
+    right = !!(pressed & (OTPV_BTN_RIGHT | OTPV_BTN_R)) && !left;
   }
   const int row = !!(pressed & OTPV_BTN_DOWN) - !!(pressed & OTPV_BTN_UP);
-  if (pressed & OTPV_BTN_L) select_ka(g, -1);
-  else if (pressed & OTPV_BTN_R) select_ka(g, 1);
+  if (skip) select_skip(g, skip);
   else if (left) select_step(g, -1);
   else if (right) select_step(g, 1);
   else if (row && g->option_open && !g->option_closing && select_accepts(g)) {
@@ -2061,13 +2068,6 @@ static void read_ahead(OtpvGame* g) {
       "song_select/yellow_box/frame_score/2.png", "song_select/yellow_box/frame_score/3.png",
       "song_select/yellow_box/frame_score/4.png", "song_select/yellow_box/star/0.png", "song_select/yellow_box/star/1.png",
       "song_select/yellow_box/star/2.png", "song_select/yellow_box/star/3.png", "song_select/yellow_box/star/4.png",
-      "global/course_guide/panel.png", "global/course_guide/pill.png", "global/course_guide/drum.png",
-      "global/course_guide/glow.png", "global/course_guide/flash.png", "global/course_guide/rim_soft.png",
-      "global/course_guide/rim_sharp.png", "global/course_guide/stick_up.png", "global/course_guide/stick_up_outline.png",
-      "global/course_guide/stick_lift.png", "global/course_guide/stick_lift_outline.png", "global/course_guide/stick_drop.png",
-      "global/course_guide/stick_drop_outline.png", "global/course_guide/tap_hold.png", "global/course_guide/tap_hold_outline.png",
-      "global/course_guide/tap_raised.png", "global/course_guide/tap_raised_outline.png", "global/course_guide/tap_a.png",
-      "global/course_guide/tap_a_outline.png", "global/course_guide/tap_b.png", "global/course_guide/tap_b_outline.png",
       "song_select/yellow_box/s_crown_clear.png", "song_select/diff_select/back_ja.png", "song_select/diff_select/option_ja.png",
       "song_select/diff_select/difficulty_bar/0.png", "song_select/diff_select/difficulty_bar/1.png",
       "song_select/diff_select/difficulty_bar/2.png", "song_select/diff_select/difficulty_bar/3.png",
@@ -3737,139 +3737,6 @@ static void draw_score_table(const OtpvGame* g) {
     score_digits(g->table_counts[i], bx + col_x[cells[i][0]], by + row_y[cells[i][1]], 30.0f, 1, tint);
 }
 
-// ---- CourseGuideView: a ka selects, a don decides ----
-static float g_guide_alpha;
-
-static float ramp(float f, float f0, float f1, float v0, float v1) {
-  const float t = (f - f0) / (f1 - f0);
-  return v0 + (v1 - v0) * (t < 0 ? 0 : t > 1 ? 1 : t);
-}
-
-// A picture of the guide with its top left at (x, y) from the centre, turned clockwise about it.
-static void guide_put(const char* name, float x, float y, float alpha, float scale, float degrees, int mirror) {
-  if (alpha <= 0.001f) return;
-  char path[64];
-  snprintf(path, sizeof path, "global/course_guide/%s.png", name);
-  GfxTexture* t = skin_get(path);
-  if (!t) return;
-  const float W = (float)gfx_texture_width(t), H = (float)gfx_texture_height(t);
-  const float px = DSX(960.0f + x), py = DSY(978.0f + y), w = DSW(W * scale), h = DSH(H * scale);
-  const float c = cosf(degrees * 0.0174532925f), n = sinf(degrees * 0.0174532925f);
-  const float xy[8] = {px, py, px + w * c, py + w * n, px + w * c - h * n, py + w * n + h * c, px - h * n, py + h * c};
-  const float u0 = mirror ? W : 0.0f, u1 = W - u0;
-  const float uv[8] = {u0, 0, u1, 0, u1, H, u0, H};
-  gfx_texture_draw_quad(t, xy, uv, white_a(alpha * g_guide_alpha));
-}
-
-typedef struct {
-  float shift, hits[2], flashes[2];
-  float low[2], high[2], top[2], rim_give[2], drum_give[2];
-  float rim_x, flash_x;
-  int mirror;
-} GuideHand;
-static const GuideHand GUIDE_HANDS[2] = {
-    {0, {60, 145}, {60, 145}, {-26, -32}, {-29.15f, -43.2f}, {-29, -44}, {1.32f, 1.6f}, {1.32f, 1.52f}, -48, -21, 0},
-    {210, {270, 354}, {270, 355}, {2, -32}, {4.9f, -43.25f}, {5, -44}, {-0.36f, 1.6f}, {0.6f, 1.52f}, 0, 21, 1},
-};
-#define GUIDE_SELECT_X -133.0f
-#define GUIDE_DECIDE_X 40.0f
-
-static float guide_press(float f, const float hits[2]) {
-  for (int i = 0; i < 2; ++i)
-    if (f >= hits[i] && f < hits[i] + 5) return 1 - (f - hits[i]) / 5;
-  return 0;
-}
-
-static void guide_hands(float f, const char* side) {
-  char name[32];
-  for (int i = 0; i < 2; ++i) {
-    const GuideHand* h = &GUIDE_HANDS[i];
-    const float g = f - h->shift;
-    int before = 0, after = 0;
-    for (int k = 0; k < 2; ++k) {
-      before |= f >= h->hits[k] - 5 && f < h->hits[k];
-      after |= f >= h->hits[k] && f < h->hits[k] + 5;
-    }
-    const float* from = g < 54 ? h->low : h->high;
-    const float* to = g < 54 ? h->high : h->top;
-    const float t = g < 54 ? ramp(g, 40, 54, 0, 1) : ramp(g, 54, 64, 0, 1);
-    const float alpha = before || after ? 0 : ramp(g, 0, 20, 0, 1) * ramp(g, 180, 190, 1, 0);
-    snprintf(name, sizeof name, "stick_up%s", side);
-    guide_put(name, GUIDE_SELECT_X + from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, alpha, 1, 0, h->mirror);
-    snprintf(name, sizeof name, "stick_%s%s", before ? "lift" : "drop", side);
-    guide_put(name, GUIDE_SELECT_X + h->top[0], h->top[1], before || after ? 1 : 0, 1, 0, h->mirror);
-  }
-}
-
-static void guide_rims(const char* name, float f) {
-  const float p = fmodf(f, 20.0f), pulse = p < 10 ? 1 - 0.05f * p : ramp(p, 10, 19, 0.5f, 1);
-  for (int i = 0; i < 2; ++i) {
-    const GuideHand* h = &GUIDE_HANDS[i];
-    const float g = f - h->shift, press = guide_press(f, h->flashes);
-    const float alpha = g < 0 || g >= 210 ? 0 : pulse * ramp(g, 0, 10, 0, 1) * ramp(g, 200, 209, 1, 0);
-    guide_put(name, GUIDE_SELECT_X + h->rim_x + h->rim_give[0] * press, -52 + h->rim_give[1] * press,
-              alpha, 1 - 0.02f * press, 0, h->mirror);
-  }
-}
-
-static void guide_taps(float f, const char* side) {
-  char name[32];
-  const float alpha = ramp(f, 0, 20, 0, 1) * ramp(f, 179, 190, 1, 0), tilt = ramp(f, 70, 84, 0, 1);
-  snprintf(name, sizeof name, "tap_%s%s", f < 85 ? "raised" : f < 95 ? "a" : f < 100 ? "b" : "hold", side);
-  if (f < 85) {
-    guide_put(name, GUIDE_DECIDE_X - 49 + 5.55f * tilt, -15 - 9.19f * tilt, alpha, 1, 5.526f * tilt, 0);
-    guide_put(name, GUIDE_DECIDE_X + 9 - 5.396f * tilt, -15 - 5.33f * tilt, alpha, 1, -5.526f * tilt, 1);
-  } else {
-    guide_put(name, GUIDE_DECIDE_X - 46, -23, alpha, 1, 0, 0);
-    guide_put(name, GUIDE_DECIDE_X + 6, -23, alpha, 1, 0, 1);
-  }
-}
-
-static void draw_course_guide(double ms, float alpha) {
-  if (alpha <= 0) return;
-  g_guide_alpha = alpha;
-  float f = (float)fmod(ms * 0.06, 420.0);
-  guide_put("panel", -186, -48, 1, 1, 0, 0);
-  guide_put("pill", GUIDE_SELECT_X - 14, -28, 1, 1, 0, 0);
-  guide_hands(f, "_outline");
-  for (int i = 0; i < 2; ++i)
-    for (int k = 0; k < 2; ++k) {
-      const float t = f - GUIDE_HANDS[i].flashes[k];
-      if (t < -1 || t >= 10) continue;
-      const float scale = t < 5 ? ramp(t, 0, 5, 0.8333f, 1.25f) : ramp(t, 5, 10, 1.25f, 1.5f);
-      guide_put("flash", GUIDE_SELECT_X + GUIDE_HANDS[i].flash_x - 20 * scale, -34 - 20 * scale,
-                ramp(t, -1, 0, 0, 1) * ramp(t, 5, 10, 1, 0), scale, 0, 0);
-    }
-  guide_rims("rim_soft", f);
-  const float left = guide_press(f, GUIDE_HANDS[0].flashes), right = guide_press(f, GUIDE_HANDS[1].flashes);
-  guide_put("drum", GUIDE_SELECT_X - 48 + 1.32f * left + 0.6f * right, -48 + 1.52f * (left + right), 1,
-            1 - 0.02f * (left + right), 0, 0);
-  guide_rims("rim_sharp", f);
-  guide_hands(f, "");
-
-  f = fmodf(f, 210.0f);
-  guide_put("pill", GUIDE_DECIDE_X - 14, -28, 1, 1, 0, 0);
-  guide_taps(f, "_outline");
-  const float press = f >= 100 ? ramp(f, 100, 105, 1, 0) : 0;
-  guide_put("drum", GUIDE_DECIDE_X - 48 + 1.92f * press, -48 + 3.27f * press, 1, 1 - 0.04f * press, 0, 0);
-  // The face glows as it waits, and the glow bursts on the tap.
-  float x = -40, y = -40, scale = 1, a;
-  if (f < 20) a = ramp(f, 0, 20, 0, 1);
-  else if (f < 100) a = 0.5f + 0.05f * fabsf(fmodf(f - 20, 20) - 10);
-  else if (f < 105) {
-    x = ramp(f, 100, 105, -40, -65); y = ramp(f, 100, 105, -40, -58.75f);
-    scale = ramp(f, 100, 105, 1, 1.625f); a = ramp(f, 100, 105, 1, 0.75f);
-  } else {
-    x = ramp(f, 105, 120, -65, -70); y = ramp(f, 105, 120, -58.75f, -62.5f);
-    scale = ramp(f, 105, 120, 1.625f, 1.75f); a = ramp(f, 105, 120, 0.75f, 0);
-  }
-  guide_put("glow", GUIDE_DECIDE_X + x, y, a, scale, 0, 0);
-  guide_taps(f, "");
-  const uint32_t ink = OTPV_RGBA(40, 40, 40, (uint32_t)(alpha * 255.0f));
-  sel_text_c(904, 980, 24, ink, 0, "选择");
-  sel_text_c(1077, 980, 24, ink, 0, "决定");
-}
-
 // One frame of a flip-book whose picture has its top left at (x, y).
 static void draw_cell(const OtpvCells* book, int frame, float x, float y, float alpha) {
   const int k = book->order[frame];
@@ -4311,17 +4178,18 @@ static void render_select(const OtpvGame* g) {
   don3d_draw();
   if (g->select_phase != 1) draw_course_panel(g);
   draw_score_table(g);
-  // the guide of the wheel gives way to the course panel's own
-  const float guide = g->select_phase == 1 ? 1.0f
-      : 1.0f - (float)fmax(0, fmin(1, (g->sel_ms - w->chosen_at - 33.0) / 33.0));
-  if (guide > 0) draw_cell(&otpv_guide_ka, (int)(g->sel_ms / 1000.0 * 30.0) % otpv_guide_ka.frames, 0, 12, guide);
-  draw_course_guide(g->sel_ms, 1.0f - guide);
   draw_best_score(g);
   if (g->auto_play && g->select_phase == 1) dtex_r("song_select/modifier/mod_auto.png", 384, 936, 40, 40);
   if (g->practice_mode)  // SongSelectView.ShowPlayMode
     text_draw_spaced(DSX(960), DSY(48), 20, 1, WHITE, 1, "练习模式");
-  if (g->option_open) draw_option_panel(g);
   if (g->select_phase == 1 && !g->search.open) draw_search_summary(g);
+  {
+    // Where upstream has ControlGuide, and CourseGuideView once the course panel takes the buttons.
+    Hint hints[HINTS_MAX];
+    const int browsing = g->select_phase == 1;
+    hints_bar(hints, browsing ? hints_wheel(g, hints) : hints_courses(g, hints), browsing ? 1.0f : course_fade(g));
+  }
+  if (g->option_open) draw_option_panel(g);
   draw_fps(g);
   if (g->search.open && gfx_glass_ready()) search_panel_draw(&g->search);
 }
@@ -4357,13 +4225,13 @@ static void draw_entry_credit(float alpha, float frame, float flash) {
   const float message = lumen_sample(&otpv_credit_text_a, frame, 1);
   // 2P's row is not there: the Vita is one player's.
   const float y = 504.0f;
-  const char* label = "单人游玩";
+  static const char label[] = "单人游玩", START[] = "开始游戏！";
   sel_tex("entry/side_select/credit_pill.png", 380, y - 100, 1160, 200, white_a(alpha));
   const float w = sel_text_width(56, label);
   sel_text_c(517 + w * 0.5f, y, 56, with_alpha(OTPV_RGB(0, 0, 0), alpha), 0, label);
-  sel_text_c(1150, y, 56, white_a(alpha * message), 1, "敲击太鼓开始！");
+  hint_text(HINT_CIRCLE_LARGE, 1150, y, 56, white_a(alpha * message), 1, START);
   // credit_row's text_message_instance_2, lit from frame 65 to 94: the same message over itself.
-  if (frame >= 65.0f && frame < 95.0f) sel_text_c(1150, y, 56, white_a(alpha * message), 1, "敲击太鼓开始！");
+  if (frame >= 65.0f && frame < 95.0f) hint_text(HINT_CIRCLE_LARGE, 1150, y, 56, white_a(alpha * message), 1, START);
   if (flash > 0.002f) sel_tex("entry/side_select/credit_flash.png", 380, y - 100, 1160, 200, white_a(alpha * flash));
 }
 
@@ -4469,8 +4337,13 @@ static void render_entry(const OtpvGame* g) {
                       lumen_sample(&otpv_credit_flash_a, OTPV_CREDIT_CHOOSE + fminf(t, 24), 0));
   }
   const float plate = joined < 0 ? 0.0f : (float)fmin(1, joined / 200.0);
-  draw_cell(&otpv_guide_don, (int)((joined < 0 ? g->entry_ms : joined) * 0.03) % otpv_guide_don.frames, 0, 12,
-            joined < 0 ? 1.0f : plate);
+  {
+    // Where upstream has ControlGuide; it comes and goes with the list's boards.
+    const double shown = joined < 0 ? 1 : fmin(1, (g->entry_ms - g->entry_shown_at) / 200);
+    const double gone = g->entry_selected_at < 0 ? 0 : (g->entry_ms - g->entry_selected_at) / ENTRY_FADE_MS;
+    Hint hints[HINTS_MAX];
+    hints_bar(hints, hints_entry(g, hints), (float)(shown - gone));
+  }
   // Entry.unity Nameplate (14,910) 408x96; EntryDons stands the Don above everything on the Stage.
   player_tag(g, 14, 910, plate);
   if (g->entry_joined) don3d_draw();
@@ -6214,15 +6087,18 @@ static void draw_calibration(const OtpvGame* g, float ox, float alpha) {
   char text[96];
   for (int i = 0; i < 2; ++i) {
     const float cx = (i ? 692 : 272) + ox;
-    const float a = alpha * (calibration_can_apply(c, &g->settings, i) ? 1 : 0.45f);
+    const int can = calibration_can_apply(c, &g->settings, i);
+    const float a = alpha * (can ? 1 : 0.45f);
     sel_vslice("song_select/box/bar_genre_back.png", cx - 192, 870, 384, 68, 22.4f, 140.8f, white_a(a));
-    snprintf(text, sizeof text, "%s %s", i ? "□" : "△", TITLES[i]);
-    sel_text_fit(cx, 891, 24, 372, white_a(a), 1, text);
+    // The button is named only while it does something.
+    if (can) hint_icon(i ? HINT_SQUARE : HINT_TRIANGLE, cx - 158, 904, alpha);
+    const float middle = can ? cx + 18 : cx, room = can ? 324 : 372;
+    sel_text_fit(middle, 891, 24, room, white_a(a), 1, TITLES[i]);
     const int from = i ? c->played.judge_offset_ms : c->played.audio_offset_ms, to = calibration_recommended(c, i);
     if (done[i]) snprintf(text, sizeof text, "已调整 · ");
     else if (c->known) snprintf(text, sizeof text, from ? "%+d ms → " : "%d ms → ", from);
     if (c->known) snprintf(text + strlen(text), sizeof text - strlen(text), to ? "%+d ms" : "%d ms", to);
-    sel_text_fit(cx, 918, 23, 372, white_a(a), 1, c->known ? text : "—");
+    sel_text_fit(middle, 918, 23, room, white_a(a), 1, c->known ? text : "—");
   }
   const char* status = "每次修正平均偏差的 ½ · 每项限本局一次";
   if (g->calibration_failed[0] || g->calibration_failed[1]) status = "保存失败，请重试";
@@ -6317,12 +6193,12 @@ static void draw_result_navigation(const OtpvGame* g, float ease) {
   result_box(562, 1027, 380, 56, 28, ink);
   result_box(562, 1027, 372, 48, 24, OTPV_RGB(255, 250, 232));
   result_box(marker, 1027, 140, 40, 20, OTPV_RGB(238, 82, 39));
-  sel_text_c(396, 1027, 44, ink, 0, "‹");
-  sel_text_c(728, 1027, 44, ink, 0, "›");
+  hint_icon(HINT_LEFT_SMALL, 398, 1027, 1);
+  hint_icon(HINT_RIGHT_SMALL, 726, 1027, 1);
   sel_text_c(489, 1027, 24, g->res_page ? ink : WHITE, 0, "成绩");
   sel_text_c(635, 1027, 24, g->res_page ? WHITE : ink, 0, "判定详情");
   sel_vslice("song_select/box/bar_genre_back.png", 768, 995.2f, 384, 65.6f, 22.4f, 140.8f, WHITE);
-  sel_text_c(960, 1028, 34, WHITE, 1, g->res_seq.message_done ? "返回选曲" : "跳过演出");
+  hint_text(HINT_CIRCLE, 960, 1028, 34, WHITE, 1, g->res_seq.message_done ? "返回选曲" : "跳过演出");
 }
 
 static void render_result(const OtpvGame* g) {
@@ -6423,8 +6299,8 @@ void game_count_frame(OtpvGame* g, float sec) {
 // FpsCounter, FpsPanel: 222x45 in the corner of every scene but the curtain's.
 static void draw_fps(const OtpvGame* g) {
   if (!g->settings.fps_counter || g->screen == OTPV_SCREEN_LOADING || g->screen == OTPV_SCREEN_DAN_LOADING) return;
-  const int play = g->screen == OTPV_SCREEN_PLAY;
-  const float x = play ? 100 : 1662, y = play ? 2 : 1011;
+  const int play = g->screen == OTPV_SCREEN_PLAY, strip = g->screen == OTPV_SCREEN_ENTRY || g->screen == OTPV_SCREEN_SELECT;
+  const float x = play ? 100 : 1662, y = play ? 2 : strip ? 1028 : 1011;  // in the middle of hints_bar's
   char text[16];
   if (g->fps < 0) snprintf(text, sizeof text, "FPS --");
   else snprintf(text, sizeof text, "FPS %d", g->fps);

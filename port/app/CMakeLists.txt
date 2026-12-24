@@ -67,6 +67,7 @@ add_executable(${PROJECT_NAME}
   src/practice.c
   src/pause_menu.c
   src/about.c
+  src/hints.c
   src/skin.c
   src/pack.c
   src/gpu_heap.c

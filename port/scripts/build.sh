@@ -33,15 +33,18 @@ python=$build/venv/bin/python
   "$python" -m pip install -q cmake ninja pillow numpy fonttools
 export PATH=$VITASDK/bin:$build/venv/bin:$PATH
 
-if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/skin/don/don3d.bin || ! -f $OTPV_ASSETS/skin/global/rainbow_transition/stars.png || ! -f $OTPV_ASSETS/skin/select/guide_ka.png || ! -f $OTPV_ASSETS/skin/global/overlay/touch_drum.png || ! -f $OTPV_ASSETS/fonts/faces.bin ]]; then
+if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/skin/don/don3d.bin || ! -f $OTPV_ASSETS/skin/global/rainbow_transition/stars.png || ! -f $OTPV_ASSETS/skin/select/ura_to_ura.png || ! -f $OTPV_ASSETS/skin/global/overlay/touch_drum.png || ! -f $OTPV_ASSETS/fonts/faces.bin ]]; then
   "$python" "$root/port/tools/make_fonts.py" --out "$build/fonts"
   "$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" \
     --stage "$game/Resources/Stage" --fonts "$build/fonts" --out "$OTPV_ASSETS"
   "$python" "$root/port/tools/curtain_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
   "$python" "$root/port/tools/don_bake.py"
-  "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" \
-    --clips "$game/Generated/Clips" --out "$OTPV_ASSETS"
+  "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
 fi
+[[ $OTPV_ASSETS/skin/hints/buttons.png -nt $root/port/tools/hint_icons.py ]] ||
+  "$python" "$root/port/tools/hint_icons.py" --out "$OTPV_ASSETS"
+# What an earlier build staged and nothing shows any more.
+rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/guide_{ka,don}.png
 
 # The nameplates are the site's, not the game's: without a network the build goes on with what it has, or without.
 if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/plate/nameplate-set.json ]]; then
