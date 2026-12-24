@@ -113,6 +113,25 @@ int main(void) {
     for (int k = 0; k < 4; ++k) to(0, ROLL[k]);
   }
   want("a quick roll loses none", presses, 10);
+  // menu_buttons: a stick is the directional button of its side.
+  uint32_t spent = 0, pressed = OTPV_BTN_LS_UP | OTPV_BTN_UP | OTPV_BTN_L, down = pressed;
+  menu_buttons(&spent, 1, &pressed, &down);
+  want("one with the button of that side", pressed == (OTPV_BTN_UP | OTPV_BTN_L) && down == pressed, 1);
+  pressed = OTPV_BTN_RS_UP;
+  down = OTPV_BTN_LS_UP | OTPV_BTN_RS_UP;
+  menu_buttons(&spent, 1, &pressed, &down);
+  want("the other stick a frame later: no second press", pressed == 0 && down == OTPV_BTN_UP, 1);
+  pressed = down = OTPV_BTN_LS_LEFT;
+  menu_buttons(&spent, 0, &pressed, &down);
+  want("no menu: a button of its own", pressed == OTPV_BTN_LS_LEFT && !down, 1);
+  pressed = down = OTPV_BTN_LS_DOWN;
+  menu_buttons(&spent, 1, &pressed, &down);
+  want("it has not been back since", pressed | down, 0);
+  pressed = OTPV_BTN_RS_LEFT;
+  down = OTPV_BTN_LS_DOWN | OTPV_BTN_RS_LEFT;
+  menu_buttons(&spent, 1, &pressed, &down);
+  want("which is nothing to the other one", pressed == OTPV_BTN_LEFT && down == OTPV_BTN_LEFT, 1);
+
   printf(s_fail ? "stick: FAILED\n" : "stick: all as wanted\n");
   return s_fail;
 }

@@ -21,6 +21,7 @@ typedef enum {
   HINT_LEFT_SMALL,
   HINT_RIGHT_SMALL,
   HINT_CIRCLE_LARGE,
+  HINT_STICK,
   HINT_ICONS
 } HintIcon;
 
@@ -42,6 +43,7 @@ static const unsigned char otpv_hint_cells[HINT_ICONS][4] = {
     {1, 49, 18, 18},
     {21, 49, 18, 18},
     {41, 49, 30, 30},
+    {73, 49, 22, 22},
 };
 
 #endif  // OTPV_HINT_CELLS_H
