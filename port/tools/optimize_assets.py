@@ -254,6 +254,10 @@ def main() -> int:
             icon = f.read()
         with open(os.path.join(about, name + ".png"), "wb") as f:
             f.write(downscale_png(icon, side / 2 / Image.open(io.BytesIO(icon)).width))
+    # The settings' console, drawn by pad_diagram.py.
+    pad = os.path.join(a.out, "skin", "pad")
+    os.makedirs(pad, exist_ok=True)
+    shutil.copyfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "assets", "pad", "pad.png"), os.path.join(pad, "pad.png"))
     # The packed select sheets shipped with this port (made from the same skin) go under skin/.
     sel_src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "assets", "select_nijiiro")
     if os.path.isdir(sel_src):

@@ -85,7 +85,10 @@ add_executable(${PROJECT_NAME}
   src/text.c
   src/search.c
   src/settings.c
+  src/keyscheme.c
+  src/stick.c
   src/settings_overlay.c
+  src/pad_diagram.c
   src/prompts.c
   src/login.c
   src/qr.c
@@ -182,6 +185,7 @@ endif()
 # Packed OurTaikoPlay select-screen sheets (same layout as the reference OurTaikoPlayV port).
 # They live under data/skin/select_nijiiro because the select renderer resolves them through skin_get().
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/select_nijiiro" DESTINATION "${STAGE_DIR}/data/skin")
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/pad" DESTINATION "${STAGE_DIR}/data/skin")  # pad_diagram.py's
 # The pictures go into the package as one file (src/pack.h). Needs Pillow, as the asset scripts do.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(OTPV_PACK "${CMAKE_CURRENT_BINARY_DIR}/pictures.pak")

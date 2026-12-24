@@ -11,8 +11,9 @@ extern "C" {
 enum { VOLUME_MASTER, VOLUME_BGM, VOLUME_TRACK, VOLUME_DRUM, VOLUME_EFFECTS, VOLUME_VOICE, VOLUMES };
 // What the play screen's buttons do; the menus have theirs.
 enum { KEY_LEFT_DON, KEY_RIGHT_DON, KEY_LEFT_KA, KEY_RIGHT_KA, KEY_PAUSE, KEY_RESTART, KEYS };
-// The settings' pages, a bit of hidden_pages each.
-enum { PAGE_CONTROLS, PAGE_PLAY, PAGE_DISPLAY, PAGE_SOUND, PAGE_ACCOUNTS, PAGE_PERSONAL, PAGE_SIDEBAR, PAGES };
+// The settings' pages, a bit of hidden_pages each: a new one goes to the end, and where the overlay shows it is
+// settings_overlay.c's (PAGE_ORDER).
+enum { PAGE_CONTROLS, PAGE_PLAY, PAGE_DISPLAY, PAGE_SOUND, PAGE_ACCOUNTS, PAGE_PERSONAL, PAGE_SIDEBAR, PAGE_SCHEME, PAGES };
 enum { TIMING_GOOD_AND_OK, TIMING_OK, TIMING_OFF };
 enum { TABLE_ONI_AND_URA, TABLE_EASY, TABLE_NORMAL, TABLE_HARD, TABLE_ONI, TABLE_URA };
 enum { TABLE_FOLDER, TABLE_ALL };
@@ -20,7 +21,11 @@ enum { TABLE_FOLDER, TABLE_ALL };
 #define NEIRO_SETS 21  // DefaultSkin/Sounds/hit_sounds
 #define NEIRO_MUTE -1
 
+// What a file says it was written by. 0, or none: before the schemes (keyscheme.h).
+#define SETTINGS_VERSION 1
+
 typedef struct {
+  int version;          // always SETTINGS_VERSION once loaded
   int audio_offset_ms;  // A: moves the chart against the music. Below 0 earlier, above 0 later.
   int judge_offset_ms;  // B: moves the judgment alone, the same way.
   int judge_custom;     // the three below for every course, and no score is kept
@@ -44,7 +49,7 @@ void settings_set_judge(OtpvSettings* s, int window, int ms);
 // KeyboardBindings.Set: takes the buttons from whatever else had them.
 void settings_set_key(OtpvSettings* s, int key, int buttons);
 int settings_default_key(int key);
-// A NULL path keeps them in memory only.
+// A NULL path keeps them in memory only. A file of an earlier version is brought up to this one.
 void settings_load(OtpvSettings* s, const char* path);
 int settings_save(const OtpvSettings* s, const char* path);
 
