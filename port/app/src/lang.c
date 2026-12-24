@@ -8,7 +8,7 @@ const char* const LANG_NAMES[LANGUAGES] = {"English", "日本語", "简体中文
 static int s_lang = LANG_ZH, s_system = LANG_ZH;
 
 void lang_set(Lang lang) {
-  if (lang >= LANG_EN && lang < LANGUAGES) __atomic_store_n(&s_lang, (int)lang, __ATOMIC_RELAXED);
+  if ((unsigned)lang < LANGUAGES) __atomic_store_n(&s_lang, (int)lang, __ATOMIC_RELAXED);
 }
 Lang lang_now(void) { return (Lang)__atomic_load_n(&s_lang, __ATOMIC_RELAXED); }
 
