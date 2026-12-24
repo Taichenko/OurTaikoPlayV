@@ -4248,9 +4248,11 @@ static void render_select(const OtpvGame* g) {
 
 // ---------------------------------------------------------------- Entry (EntryViews.cs)
 static void draw_entry_background(double ms) {
-  static const struct { float x, y; const OtpvLumen *sx, *a; } TWINKLES[4] = {
-      {1366, 38, &otpv_tw0_sx, &otpv_tw0_a}, {756, 196, &otpv_tw1_sx, &otpv_tw1_a},
-      {386, 72, &otpv_tw2_sx, &otpv_tw2_a},  {1108, 284, &otpv_tw3_sx, &otpv_tw3_a}};
+  // Upstream has the first at (1366, 38) and the third at (386, 72) and lets them grow to 1.5: the edge of the screen
+  // cuts them. Here they are in the sky beside the tower, no larger than the other two, and whole.
+  static const struct { float x, y, size; const OtpvLumen *sx, *a; } TWINKLES[4] = {
+      {1280, 156, 240, &otpv_tw0_sx, &otpv_tw0_a}, {756, 196, 360, &otpv_tw1_sx, &otpv_tw1_a},
+      {560, 156, 240, &otpv_tw2_sx, &otpv_tw2_a},  {1108, 284, 360, &otpv_tw3_sx, &otpv_tw3_a}};
   static const char* const STARS[4] = {
       "entry/background/twinkle/0.png", "entry/background/twinkle/0.png",
       "entry/background/twinkle/1.png", "entry/background/twinkle/1.png"};
@@ -4260,7 +4262,7 @@ static void draw_entry_background(double ms) {
   for (int i = 0; i < 4; ++i) {
     const float a = f < TWINKLES[i].a->first || f > TWINKLES[i].a->last ? 0 : lumen_sample(TWINKLES[i].a, f, 0);
     if (a <= 0.002f) continue;
-    const float side = 360.0f * lumen_sample(TWINKLES[i].sx, f, 1);
+    const float side = TWINKLES[i].size * lumen_sample(TWINKLES[i].sx, f, 1);
     sel_tex(STARS[i], TWINKLES[i].x - side * 0.5f, TWINKLES[i].y - side * 0.5f, side, side, white_a(a));
   }
   const uint32_t glow = white_a(lumen_sample(&otpv_lantern_a, f, 1));
