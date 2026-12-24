@@ -1,6 +1,6 @@
 // 段位道場 from its select to its result, by buttons alone (DanSelectFlowTests, DanPlayFlowTests,
 // DanResultFlowTests upstream). Writes a small library with a course into <folder>; with the skin, fonts and
-// stage folders of a build after it, it also draws what it passes there.
+// stage folders of a build after it, it also draws what it passes there: in OTPV_LANG, "en" or "ja" (main_host).
 //
 //   dan_play_test <folder> [<skin> <fonts> <stage>]
 #include <sys/stat.h>
@@ -388,6 +388,8 @@ int main(int argc, char** argv) {
   char path[600];
   if (argc < 2) return 2;
   setvbuf(stdout, NULL, _IOLBF, 0);
+  const char* lang = getenv("OTPV_LANG");
+  if (lang) lang_set_system(!strcmp(lang, "en") ? LANG_EN : !strcmp(lang, "ja") ? LANG_JA : LANG_ZH);
   s_dir = argv[1];
   s_draws = argc > 4;
   char begun[600];

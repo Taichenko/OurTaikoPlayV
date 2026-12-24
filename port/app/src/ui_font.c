@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "gfx.h"
+#include "lang.h"
 
 // One byte for each character of the BMP: its script in the low bits, then a bit for each face that has it.
 enum { SCRIPT_NONE, SCRIPT_JA, SCRIPT_HANS, SCRIPT_HANT };
@@ -30,7 +31,8 @@ static uint32_t next_char(const uint8_t** p) {
 }
 
 int ui_font_pick(const char* utf8) {
-  // The faces of UiFontSet.asset in its order, bar the Latin one: no text here asks for it.
+  // The faces of UiFontSet.asset in its order, bar the Latin one: English is in the Chinese face, as everything of
+  // no script always was here.
   static const int ORDER[3] = {GFX_FONT_TITLE, GFX_FONT_ZH, GFX_FONT_UI};
   int scripts[4] = {0}, missing[GFX_FONT_FACES] = {0};
   if (!utf8) return GFX_FONT_ZH;
@@ -41,7 +43,8 @@ int ui_font_pick(const char* utf8) {
     for (int i = 0; i < GFX_FONT_FACES; ++i) missing[i] += !(what >> (2 + i) & 1);
   }
   const int ja = scripts[SCRIPT_JA], hans = scripts[SCRIPT_HANS], hant = scripts[SCRIPT_HANT];
-  const int japanese = ja > 0 && ja >= hans && ja >= hant;
+  // Of no script at all, it is the interface's language that picks.
+  const int japanese = ja + hans + hant ? ja > 0 && ja >= hans && ja >= hant : lang_now() == LANG_JA;
   int best = japanese ? GFX_FONT_TITLE : GFX_FONT_ZH;
   // The other Chinese face comes before the Japanese one, which has the fewest characters.
   for (int pass = 0; pass < 2; ++pass)
