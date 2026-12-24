@@ -1,7 +1,8 @@
-// The face picked for each kind of text.   (objects of ui_font) ui_font_test <fonts dir>
+// The face picked for each kind of text.   (objects of ui_font, lang) ui_font_test <fonts dir>
 #include <stdio.h>
 
 #include "gfx.h"
+#include "lang.h"
 #include "ui_font.h"
 
 static int s_failed;
@@ -24,6 +25,14 @@ int main(int argc, char** argv) {
   want("東方紅", GFX_FONT_ZH);               // traditional
   want("‹", GFX_FONT_UI);                    // only there
   want("", GFX_FONT_ZH);
+  lang_set(LANG_EN);
+  want("+50", GFX_FONT_ZH);                 // the English one is not aboard
+  want("さいたま2000", GFX_FONT_TITLE);
+  lang_set(LANG_JA);
+  want("+50", GFX_FONT_TITLE);
+  want("判定详情", GFX_FONT_ZH);             // still Chinese
+  want("音色", GFX_FONT_TITLE);
+  want("‹", GFX_FONT_TITLE);
   printf("ui_font_test: %d failed\n", s_failed);
   return s_failed != 0;
 }

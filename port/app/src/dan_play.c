@@ -174,7 +174,7 @@ static void start_play(OtpvGame* g) {
   d->failed_out = d->auto_used = 0;
   start_song(g);
   if (g->screen != OTPV_SCREEN_PLAY) {
-    fail(d, "无法加载谱面");
+    fail(d, tr("无法加载谱面"));
     return;
   }
   d->open_sec = -WAIT_SEC;
@@ -209,7 +209,7 @@ void dan_update_loading(OtpvGame* g, float dt_sec, uint32_t pressed) {
     const int i = d->load_song;
     if (!fetch_song(d, i, pressed)) return;
     d->has_chart[i] = songlib_load_chart(&d->course->songs[i].song, d->course->songs[i].slot, &d->charts[i]);
-    if (!d->has_chart[i]) fail(d, "无法加载谱面");
+    if (!d->has_chart[i]) fail(d, tr("无法加载谱面"));
     ++d->load_song;
     return;
   }
@@ -417,7 +417,7 @@ static void draw_row(const OtpvGame* g, const DanExam* e, const DanView* v, floa
   sel_tex(path, 142, 564 + y, 364, 36, WHITE);
   if (v->has_border) dan_caption(e, v->red, text, sizeof text);
   else snprintf(text, sizeof text, "―");
-  dan_text(504, 2, 617 + y, DAN_TEXT_TOP, 36, 1000, WHITE, text);
+  dan_text(504, 2, 617 + y, DAN_TEXT_TOP, 36, 300, WHITE, text);
   if (!v->failed && v->has_border) {
     snprintf(text, sizeof text, "%d", v->counter);
     dan_digits(INFO "value_counter/", text, 528, 577 + y, 56, 80, 88, WHITE);
@@ -465,10 +465,10 @@ void dan_draw_gauge_border(const OtpvGame* g) {
   const float x = 738 + 21 * (float)cell - 10.5f - 1, plate = fmaxf(0, floorf(x - 586 + 24 + 0.5f));
   char text[96] = "";
   sel_tex(INFO "gauge_border_plate.png", plate, 176, 586, 60, WHITE);
-  sel_text_c(plate + 150, 196, 26, WHITE, 1, "魂槽");
+  sel_text_c(plate + 150, 196, 26, WHITE, 1, tr("魂槽"));
   for (int i = c->exam_count - 1; i >= 0; --i)
     if (c->exams[i].type == DAN_GAUGE) dan_caption(&c->exams[i], c->exams[i].course.red, text, sizeof text);
-  dan_text(plate + 532, 2, 198, DAN_TEXT_MIDDLE, 36, 1000, WHITE, text);
+  dan_text(plate + 532, 2, 198, DAN_TEXT_MIDDLE, 36, 224, WHITE, text);
   sel_tex(INFO "gauge_border_cell.png", floorf(x - 14 + 0.5f), 235, 28, 61, WHITE);
 }
 

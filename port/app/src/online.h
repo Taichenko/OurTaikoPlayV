@@ -28,7 +28,8 @@ typedef struct {
   char* text;
 } OnlineLibrary;
 
-// The newest lists that were not taken yet, or NULL.
+// The newest lists that were not taken yet, or NULL. Their titles are in the language of when they were made:
+// songlib_name_songs and songlib_name_folders are for what is taken.
 OnlineLibrary* online_take_library(void);
 void online_free_library(OnlineLibrary* library);
 // The lists came from the servers in this run, not only from the copy kept before.
@@ -209,6 +210,8 @@ typedef struct {
   int cut_band, cut_effect;
 } OnlinePlate;
 
+// The interface has another language: the plate's title is worn in it, and asked for again.
+void online_language_changed(void);
 // What the player's plate is made of, when that is something else than `*version` says; it says so then.
 int online_plate(OnlinePlate* out, int* version);
 

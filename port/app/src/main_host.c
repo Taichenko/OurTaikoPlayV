@@ -159,7 +159,7 @@ static int title_page(const char* songs_dir, OtpvCallbacks cb) {
   for (int i = 0; i < 4; ++i) {
     while (game.screen == OTPV_SCREEN_TITLE && game.title.ms < SHOTS[i].ms) press(i ? OTPV_BTN_CIRCLE : 0);  // nothing skips it
     if (game.screen != OTPV_SCREEN_TITLE || game.cover) return 0;
-    if (i == 3) snprintf(game.title.progress, sizeof game.title.progress, "正在加载歌曲列表 (1 / 1)：OurTaikoNET…");  // here there is no network
+    if (i == 3) snprintf(game.title.progress, sizeof game.title.progress, tr("正在加载歌曲列表 (1 / 1)：%s…"), "OurTaikoNET");  // here there is no network
     shot(SHOTS[i].name);
   }
   for (int i = 0; i < 300 && (game.screen == OTPV_SCREEN_TITLE || game.cover); ++i) press(0);

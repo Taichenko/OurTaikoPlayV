@@ -88,12 +88,35 @@ struct Best {
 };
 
 struct Listing {  // a category or a playlist
-  std::string id, title;
+  std::string id, names[LANGUAGES];
   int genre = 0;
   std::vector<std::string> charts;  // a playlist's
-  bool operator==(const Listing& o) const { return id == o.id && title == o.title && genre == o.genre && charts == o.charts; }
+  bool operator==(const Listing& o) const {
+    return id == o.id && std::equal(names, names + LANGUAGES, o.names) && genre == o.genre && charts == o.charts;
+  }
 };
 typedef std::map<std::string, std::vector<Listing>> Playlists;  // by source
+
+// A text for the player that a thread leaves here. It is put into words when it is asked for, so what was said
+// before the language changed is not left in the old one.
+struct Line {
+  std::string plain;
+  const char* text = nullptr;  // an N_() instead of `plain`, each %s of it the next of the parts
+  std::vector<Line> parts;
+  Line() {}
+  Line(const std::string& p) : plain(p) {}
+  Line(const char* marked, std::vector<Line> with) : text(marked), parts(std::move(with)) {}
+  std::string now() const {
+    if (!text) return plain;
+    std::string out;
+    size_t part = 0;
+    for (const char* c = trc(text); *c; ++c)
+      if (c[0] == '%' && c[1] == 's' && part < parts.size()) out += parts[part++].now(), ++c;
+      else out += *c;
+    return out;
+  }
+};
+Line say(const char* marked, std::vector<Line> with = {}) { return Line(marked, std::move(with)); }
 
 struct State {
   std::mutex mutex;
@@ -113,7 +136,8 @@ struct State {
   bool connected = false, list_wanted = false;
   enum { UP, LINE, LISTS } starting = UP;  // the first lists: the line is chosen, they are fetched
   int listed[3] = {};                  // songs, by server
-  OnlineTask task = {};
+  int task = ONLINE_TASK_NONE;         // the one that runs
+  Line task_said;                      // OnlineTask.text
 
   // What the worker is to do, the first of these first.
   bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, preview_wanted = false, cover_wanted = false, stars_wanted = false;
@@ -137,12 +161,14 @@ struct State {
   bool dan_wanted = false;             // the course of a code
   int dan_server = 0, dan_state = 0;   // online_found_dan's
   std::string dan_code, dan_found;
+  Line dan_said;                       // what went wrong instead
   std::mutex publishing;               // the song list is made of catalog.json.gz, or that file is replaced
 
   int stars = -1;
   std::chrono::steady_clock::time_point stars_at;  // when they were last asked for
 
-  OnlinePrepare prepare;
+  OnlinePrepare prepare;               // without its `status`
+  Line prepare_said;
   int my_vote = ONLINE_VOTE_UNKNOWN;
   std::string vote_id;                 // the song my_vote is of
   std::string preview_id, preview_path;  // the excerpt that is here
@@ -158,7 +184,8 @@ struct State {
   std::string session;                 // the current account's, for the site
   Account login_account;               // the one a sign-in is about
   bool login_save = false;
-  OnlineLogin login;
+  OnlineLogin login;                   // without its `message`
+  Line login_said;
   bool settings_wanted = false;
   std::string settings_text;           // the current account's, as the site last gave them
   OnlineSettings settings;
@@ -274,11 +301,8 @@ int course_of(const std::string& name) {
   return -1;  // Tower, Dan
 }
 
-// LocalizedText for Simplified Chinese: "zh", else the original.
-std::string localized(const Json& translations, const std::string& original) {
-  const std::string& zh = translations["zh"].text;
-  return zh.empty() ? original : zh;
-}
+// The keys of a LocalizedText for the interface's languages, by Lang.
+const char* const LANG_KEYS[LANGUAGES] = {"en", "ja", "zh"};
 
 // A chart's "difficulties" as courses: for one player a course's single chart, else its 1P one
 // (SeatBlocks.Reads).
@@ -327,8 +351,6 @@ bool read_chart(JsonReader& in, Catalog* out) {
   OtpvSongEntry* e = &chart.entry;
   memset(e, 0, sizeof *e);
   put(e->online_id, id);
-  put(e->title, localized(v["titleTranslations"], v["title"].text));
-  put(e->subtitle, localized(v["subtitleTranslations"], v["subtitle"].text));
   put(e->maker, v["maker"].text);
   e->bpm = v["bpm"].number;
   e->offset_sec = v["offset"].number;
@@ -344,10 +366,12 @@ bool read_chart(JsonReader& in, Catalog* out) {
   for (const Json& d : v["difficulties"].items) lines.push_back(d["maker"].text);
   for (const char* key : {"numberId", "nijiiroId"})
     if (v[key].is_number() && v[key].number > 0) lines.push_back("#" + v[key].str());
-  for (size_t i = 0; i < lines.size(); ++i) {
-    if (lines[i].empty() || std::find(lines.begin(), lines.begin() + (long)i, lines[i]) != lines.begin() + (long)i) continue;
-    if (!chart.search.empty()) chart.search += '\n';
-    chart.search += lines[i];
+  for (const std::string& line : lines) songlib_search_line(&chart.search, line);
+  // OnlineTitle.In: a translation left blank is none.
+  for (int which = 0; which < 2; ++which) {
+    std::string names[LANGUAGES];
+    for (int lang = 0; lang < LANGUAGES; ++lang) names[lang] = v[which ? "subtitleTranslations" : "titleTranslations"][LANG_KEYS[lang]].text;
+    songlib_set_names(e, &chart.search, which, v[which ? "subtitle" : "title"].text, names);
   }
   for (const Json& category : v["categoryIds"].items) chart.categories.push_back(category.text);
   out->charts.push_back(std::move(chart));
@@ -357,7 +381,10 @@ bool read_chart(JsonReader& in, Catalog* out) {
 Listing listing_of(const Json& v) {
   Listing listing;
   listing.id = v["id"].text;
-  listing.title = localized(v["titleTranslations"], v["title"].text);
+  for (int lang = 0; lang < LANGUAGES; ++lang) {
+    const std::string& name = v["titleTranslations"][LANG_KEYS[lang]].text;
+    listing.names[lang] = songlib_blank(name) ? v["title"].text : name;
+  }
   listing.genre = songlib_genre_frame(v["genre"].text.c_str());
   for (const Json& id : v["chartIds"].items) listing.charts.push_back(id.str());
   return listing;
@@ -435,9 +462,10 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
   struct Folder { OtpvFolder folder; std::vector<int> songs; };
   std::vector<Folder> folders;
   size_t count = 0, text = 0, listed = 0;
-  auto add = [&](const std::string& title, int genre, int parent) {
+  auto add = [&](const std::string* names, int genre, int parent) {
     Folder f = {};
-    put(f.folder.title, title);
+    for (int lang = 0; names && lang < LANGUAGES; ++lang) put(f.folder.names[lang], names[lang]);
+    songlib_name_folders(&f.folder, 1);
     f.folder.genre = genre;
     f.folder.parent = parent;
     folders.push_back(f);
@@ -456,8 +484,9 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
   char* pool = out->text;
   for (Catalog& c : catalogs) {
     if (c.charts.empty()) continue;
-    const size_t source = add(c.name, c.genre, -1), first = folders.size();
-    for (const Listing& category : c.categories) add(category.title, category.genre, (int)source);
+    const size_t source = add(nullptr, c.genre, -1), first = folders.size();
+    put(folders[source].folder.title, c.name);
+    for (const Listing& category : c.categories) add(category.names, category.genre, (int)source);
     std::vector<std::pair<std::string, int>> places;  // of each id
     for (Chart& chart : c.charts) {
       const int at = out->song_count++;
@@ -481,7 +510,7 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     }
     std::sort(places.begin(), places.end());
     for (const Listing& playlist : c.playlists) {
-      const size_t f = add(playlist.title, playlist.genre, (int)source);
+      const size_t f = add(playlist.names, playlist.genre, (int)source);
       folders[f].folder.playlist = 1;
       for (const std::string& id : playlist.charts) {
         const auto found = std::lower_bound(places.begin(), places.end(), std::make_pair(id, 0));
@@ -514,6 +543,7 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     list += f->songs.size();
   }
   for (int i = 0; i < out->song_count; ++i) out->songs[i].folder = place[(size_t)out->songs[i].folder];
+  songlib_name_songs(out->songs, out->song_count);
   return out;
 }
 
@@ -764,15 +794,24 @@ void choose_line() {
   note(std::string("online: asking ") + (g.mainland ? "the mainland line" : "the origin line"));
 }
 
+// Said in more than one place.
+const char* const CHOOSING_LINE = N_("正在选择服务器线路…");
+const char* const LOADING_LISTS = N_("正在加载歌曲列表 (1 / 1)：%s…");
+const char* const CHECKING_ACCOUNT = N_("正在检查 1P 的 OurTaiko 账号…");
+const char* const CHECKING_SERVER = N_("正在检查服务器…");
+const char* const DOWNLOAD_FAILED = N_("下载失败");
+
 // With the mutex held: what a row of the settings page shows of its action, or how it went.
-void show_task(int task, const std::string& text, bool running) {
-  if (g.task.running != task) return;
-  if (!running) g.task.running = 0;
-  put(g.task.text, text);
+void show_task(int task, const Line& text, bool running) {
+  if (g.task != task) return;
+  if (!running) g.task = ONLINE_TASK_NONE;
+  g.task_said = text;
 }
 
 // OnlineManager.Item
-std::string item(const std::string& who, const std::string& what) { return who + "：" + what; }
+Line item(const std::string& who, const Line& what) { return say(N_("%s：%s"), {who, what}); }
+Line songs_of(int server) { return item(server_name(server), say(N_("%s 首歌曲"), {std::to_string(g.listed[server])})); }
+Line failed(const std::string& error) { return say(N_("失败（%s）"), {error}); }
 
 // OnlineClient.LoadSiteAsync. Returns "" when the lists are the site's, else what went wrong.
 std::string fetch_catalog(NetClient& net, const std::string& path, bool had) {
@@ -816,7 +855,7 @@ void* catalog_main(void*) {
     {
       Lock lock(g.mutex);
       if (g.starting != State::UP) g.starting = State::LISTS;
-      show_task(ONLINE_TASK_LIST, std::string("正在加载歌曲列表 (1 / 1)：") + SITE_NAME + "…", true);
+      show_task(ONLINE_TASK_LIST, say(LOADING_LISTS, {std::string(SITE_NAME)}), true);
     }
     const std::string error = fetch_catalog(net, path, had);
     had = had || error.empty();
@@ -827,9 +866,7 @@ void* catalog_main(void*) {
     }
     g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
-              error.empty() ? item(server_name(1), std::to_string(g.listed[1]) + " 首歌曲") + "   •   " + item(server_name(2), std::to_string(g.listed[2]) + " 首歌曲")
-                            : item(SITE_NAME, "失败（" + error + "）"),
-              false);
+              error.empty() ? say("%s   •   %s", {songs_of(1), songs_of(2)}) : item(SITE_NAME, failed(error)), false);
     g.list_wanted = false;
     g.wake.notify_all();
     // The settings may ask in the meantime: for another line alone, or for the lists.
@@ -848,7 +885,7 @@ void* catalog_main(void*) {
   return nullptr;
 }
 
-typedef std::function<void(const std::string&)> Report;
+typedef std::function<void(const Line&)> Report;
 
 std::string bytes_text(double n) {
   char out[24];
@@ -866,9 +903,9 @@ bool file_is(const std::string& path, const Resource& r) {
 // already or not.
 // Returns 0 when it is there, else the HTTP status, or -1 for anything else that went wrong.
 int fetch_file(NetClient& net, const Resource& r, const std::string& path, const std::atomic<bool>& cancel, const Report& report) {
-  report("校验中");
+  report(say(N_("校验中")));
   if (file_is(path, r)) {
-    report("已缓存");
+    report(say(N_("已缓存")));
     return 0;
   }
   const std::string root = distribution_root(net, cancel), next = path + ".part";
@@ -897,7 +934,7 @@ int fetch_file(NetClient& net, const Resource& r, const std::string& path, const
     const NetReply reply = net.send(request, cancel);
     const bool written = fclose(file) == 0;
     if (reply.status == 200 && written && (!r.size || got == r.size) && hex(hash.digest()) == r.hash && replace_file(next, path)) {
-      report("完成");
+      report(say(NC_("file", "完成")));
       return 0;
     }
     remove(next.c_str());
@@ -960,11 +997,11 @@ void write_record(const OtpvSongEntry& song, const Record& r) {
 // OnlineClient.PrepareAsync.
 void prepare(NetClient& net, const OtpvSongEntry& song) {
   const std::atomic<bool>& cancel = g.prepare_cancel;
-  auto show = [](int state, const std::string& text) {
+  auto show = [](int state, const Line& text) {
     Lock lock(g.mutex);
     if (g.prepare_wanted) return;  // another song is asked for by now, and g.prepare is about that one
     g.prepare.state = state;
-    put(g.prepare.status, text);
+    g.prepare_said = text;
   };
   bool connected;
   {
@@ -974,9 +1011,9 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
   // Before the lists came from the servers a song kept here plays as it is; any other is asked for.
   Record r;
   bool ready = false, offline = !connected && read_record(song, &r);
-  std::string error = "下载失败";
+  Line error = say(DOWNLOAD_FAILED);
   for (int attempt = 0; !offline && attempt < 2 && !ready && !cancel; ++attempt) {
-    show(0, "正在检查服务器…");
+    show(0, say(CHECKING_SERVER));
     const Answer chart = call(net, chart_url(song) + "?by=id", cancel);
     const Answer listed = chart.outcome == OK ? call(net, chart_url(song) + "/resources", cancel) : chart;
     if (listed.outcome == OFFLINE) { offline = true; break; }
@@ -998,16 +1035,16 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
     if (r.tja.hash.empty() || r.audio.hash.empty()) break;
     if (r.audio.hash != chart.json["audioHash"].text) continue;  // CHART_UPDATING
     if (r.audio.type != "audio/ogg" && r.audio.type != "audio/mpeg") {
-      error = "无法解码音频";
+      error = say(N_("无法解码音频"));
       break;
     }
-    std::string states[2] = {"等待中", "等待中"};
+    Line states[2] = {say(N_("等待中")), say(N_("等待中"))};
     int failure = 0;
     for (int i = 0; i < 2 && !failure; ++i)
       failure = fetch_file(net, i ? r.audio : r.tja, i ? audio_path(r.audio) : object_path(r.tja, ".tja"), cancel,
-                           [&](const std::string& text) {
+                           [&](const Line& text) {
                              states[i] = text;
-                             show(0, "谱面 " + states[0] + "　音频 " + states[1]);
+                             show(0, say(N_("谱面 %s　音频 %s"), {states[0], states[1]}));
                            });
     if (!failure) {
       // The song plays without either of these.
@@ -1018,7 +1055,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
       if (r.lyrics.type.empty()) r.lyrics = Resource();
       r.background = read_resource(files["bgimage"], 8LL << 20);
       if (r.background.type != "image/webp") r.background = Resource();
-      const Report quiet = [](const std::string&) {};
+      const Report quiet = [](const Line&) {};
       if (!r.lyrics.hash.empty()) fetch_file(net, r.lyrics, object_path(r.lyrics, r.lyrics.type), cancel, quiet);
       if (!r.background.hash.empty()) fetch_file(net, r.background, object_path(r.background, ".webp"), cancel, quiet);
       write_record(song, r);
@@ -1029,7 +1066,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
   }
   // Without the servers, a song that was here before plays from its files.
   if (offline && !cancel && read_record(song, &r)) {
-    show(0, "正在准备谱面…");
+    show(0, say(N_("正在准备谱面…")));
     ready = file_is(object_path(r.tja, ".tja"), r.tja) && file_is(audio_path(r.audio), r.audio);
   }
   std::string lyrics, background;
@@ -1042,10 +1079,10 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
     put(g.prepare.ogg_path, audio_path(r.audio));
     put(g.prepare.lyrics_path, lyrics);
     put(g.prepare.background_path, background);
-    put(g.prepare.status, "正在加载音频…");
+    g.prepare_said = say(N_("正在加载音频…"));
     g.prepare.offset_sec = r.offset;
   } else {
-    put(g.prepare.status, error);
+    g.prepare_said = error;
   }
   g.prepare.state = ready && !cancel ? 1 : -1;
 }
@@ -1058,7 +1095,7 @@ void preview(NetClient& net, const OtpvSongEntry& song) {
   if (r.hash.empty() || r.type != "audio/ogg") return;
   turn ^= 1;
   const std::string path = g.dir + "/preview" + std::to_string(turn) + ".ogg";
-  if (fetch_file(net, r, path, cancel, [](const std::string&) {}) != 0) return;
+  if (fetch_file(net, r, path, cancel, [](const Line&) {}) != 0) return;
   Lock lock(g.mutex);
   if (cancel) return;
   g.preview_id = song.online_id;
@@ -1073,7 +1110,7 @@ void cover(NetClient& net, const OtpvSongEntry& song) {
   if (files.type == Json::OBJECT) {
     const Resource r = read_resource(files["cover"], 8LL << 20);
     if (!r.hash.empty() && r.type == "image/webp") path = object_path(r, ".webp");
-    if (!path.empty() && fetch_file(net, r, path, cancel, [](const std::string&) {}) != 0) path.clear();
+    if (!path.empty() && fetch_file(net, r, path, cancel, [](const Line&) {}) != 0) path.clear();
   }
   Lock lock(g.mutex);
   if (!cancel) g.covers[song.online_id] = path;
@@ -1115,7 +1152,7 @@ void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::s
     const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
     std::string& here = plates.whole[r.hash];
     if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
-    if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const std::string&) {}) == 0 : file_is(kept, r))) here = kept;
+    if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const Line&) {}) == 0 : file_is(kept, r))) here = kept;
     if (!here.empty()) put(file, here);
     else file[0] = 0;
   }
@@ -1330,11 +1367,11 @@ void forget(const std::string id) {
   save_accounts();
 }
 
-void login_failed(const std::string& message) {
+void login_failed(const Line& message) {
   Lock lock(g.mutex);
   if (g.login_cancel) return;
   g.login.state = ONLINE_LOGIN_FAILED;
-  put(g.login.message, message);
+  g.login_said = message;
 }
 
 // LoginPanel.SignIn, OnlineManager.SeatAsync: only an account the centre refuses does not play.
@@ -1346,7 +1383,7 @@ void sign_in(NetClient& net, Account account, bool save) {
       Lock lock(g.mutex);
       forget(account.id);
     }
-    login_failed(account.nickname + " 的登录已过期，请重新登录。");
+    login_failed(say(N_("%s 的登录已过期，请重新登录。"), {account.nickname}));
     return;
   }
   if (answer.outcome == OK && !answer.json["user"]["id"].text.empty()) {
@@ -1382,10 +1419,10 @@ void sign_in(NetClient& net, Account account, bool save) {
 }
 
 // OnlineManager.Describe
-std::string describe(const Answer& answer) {
-  return answer.status == 401 || answer.status == 403 ? "用户名或密码错误"
-         : answer.status == 429                      ? "登录尝试次数过多，请稍后再试"
-                                                     : "失败（" + answer.error + "）";
+Line describe(const Answer& answer) {
+  return answer.status == 401 || answer.status == 403 ? say(N_("用户名或密码错误"))
+         : answer.status == 429                      ? say(N_("登录尝试次数过多，请稍后再试"))
+                                                     : failed(answer.error);
 }
 
 // AccountCenter.LoginAsync. The password goes to the account centre and nowhere else, and is kept nowhere.
@@ -1409,7 +1446,7 @@ void password_login(NetClient& net, std::string username, std::string password) 
   }
   const Account account = read_account(answer.json);
   if (account.token.empty() || account.id.empty()) {
-    login_failed("失败（API_TOKEN_INVALID）");
+    login_failed(failed("API_TOKEN_INVALID"));
     return;
   }
   Lock lock(g.mutex);
@@ -1658,10 +1695,10 @@ void check_account(NetClient& net) {
     Lock lock(g.mutex);
     account = g.current;
     if (account.token.empty()) {
-      show_task(ONLINE_TASK_LOGIN, item("1P", "游客（未登录）"), false);
+      show_task(ONLINE_TASK_LOGIN, item("1P", say(N_("游客（未登录）"))), false);
       return;
     }
-    show_task(ONLINE_TASK_LOGIN, "正在检查 1P 的 OurTaiko 账号…", true);
+    show_task(ONLINE_TASK_LOGIN, say(CHECKING_ACCOUNT), true);
   }
   std::string session;
   const Answer answer = trade(net, account.token, g.stop, &session);
@@ -1672,8 +1709,8 @@ void check_account(NetClient& net) {
       g.expired = g.plate_wanted = true;
     }
     show_task(ONLINE_TASK_LOGIN,
-              answer.status == 401            ? item("1P", "登录已过期")
-              : answer.outcome == OFFLINE     ? item("1P", "离线（" + answer.error + "）")
+              answer.status == 401            ? item("1P", say(N_("登录已过期")))
+              : answer.outcome == OFFLINE     ? item("1P", say(N_("离线（%s）"), {answer.error}))
                                               : item(std::string("1P ") + SITE_NAME, describe(answer)),
               false);
     return;
@@ -1681,17 +1718,17 @@ void check_account(NetClient& net) {
   {
     Lock lock(g.mutex);
     if (g.current.token != account.token) {
-      show_task(ONLINE_TASK_LOGIN, item("1P", "已取消"), false);
+      show_task(ONLINE_TASK_LOGIN, item("1P", say(N_("已取消"))), false);
       return;
     }
     g.session = session;
     g.plate_wanted = true;
-    show_task(ONLINE_TASK_LOGIN, std::string("正在将 1P 登录到 ") + SITE_NAME + "…", true);
+    show_task(ONLINE_TASK_LOGIN, say(N_("正在将 1P 登录到 %s…"), {std::string(SITE_NAME)}), true);
   }
   fetch_settings(net);
   load_bests(net);
   Lock lock(g.mutex);
-  show_task(ONLINE_TASK_LOGIN, item(std::string("1P ") + SITE_NAME, "已登录为 " + account.nickname), false);
+  show_task(ONLINE_TASK_LOGIN, item(std::string("1P ") + SITE_NAME, say(N_("已登录为 %s"), {account.nickname})), false);
 }
 
 const long long AWARD_RETRY = 7 * 24 * 3600;  // OnlineClient.DanAwardRetryPeriod
@@ -1866,9 +1903,8 @@ void* work_main(void*) {
       if (g.dan_code != code || g.dan_state) continue;
       g.dan_state = answer.outcome == OK ? 1 : answer.status == 404 ? -1 : -2;
       const std::string& message = answer.json["message"].text;
-      g.dan_found = answer.outcome == OK                      ? json_text(answer.json)
-                    : answer.outcome == OFFLINE               ? "网络错误"
-                    : message.empty() ? "HTTP " + std::to_string(answer.status) : message;
+      g.dan_found = answer.outcome == OK ? json_text(answer.json) : "";
+      g.dan_said = answer.outcome == OFFLINE ? say(N_("网络错误")) : Line(message.empty() ? "HTTP " + std::to_string(answer.status) : message);
     } else if (g.plate_wanted) {
       g.plate_wanted = false;
       g.plate_cancel = false;
@@ -1996,8 +2032,9 @@ int keep_upload(Upload* made, const std::string& body) {
 
 void begin_login(State::LoginJob job, int state) {
   g.login_cancel = true;  // whatever was still at it
-  if (g.login_job == State::CHECK) show_task(ONLINE_TASK_LOGIN, item("1P", "已取消"), false);
+  if (g.login_job == State::CHECK) show_task(ONLINE_TASK_LOGIN, item("1P", say(N_("已取消"))), false);
   memset(&g.login, 0, sizeof g.login);
+  g.login_said = Line();
   g.login.state = state;
   g.login_job = job;
   g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
@@ -2084,11 +2121,11 @@ int online_starting(char* text, int size) {
   if (!g.started) return 0;
   Lock lock(g.mutex);
   if (g.starting == State::LINE)
-    snprintf(text, (size_t)size, "正在选择服务器线路…");
+    snprintf(text, (size_t)size, "%s", tr(CHOOSING_LINE));
   else if (g.starting == State::LISTS)
-    snprintf(text, (size_t)size, "正在加载歌曲列表 (1 / 1)：%s…", SITE_NAME);
+    snprintf(text, (size_t)size, "%s", say(LOADING_LISTS, {std::string(SITE_NAME)}).now().c_str());
   else if (g.plate_wanted || g.plate_busy)
-    snprintf(text, (size_t)size, "正在准备名牌…");
+    snprintf(text, (size_t)size, "%s", tr("正在准备名牌…"));
   else
     return 0;
   return 1;
@@ -2111,10 +2148,10 @@ int online_line(void) { return g.mainland ? ONLINE_LINE_MAINLAND : ONLINE_LINE_O
 
 int online_begin_task(int task) {
   Lock lock(g.mutex);
-  if (g.task.running) return 0;
-  memset(&g.task, 0, sizeof g.task);
+  if (g.task) return 0;
+  g.task_said = Line();
   if (!g.started) {
-    put(g.task.text, "失败（没有网络）");
+    g.task_said = say(N_("失败（没有网络）"));
     return 1;
   }
   if (task == ONLINE_TASK_SIGN_OUT) {  // OnlineManager.ForgetAsync
@@ -2125,17 +2162,17 @@ int online_begin_task(int task) {
       g.logouts.push_back(account.token);
       g.plate_wanted = true;
     }
-    put(g.task.text, account.token.empty() ? "1P 未登录。" : "1P 已退出登录。");
+    g.task_said = say(account.token.empty() ? N_("1P 未登录。") : N_("1P 已退出登录。"));
     g.wake.notify_all();
     return 1;
   }
-  g.task.running = task;
+  g.task = task;
   if (task == ONLINE_TASK_LIST) {
     g.list_wanted = true;
-    put(g.task.text, "正在选择服务器线路…");
+    g.task_said = say(CHOOSING_LINE);
   } else {
     g.login_job = State::CHECK;
-    put(g.task.text, "正在检查 1P 的 OurTaiko 账号…");
+    g.task_said = say(CHECKING_ACCOUNT);
   }
   g.wake.notify_all();
   return 1;
@@ -2143,12 +2180,14 @@ int online_begin_task(int task) {
 
 void online_task(OnlineTask* out) {
   Lock lock(g.mutex);
-  *out = g.task;
+  out->running = g.task;
+  put(out->text, g.task_said.now());
 }
 
 void online_forget_task(void) {
   Lock lock(g.mutex);
-  memset(&g.task, 0, sizeof g.task);
+  g.task = ONLINE_TASK_NONE;
+  g.task_said = Line();
 }
 
 int online_settings(OnlineSettings* out, int* version) {
@@ -2164,7 +2203,7 @@ void online_prepare(const OtpvSongEntry* song) {
   g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
   g.preview_wanted = g.cover_wanted = false;
   memset(&g.prepare, 0, sizeof g.prepare);
-  put(g.prepare.status, g.started ? "正在检查服务器…" : "下载失败");
+  g.prepare_said = say(g.started ? CHECKING_SERVER : DOWNLOAD_FAILED);
   g.prepare.state = g.started ? 0 : -1;
   g.prepare_song = *song;
   g.prepare_wanted = g.started;
@@ -2177,7 +2216,7 @@ void online_cancel_prepare(void) {
   if (g.prepare_wanted) {  // not even begun
     g.prepare_wanted = false;
     g.prepare.state = -1;
-    put(g.prepare.status, "下载失败");
+    g.prepare_said = say(DOWNLOAD_FAILED);
   }
   g.wake.notify_all();
 }
@@ -2185,6 +2224,7 @@ void online_cancel_prepare(void) {
 void online_prepare_state(OnlinePrepare* out) {
   Lock lock(g.mutex);
   *out = g.prepare;
+  put(out->status, g.prepare_said.now());
 }
 
 void online_preview(const OtpvSongEntry* song) {
@@ -2336,7 +2376,7 @@ int online_find_dan(int server, const char* code) {
 
 int online_found_dan(char** text) {
   Lock lock(g.mutex);
-  *text = g.dan_state ? strdup(g.dan_found.c_str()) : nullptr;
+  *text = g.dan_state ? strdup((g.dan_state > 0 ? g.dan_found : g.dan_said.now()).c_str()) : nullptr;
   return g.dan_state;
 }
 
@@ -2435,12 +2475,14 @@ void online_login_cancel(void) {
   if (g.login_job != State::CHECK) g.login_job = State::NO_LOGIN;
   wipe(&g.password);
   memset(&g.login, 0, sizeof g.login);
+  g.login_said = Line();
   g.wake.notify_all();
 }
 
 void online_login_state(OnlineLogin* out) {
   Lock lock(g.mutex);
   *out = g.login;
+  put(out->message, g.login_said.now());
 }
 
 int online_take_expired(void) {
@@ -2448,6 +2490,13 @@ int online_take_expired(void) {
   const bool was = g.expired;
   g.expired = false;
   return was;
+}
+
+void online_language_changed(void) {
+  if (!g.started) return;
+  Lock lock(g.mutex);
+  g.plate_wanted = true;
+  g.wake.notify_all();
 }
 
 int online_plate(OnlinePlate* out, int* version) {

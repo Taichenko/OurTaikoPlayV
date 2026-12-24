@@ -65,7 +65,17 @@ bool flag_or(const Json& v, bool none) {
 }
 
 const char* const COURSES[5] = {"Easy", "Normal", "Hard", "Oni", "Edit"};
-const char* const DIFFICULTIES[5] = {"简单", "普通", "困难", "魔王", "魔王（里）"};  // Common difficulty.*
+const char* const DIFFICULTIES[5] = {N_("简单"), N_("普通"), N_("困难"), N_("魔王"), N_("魔王（里）")};  // Common difficulty.*
+
+// A translated text with its %s filled in, whatever their length.
+std::string filled(const char* text, std::initializer_list<std::string> parts) {
+  std::string out;
+  auto part = parts.begin();
+  for (const char* c = text; *c; ++c)
+    if (c[0] == '%' && c[1] == 's' && part != parts.end()) out += *part++, ++c;
+    else out += *c;
+  return out;
+}
 
 // SongInfo.DifficultyOf; a course has no Tower or Dan among its songs.
 int difficulty_of(const std::string& name) {
@@ -119,7 +129,7 @@ DanExam read_exam(const Json& entry, int songs) {
   return exam;
 }
 
-// DanCourse.From, for the language of the port's texts.
+// DanCourse.From, DanCourse.Title: in the interface's language, in English, or as it can be had.
 void read_course(const Json& root, DanCourse* c) {
   if (root.type != Json::OBJECT) throw Broken("Not a JSON object.");
   if (whole_or(root["format"], 1) != 1) throw Broken("Unsupported format " + std::to_string(whole_or(root["format"], 1)) + ".");
@@ -130,7 +140,7 @@ void read_course(const Json& root, DanCourse* c) {
   const Json& title = root["title"];
   std::string shown = title.type == Json::STRING ? title.text : "";
   if (title.type == Json::OBJECT) {
-    for (const char* language : {"zh", "en"})
+    for (const char* language : {lang_code(), "en"})
       if (shown.empty() && title[language].type == Json::STRING) shown = title[language].text;
     for (const auto& t : title.fields)
       if (shown.empty() && t.second.type == Json::STRING) shown = t.second.text;
@@ -184,9 +194,9 @@ class Resolver {
       const std::string label = s->title[0] ? s->title : s->sha256[0] ? s->sha256 : s->id;
       const OtpvSongEntry* found = c->server ? on_server(c->server, *s) : local(*s);
       std::string error;
-      if (!found) error = "找不到歌曲：" + label;
-      else if (c->server && !s->available) error = "歌曲已变更：" + label;
-      else if ((s->slot = slot_of(*found, *s)) < 0) error = std::string("没有") + DIFFICULTIES[s->course] + "谱面：" + label;
+      if (!found) error = filled(tr("找不到歌曲：%s"), {label});
+      else if (c->server && !s->available) error = filled(tr("歌曲已变更：%s"), {label});
+      else if ((s->slot = slot_of(*found, *s)) < 0) error = filled(tr("没有%s谱面：%s"), {tr(DIFFICULTIES[s->course]), label});
       if (!error.empty()) {
         put(c->error, error);
         return;
@@ -217,16 +227,19 @@ class Resolver {
     return nullptr;
   }
 
-  // By the file's SHA-256, else by its title. Hashing them all takes a while, so the ones with the right title come first.
+  // By the file's SHA-256, else by the title the chart itself has. Hashing them all takes a while, so the ones with the right title come first.
   const OtpvSongEntry* local(const DanSong& wanted) {
     const OtpvSongEntry* titled = nullptr;
     for (int pass = 0; pass < 2; ++pass)
       for (int i = 0; i < count_; ++i) {
         const OtpvSongEntry& s = songs_[i];
-        const bool fits = wanted.title[0] && !strcmp(s.title, wanted.title);
-        if (s.server || fits != (pass == 0)) continue;
+        if (s.server) continue;
+        char title[96], subtitle[96];
+        songlib_own_names(&s, title, subtitle);
+        const bool fits = wanted.title[0] && !strcmp(title, wanted.title);
+        if (fits != (pass == 0)) continue;
         if (wanted.sha256[0] && hash_of(i) == wanted.sha256) return &s;
-        if (fits && !titled && (!wanted.subtitle[0] || !strcmp(s.subtitle, wanted.subtitle)) && has_course(s, wanted.course))
+        if (fits && !titled && (!wanted.subtitle[0] || !strcmp(subtitle, wanted.subtitle)) && has_course(s, wanted.course))
           titled = &s;
       }
     return titled;
@@ -368,14 +381,16 @@ extern "C" {
 // ---------------------------------------------------------------- the pages (DanSelectPages)
 
 const char* dan_page_title(int page) {
-  static const char* const TITLES[DAN_PAGES] = {"本地", "Fanmade", "Database"};
-  return TITLES[page];
+  static const char* const TITLES[DAN_PAGES] = {N_("本地"), "Fanmade", "Database"};
+  return tr(TITLES[page]);
 }
 
 const char* dan_rank_name(int rank) {
-  static const char* const NAMES[25] = {"初级", "十级", "九级", "八级", "七级", "六级", "五级", "四级", "三级", "二级", "一级", "初段", "二段",
-                                        "三段", "四段", "五段", "六段", "七段", "八段", "九段", "十段", "玄人", "名人", "超人", "达人"};
-  return rank >= 0 && rank < 25 ? NAMES[rank] : "";
+  static const char* const NAMES[25] = {
+      N_("初级"), N_("十级"), N_("九级"), N_("八级"), N_("七级"), N_("六级"), N_("五级"), N_("四级"), N_("三级"),
+      N_("二级"), N_("一级"), N_("初段"), N_("二段"), N_("三段"), N_("四段"), N_("五段"), N_("六段"), N_("七段"),
+      N_("八段"), N_("九段"), N_("十段"), N_("玄人"), N_("名人"), N_("超人"), N_("达人")};
+  return rank >= 0 && rank < 25 ? tr(NAMES[rank]) : "";
 }
 
 void dan_build_pages(DanPages* out, const char* songs_dir, const char* const server_json[3], const OtpvSongEntry* songs, int song_count) {
@@ -406,7 +421,7 @@ void dan_build_pages(DanPages* out, const char* songs_dir, const char* const ser
     });
     DanCourse* gaiden = new_course(server);
     put(gaiden->id, "gaiden");
-    put(gaiden->title, "外传");
+    put(gaiden->title, tr("外传"));
     gaiden->color = 6;
     gaiden->gaiden = 1;
     add(page, page->count, gaiden);
@@ -511,7 +526,7 @@ DanBar dan_bar(const DanExam* exam, DanBorder border, int value, int live, int n
 }
 
 void dan_caption(const DanExam* exam, int red, char* out, int size) {
-  snprintf(out, (size_t)size, exam->type == DAN_GAUGE ? (exam->less ? "少于 %d ％" : "%d ％以上") : exam->less ? "少于 %d" : "%d 以上", red);
+  snprintf(out, (size_t)size, exam->type == DAN_GAUGE ? (exam->less ? tr("少于 %d ％") : tr("%d ％以上")) : exam->less ? tr("少于 %d") : tr("%d 以上"), red);
 }
 
 // ---------------------------------------------------------------- a run (DanProgress)
@@ -882,7 +897,7 @@ int dan_rank_glyphs(int rank, int out[2]) {
 }
 
 const char* dan_verdict_name(int verdict) {
-  static const char* const NAMES[7] = {"不合格", "赤合格", "赤合格・フルコンボ", "赤合格・全良", "金合格", "金合格・フルコンボ", "金合格・全良"};
+  static const char* const NAMES[7] = {"不合格", "赤合格", "赤合格・フルコンボ", "赤合格・全良", "金合格", "金合格・フルコンボ", "金合格・全良"};  // lang: keep
   return NAMES[verdict >= 0 && verdict <= 6 ? verdict : 0];
 }
 
