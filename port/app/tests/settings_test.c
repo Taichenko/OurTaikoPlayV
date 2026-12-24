@@ -353,8 +353,30 @@ static void play(void) {
   frame(OTPV_BTN_START);
   want("paused", g.paused, 1);
   const int focus = g.pause.focus;
-  for (int i = 0; i < 90; ++i) frame(i % 30 ? 0 : 0xFFu << 12);
-  want("the sticks move no menu", g.paused && g.pause.open && g.pause.focus == focus, 1);
+  for (int i = 0; i < 30; ++i) frame(0);
+  frame(OTPV_BTN_LS_DOWN);
+  want("in the pause menu a stick is the directional buttons", g.paused && g.pause.open && g.pause.focus == focus + 1, 1);
+  g.held = OTPV_BTN_LS_UP | OTPV_BTN_RS_UP;
+  frame(OTPV_BTN_LS_UP | OTPV_BTN_RS_UP);
+  want("two of them are one", g.pause.focus, focus);
+  g.held = 0;
+  frame(OTPV_BTN_START);
+  for (int i = 0; i < 120 && g.paused; ++i) frame(0);
+  for (int i = 0; i < 90 && !g.paused && g.song_ms < 1000; ++i) frame(0);
+  g.held = OTPV_BTN_RS_LEFT;  // struck, and still over as the play is paused
+  frame(OTPV_BTN_RS_LEFT);
+  frame(OTPV_BTN_START);
+  for (int i = 0; i < 30; ++i) frame(0);
+  const int stays = g.pause.focus;
+  g.held = OTPV_BTN_RS_DOWN;
+  frame(OTPV_BTN_RS_DOWN);
+  want("one that never went back is none there", g.paused && g.pause.focus == stays, 1);
+  g.held = 0;
+  frame(0);
+  g.held = OTPV_BTN_RS_DOWN;
+  frame(OTPV_BTN_RS_DOWN);
+  want("once it has, it is", g.pause.focus, stays + 1);
+  g.held = 0;
 
   open_chart("", "1111,\n1111,", 0);
   want("the touch drum is there from the start", g.settings.drum_pad && !g.settings.drum_pad_sides && g.settings.drum_pad_size == 100, 1);
