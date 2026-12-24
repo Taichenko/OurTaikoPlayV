@@ -4,15 +4,20 @@
 #   port/scripts/test.sh                 all of them
 #   port/scripts/test.sh settings wheel  settings_test and wheel_test
 #
-# OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer.
+# OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer,
+# OTPV_SANITIZE=thread with ThreadSanitizer.
 # Logs and what the tests write are under build/tests.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 src=$root/port/app/src
 assets=${OTPV_ASSETS:-$root/build/assets}
-out=$root/build/tests${OTPV_SANITIZE:+-asan}
-flags=(-O2 -g "-I$src" "-I$root/port/src/tja" ${OTPV_SANITIZE:+-fsanitize=address -fno-omit-frame-pointer})
+case ${OTPV_SANITIZE:-} in
+  "") sanitizer= out=$root/build/tests ;;
+  thread) sanitizer=thread out=$root/build/tests-tsan ;;
+  *) sanitizer=address out=$root/build/tests-asan ;;
+esac
+flags=(-O2 -g "-I$src" "-I$root/port/src/tja" ${sanitizer:+-fsanitize=$sanitizer -fno-omit-frame-pointer})
 mkdir -p "$out/obj"
 
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
