@@ -112,7 +112,7 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     float x = 0, y = 0, x2 = 0, y2 = 0;
     int frames = 1;
     if (sscanf(g_args, "%f %f %f %f %d", &x, &y, &x2, &y2, &frames) < 5) { x2 = x; y2 = y; frames = 1; }
-    game_pointer(g, OTPV_POINTER_DOWN, (int)x, (int)y);
+    if (!game_touch_drum(g, (int)x, (int)y)) game_pointer(g, OTPV_POINTER_DOWN, (int)x, (int)y);
     g_drag.left = frames;
     g_drag.x = x;
     g_drag.y = y;

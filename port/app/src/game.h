@@ -467,7 +467,7 @@ typedef struct {
   // and the touch drum's (DrumPad) since the last frame.
   struct { double due_ms; int faces; } presses[32];
   int press_count;
-  int pad_faces;
+  int pad_faces;  // and above the bits which of them was first
   double pad_at_ms[2];  // real_ms at which each side was struck: it squeezes
   // FpsCounter
   int fps_frames, fps;  // -1 before the first count
@@ -491,8 +491,8 @@ void game_prepare(const OtpvGame* g);
 void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.
 void game_count_frame(OtpvGame* g, float sec);
-// The front touch panel's first finger, in design px.
-// Every finger that comes down goes here first: 1 when the touch drum took it, and it is no pointer.
+// The front touch panel, in design px (touch_panel.h). Every finger that comes down goes to the drum first:
+// 1 when that took it, and it is no pointer.
 int game_touch_drum(OtpvGame* g, int design_x, int design_y);
 typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);
