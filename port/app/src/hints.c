@@ -71,7 +71,7 @@ int hints_courses(const OtpvGame* g, Hint out[HINTS_MAX]) {
 #define NEAR_TEXT 8.0f    // from a button to its word
 #define APART 40.0f       // from one hint to the next
 
-static float icon_width(HintIcon icon) { return 2.0f * otpv_hint_cells[icon][2]; }
+float hint_icon_width(HintIcon icon) { return 2.0f * otpv_hint_cells[icon][2]; }
 
 // Its texels lie on the screen's pixels.
 void hint_icon(HintIcon icon, float cx, float cy, float alpha) {
@@ -83,7 +83,7 @@ void hint_icon(HintIcon icon, float cx, float cy, float alpha) {
 }
 
 static float hint_width(const Hint* h) {
-  return icon_width(h->icon) + (h->also ? 4 + icon_width(h->also) : 0) + NEAR_TEXT + sel_text_width(LETTERS, h->text);
+  return hint_icon_width(h->icon) + (h->also ? 4 + hint_icon_width(h->also) : 0) + NEAR_TEXT + sel_text_width(LETTERS, h->text);
 }
 
 static float line_width(const Hint* hints, int n) {
@@ -98,7 +98,7 @@ void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, floa
     const Hint* h = &hints[i];
     const HintIcon icons[2] = {h->icon, h->also};
     for (int k = 0; k < 2 && icons[k]; ++k) {
-      const float w = icon_width(icons[k]);
+      const float w = hint_icon_width(icons[k]);
       if (k) x += 4;
       hint_icon(icons[k], x + w * 0.5f, cy, alpha);
       x += w;
@@ -121,7 +121,7 @@ void hints_bar(const Hint* hints, int n, float bar, float alpha) {
 int hints_bar_covers(int y) { return DSY(y) >= BAR_TOP; }
 
 void hint_text(HintIcon icon, float cx, float cy, float size, uint32_t color, int outline, const char* s) {
-  const float w = icon_width(icon), text = sel_text_width(size, s), left = cx - (w + NEAR_TEXT + text) * 0.5f;
+  const float w = hint_icon_width(icon), text = sel_text_width(size, s), left = cx - (w + NEAR_TEXT + text) * 0.5f;
   hint_icon(icon, left + w * 0.5f, cy, (float)(color >> 24) / 255.0f);
   sel_text_c(left + w + NEAR_TEXT + text * 0.5f, cy, size, color, outline, s);
 }
