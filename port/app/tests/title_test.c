@@ -166,6 +166,9 @@ static void whole(void) {
   skin_unexpected(&last);
   s_asking = 0;
   open_page();
+  // The start-up picture is read at once, before any frame; nothing else is, and nothing after it.
+  want("one picture is read on the spot", skin_unexpected(&last), 1);
+  want("the start-up picture", strcmp(last, POSTER), 0);
   want("the title page comes first", g.screen, OTPV_SCREEN_TITLE);
   int w = 0, h = 0, brighter = 0;
   uint32_t* poster = skin_read(POSTER, &w, &h);
