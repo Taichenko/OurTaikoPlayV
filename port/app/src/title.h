@@ -11,6 +11,7 @@
 
 typedef struct {
   double ms;        // since the scene began
+  double held_ms;   // before that, for the card's characters
   int announced;
   int left;         // PresentedScene.HasLeft
   int step;         // how far Entry is prepared: TITLE_* in title.c
