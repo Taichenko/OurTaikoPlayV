@@ -3298,9 +3298,8 @@ static void choose_music(OtpvGame* g) {
   const OtpvSongEntry* s = g->preview_of >= 0 ? &g->songs[g->preview_of] : NULL;
   online_preview(s && s->server ? s : NULL);
   if (!s) return;
-  if (s->server) {  // the server's excerpt, played from its start
-    if (!online_preview_ready(s, g->preview_path, sizeof g->preview_path)) return;
-    g->preview_start = 0;
+  if (s->server) {
+    if (!online_preview_ready(s, g->preview_path, sizeof g->preview_path, &g->preview_start)) return;
   } else {
     if (!s->ogg_path[0]) return;
     snprintf(g->preview_path, sizeof g->preview_path, "%s", s->ogg_path);

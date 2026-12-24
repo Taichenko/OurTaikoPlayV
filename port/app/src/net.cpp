@@ -4,6 +4,8 @@
 
 #ifdef __vita__
 #include <malloc.h>
+#include <openssl/err.h>
+#include <openssl/ssl.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
@@ -12,11 +14,50 @@
 #include "log_vita.h"
 #endif
 
+#include <cstdio>
 #include <ctime>
+#include <mutex>
 
 namespace {
 
 std::string g_ca_file;
+#if defined(__vita__) && defined(OTPV_BENCH)
+std::string g_proxy;  // run-vita3k.sh: the computer's own, where it reaches the network through one alone
+#endif
+
+#ifdef __vita__
+// The certificates of `g_ca_file`, read once for every connection: libcurl reads them anew for each client, which
+// is most of what a first handshake costs.
+X509_STORE* g_trusted;
+std::mutex g_trusted_mutex;
+
+X509_STORE* trusted() {
+  std::lock_guard<std::mutex> lock(g_trusted_mutex);
+  if (g_trusted) return g_trusted;
+  FILE* file = fopen(g_ca_file.c_str(), "r");
+  if (!file) return nullptr;
+  setvbuf(file, nullptr, _IOFBF, 32 * 1024);
+  X509_STORE* store = X509_STORE_new();
+  int n = 0;
+  while (X509* one = store ? PEM_read_X509(file, nullptr, nullptr, nullptr) : nullptr) {
+    n += X509_STORE_add_cert(store, one);
+    X509_free(one);
+  }
+  ERR_clear_error();  // the file's end is one
+  fclose(file);
+  if (!n) {
+    X509_STORE_free(store);
+    return nullptr;
+  }
+  X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN);  // as libcurl does
+  return g_trusted = store;
+}
+
+CURLcode trust(CURL*, void* context, void* store) {
+  SSL_CTX_set1_cert_store((SSL_CTX*)context, (X509_STORE*)store);
+  return CURLE_OK;
+}
+#endif
 
 struct Transfer {
   CURL* curl;
@@ -37,8 +78,10 @@ size_t on_body(char* data, size_t, size_t size, void* user) {
   return size;
 }
 
-int on_progress(void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
-  return ((Transfer*)user)->cancel->load() ? 1 : 0;
+int on_progress(void* user, curl_off_t, curl_off_t got, curl_off_t, curl_off_t) {
+  const Transfer* t = (const Transfer*)user;
+  if (!t->cancel->load()) return 0;
+  return t->request->keep_on && t->request->keep_on((long long)got) ? 0 : 1;
 }
 
 // The log names the host alone: what follows it may say who plays.
@@ -70,6 +113,16 @@ extern "C" int __wrap_inet_pton(int family, const char* text, void* address) {
 bool net_start(const std::string& ca_file) {
   g_ca_file = ca_file;
 #ifdef __vita__
+#ifdef OTPV_BENCH
+  if (FILE* file = fopen("ux0:data/ourtaiko/bench_proxy.txt", "r")) {
+    char line[256] = "";
+    if (fscanf(file, "%255s", line) == 1) {
+      g_proxy = line;
+      g_ca_file = "ux0:data/ourtaiko/bench_ca.pem";
+    }
+    fclose(file);
+  }
+#endif
   static char memory[1024 * 1024] __attribute__((aligned(64)));
   sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
   SceNetInitParam param = {memory, sizeof memory, 0};
@@ -83,6 +136,8 @@ bool net_start(const std::string& ca_file) {
 void net_stop() {
   curl_global_cleanup();
 #ifdef __vita__
+  X509_STORE_free(g_trusted);
+  g_trusted = nullptr;
   sceNetCtlTerm();
   sceNetTerm();
 #endif
@@ -101,7 +156,21 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
   curl_easy_reset(curl);  // the connection stays
   curl_easy_setopt(curl, CURLOPT_URL, request.url.c_str());
   curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
-  if (!g_ca_file.empty()) curl_easy_setopt(curl, CURLOPT_CAINFO, g_ca_file.c_str());
+#ifdef __vita__
+  X509_STORE* const store = trusted();
+  if (store) {
+    curl_easy_setopt(curl, CURLOPT_CAINFO, nullptr);
+    curl_easy_setopt(curl, CURLOPT_CAPATH, nullptr);
+    curl_easy_setopt(curl, CURLOPT_SSL_CTX_FUNCTION, trust);
+    curl_easy_setopt(curl, CURLOPT_SSL_CTX_DATA, store);
+  }
+#else
+  const void* const store = nullptr;
+#endif
+  if (!store && !g_ca_file.empty()) curl_easy_setopt(curl, CURLOPT_CAINFO, g_ca_file.c_str());
+#if defined(__vita__) && defined(OTPV_BENCH)
+  if (!g_proxy.empty()) curl_easy_setopt(curl, CURLOPT_PROXY, g_proxy.c_str());
+#endif
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
   curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
   curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -146,7 +215,14 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
   curl_off_t took = 0, came = 0;
   curl_easy_getinfo(curl, CURLINFO_TOTAL_TIME_T, &took);
   curl_easy_getinfo(curl, CURLINFO_SIZE_DOWNLOAD_T, &came);
-  sceClibPrintf("OTPV_BENCH net: curl %d (%s) in %d ms, %d bytes\n", (int)result, why, (int)(took / 1000), (int)came);
+  curl_off_t named = 0, met = 0, sealed = 0, first = 0;
+  curl_easy_getinfo(curl, CURLINFO_NAMELOOKUP_TIME_T, &named);
+  curl_easy_getinfo(curl, CURLINFO_CONNECT_TIME_T, &met);
+  curl_easy_getinfo(curl, CURLINFO_APPCONNECT_TIME_T, &sealed);
+  curl_easy_getinfo(curl, CURLINFO_STARTTRANSFER_TIME_T, &first);
+  sceClibPrintf("OTPV_BENCH net: curl %d (%s) in %d ms, %d bytes; name %d, connected %d, TLS %d, first byte %d; %s\n", (int)result, why,
+                (int)(took / 1000), (int)came, (int)(named / 1000), (int)(met / 1000), (int)(sealed / 1000), (int)(first / 1000),
+                host_of(request.url).c_str());
 #endif
   if (result == CURLE_OK) {
     long status = 0;

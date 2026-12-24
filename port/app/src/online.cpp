@@ -18,6 +18,7 @@
 #include <cstring>
 #include <ctime>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -118,12 +119,54 @@ struct Line {
 };
 Line say(const char* marked, std::vector<Line> with = {}) { return Line(marked, std::move(with)); }
 
+// What song select plays of a song and is here. Each has a file of its own, written over once it is the one not
+// played for longest; a song that was downloaded to be played is heard from its whole music instead.
+struct Excerpt {
+  std::string id;     // the song's, "" while there is none
+  std::string whole;  // that music, "" for the excerpt
+  unsigned used = 0;
+};
+const int EXCERPTS = 32;  // about 180 KB each
+
+// Wakes the threads that wait with the state's mutex held. Each has a condition of its own: where several wait for
+// one, a broadcast is now and then lost (threads_vita.h), and what was asked for would lie there until something else
+// is. They look again by themselves too, twice a second.
+enum Waiter { WAIT_WORK, WAIT_CATALOG, WAIT_SONG, WAITERS };
+thread_local Waiter waiter = WAIT_WORK;
+
+class Wake {
+ public:
+  void notify_all() {
+    for (std::condition_variable& c : each_) c.notify_one();
+  }
+  // Until something was asked for or it is time to look again, but for no longer than that.
+  void nap(Lock& lock, std::chrono::milliseconds most) {
+    each_[waiter].wait_for(lock, std::min(most, std::chrono::milliseconds(500)));
+  }
+  // Until `done`, or for so long; returns whether it is done.
+  template <class Done> bool wait_for(Lock& lock, std::chrono::milliseconds most, Done done) {
+    const auto until = std::chrono::steady_clock::now() + most;
+    while (!done()) {
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+      if (left.count() <= 0) return false;
+      nap(lock, left);
+    }
+    return true;
+  }
+  template <class Done> void wait(Lock& lock, Done done) {
+    while (!wait_for(lock, std::chrono::hours(1), done)) {}
+  }
+
+ private:
+  std::condition_variable each_[WAITERS];
+};
+
 struct State {
   std::mutex mutex;
-  std::condition_variable wake;
+  Wake wake;
   std::atomic<bool> started{false};
   std::atomic<bool> stop{false};
-  pthread_t catalog_thread, work_thread;
+  pthread_t catalog_thread, work_thread, song_thread;
   std::string dir, secret;
 
   std::atomic<bool> mainland{false};   // SiteLines.Current
@@ -140,7 +183,8 @@ struct State {
   Line task_said;                      // OnlineTask.text
 
   // What the worker is to do, the first of these first.
-  bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, preview_wanted = false, cover_wanted = false, stars_wanted = false;
+  bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, stars_wanted = false;
+  bool preview_wanted = false, cover_wanted = false;  // the song thread's
   enum LoginJob { NO_LOGIN, PASSWORD, USE_ACCOUNT, SIGN_IN, CHECK } login_job = NO_LOGIN;
   std::string username, password;      // of a sign-in that is about to begin; wiped as it does
   std::vector<std::pair<OtpvSongEntry, int>> votes;
@@ -171,7 +215,8 @@ struct State {
   Line prepare_said;
   int my_vote = ONLINE_VOTE_UNKNOWN;
   std::string vote_id;                 // the song my_vote is of
-  std::string preview_id, preview_path;  // the excerpt that is here
+  Excerpt excerpts[EXCERPTS];
+  unsigned excerpt_turn = 0;           // the last Excerpt.used
   std::map<std::string, std::string> covers;  // by song, "" for one that has none
   OnlinePlate plate;
   int plate_version = 0;
@@ -649,12 +694,30 @@ Resource read_resource(const Json& v, long long limit) {
   return r;
 }
 
-// Both the excerpt and the cover ask for a song's; the last answer is kept.
-Json resources_of(NetClient& net, const OtpvSongEntry& song, const std::atomic<bool>& cancel) {
+// NetRequest.keep_on for what song select shows and plays. The focus moves on faster than files come. Were each
+// given up, the connection would go with it, and the next song's would begin with a handshake, which takes the
+// console longer than the rest of a small file: it would be given up as well, and so on, and none would ever come.
+// `most_ms`: what the next song waits for it at most.
+const int FINISH_SOUND_MS = 1500, FINISH_COVER_MS = 400;
+std::function<bool(long long)> finish_little(long long size, int most_ms) {
+  auto until = std::make_shared<std::chrono::steady_clock::time_point>();
+  return [size, most_ms, until](long long got) {
+    if (g.stop || size - got > (384 << 10)) return false;
+    const auto now = std::chrono::steady_clock::now();
+    if (*until == std::chrono::steady_clock::time_point()) *until = now + std::chrono::milliseconds(most_ms);
+    return now < *until;
+  };
+}
+
+// Both the excerpt and the cover ask for a song's; the last answer is kept, unless it is to be asked `again`.
+Json resources_of(NetClient& net, const OtpvSongEntry& song, const std::atomic<bool>& cancel, bool again = false) {
   static std::string of;
   static Json files;
-  if (of == song.online_id) return files;
-  const Answer listed = call(net, chart_url(song) + "/resources", cancel);
+  if (of == song.online_id && !again) return files;
+  NetRequest request;
+  request.url = chart_url(song) + "/resources";
+  request.keep_on = finish_little(0, FINISH_SOUND_MS);
+  const Answer listed = call(net, request, cancel);
   if (listed.outcome != OK || listed.json["chartId"].text != song.online_id) return Json();
   of = song.online_id;
   return files = listed.json["resources"];
@@ -843,6 +906,7 @@ std::string fetch_catalog(NetClient& net, const std::string& path, bool had) {
 // reached it is asked again by itself, ever less often.
 void* catalog_main(void*) {
   thread_be(PRIORITY_COVERS + 5, CORE_HELPERS);
+  waiter = WAIT_CATALOG;
   const std::string path = g.dir + "/catalog.json.gz";
   Lock publishing(g.publishing);
   finish_replace(path);
@@ -900,15 +964,17 @@ bool file_is(const std::string& path, const Resource& r) {
 }
 
 // EnsureObjectAsync, DownloadAsync: the file is checked for its size (0 for one not known) and hash, here
-// already or not.
+// already or not. With `finish_ms`, one that is nearly here comes even if it is cancelled.
 // Returns 0 when it is there, else the HTTP status, or -1 for anything else that went wrong.
-int fetch_file(NetClient& net, const Resource& r, const std::string& path, const std::atomic<bool>& cancel, const Report& report) {
+int fetch_file(NetClient& net, const Resource& r, const std::string& path, const std::atomic<bool>& cancel, const Report& report,
+               int finish_ms = 0) {
   report(say(N_("校验中")));
   if (file_is(path, r)) {
     report(say(N_("已缓存")));
     return 0;
   }
-  const std::string root = distribution_root(net, cancel), next = path + ".part";
+  // Song select's cover and the background of the song being prepared may be one file, on two threads.
+  const std::string root = distribution_root(net, cancel), next = path + (finish_ms ? ".song" : ".part");
   int failure = -1;
   for (int from = 0; from < (root == DISTRIBUTION ? 1 : 2) && !cancel; ++from) {
     FILE* file = fopen(next.c_str(), "wb");
@@ -920,6 +986,7 @@ int fetch_file(NetClient& net, const Resource& r, const std::string& path, const
     NetRequest request;
     request.url = (from ? std::string(DISTRIBUTION) : root) + r.path;
     request.timeout_sec = 120;
+    if (finish_ms) request.keep_on = finish_little(r.size, finish_ms);
     request.sink = [&](const char* data, size_t n) {
       got += (long long)n;
       if (got > (r.size ? r.size : 8LL << 20) || fwrite(data, 1, n, file) != n) return false;
@@ -1087,19 +1154,70 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
   g.prepare.state = ready && !cancel ? 1 : -1;
 }
 
-// OnlineClient.Preview: the resources' own excerpt. The one playing is never written over.
-void preview(NetClient& net, const OtpvSongEntry& song) {
-  static int turn = 0;
-  const std::atomic<bool>& cancel = g.preview_cancel;
-  const Resource r = read_resource(resources_of(net, song, cancel)["preview"], 32LL << 20);
-  if (r.hash.empty() || r.type != "audio/ogg") return;
-  turn ^= 1;
-  const std::string path = g.dir + "/preview" + std::to_string(turn) + ".ogg";
-  if (fetch_file(net, r, path, cancel, [](const Line&) {}) != 0) return;
+std::string excerpt_path(const Excerpt* e) {
+  return e->whole.empty() ? g.dir + "/preview" + std::to_string(e - g.excerpts) + ".ogg" : e->whole;
+}
+
+// With the mutex held; NULL when it is not here.
+Excerpt* find_excerpt(const char* id) {
+  for (Excerpt& e : g.excerpts) if (e.id == id) return &e;
+  return nullptr;
+}
+
+// The one not played for longest, to be made another; never the one playing.
+Excerpt* free_excerpt() {
   Lock lock(g.mutex);
-  if (cancel) return;
-  g.preview_id = song.online_id;
-  g.preview_path = path;
+  Excerpt* to = &g.excerpts[0];
+  for (Excerpt& e : g.excerpts) if (e.used < to->used) to = &e;
+  *to = Excerpt();
+  return to;
+}
+
+void put_excerpt(Excerpt* to, const OtpvSongEntry& song, const std::string& whole = "") {
+  Lock lock(g.mutex);
+  to->whole = whole;
+  to->id = song.online_id;
+  to->used = ++g.excerpt_turn;
+}
+
+// OnlineClient.Preview: the resources' own excerpt. Upstream never takes the whole music for it; here a song that is
+// on the memory card already costs no connection, and is heard without the servers as well.
+void preview(NetClient& net, const OtpvSongEntry& song) {
+  const std::atomic<bool>& cancel = g.preview_cancel;
+  const auto began = std::chrono::steady_clock::now();
+  int failure = 0;
+  {
+    Lock lock(g.mutex);
+    if (find_excerpt(song.online_id)) return;  // it came after all, while the focus was elsewhere
+  }
+  Record had;
+  struct stat there;
+  // Whether it is what it should be is for prepare() to see: reading all of it takes long.
+  if (read_record(song, &had) && stat(audio_path(had.audio).c_str(), &there) == 0 && there.st_size == had.audio.size) {
+    put_excerpt(free_excerpt(), song, audio_path(had.audio));
+    return;
+  }
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (attempt && !wait_for(1, cancel)) return;
+    const Json files = resources_of(net, song, cancel, attempt > 0);
+    if (cancel) return;
+    if (files.type != Json::OBJECT) continue;
+    const Resource r = read_resource(files["preview"], 32LL << 20);
+    if (r.hash.empty() || r.type != "audio/ogg") {
+      net_log(("online: there is no excerpt of " + std::string(song.online_id)).c_str());
+      return;
+    }
+    Excerpt* const to = free_excerpt();
+    failure = fetch_file(net, r, excerpt_path(to), cancel, [](const Line&) {}, FINISH_SOUND_MS);
+    if (!failure) {
+      put_excerpt(to, song);
+      const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began);
+      net_log(("online: an excerpt of " + std::to_string(r.size >> 10) + " KB came in " + std::to_string(took.count()) + " ms").c_str());
+      return;
+    }
+    if (cancel) return;
+  }
+  net_log(("online: the excerpt of " + std::string(song.online_id) + " did not come (" + std::to_string(failure) + ")").c_str());
 }
 
 // OnlineClient.SongCoverAsync.
@@ -1110,10 +1228,10 @@ void cover(NetClient& net, const OtpvSongEntry& song) {
   if (files.type == Json::OBJECT) {
     const Resource r = read_resource(files["cover"], 8LL << 20);
     if (!r.hash.empty() && r.type == "image/webp") path = object_path(r, ".webp");
-    if (!path.empty() && fetch_file(net, r, path, cancel, [](const Line&) {}) != 0) path.clear();
+    if (!path.empty() && fetch_file(net, r, path, cancel, [](const Line&) {}, FINISH_COVER_MS) != 0) path.clear();
   }
   Lock lock(g.mutex);
-  if (!cancel) g.covers[song.online_id] = path;
+  if (!cancel || !path.empty()) g.covers[song.online_id] = path;
   else if (!strcmp(g.cover_song.online_id, song.online_id) && !g.cover_wanted) g.cover_song.online_id[0] = 0;  // asked for again when it is shown again
 }
 
@@ -1826,7 +1944,7 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
 // With the mutex held.
 bool wants_worker() {
   return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
-         !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.preview_wanted || g.cover_wanted || g.stars_wanted;
+         !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
 // OnlineClient.DrainScoresAsync, which lets go when something else is wanted.
@@ -1863,7 +1981,7 @@ void wait_for_work(Lock& lock) {
     if (uploads_wait()) until = std::min(until, g.upload_at);
     if (bests_wait()) until = std::min(until, g.bests_at);
     if (until <= now) return;
-    g.wake.wait_for(lock, std::chrono::duration_cast<std::chrono::milliseconds>(until - now) + std::chrono::milliseconds(1));
+    g.wake.nap(lock, std::chrono::duration_cast<std::chrono::milliseconds>(until - now) + std::chrono::milliseconds(1));  // those times change
   }
 }
 
@@ -1944,29 +2062,39 @@ void* work_main(void*) {
       lock.unlock();
       Lock publishing(g.publishing);
       publish_catalog(g.dir + "/catalog.json.gz");
-    } else if (g.preview_wanted) {
-      g.preview_wanted = false;
-      g.preview_cancel = false;
-      const OtpvSongEntry song = g.preview_song;
-      lock.unlock();
-      preview(net, song);
     } else if (g.stars_wanted) {
       g.stars_wanted = false;
       lock.unlock();
       ask_stars(net);
-    } else if (!g.cover_wanted) {  // one of those with a time of their own
+    } else {  // one of those with a time of their own
       const bool bests = bests_wait() && std::chrono::steady_clock::now() >= g.bests_at;
       if (!bests) g.upload_at = std::chrono::steady_clock::now() + RETRY;
       lock.unlock();
       if (bests) load_bests(net);
       else drain_uploads(net);
-    } else {
-      g.cover_wanted = false;
-      g.cover_cancel = false;
-      const OtpvSongEntry song = g.cover_song;
-      lock.unlock();
-      cover(net, song);
     }
+  }
+}
+
+// What song select plays and shows of the song in focus. It has a thread and connections of its own: the worker may
+// be at a play's upload, at the whole song list or at a site that does not answer for many seconds.
+void* song_main(void*) {
+  thread_be(PRIORITY_COVERS, CORE_HELPERS);
+  waiter = WAIT_SONG;
+  NetClient net;
+  for (;;) {
+    Lock lock(g.mutex);
+    g.wake.wait(lock, [] { return g.stop || g.preview_wanted || g.cover_wanted; });
+    // The game asks for both in one frame, for the cover first; what is heard goes before it.
+    g.wake.wait_for(lock, std::chrono::milliseconds(50), [] { return g.stop || g.preview_wanted; });
+    if (g.stop) return nullptr;
+    const bool sound = g.preview_wanted;
+    (sound ? g.preview_wanted : g.cover_wanted) = false;
+    (sound ? g.preview_cancel : g.cover_cancel) = false;
+    const OtpvSongEntry song = sound ? g.preview_song : g.cover_song;
+    lock.unlock();
+    if (sound) preview(net, song);
+    else cover(net, song);
   }
 }
 
@@ -2065,6 +2193,7 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   use_settings("");
   load_accounts();
   load_uploads();
+  for (Excerpt& e : g.excerpts) e = Excerpt();
   g.bests.clear();
   g.own_lists.clear();
   g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = false;
@@ -2073,10 +2202,15 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   g.plate_busy = false;
   g.starting = State::LINE;
   if (!start_thread(&g.work_thread, work_main)) return 0;
-  if (!start_thread(&g.catalog_thread, catalog_main)) {
-    g.stop = true;
-    g.wake.notify_all();
+  const bool song = start_thread(&g.song_thread, song_main);
+  if (!song || !start_thread(&g.catalog_thread, catalog_main)) {
+    {
+      Lock lock(g.mutex);
+      g.stop = true;
+      g.wake.notify_all();
+    }
     pthread_join(g.work_thread, nullptr);
+    if (song) pthread_join(g.song_thread, nullptr);
     return 0;
   }
   g.started = true;
@@ -2091,6 +2225,7 @@ void online_stop(void) {
     g.wake.notify_all();
   }
   pthread_join(g.work_thread, nullptr);
+  pthread_join(g.song_thread, nullptr);
   pthread_join(g.catalog_thread, nullptr);
   online_free_library(g.library);
   g.library = nullptr;
@@ -2233,16 +2368,20 @@ void online_preview(const OtpvSongEntry* song) {
   const char* id = song ? song->online_id : "";
   if (!strcmp(g.preview_song.online_id, id)) return;
   g.preview_cancel = true;
-  g.preview_wanted = song != nullptr && g.preview_id != id;
+  Excerpt* here = song ? find_excerpt(id) : nullptr;
+  if (here) here->used = ++g.excerpt_turn;
+  g.preview_wanted = song && !here;
   if (song) g.preview_song = *song;
   else memset(&g.preview_song, 0, sizeof g.preview_song);
   if (g.preview_wanted) g.wake.notify_all();
 }
 
-int online_preview_ready(const OtpvSongEntry* song, char* path, int size) {
+int online_preview_ready(const OtpvSongEntry* song, char* path, int size, double* start) {
   Lock lock(g.mutex);
-  if (g.preview_id != song->online_id) return 0;
-  snprintf(path, (size_t)size, "%s", g.preview_path.c_str());
+  const Excerpt* here = find_excerpt(song->online_id);
+  if (!here) return 0;
+  snprintf(path, (size_t)size, "%s", excerpt_path(here).c_str());
+  *start = here->whole.empty() ? 0 : song->demo_start;
   return 1;
 }
 

@@ -32,7 +32,8 @@
 #       the console's own input: the mouse is a finger on the panel (window px, 960x544), and of the
 #       keys WASD and IJKL are the sticks, the arrows and Z X C V the buttons, Q E are L R. What goes down
 #       has to stay down for a frame, so "mousedown 1" and a later "mouseup 1", not "click 1"
-# and what was heard is written to sound.wav.
+# and what was heard is written to sound.wav. Where $https_proxy and $SSL_CERT_FILE are set, the bench build
+# reaches the servers through that proxy, whose certificate it checks by that file; no other build reads them.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -123,6 +124,10 @@ if [[ -z $mac ]]; then
   lavapipe=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json 2>/dev/null | head -1 || true)
   [[ -n $lavapipe ]] && command -v Xvfb xdotool > /dev/null || die "apt-get install xvfb xdotool mesa-vulkan-drivers"
   [[ -z $extra ]] || cp -R "$extra/." "$data/"
+  if [[ -n ${https_proxy:-} && -f ${SSL_CERT_FILE:-} ]]; then
+    printf '%s\n' "$https_proxy" > "$data/bench_proxy.txt"
+    cp "$SSL_CERT_FILE" "$data/bench_ca.pem"
+  fi
   songs=${songs:-$root/ref/OurTaikoPlay/Assets/OurTaiko/Tests/Shared/Songs~}
   if [[ ! -d $data/songs && -d $songs ]]; then
     mkdir -p "$data/songs/Test"
