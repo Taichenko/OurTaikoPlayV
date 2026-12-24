@@ -17,7 +17,7 @@ int hints_entry(const OtpvGame* g, Hint out[HINTS_MAX]) {
   if (g->login.open || g->overlay.visible || g->page_card.visible) return 0;  // they have their own
   if (!g->entry_joined) return add(out, n, HINT_CIRCLE, HINT_NONE, "开始");
   if (g->entry_shown_at < 0) return 0;
-  n = add(out, n, HINT_DPAD, HINT_NONE, "选择");
+  n = add(out, n, HINT_DPAD, HINT_STICK, "选择");
   n = add(out, n, HINT_CIRCLE, HINT_NONE, "确定");
   return add(out, n, HINT_CROSS, HINT_NONE, "返回");
 }
@@ -32,7 +32,7 @@ int hints_wheel(const OtpvGame* g, Hint out[HINTS_MAX]) {
                                      [WHEEL_RANDOM] = "随机", [WHEEL_SEARCH] = "搜索"};
   int n = 0;
   if (g->search.open || g->select_drawing) return 0;
-  n = add(out, n, HINT_DPAD, HINT_NONE, "选曲");
+  n = add(out, n, HINT_DPAD, HINT_STICK, "选曲");
   n = add(out, n, HINT_L, HINT_R, "跳选");
   n = add(out, n, HINT_CIRCLE, HINT_NONE, DOES[wheel_focus(&g->wheel)->kind]);
   n = add(out, n, HINT_CROSS, HINT_NONE, g->searching && !g->wheel.open_count ? "退出搜索" : "返回");
@@ -55,7 +55,7 @@ int hints_courses(const OtpvGame* g, Hint out[HINTS_MAX]) {
     n = add(out, n, HINT_CIRCLE, HINT_NONE, g->option_row < 6 ? "下一项" : "完成");
     return add(out, n, HINT_CROSS, HINT_NONE, "关闭");
   }
-  n = add(out, n, HINT_LEFT_RIGHT, HINT_NONE, "选择");
+  n = add(out, n, HINT_LEFT_RIGHT, HINT_STICK, "选择");
   n = add(out, n, HINT_CIRCLE, HINT_NONE, g->diff_focus == -2 ? "返回" : g->diff_focus == -1 ? "选项" : "开始");
   n = add(out, n, HINT_CROSS, HINT_NONE, "返回");
   if (g->diff_focus >= 3 && has_course(g, 3) && has_course(g, 4))  // course_right: the tenth press turns the column
@@ -118,6 +118,8 @@ void hints_bar(const Hint* hints, int n, float alpha) {
   gfx_rect(0, BAR_TOP + 2, OTPV_SCREEN_W, OTPV_SCREEN_H - BAR_TOP - 2, OTPV_RGB(255, 250, 232));
   if (n > 0 && alpha > 0.002f) hints_line(hints, n, 960, BAR_Y, ink, alpha);
 }
+
+int hints_bar_covers(int y) { return DSY(y) >= BAR_TOP; }
 
 void hint_text(HintIcon icon, float cx, float cy, float size, uint32_t color, int outline, const char* s) {
   const float w = icon_width(icon), text = sel_text_width(size, s), left = cx - (w + NEAR_TEXT + text) * 0.5f;

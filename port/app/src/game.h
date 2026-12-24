@@ -58,6 +58,7 @@ enum {
   OTPV_BTN_RS_UP    = 1u << 18,
   OTPV_BTN_RS_DOWN  = 1u << 19,
   OTPV_BTN_ALL      = (1u << 20) - 1,
+  OTPV_BTN_STICKS   = 0xFFu << 12,
 };
 
 typedef enum {
@@ -200,7 +201,6 @@ typedef struct {
   int select_phase;   // 1 = browsing, 2 = choosing a course, 3 = decided (the start voice plays)
   int select_drawing; // a random board's song is on its way
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
-  struct { int direction; double next_at; } select_skip;    // a held L (-1) or R (1), 0 for neither
   int strip, strip_from, strip_late;  // the backdrop, the one it fades in over; it had to be waited for
   int panel_ahead;                 // which of the course panel's pictures is looked after next
   int titled, titled_in;           // the focus and the wheel's state the titles about were last made for
@@ -463,6 +463,7 @@ typedef struct {
   // Set by the caller before each game_update: the buttons held down, and whether the voice of
   // Entry's join or of a decided song still plays.
   uint32_t held;
+  uint32_t menu_held, spent;  // of those, what a menu hears of (menu_buttons); and what was down before it listened
   // InputManager: the drum's presses that wait out the input delay, as bits of KEY_LEFT_DON to KEY_RIGHT_KA,
   // and the touch drum's (DrumPad) since the last frame.
   struct { double due_ms; int faces; } presses[32];
