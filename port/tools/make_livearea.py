@@ -104,8 +104,8 @@ def icon(mask, size):
 
 
 def opening(mask, size, name):
-    """The gate and the splash. The gate grows until it fills the screen and the splash takes its place, and the
-    title page begins on black: so they are one picture at two sizes, with nothing that jumps or changes colour.
+    """The gate and the splash. The gate grows, and just before it fills the screen the splash cuts in; the
+    title page begins on black. So they are one picture at two sizes, with nothing that jumps or changes colour.
     The console draws "Start" over the lower quarter of the gate; there the splash has the name instead."""
     unit = size[0] / 960
     sheet = Sheet(size, BLACK)
