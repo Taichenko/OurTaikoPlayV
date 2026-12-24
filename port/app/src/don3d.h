@@ -45,6 +45,9 @@ enum {
 // the Vita, the staged skin directory on the host.
 void don3d_set_root(const char* skin_root);
 void don3d_shutdown(void);
+// Reads its files, on any thread and while no other function here runs, for a don3d_ready that only makes the
+// textures. Without it they are read when they are first needed.
+void don3d_read(void);
 int don3d_ready(void);
 void don3d_show(int on);  // display.chara3D: off, nothing of it is drawn
 

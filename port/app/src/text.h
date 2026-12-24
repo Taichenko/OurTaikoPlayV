@@ -14,6 +14,7 @@ void text_draw(float x, float cy, float px, uint32_t color, int outline, const c
 // The same for a text that is part of another, in that one's face.
 float text_width_in(int face, float px, const char* utf8);
 void text_draw_in(int face, float x, float cy, float px, uint32_t color, int outline, const char* utf8);
+void text_draw_spaced_in(int face, float x, float cy, float px, float spacing, uint32_t color, int outline, const char* utf8);
 // Centred at (cx, cy) by its capitals (VerticalAlignmentOptions.Capline), `spacing` more between characters.
 float text_spaced_width(float px, float spacing, const char* utf8);
 void text_draw_spaced(float cx, float cy, float px, float spacing, uint32_t color, int outline, const char* utf8);
@@ -31,6 +32,7 @@ void text_hurry(int most);
 // Has the characters of a text made that will be shown at this size: 1 once they are there. Without the
 // thread it does nothing.
 int text_ahead(float px, int outline, const char* utf8);
+int text_ahead_in(int face, float px, int outline, const char* utf8);
 // Single characters in colours of their own (the lyrics'). A look is the letter's colour with another
 // `width` pixels about it, 0 for none, both with their alpha; it stays known.
 int text_look(uint32_t inside, uint32_t edge, float width);

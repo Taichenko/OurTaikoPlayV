@@ -16,6 +16,9 @@ const char* skin_root(void);
 // Returns NULL when the file is missing or cannot be decoded.
 GfxTexture* skin_get(const char* rel);
 
+// Its w x h pixels, for the caller to free, on any thread.
+uint32_t* skin_read(const char* rel, int* w, int* h);
+
 // The same outside of the cache: for the caller to free.
 GfxTexture* skin_load(const char* rel);
 
@@ -25,6 +28,9 @@ int skin_want(const char* rel);
 // The next screen is `screen`: what it begins with (pack_pictures.py's lists) is decoded on the threads from
 // now on. NULL: it has begun.
 void skin_expect(const char* screen);
+// Of what skin_expect asked for, makes a texture of one that is decoded: 0 once none is left. Call it every
+// frame while there is time before the screen begins.
+int skin_settle(void);
 // Whether skin_get would neither read nor wait.
 int skin_ready(const char* rel);
 void skin_frame(void);  // once a frame
