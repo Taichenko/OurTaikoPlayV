@@ -177,7 +177,7 @@ build/venv/bin/python port/tools/check_livearea.py                              
 | `icon0.png` | 128×128 | 主屏幕的泡泡，主机把它切成圆形 |
 | `pic0.png` | 960×544 | 启动时的全屏画面，到程序画出第一帧为止 |
 | `livearea/contents/bg.png` | 840×500 | LiveArea 背景；启动门盖住 (280,139)–(560,297) |
-| `livearea/contents/startup.png` | 280×158 | 启动门；“开始”按钮盖住底部约 40 像素 |
+| `livearea/contents/startup.png` | 280×158 | 启动门；“开始”按钮盖住底部约 40 像素。打开后它会放大铺满屏幕，再由 `pic0.png` 接上，所以两张是同一构图（脚本的 `opening`），标题页也从黑底开始 |
 
 真机的安装程序只收 8 位索引色、非隔行的 PNG，尺寸必须准确，除 `startup.png` 外不能带透明，否则在 99% 左右报 `0x8010113D`；
 Vita3K 不检查。`template.xml` 的根元素要写 `format-ver="01.00" content-rev="1"`，否则报 `0x80104004`。
