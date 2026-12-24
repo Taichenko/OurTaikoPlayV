@@ -29,7 +29,8 @@
 # Mesa's lavapipe, whose 10 to 50 fps say nothing about the console. Besides the script's acts,
 #   <frames> note xdotool <arguments>   runs xdotool on that display, so that main_vita.c reads it as
 #       the console's own input: the mouse is a finger on the panel (window px, 960x544), and of the
-#       keys WASD and IJKL are the sticks, the arrows and Z X C V the buttons, Q E are L R
+#       keys WASD and IJKL are the sticks, the arrows and Z X C V the buttons, Q E are L R. What goes down
+#       has to stay down for a frame, so "mousedown 1" and a later "mouseup 1", not "click 1"
 # and what was heard is written to sound.wav.
 set -euo pipefail
 
