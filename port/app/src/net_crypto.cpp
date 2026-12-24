@@ -11,6 +11,13 @@
 #include <openssl/sha.h>
 #endif
 
+#ifdef __vita__
+#include <psp2/kernel/rng.h>
+
+#include <algorithm>
+#include <cstdio>
+#endif
+
 #ifdef __APPLE__
 
 NetHash::NetHash() : state_(new CC_SHA256_CTX) { CC_SHA256_Init((CC_SHA256_CTX*)state_); }
@@ -64,10 +71,48 @@ std::string net_aes(bool encrypt, const std::string& key, const std::string& iv,
   return out;
 }
 
+#ifdef __vita__
+
+namespace {
+
+// The console's own generator, which gives 64 bytes at most at a time.
+int console_bytes(unsigned char* out, int size) {
+  for (int at = 0, n; at < size; at += n) {
+    n = std::min(size - at, 64);
+    const int error = sceKernelGetRandomNumber(out + at, (SceSize)n);
+    if (error < 0) {
+      char line[80];
+      snprintf(line, sizeof line, "net: no random numbers, 0x%08X", (unsigned)error);
+      net_log(line);
+      return 0;
+    }
+  }
+  return 1;
+}
+int console_seed(const void*, int) { return 1; }
+int console_add(const void*, int, double) { return 1; }
+int console_status() { return 1; }
+
+}  // namespace
+
+void net_random_start() {
+  static const RAND_METHOD CONSOLE = {console_seed, console_bytes, nullptr, console_add, console_bytes, console_status};
+  RAND_set_rand_method(&CONSOLE);
+}
+
+std::string net_random(size_t size) {
+  std::string out(size, 0);
+  return console_bytes((unsigned char*)&out[0], (int)size) ? out : "";
+}
+
+#else
+
 std::string net_random(size_t size) {
   std::string out(size, 0);
   if (RAND_bytes((unsigned char*)&out[0], (int)size) != 1) abort();
   return out;
 }
+
+#endif
 
 #endif

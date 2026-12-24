@@ -63,6 +63,11 @@ class NetHash {  // SHA-256
 
 // PKCS7 padding; "" when it does not decrypt.
 std::string net_aes(bool encrypt, const std::string& key, const std::string& iv, const std::string& data);
-std::string net_random(size_t size);
+std::string net_random(size_t size);  // "" where the console has none to give
+#ifdef __vita__
+// Has OpenSSL take the console's random numbers as they are. Its port for the Vita seeds a generator of its own from
+// them without looking whether they came, and a handshake fails when that generator does. Before anything else of it.
+void net_random_start();
+#endif
 
 #endif  // OTPV_NET_H

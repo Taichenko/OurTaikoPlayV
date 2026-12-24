@@ -2140,6 +2140,12 @@ std::string score_body(const Record& r, const OnlinePlay* play, bool client) {
   return body;
 }
 
+// Another one for each play, also where there are no random numbers: what was played and when is in it.
+std::string upload_key(const std::string& body) {
+  const long long now = std::chrono::steady_clock::now().time_since_epoch().count();
+  return hex(sha256(net_random(32) + std::to_string((long long)time(nullptr)) + ":" + std::to_string(now) + body));
+}
+
 // Takes its place at the end of the queue, and is kept in a file until the server has it.
 int keep_upload(Upload* made, const std::string& body) {
   Upload& u = *made;
@@ -2454,7 +2460,7 @@ int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   const std::string body = score_body(r, play, client) + "}";
   Upload u;
   // The key is the play's for good, so a play sent twice is still one score.
-  u.key = hex(sha256(net_random(32)));
+  u.key = upload_key(body);
   u.account = queue_account(song->server, player);
   u.song = song->online_id;
   u.chart = r.blocks[play->course].hash;
@@ -2483,7 +2489,7 @@ int online_submit_dan(int server, const char* course, int verdict, int count, co
     body += known ? score_body(r, &play, client) + ",\"chartHash\":" + json_quote(r.blocks[play.course].hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
   }
   Upload u;
-  u.key = hex(sha256(net_random(32)));
+  u.key = upload_key(body);
   u.account = queue_account(server, player);
   u.song = course;
   u.server = server;

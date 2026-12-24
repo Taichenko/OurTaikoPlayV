@@ -129,6 +129,7 @@ bool net_start(const std::string& ca_file) {
   const int net = sceNetInit(&param);
   if (net < 0 && net != (int)SCE_NET_ERROR_EBUSY) return false;
   sceNetCtlInit();
+  net_random_start();
 #endif
   return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
 }
@@ -207,8 +208,10 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
     const time_t now = time(nullptr);
     char day[32] = "";
     if (const struct tm* t = gmtime(&now)) strftime(day, sizeof day, "%Y-%m-%d %H:%M", t);
-    log_line("net: %s: %s (curl %d); Wi-Fi state %d, clock %s UTC", host_of(request.url).c_str(), why[0] ? why : curl_easy_strerror(result),
-             (int)result, state, day);
+    long error = 0;
+    curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &error);
+    log_line("net: %s: %s (curl %d, errno %ld); Wi-Fi state %d, clock %s UTC", host_of(request.url).c_str(),
+             why[0] ? why : curl_easy_strerror(result), (int)result, error, state, day);
   }
 #endif
 #ifdef OTPV_BENCH
