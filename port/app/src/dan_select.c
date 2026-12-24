@@ -9,6 +9,7 @@
 #include "don3d.h"
 #include "draw.h"
 #include "game_parts.h"
+#include "hints.h"
 #include "online.h"
 #include "skin.h"
 #include "text.h"
@@ -644,7 +645,7 @@ static void draw_board(const OtpvGame* g) {
   else if (c->gaiden) {
     const float line = 36 * LINE_EM[GFX_FONT_UI] * 0.5f;
     sel_text_c(1102, 760 - line, 36, tint, 1, "输入段位代码，可以挑战列表中没有的段位。");
-    sel_text_c(1102, 760 + line, 36, tint, 1, "敲击咚输入代码");
+    hint_text(HINT_CIRCLE, 1102, 760 + line, 36, tint, 1, "输入代码");
   } else {
     const float lines = ceilf(sel_text_width(36, c->error) / 1300);
     panel_text_wrap(1102, 760 - 23 * lines, 36, 1300, tint, 1, c->error);

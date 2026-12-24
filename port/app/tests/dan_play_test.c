@@ -67,7 +67,7 @@ static void put_song(const char* name, const char* title, int measures, const ch
 }
 
 // A player: 良 on every note but each `ok_every`th, which is hit late; lets all of the song `miss` go by.
-static int s_ok_every, s_miss = -1, s_hits;
+static int s_ok_every, s_miss = -1, s_hits, s_dons;
 static void play_frame(void) {
   uint32_t press = 0;
   if (g.screen == OTPV_SCREEN_PLAY && g.song_running && !g.paused && g.dan->song != s_miss) {
@@ -77,7 +77,7 @@ static void play_frame(void) {
       const int late = s_ok_every && (i + 1) % s_ok_every == 0 ? 50 : 0;
       if (n->kind <= OTPV_NOTE_BIG_KA) {
         if (g.song_ms + 17 < n->time_ms + late) break;
-        press = note_is_ka(n) ? OTPV_BTN_L : OTPV_BTN_CROSS;
+        press = note_is_ka(n) ? OTPV_BTN_L : ++s_dons % 2 ? OTPV_BTN_CROSS : OTPV_BTN_LS_DOWN;  // a stick is a don in type G
         ++s_hits;
       } else if (g.song_ms > n->time_ms && g.song_ms < n->end_ms && ++s_hits % 4 == 0) {
         press = OTPV_BTN_CROSS;
@@ -119,6 +119,12 @@ static void choose_dan(void) {
   shot("dan_select");
   CHECK(g.music == OTPV_MUSIC_DAN_SELECT);
   WANT(g.dan->flow.selected, 0);
+  frame(OTPV_BTN_RS_RIGHT);
+  WANT(g.dan->flow.selected, 1);
+  run(500);
+  frame(OTPV_BTN_LS_LEFT);
+  WANT(g.dan->flow.selected, 0);
+  run(500);
   frame(OTPV_BTN_R);
   WANT(g.dan->flow.selected, 1);
   shot("dan_select_slide");
@@ -350,13 +356,44 @@ static void again(void) {
   WANT(g.dan_mode, 0);
 }
 
+// Whether `line` is one of the file's.
+static int listed(const char* path, const char* line) {
+  char at[300];
+  int found = 0;
+  FILE* f = fopen(path, "rb");
+  while (f && !found && fgets(at, sizeof at, f)) found = !strcmp(at, line);
+  if (f) fclose(f);
+  return found;
+}
+// What 段位道場's screens began with here is what the console is told to read ahead of them.
+static void check_lists(const char* begun) {
+  char list[600], line[300];
+  int seen = 0;
+  const char* name = strrchr(__FILE__, '/');
+  snprintf(list, sizeof list, "%.*s/../assets/screens.txt", name ? (int)(name - __FILE__) : 1, name ? __FILE__ : ".");
+  fflush(NULL);
+  FILE* f = fopen(begun, "rb");
+  while (f && fgets(line, sizeof line, f)) {
+    if (strncmp(line, "dan_", 4)) continue;
+    ++seen;
+    if (!listed(list, line)) ++s_failures, printf("not in screens.txt: %s", line);
+  }
+  if (f) fclose(f);
+  CHECK(seen > 100);
+  CHECK(listed(list, "dan_play global/overlay/touch_drum.png\n"));
+  CHECK(listed(list, "dan_select hints/buttons.png\n"));  // the entry for a code, where there are no courses
+}
+
 int main(int argc, char** argv) {
   char path[600];
   if (argc < 2) return 2;
   setvbuf(stdout, NULL, _IOLBF, 0);
   s_dir = argv[1];
   s_draws = argc > 4;
+  char begun[600];
+  snprintf(begun, sizeof begun, "%s/begun.txt", s_dir);
   if (s_draws) {
+    setenv("OTPV_SCREEN_LISTS", begun, 1);
     static const char* const FACES[3] = {"ui.ttf", "title.ttf", "zh.ttf"};
     skin_set_root(argv[2]);
     don3d_set_root(argv[2]);
@@ -397,6 +434,7 @@ int main(int argc, char** argv) {
   passed_result();
   failed();
   again();
+  if (s_draws) check_lists(begun);
   game_fini(&g);
   printf("%d failed\n", s_failures);
   return s_failures != 0;

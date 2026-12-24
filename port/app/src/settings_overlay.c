@@ -1369,7 +1369,7 @@ static void draw_footer(const SettingsOverlay* o, const OtpvSettings* s) {
   } else if (o->zone == ZONE_RAIL) {
     snprintf(hint, sizeof hint, "%s", o->page < o->page_count ? PAGE_SUBTITLES[page_of(o)] : "关闭设置");
   } else if (o->zone == ZONE_ADJUST) {
-    snprintf(hint, sizeof hint, "%s  ·  咔 调整，○ 确定，× 取消", r->label);
+    snprintf(hint, sizeof hint, "%s  ·  方向键调整，○ 确定，× 取消", r->label);
   } else if (r && (r->kind == SETTING_NUMBER || r->kind == SETTING_SLIDER)) {
     format(r, r->usual, usual, sizeof usual);
     snprintf(hint, sizeof hint, "%s  ·  默认 %s  ·  步长 %d%s", r->label, usual, r->step, r->kind == SETTING_SLIDER ? "%" : " ms");
