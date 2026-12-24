@@ -13,7 +13,7 @@
 ## 已实现
 
 - **完整流程**：Entry（含账号密码登录、游戏设置）→ 歌曲选择（搜索、触摸滑动）→ 演奏（Loading 幕布、暂停菜单）→ 结算（评级、真打/达人、
-  ScoreRank 入场、结算演出）。
+  ScoreRank 入场、结算演出；单击屏幕任意处继续，左右滑动翻页）。
 - **演奏**：TJA 解析（`port/src/tja`，C++17 无平台依赖）、音符 / 连打 / 气球 / 大玉 / 分支谱面、
   灵魂槽与 Shinuchi 计分、判定、连击、分数、早/晚显示、Modifier 徽章、Drumroll 计数、
   SoulGauge 的 CellFade / Rainbow / GaugeHitEffect / GOGO 火等效果。

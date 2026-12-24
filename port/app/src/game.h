@@ -230,6 +230,7 @@ typedef struct {
     int start_x, start_y, x, y;
     int pending;                  // of a swipe over Entry's boards
     int about;                    // the AboutPart it came down on
+    double since;                 // when, by res_ms
   } pointer;
 
   // Entry menu
