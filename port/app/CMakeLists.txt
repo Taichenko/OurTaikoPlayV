@@ -90,6 +90,8 @@ add_executable(${PROJECT_NAME}
   src/login.c
   src/qr.c
   src/keyboard_vita.c
+  src/touch_panel.c
+  src/touch_vita.c
   src/bench_vita.c
   src/songlib.cpp
   src/charset.cpp
