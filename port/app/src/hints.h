@@ -18,7 +18,7 @@ int hints_wheel(const OtpvGame* g, Hint out[HINTS_MAX]);
 int hints_courses(const OtpvGame* g, Hint out[HINTS_MAX]);  // the course panel, and PlayOptions' over it
 
 // The strip along the bottom of the screen, with them on it. It is there without any as well.
-void hints_bar(const Hint* hints, int n, float alpha);
+void hints_bar(const Hint* hints, int n, float bar, float alpha);  // `alpha`: what is on it
 int hints_bar_covers(int y);  // of the design's 1080
 // The same in a line about (cx, cy), without the plate.
 void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, float alpha);

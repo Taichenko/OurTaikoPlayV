@@ -379,7 +379,7 @@ static void small_wheels(void) {
 static void entry(void) {
   Hint h[HINTS_MAX];
   enter_entry(&g);
-  want("Entry: one button", hints_entry(&g, h) == 1 && h[0].icon == HINT_CIRCLE, 1);
+  want("Entry: the credit row says it", hints_entry(&g, h), 0);
   frames(20);
   finger(960, 1050, 960, 1050);  // which a tap on it does as well
   want("none until the list is up", g.entry_joined && !hints_entry(&g, h), 1);
