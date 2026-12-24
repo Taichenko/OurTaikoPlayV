@@ -127,6 +127,23 @@ static int practise(void) {
   return 1;
 }
 
+// The program from its start: the three pages, the line about what is being done, and Entry.
+static int title_page(const char* songs_dir, OtpvCallbacks cb) {
+  game_fini(&game);
+  game_init_title(&game, songs_dir, NULL, NULL, cb, NULL);
+  static const struct { double ms; const char* name; } SHOTS[] = {
+      {2500, "title_card.png"}, {3600, "title_fade.png"}, {5500, "title_people.png"}, {8500, "title_license.png"}};
+  for (int i = 0; i < 4; ++i) {
+    while (game.screen == OTPV_SCREEN_TITLE && game.title.ms < SHOTS[i].ms) press(i ? OTPV_BTN_CIRCLE : 0);  // nothing skips it
+    if (game.screen != OTPV_SCREEN_TITLE || game.cover) return 0;
+    if (i == 3) snprintf(game.title.progress, sizeof game.title.progress, "正在加载歌曲列表 (1 / 1)：OurTaikoNET…");  // here there is no network
+    shot(SHOTS[i].name);
+  }
+  for (int i = 0; i < 300 && (game.screen == OTPV_SCREEN_TITLE || game.cover); ++i) press(0);
+  shot("title_entry.png");
+  return game.screen == OTPV_SCREEN_ENTRY && game.title.left;
+}
+
 int main(int argc, char** argv) {
   if (argc > 1) out_dir = argv[1];
   const char* skin_dir = (argc > 2) ? argv[2] : "ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics";
@@ -591,6 +608,8 @@ int main(int argc, char** argv) {
     printf("Result -> wheel OK\n");
     if (!practise()) return 17;
     printf("practice OK\n");
+    if (!title_page(songs_dir, cb)) return 20;
+    printf("title -> Entry OK\n");
   }
   game_fini(&game);
   don3d_shutdown();

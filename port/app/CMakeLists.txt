@@ -41,6 +41,7 @@ set(OTPV_STAGE_DIR "${OTPV_ROOT}/build/assets/stage" CACHE PATH "Staged .otanim 
 set(OTPV_FONT_DIR  "${OTPV_ROOT}/build/assets/fonts" CACHE PATH "ui.ttf and title.ttf")
 set(OTPV_PLATE_DIR "${OTPV_ROOT}/build/assets/plate" CACHE PATH "What nameplate_fetch.py wrote")
 set(OTPV_SOUND_DIR "${OTPV_ROOT}/ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Sounds" CACHE PATH "OTPlayNijiiroSkin Sounds folder")
+set(OTPV_GAME_SOUND_DIR "${OTPV_SOUND_DIR}/../../Sounds" CACHE PATH "OurTaikoPlay's own Sounds folder")
 
 if(NOT EXISTS "${OTPV_SKIN_DIR}/game/lane/drum.png")
   message(FATAL_ERROR "Staged skin not found at OTPV_SKIN_DIR=${OTPV_SKIN_DIR}")
@@ -67,6 +68,7 @@ add_executable(${PROJECT_NAME}
   src/practice.c
   src/pause_menu.c
   src/about.c
+  src/title.c
   src/skin.c
   src/pack.c
   src/gpu_heap.c
@@ -227,6 +229,9 @@ foreach(s ${HIT_SOUNDS}
     list(APPEND SOUND_ARGS FILE "${OTPV_SOUND_DIR}/${s}" "data/sound/${s}")
   endif()
 endforeach()
+if(EXISTS "${OTPV_GAME_SOUND_DIR}/presented/ourtaiko.ogg")  # the title page's voice
+  list(APPEND SOUND_ARGS FILE "${OTPV_GAME_SOUND_DIR}/presented/ourtaiko.ogg" "data/sound/presented/ourtaiko.ogg")
+endif()
 
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
 
