@@ -67,6 +67,9 @@ add_executable(${PROJECT_NAME}
   src/pause_menu.c
   src/about.c
   src/skin.c
+  src/pack.c
+  src/gpu_heap.c
+  src/log_vita.c
   src/otanim.c
   src/plate.c
   src/stage.c
@@ -164,11 +167,22 @@ target_link_libraries(${PROJECT_NAME}
 set(STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound")
 file(COPY "${OTPV_SKIN_DIR}" DESTINATION "${STAGE_DIR}/data" PATTERN "tj_select" EXCLUDE PATTERN "select_nijiiro" EXCLUDE)
-file(COPY "${OTPV_STAGE_DIR}" DESTINATION "${STAGE_DIR}/data")
+file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "crowd" EXCLUDE)
 file(COPY "${OTPV_FONT_DIR}" DESTINATION "${STAGE_DIR}/data")
 # Packed OurTaikoPlay select-screen sheets (same layout as the reference OurTaikoPlayV port).
 # They live under data/skin/select_nijiiro because the select renderer resolves them through skin_get().
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/select_nijiiro" DESTINATION "${STAGE_DIR}/data/skin")
+# The pictures go into the package as one file (src/pack.h). Needs Pillow, as the asset scripts do.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(OTPV_PACK "${CMAKE_CURRENT_BINARY_DIR}/pictures.pak")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/pack_pictures.py" --skin "${STAGE_DIR}/data/skin"
+  --lists "${CMAKE_CURRENT_SOURCE_DIR}/assets/screens.txt" --out "${OTPV_PACK}" RESULT_VARIABLE OTPV_PACKED)
+if(NOT OTPV_PACKED EQUAL 0)
+  message(FATAL_ERROR "pack_pictures.py failed with ${Python3_EXECUTABLE}: it needs Pillow (pip install pillow); another Python: -DPython3_EXECUTABLE=...")
+endif()
+file(GLOB_RECURSE OTPV_PICTURES "${STAGE_DIR}/data/skin/*.png")
+file(REMOVE ${OTPV_PICTURES})
+file(COPY "${OTPV_PACK}" DESTINATION "${STAGE_DIR}/data/skin")
 set(SOUND_ARGS)
 # What audio_vita.c's SKIN_SOUNDS and main_vita.c's MUSIC name.
 foreach(s

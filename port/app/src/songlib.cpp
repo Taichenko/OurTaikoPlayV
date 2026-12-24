@@ -16,6 +16,7 @@
 #ifdef __vita__
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 #else
 #include <filesystem>
 #endif
@@ -343,6 +344,115 @@ OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
   return f;
 }
 
+// ---------------------------------------------------------------- what the last scan read
+// Reading and parsing every chart takes the console tens of milliseconds each, at every start. What was made
+// of one is kept, for as long as its file has the same size and time.
+struct Remembered {
+  OtpvSongEntry entry;
+  std::string search;
+  uint64_t size, time;
+  bool seen;
+};
+std::string g_memory_path;
+std::unordered_map<std::string, Remembered> g_memory;
+bool g_memory_changed;
+constexpr uint32_t MEMORY_MAGIC = 0x3153544Fu;  // "OTS1"; to be raised when fill_entry_from_text makes other entries
+
+bool stamp_of(const std::string& path, uint64_t* size, uint64_t* time) {
+#ifdef __vita__
+  SceIoStat st;
+  if (sceIoGetstat(path.c_str(), &st) < 0) return false;
+  const SceDateTime& t = st.st_mtime;
+  *size = (uint64_t)st.st_size;
+  *time = ((((((uint64_t)t.year * 13 + t.month) * 32 + t.day) * 24 + t.hour) * 60 + t.minute) * 60 + t.second) * 1000000 + t.microsecond;
+#else
+  std::error_code ec;
+  const auto at = std::filesystem::u8path(path);
+  *size = (uint64_t)std::filesystem::file_size(at, ec);
+  if (ec) return false;
+  *time = (uint64_t)std::filesystem::last_write_time(at, ec).time_since_epoch().count();
+  if (ec) return false;
+#endif
+  return true;
+}
+
+// Each: the search text's length, size, time, the entry (its path is the key), the search text.
+void recall() {
+  g_memory.clear();
+  g_memory_changed = false;
+  FILE* f = g_memory_path.empty() ? nullptr : asset_open(g_memory_path.c_str());
+  if (!f) return;
+  uint32_t head[2];
+  if (std::fread(head, sizeof head, 1, f) == 1 && head[0] == MEMORY_MAGIC && head[1] == sizeof(OtpvSongEntry)) {
+    uint64_t about[3];
+    Remembered r;
+    r.seen = false;
+    while (std::fread(about, sizeof about, 1, f) == 1 && about[0] < 65536 && std::fread(&r.entry, sizeof r.entry, 1, f) == 1) {
+      r.search.resize((size_t)about[0]);
+      if (about[0] && std::fread(&r.search[0], 1, r.search.size(), f) != r.search.size()) break;
+      OtpvSongEntry& e = r.entry;
+      if (e.num_courses < 1 || e.num_courses > OTPV_MAX_COURSES || !std::memchr(e.tja_path, 0, sizeof e.tja_path)) break;
+      r.size = about[1];
+      r.time = about[2];
+      g_memory[e.tja_path] = r;
+    }
+  }
+  std::fclose(f);
+}
+
+void remember() {
+  bool gone = false;
+  for (const auto& m : g_memory) gone = gone || !m.second.seen;
+  if (!g_memory_path.empty() && (g_memory_changed || gone)) {
+    const std::string next = g_memory_path + ".tmp";
+    if (FILE* f = std::fopen(next.c_str(), "wb")) {
+      std::setvbuf(f, nullptr, _IOFBF, 32 * 1024);
+      const uint32_t head[2] = {MEMORY_MAGIC, (uint32_t)sizeof(OtpvSongEntry)};
+      bool written = std::fwrite(head, sizeof head, 1, f) == 1;
+      for (const auto& m : g_memory) {
+        const Remembered& r = m.second;
+        if (!r.seen) continue;
+        const uint64_t about[3] = {r.search.size(), r.size, r.time};
+        written = written && std::fwrite(about, sizeof about, 1, f) == 1 && std::fwrite(&r.entry, sizeof r.entry, 1, f) == 1 &&
+                  std::fwrite(r.search.data(), 1, r.search.size(), f) == r.search.size();
+      }
+      written = std::fclose(f) == 0 && written;
+      std::remove(g_memory_path.c_str());
+      if (!written || std::rename(next.c_str(), g_memory_path.c_str())) std::remove(next.c_str());
+    }
+  }
+  g_memory.clear();
+}
+
+// The chart's entry, out of the memory or its file.
+bool read_entry(const std::string& path, OtpvSongEntry* e) {
+  uint64_t size = 0, time = 0, some;
+  const bool stamped = !g_memory_path.empty() && path.size() < sizeof e->tja_path && stamp_of(path, &size, &time);
+  if (stamped) {
+    const auto known = g_memory.find(path);
+    // Music that was missing may have come, or gone.
+    if (known != g_memory.end() && known->second.size == size && known->second.time == time && known->second.entry.ogg_path[0] &&
+        stamp_of(known->second.entry.ogg_path, &some, &some)) {
+      *e = known->second.entry;
+      const std::string& search = known->second.search;
+      char* kept = (char*)std::malloc(search.size() + 1);
+      if (kept) std::memcpy(kept, search.c_str(), search.size() + 1);
+      e->search = kept;
+      known->second.seen = true;
+      return true;
+    }
+  }
+  const std::string text = read_text(path.c_str());
+  if (text.empty() || !fill_entry_from_text(text, path.c_str(), -1, e)) return false;
+  if (stamped && e->ogg_path[0]) {
+    Remembered& r = g_memory[path];
+    r = Remembered{*e, e->search ? e->search : "", size, time, true};
+    r.entry.search = nullptr;
+    g_memory_changed = true;
+  }
+  return true;
+}
+
 struct Library {
   OtpvSongEntry* songs;
   int count, max;
@@ -359,8 +469,7 @@ void collect(Library* lib, const std::string& dir, int folder, const std::string
   if (!base.empty() && base.back() != '/' && base.back() != ':') base.push_back('/');
   for (const std::string& name : files) {
     if (lib->count >= lib->max) return;
-    const std::string path = base + name, text = read_text(path.c_str());
-    if (text.empty() || !fill_entry_from_text(text, path.c_str(), -1, &lib->songs[lib->count])) continue;
+    if (!read_entry(base + name, &lib->songs[lib->count])) continue;
     lib->songs[lib->count++].folder = folder;
     lib->tops.push_back(top);
   }
@@ -472,6 +581,8 @@ uint64_t songlib_hash(const std::string& text) { return fnv1a_64(text); }
 
 extern "C" {
 
+void songlib_keep_scan(const char* path) { g_memory_path = path ? path : ""; }
+
 int songlib_genre_frame(const char* genre) { return genre_frame(genre ? genre : ""); }
 
 void songlib_set_course(OtpvCourseInfo* c, int course_id, double level, const char* key) {
@@ -501,7 +612,9 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
   copy_str(local.title, sizeof local.title, "本地谱面");  // select.local
   local.parent = -1;
   lib.folders.push_back(local);
+  recall();
   if (songs_dir && *songs_dir) collect(&lib, songs_dir, 0, "", 0);
+  remember();
   folders_from_directories(&lib);
 #ifdef __vita__
   // Also check single-file fallback ux0:data/ourtaiko/chart.tja

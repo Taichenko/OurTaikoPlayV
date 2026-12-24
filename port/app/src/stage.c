@@ -1,26 +1,37 @@
 #include "stage.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "gfx.h"
 #include "otanim.h"
 #include "pictures.h"
+#include "threads_vita.h"
 
 static char g_dir[256] = "";
 static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
 static int g_picture_on = 1;
 static const char* g_preset = NULL;  // the preset PRACTICE or DAN, by its set: a header, a scene and nothing else
-static Otanim* g_header = NULL;
-static int g_header_layers = 1;  // its clips named normal and normal_*, back to front (StageBandView.AddLayers)
-static Otanim* g_header_clear = NULL;
-static Otanim* g_scene = NULL;
-static Otanim* g_scene_clear_clip = NULL;
-static Otanim* g_footer = NULL;
-static Otanim* g_dancers[5] = {NULL, NULL, NULL, NULL, NULL};
-static int g_tried_header = 0, g_tried_scene = 0, g_tried_footer = 0, g_tried_header_clear = 0;
-static int g_tried_scene_clear = 0;
+// The files in the order they are loaded in. They are read and unpacked on a thread of their own (stage_prepare),
+// which the console needs a second or two for; the game's makes the textures.
+enum { PART_HEADER, PART_SCENE, PART_CLEAR, PART_DANCERS, PART_FOOTER = PART_DANCERS + 5, PART_RENDA, PARTS };
+static Otanim* g_parts[PARTS];
+static volatile int g_read;  // this many have been, or cannot be
+static int g_made;           // and of these the game's thread has the texture
+static int g_header_layers = 1;     // its clips named normal and normal_*, back to front (StageBandView.AddLayers)
+static int g_header_has_clear = 0;  // the clip after them
+static pthread_t g_reader;
+static int g_reading = 0;    // the thread is
+static volatile int g_leave;
+#define g_header g_parts[PART_HEADER]
+#define g_scene g_parts[PART_SCENE]
+#define g_scene_clear_clip g_parts[PART_CLEAR]
+#define g_dancers (&g_parts[PART_DANCERS])
+#define g_footer g_parts[PART_FOOTER]
+#define g_renda g_parts[PART_RENDA]
 static double g_scene_clear_t0 = 0.0;  // when on the frames' clock the clear scene started
 static int g_scene_clear = 0;
 
@@ -31,8 +42,6 @@ static int g_scene_clear = 0;
 // an autoplayed drumroll throws 30 a second.
 #define RENDA_CLIPS 6
 #define RENDA_SLOTS 72
-static Otanim* g_renda[RENDA_CLIPS];
-static int g_renda_tried = 0;
 static double g_renda_start[RENDA_SLOTS];
 static int g_renda_clip[RENDA_SLOTS];
 static float g_renda_dx[RENDA_SLOTS], g_renda_dy[RENDA_SLOTS];
@@ -51,13 +60,7 @@ static unsigned int renda_rand(void) {
 }
 static float renda_rand01(void) { return (float)(renda_rand() & 0xFFFFFFu) / 16777216.0f; }
 
-static void renda_load(void) {
-  g_renda_tried = 1;
-  for (int i = 0; i < RENDA_CLIPS; ++i) {
-    char name[32];
-    snprintf(name, sizeof name, "hit_%d", i);
-    g_renda[i] = otanim_load(g_dir, "renda/common_0", name);
-  }
+static void renda_clear(void) {
   for (int i = 0; i < RENDA_SLOTS; ++i) {
     g_renda_start[i] = -1e12;
     g_renda_clip[i] = 0;
@@ -69,14 +72,8 @@ static void renda_load(void) {
 void stage_renda_hit(void) {
   if (!g_dir[0] || g_preset || g_renda_last == g_renda_now) return;  // at most one a frame
   g_renda_last = g_renda_now;
-  if (!g_renda_tried) renda_load();
-  int pick = -1;
-  const int first = (int)(renda_rand() % (unsigned)RENDA_CLIPS);
-  for (int k = 0; k < RENDA_CLIPS; ++k) {
-    const int c = (first + k) % RENDA_CLIPS;
-    if (g_renda[c]) { pick = c; break; }
-  }
-  if (pick < 0) return;
+  if (!g_renda || g_made < PARTS) return;
+  const int pick = (int)(renda_rand() % (unsigned)RENDA_CLIPS);
   const int slot = g_renda_next;
   g_renda_next = (g_renda_next + 1) % RENDA_SLOTS;
   g_renda_clip[slot] = pick;
@@ -204,12 +201,9 @@ static int dn_frame_of(int slot) {
   return DN_DANCE + (int)floor(looped);
 }
 
-static void dn_load_rigs(void) {
+static void dn_take_rigs(void) {
   g_dn_members = 0;
   for (int i = 0; i < DN_MAX; ++i) {
-    char name[32];
-    snprintf(name, sizeof name, "dancers/common_0_%d", i);
-    g_dancers[i] = otanim_load(g_dir, name, "rig");
     g_dn_frames[i] = g_dancers[i] ? otanim_frame_count(g_dancers[i]) : 0;
     if (g_dancers[i] && g_dn_frames[i] > 0) ++g_dn_members;
   }
@@ -235,20 +229,22 @@ int stage_use_picture(const char* path) {
 
 void stage_show_picture(int on) { g_picture_on = on; }
 
+static void join_reader(void) {
+  if (g_reading) pthread_join(g_reader, NULL);
+  g_reading = 0;
+}
+
 void stage_shutdown(void) {
+  g_leave = 1;
+  join_reader();
+  g_leave = 0;
   stage_use_picture(NULL);
-  otanim_free(g_header); g_header = NULL; g_tried_header = 0;
-  otanim_free(g_header_clear); g_header_clear = NULL; g_tried_header_clear = 0;
-  otanim_free(g_scene); g_scene = NULL; g_tried_scene = 0;
-  otanim_free(g_scene_clear_clip); g_scene_clear_clip = NULL; g_tried_scene_clear = 0;
-  otanim_free(g_footer); g_footer = NULL; g_tried_footer = 0;
-  for (int i = 0; i < RENDA_CLIPS; ++i) { otanim_free(g_renda[i]); g_renda[i] = NULL; }
-  g_renda_tried = 0;
-  for (int i = 0; i < 5; ++i) {
-    otanim_free(g_dancers[i]);
-    g_dancers[i] = NULL;
-    g_dn_frames[i] = 0;
+  for (int i = 0; i < PARTS; ++i) {
+    otanim_free(g_parts[i]);
+    g_parts[i] = NULL;
   }
+  g_read = g_made = 0;
+  for (int i = 0; i < 5; ++i) g_dn_frames[i] = 0;
   g_dn_ready = 0;
   g_dn_members = 0;
   stage_restart();
@@ -260,21 +256,61 @@ void stage_use_preset(const char* set) {
   g_preset = set;
 }
 
-static Otanim* load_band(const char* part, const char* clip) {
-  char name[48];
-  snprintf(name, sizeof name, "%s/%s", part, g_preset ? g_preset : "common_0");
-  return otanim_load(g_dir, name, clip);
+static Otanim* open_clips(const char* name, const char* const* clips, int n) {
+  char path[320];
+  snprintf(path, sizeof path, "%s/%s.otanim", g_dir, name);
+  return otanim_open(path, clips, n);
 }
 
-static void load_header(void) {
+static Otanim* open_band(const char* part, const char* const* clips, int n) {
+  char name[48];
+  snprintf(name, sizeof name, "%s/%s", part, g_preset ? g_preset : "common_0");
+  return open_clips(name, clips, n);
+}
+
+static Otanim* read_part(int part) {
   static const char* const DOJO[] = {"normal_back", "normal_mid_b", "normal_mid_c", "normal_petals", "normal_front"};
-  g_header_layers = 1;
-  if (!g_preset || strcmp(g_preset, "dojo")) {
-    g_header = load_band("header", "normal");
-    return;
+  static const char* const BAND[] = {"normal", "clear"};
+  static const char* const HITS[RENDA_CLIPS] = {"hit_0", "hit_1", "hit_2", "hit_3", "hit_4", "hit_5"};
+  static const char* const RIG[] = {"rig"};
+  if (part == PART_HEADER) {
+    g_header_layers = 1;
+    g_header_has_clear = 0;
+    if (g_preset && !strcmp(g_preset, "dojo")) {  // it has no clear one
+      g_header_layers = (int)(sizeof DOJO / sizeof *DOJO);
+      return open_band("header", DOJO, g_header_layers);
+    }
+    Otanim* both = open_band("header", BAND, 2);
+    g_header_has_clear = both != NULL;
+    return both ? both : open_band("header", BAND, 1);
   }
-  g_header_layers = (int)(sizeof DOJO / sizeof *DOJO);
-  g_header = otanim_load_clips(g_dir, "header/dojo", DOJO, g_header_layers);
+  if (part == PART_SCENE) return open_band("scene", BAND, 1);
+  if (g_preset) return NULL;
+  if (part == PART_CLEAR) return open_clips("clear/common_0", BAND + 1, 1);
+  if (part == PART_FOOTER) return open_clips("footer/common_0", BAND, 1);
+  if (part == PART_RENDA) return open_clips("renda/common_0", HITS, RENDA_CLIPS);
+  char name[32];
+  snprintf(name, sizeof name, "dancers/common_0_%d", part - PART_DANCERS);
+  return open_clips(name, RIG, 1);
+}
+
+static void* reader_main(void* arg) {
+  (void)arg;
+  thread_be(PRIORITY_PICTURES, CORE_HELPERS);
+  while (g_read < PARTS && !g_leave) {
+    g_parts[g_read] = read_part(g_read);
+    __atomic_store_n(&g_read, g_read + 1, __ATOMIC_RELEASE);
+  }
+  return NULL;
+}
+
+void stage_prepare(void) {
+  if (!g_dir[0] || g_reading || g_read || pictures_are_at_once()) return;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, 128 * 1024);
+  g_reading = pthread_create(&g_reader, &attr, reader_main, NULL) == 0;
+  pthread_attr_destroy(&attr);
 }
 
 void stage_restart(void) {
@@ -287,44 +323,34 @@ void stage_restart(void) {
 }
 
 int stage_load_step(void) {
-  if (!g_dir[0]) return 0;
-  if (!g_tried_header) {
-    load_header();
-    g_tried_header = 1;
-  } else if (!g_tried_header_clear) {
-    if (g_header_layers == 1) g_header_clear = load_band("header", "clear");  // the dojo has none
-    g_tried_header_clear = 1;
-  } else if (!g_tried_scene) {
-    g_scene = load_band("scene", "normal");
-    g_tried_scene = 1;
-  } else if (g_preset) {
-    return 0;
-  } else if (!g_tried_scene_clear) {
-    g_scene_clear_clip = otanim_load(g_dir, "clear/common_0", "clear");
-    g_tried_scene_clear = 1;
-  } else if (!g_dn_ready) {
-    dn_load_rigs();
-  } else if (!g_tried_footer) {
-    g_footer = otanim_load(g_dir, "footer/common_0", "normal");
-    g_tried_footer = 1;
-  } else if (!g_renda_tried) {
-    renda_load();
-  } else {
-    return 0;
+  if (!g_dir[0] || g_made == PARTS) return 0;
+  if (!g_reading && g_read == g_made) {
+    g_parts[g_read] = read_part(g_read);
+    ++g_read;
+  }
+  if (__atomic_load_n(&g_read, __ATOMIC_ACQUIRE) == g_made) return -1;
+  if (g_parts[g_made]) otanim_make_texture(g_parts[g_made]);
+  ++g_made;
+  if (g_made == PART_FOOTER && !g_preset) dn_take_rigs();
+  if (g_made == PARTS) {
+    renda_clear();
+    join_reader();
   }
   return 1;
 }
 
 // One-shot clips stay for all their frames, the last one held to its end.
-static double held_end(const Otanim* a, double seconds) {
-  return fmin(seconds, (otanim_frame_count(a) - 1) / (double)otanim_fps(a));
+static double held_end(const Otanim* a, int clip, double seconds) {
+  return fmin(seconds, (otanim_clip_frames(a, clip) - 1) / (double)otanim_clip_fps(a, clip));
 }
 
 void stage_draw(const StageView* v) {
   if (!g_dir[0]) return;
   const float clear_alpha = fminf(1.0f, fmaxf(0.0f, v->clear_alpha));
   g_renda_now = v->now;
-  while (stage_load_step()) {}  // the loading screen has usually done it
+  // the loading screen has usually done it
+  for (int at; (at = stage_load_step()) != 0;)
+    if (at < 0) usleep(1000);
 
   const int picture = g_picture && g_picture_on;
   // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
@@ -341,8 +367,8 @@ void stage_draw(const StageView* v) {
   if (!picture && g_header && (clear_alpha < 1.0f || g_preset))
     for (int i = 0; i < g_header_layers; ++i)
       otanim_draw_clip(g_header, i, v->now, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f, v->header_shade, NULL, 0);
-  if (!picture && g_header_clear && clear_alpha > 0.0f)
-    otanim_draw(g_header_clear, v->now, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha, v->header_shade);
+  if (!picture && g_header_has_clear && clear_alpha > 0.0f)
+    otanim_draw_clip(g_header, g_header_layers, v->now, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha, v->header_shade, NULL, 0);
 
   // Festival scene (LOWER: design y 540..1080 = screen y 272..542). clear/common_0 is not syncClear: its
   // clip runs from the moment the line was crossed, and starts over once it has faded out.
@@ -358,13 +384,12 @@ void stage_draw(const StageView* v) {
 
   // Drumroll hits (StageRendaView): each active one-shot clip plays from its own start over the
   // full 1920x1080 play area; anchoredPosition (dx,dy) moves it right/up in design units.
-  for (int k = 0; k < RENDA_SLOTS && g_renda_tried; ++k) {
-    const int i = (g_renda_next + k) % RENDA_SLOTS;
-    Otanim* a = g_renda[g_renda_clip[i]];
-    if (!a) continue;
+  for (int k = 0; k < RENDA_SLOTS && g_renda; ++k) {
+    const int i = (g_renda_next + k) % RENDA_SLOTS, clip = g_renda_clip[i];
     const double age = v->now - g_renda_start[i];
-    if (age < 0.0 || age > otanim_frame_count(a) / (double)otanim_fps(a)) continue;
-    otanim_draw(a, held_end(a, age), g_renda_dx[i] * 0.5f, 2.0f - g_renda_dy[i] * 0.5f, 960.0f, 540.0f, 1.0f, 1.0f);
+    if (age < 0.0 || age > otanim_clip_frames(g_renda, clip) / (double)otanim_clip_fps(g_renda, clip)) continue;
+    otanim_draw_clip(g_renda, clip, held_end(g_renda, clip, age), g_renda_dx[i] * 0.5f, 2.0f - g_renda_dy[i] * 0.5f, 960.0f, 540.0f, 1.0f, 1.0f,
+                     NULL, 0);
   }
 
   // Dancers (DancerTroupeView.cs): CountFor(gauge relative to the clear line, clear). They come with the

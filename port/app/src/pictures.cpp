@@ -14,11 +14,8 @@
 #include <utility>
 #include <vector>
 
-#ifdef __vita__
-#include <psp2/kernel/threadmgr.h>
-#endif
-
 #include "asset_io.h"
+#include "threads_vita.h"
 #include "webp.h"
 
 #pragma GCC diagnostic push
@@ -132,9 +129,7 @@ bool make(const std::string& path, int side, int disc, Picture* out) {
 }
 
 void* thread_main(void*) {
-#ifdef __vita__
-  sceKernelChangeThreadPriority(0, 180);  // behind the game (160) and its audio
-#endif
+  thread_be(PRIORITY_COVERS, CORE_HELPERS);
   std::unique_lock<std::mutex> lock(g_mutex);
   while (!g_stop) {
     if (!g_jobs.empty()) {
@@ -228,6 +223,7 @@ GfxTexture* pictures_get(const char* path, int side, int disc) {
 }
 
 void pictures_at_once(void) { g_at_once = true; }
+int pictures_are_at_once(void) { return g_at_once; }
 
 uint32_t* pictures_decode(const void* data, int size, int* w, int* h) {
   Picture picture;
@@ -239,6 +235,8 @@ uint32_t* pictures_decode(const void* data, int size, int* w, int* h) {
   *h = picture.h;
   return px;
 }
+
+int pictures_is_webp(const void* data, int size) { return size > 0 && webp_is((const unsigned char*)data, (size_t)size); }
 
 GfxTexture* pictures_webp(const char* path) {
   Picture picture;

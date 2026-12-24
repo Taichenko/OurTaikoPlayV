@@ -14,8 +14,10 @@ extern "C" {
 GfxTexture* pictures_get(const char* path, int side, int disc);
 // Decodes on the calling thread from now on: the picture is there at once.
 void pictures_at_once(void);
+int pictures_are_at_once(void);
 // A PNG, JPEG or WebP in memory as w x h of OTPV_RGBA, for the caller to free; NULL for anything else.
 uint32_t* pictures_decode(const void* data, int size, int* w, int* h);
+int pictures_is_webp(const void* data, int size);
 // A chart's own WebP, averaged down as gfx_picture_load does; NULL for anything else.
 GfxTexture* pictures_webp(const char* path);
 // Runs `job` on that thread, before the pictures that wait.

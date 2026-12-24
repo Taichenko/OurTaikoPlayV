@@ -9,6 +9,7 @@
 void emit(OtpvGame* g, OtpvActionType act, const char* ogg, double off, OtpvSongEntry* song, int slot, int score,
           int crown, int rank);
 void sfx(OtpvGame* g, OtpvActionType act);
+void expect_screen(OtpvScreen to);
 void switch_scene(OtpvGame* g, OtpvScreen to);  // under the cover
 void start_song(OtpvGame* g);
 void set_rules(OtpvGame* g);                      // of g->chart

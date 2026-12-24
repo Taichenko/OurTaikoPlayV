@@ -14,6 +14,7 @@
 
 extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
+extern void gfx_soft_stats(const char* name);  // what the frame asks of the GPU
 
 static int noop_action(void* user, OtpvActionType act, const char* ogg, double off,
                        OtpvSongEntry* song, int slot, int score, int crown, int rank) {
@@ -26,9 +27,11 @@ static void save_frame(const OtpvGame* g, const char* path) {
   game_prepare(g);
   for (int i = 0; i < 2; ++i) {  // texts settle where they are (text.c)
     gfx_soft_clear(OTPV_RGB(0, 0, 0));
+    skin_frame();
     text_frame();
     game_render(g);
   }
+  if (getenv("OTPV_GFX_STATS")) gfx_soft_stats(strrchr(path, '/') ? strrchr(path, '/') + 1 : path);
   if (gfx_soft_save_png(path)) printf("wrote %s\n", path);
   else fprintf(stderr, "failed to write %s\n", path);
 }

@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-// Points the loader at the skin's "Graphics" folder (e.g. "app0:/data/skin" on the Vita or
+// Points the loader at the skin's "Graphics" folder, or at one with pack_pictures.py's pictures.pak (e.g. "app0:/data/skin" on the Vita or
 // "ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics" on the host).
 void skin_set_root(const char* root);
 const char* skin_root(void);
@@ -16,9 +16,19 @@ const char* skin_root(void);
 // Returns NULL when the file is missing or cannot be decoded.
 GfxTexture* skin_get(const char* rel);
 
-// Has the picture read and decoded on pictures.h's thread, for a skin_get that does not wait: 1 once it is
-// there (or cannot be). Ask again every frame; with too many on their way a call does nothing.
+// The same outside of the cache: for the caller to free.
+GfxTexture* skin_load(const char* rel);
+
+// Has the picture read and decoded on another thread, for a skin_get that does not wait: 1 once it is there
+// (or cannot be). Ask again every frame; one a frame becomes ready.
 int skin_want(const char* rel);
+// The next screen is `screen`: what it begins with (pack_pictures.py's lists) is decoded on the threads from
+// now on. NULL: it has begun.
+void skin_expect(const char* screen);
+// Whether skin_get would neither read nor wait.
+int skin_ready(const char* rel);
+void skin_frame(void);  // once a frame
+int skin_unexpected(const char** last);  // how many pictures skin_get has decoded since the last call, and one of them
 
 // Frees every cached picture whose path starts with `prefix` (memory optimisation when leaving
 // a screen: e.g. the 3 MB song-select backdrop).

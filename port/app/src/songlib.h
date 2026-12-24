@@ -211,6 +211,8 @@ typedef struct {
   int has_branch;
 } OtpvLoadedChart;
 
+// Where songlib_scan keeps what it made of the charts, to read only new and changed ones the next time.
+void songlib_keep_scan(const char* path);
 int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvFolder* folders,
                  int* folder_count);
 // Lists each folder's songs from their `folder`. The lists live in the array returned, for free().

@@ -12,6 +12,14 @@ void gfx_vita_init(void);
 void gfx_vita_fini(void);
 void gfx_vita_begin(void);
 void gfx_vita_end(void);
+// What the frames since the last call asked of the GPU, and the textures' memory, for the log.
+typedef struct {
+  int draws, calls, corners;  // draw calls made, and those asked for, of which many are made as one
+  int gpu_wait_us;            // spent waiting for the GPU to be through with an earlier frame
+  int lost, refused;          // since the start: draws without room for their corners, textures without memory
+  int texture_kb, texture_kb_of, texture_blocks, ring_kb;
+} GfxVitaStats;
+void gfx_vita_stats(GfxVitaStats* out);
 
 // Colors are packed as 0xAABBGGRR (matching libvita2d / little-endian RGBA).
 #define OTPV_RGBA(r, g, b, a) \
@@ -41,8 +49,9 @@ void gfx_clip_off(void);
 enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };
 void gfx_font_load(int face, const char* path);
 
-// One character, `px` pixels to the em, its origin (fx, fy) into a pixel. Two threads can ask, each as a
-// `reader` of its own: 0 the game's, 1 another.
+// One character, `px` pixels to the em, its origin (fx, fy) into a pixel. Several threads can ask, each as a
+// `reader` of its own: 0 the game's.
+#define GFX_READERS 3
 typedef struct {
   uint8_t* cover;  // w x h, 0..255, malloc'd; NULL for a blank
   int left, top;   // of the first of them from the origin's pixel, down

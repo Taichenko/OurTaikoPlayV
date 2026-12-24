@@ -14,13 +14,16 @@
 #include "audio.h"
 #include "bench_vita.h"
 #include "game.h"
+#include "game_parts.h"
 #include "gfx.h"
 #include "keyboard_vita.h"
+#include "log_vita.h"
 #include "online.h"
 #include "skin.h"
 #include "song_clock.h"
 #include "stage.h"
 #include "text.h"
+#include "threads_vita.h"
 #include "ui_font.h"
 #include "don3d.h"
 
@@ -179,12 +182,20 @@ int main(void) {
   sceIoMkdir(DATA_ROOT, 0777);
   sceIoMkdir(SONGS_DIR, 0777);
 
+  thread_be(160, CORE_GAME);
+  log_open(DATA_ROOT);
+  log_line("OurTaikoPlayV " OTPV_VERSION ", clocks %d/%d/%d/%d", scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+           scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
+
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
   sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
   skin_set_root("app0:/data/skin");
+  expect_screen(OTPV_SCREEN_ENTRY);
+  gfx_vita_init();
+  log_line("graphics are up");
   audio_init();
   audio_load_skin_sounds("app0:/data/sound");
-  gfx_vita_init();
+  log_line("sound is up");
   gfx_font_load(GFX_FONT_UI, "app0:/data/fonts/ui.ttf");
   gfx_font_load(GFX_FONT_TITLE, "app0:/data/fonts/title.ttf");
   gfx_font_load(GFX_FONT_ZH, "app0:/data/fonts/zh.ttf");
@@ -194,6 +205,7 @@ int main(void) {
 
   OtpvCallbacks cb = {on_game_action, NULL};
   game_init(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb);
+  log_line("the game is up: %d songs", g_game.song_count);
   text_start_thread();
   start_online();
 
@@ -218,19 +230,25 @@ int main(void) {
     float dt = (float)(now_us - prev_us) / 1000000.0f;
     prev_us = now_us;
 
-    // Frame budget probe: written to the Vita log (VitaShell) and to Vita3K's log once per 2 s.
+    // Frame budget probe, into log.txt (and an emulator's own) every 2 s.
     ++perf_frames;
     if (now_us - perf_t0 >= 2000000ULL) {
       const double secs = (double)(now_us - perf_t0) / 1000000.0;
       SceKernelFreeMemorySizeInfo mem = {0};
       mem.size = (int)sizeof mem;
       sceKernelGetFreeMemorySize(&mem);
-      // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       const int fps10 = (int)((double)perf_frames * 10.0 / secs);
       const uint64_t n = (uint64_t)perf_frames;
-      sceClibPrintf("OTPV_PERF fps10=%d screen=%d free_user=%d heap=%d update_us=%d don_us=%d render_us=%d worst_us=%d\n",
-                    fps10, (int)g_game.screen, mem.size_user, (int)mallinfo().uordblks, (int)(update_us / n),
-                    (int)(don_us / n), (int)(render_us / n), (int)worst_us);
+      GfxVitaStats gfx;
+      int starved, late;
+      gfx_vita_stats(&gfx);
+      audio_stats(&starved, &late);
+      // Plain integers: some printf implementations (and log viewers) handle %f poorly.
+      log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
+               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d | sound: starved %d late %d",
+               fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
+               (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
+               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(mallinfo().uordblks / 1024), starved, late);
       update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
       perf_frames = 0;
@@ -287,6 +305,7 @@ int main(void) {
     const uint64_t prepare_us = sceKernelGetProcessTimeWide();
     game_prepare(&g_game);
     const uint64_t draw_us = sceKernelGetProcessTimeWide();
+    skin_frame();
     text_frame();
     gfx_vita_begin();
     game_render(&g_game);
@@ -295,6 +314,15 @@ int main(void) {
     don_us += draw_us - prepare_us;
     render_us += done_us - draw_us;
     if (done_us - frame_us > worst_us) worst_us = done_us - frame_us;
+    const char* last_picture;
+    const int pictures = skin_unexpected(&last_picture);
+    if (done_us - frame_us > 100000)
+      log_line("a long frame, screen %d: update %d ms, don %d, render %d; %d pictures not read ahead%s%s", (int)g_game.screen,
+               (int)((prepare_us - frame_us) / 1000), (int)((draw_us - prepare_us) / 1000), (int)((done_us - draw_us) / 1000),
+               pictures, pictures ? ", such as " : "", pictures ? last_picture : "");
+#ifdef OTPV_BENCH
+    if (pictures) sceClibPrintf("OTPV_BENCH unexpected %d on screen %d, %s\n", pictures, (int)g_game.screen, last_picture);
+#endif
 #ifdef OTPV_BENCH
     bench_slow((int)g_game.screen, g_game.select_phase, (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
 #endif

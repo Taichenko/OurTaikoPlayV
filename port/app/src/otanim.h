@@ -23,6 +23,7 @@ Otanim* otanim_load_clips(const char* dir, const char* name, const char* const* 
 // A NULL name is the file's first clip.
 #define OTANIM_CLIPS 8
 Otanim* otanim_open(const char* path, const char* const* clips, int n);
+int otanim_make_texture(Otanim* a);  // now rather than then; 0: it cannot be had
 void otanim_free(Otanim* a);
 
 float otanim_fps(const Otanim* a);
@@ -38,6 +39,7 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
 void otanim_draw_clip(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w,
                       float area_h, float alpha, float shade, const float (*cuts)[4], int ncuts);
 int otanim_clip_frames(const Otanim* a, int clip);
+float otanim_clip_fps(const Otanim* a, int clip);
 // Whether it is drawn for a view of 0, 0, w, h.
 int otanim_fits(const Otanim* a, float w, float h);
 // How opaque (0..255) a frame's normally blended parts are at the middle of each unit of a w x h view,

@@ -1,12 +1,16 @@
 #include "skin.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "asset_io.h"
 #include "bench_vita.h"
+#include "log_vita.h"
+#include "pack.h"
 #include "pictures.h"
+#include "threads_vita.h"
 #ifdef OTPV_BENCH
 #include <psp2/kernel/clib.h>
 #endif
@@ -24,6 +28,7 @@ typedef struct {
 static char g_root[256] = "";
 static SkinEntry g_entries[SKIN_MAX_ENTRIES];
 static int g_count = 0;
+static unsigned short g_place[1024];  // where the entry of a hash was last found, for most of the lookups
 static unsigned int g_clock = 0;
 static unsigned int g_bytes = 0;
 
@@ -55,6 +60,9 @@ static void evict_oldest(void) {
 void skin_set_root(const char* root) {
   if (!root) root = "";
   snprintf(g_root, sizeof g_root, "%s", root);
+  char path[300];
+  snprintf(path, sizeof path, "%s/pictures.pak", root);
+  if (*root && pack_open(path)) pack_keep();
 }
 
 const char* skin_root(void) { return g_root; }
@@ -75,7 +83,11 @@ void skin_evict(const char* prefix) {
   g_count = out;
 }
 
+static void ahead_stop(void);
+
 void skin_shutdown(void) {
+  ahead_stop();
+  pack_close();
   for (int i = 0; i < g_count; ++i) {
     if (g_entries[i].tex) gfx_texture_free(g_entries[i].tex);
     g_entries[i].tex = NULL;
@@ -89,17 +101,21 @@ void skin_shutdown(void) {
 static SkinEntry* entry_of(const char* rel) {
   ++g_clock;
   const unsigned int hash = hash_of(rel);
-  for (int i = 0; i < g_count; ++i) {
+  const int place = g_place[hash % 1024];
+  for (int k = place < g_count ? -1 : 0; k < g_count; ++k) {
+    const int i = k < 0 ? place : k;
     if (g_entries[i].hash == hash && strcmp(g_entries[i].rel, rel) == 0) {
       g_entries[i].used = g_clock;
+      g_place[hash % 1024] = (unsigned short)i;
       return &g_entries[i];
     }
   }
   return NULL;
 }
 
+// Without a texture: it cannot be had, and is not tried again before its folder has been evicted.
 static void entry_add(const char* rel, GfxTexture* t) {
-  const unsigned int bytes = (unsigned int)gfx_texture_width(t) * (unsigned int)gfx_texture_height(t) * 4u;
+  const unsigned int bytes = t ? (unsigned int)gfx_texture_width(t) * (unsigned int)gfx_texture_height(t) * 4u : 0;
   while (g_count > 0 && (g_bytes + bytes > SKIN_BUDGET_BYTES || g_count >= SKIN_MAX_ENTRIES))
     evict_oldest();
   SkinEntry* e = &g_entries[g_count++];
@@ -111,69 +127,237 @@ static void entry_add(const char* rel, GfxTexture* t) {
   g_bytes += bytes;
 }
 
+// ---------------------------------------------------------------- reading
+static uint32_t* decode(const char* rel, int* w, int* h) {
+  if (pack_is_open()) return pack_picture(rel, w, h);
+  char path[420];
+  snprintf(path, sizeof path, "%s/%s", g_root, rel);
+  uint32_t* px = NULL;
+  FILE* f = asset_open(path);
+  if (!f) return NULL;
+  fseek(f, 0, SEEK_END);
+  const long size = ftell(f);
+  void* data = size > 0 ? malloc((size_t)size) : NULL;
+  fseek(f, 0, SEEK_SET);
+  if (data && fread(data, 1, (size_t)size, f) == (size_t)size) px = pictures_decode(data, (int)size, w, h);
+  free(data);
+  fclose(f);
+  return px;
+}
+
+GfxTexture* skin_load(const char* rel) {
+  int w = 0, h = 0;
+  uint32_t* px = decode(rel, &w, &h);
+  GfxTexture* t = px ? gfx_texture_create(px, w, h) : NULL;
+  free(px);
+  return t;
+}
+
 // ---------------------------------------------------------------- ahead of time
-enum { FREE, ASKED, DECODED };
+// Pictures that are about to be shown are decoded by THREADS threads, those asked for first first. What the
+// game wants of them meanwhile it waits for, or decodes itself when none of them has begun with it.
+#define THREADS 2
+#define AHEAD 256
+#define AHEAD_BYTES (64u << 20)  // decoded and not yet taken; the threads rest while there is more
+enum { FREE, ASKED, DECODING, DECODED };
 typedef struct {
-  int state;  // the thread sets DECODED, everything else happens on the game's
-  char rel[160], path[420];
+  int state;
+  int wanted;     // by skin_want: it goes before the others, however many wait to be taken
+  unsigned turn, screen;
+  char rel[160];
   uint32_t* px;  // NULL: it cannot be read
   int w, h;
 } Ahead;
-static Ahead g_ahead[2];
+static Ahead g_ahead[AHEAD];
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_asked = PTHREAD_COND_INITIALIZER, g_decoded = PTHREAD_COND_INITIALIZER;
+static pthread_t g_threads[THREADS];
+static int g_thread_count, g_stop, g_large;  // g_large: skin_want has taken one this frame
+static unsigned g_turn, g_screen;
+static size_t g_waiting;  // bytes
 
-static void decode_ahead(void* arg) {
-  Ahead* a = (Ahead*)arg;
-  FILE* f = asset_open(a->path);
-  if (f) {
-    fseek(f, 0, SEEK_END);
-    const long size = ftell(f);
-    void* data = size > 0 ? malloc((size_t)size) : NULL;
-    fseek(f, 0, SEEK_SET);
-    if (data && fread(data, 1, (size_t)size, f) == (size_t)size) a->px = pictures_decode(data, (int)size, &a->w, &a->h);
-    free(data);
-    fclose(f);
-  }
-  __atomic_store_n(&a->state, DECODED, __ATOMIC_RELEASE);
+// With the lock held: its own number, or -1.
+static int ahead_of(const char* rel) {
+  for (int i = 0; i < AHEAD; ++i)
+    if (g_ahead[i].state != FREE && !strcmp(g_ahead[i].rel, rel)) return i;
+  return -1;
 }
 
-static void take(Ahead* a) {
-  if (!entry_of(a->rel)) {
-#ifdef OTPV_BENCH
-    const uint64_t since = bench_us();
-#endif
-    GfxTexture* t = a->px ? gfx_texture_create(a->px, a->w, a->h) : NULL;
-#ifdef OTPV_BENCH
-    bench_spent(BENCH_TEXTURE, since);
-#endif
-    if (t) entry_add(a->rel, t);
-    else skin_get(a->rel);
+static void* ahead_main(void* arg) {
+  // one of them on each of the helpers' cores
+  thread_be(PRIORITY_PICTURES, arg ? CORE_SOUND : CORE_HELPERS & ~CORE_SOUND);
+  (void)arg;
+  pthread_mutex_lock(&g_lock);
+  while (!g_stop) {
+    int next = -1;
+    for (int i = 0; i < AHEAD; ++i) {
+      const Ahead* a = &g_ahead[i];
+      if (a->state != ASKED || (!a->wanted && g_waiting >= AHEAD_BYTES)) continue;
+      if (next < 0 || a->wanted > g_ahead[next].wanted || (a->wanted == g_ahead[next].wanted && (int)(a->turn - g_ahead[next].turn) < 0)) next = i;
+    }
+    if (next < 0) {
+      pthread_cond_wait(&g_asked, &g_lock);
+      continue;
+    }
+    Ahead* a = &g_ahead[next];
+    a->state = DECODING;  // and so nobody else changes it
+    pthread_mutex_unlock(&g_lock);
+    a->px = decode(a->rel, &a->w, &a->h);
+    pthread_mutex_lock(&g_lock);
+    if (a->px) g_waiting += (size_t)a->w * (size_t)a->h * 4;
+    a->state = DECODED;
+    pthread_cond_broadcast(&g_decoded);
   }
-  free(a->px);
+  pthread_mutex_unlock(&g_lock);
+  return NULL;
+}
+
+static int ahead_start(void) {
+  if (g_thread_count || pictures_are_at_once()) return g_thread_count;
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, 128 * 1024);
+  g_stop = 0;
+  while (g_thread_count < THREADS && !pthread_create(&g_threads[g_thread_count], &attr, ahead_main, g_thread_count ? g_threads : NULL)) ++g_thread_count;
+  pthread_attr_destroy(&attr);
+  return g_thread_count;
+}
+
+static void ahead_stop(void) {
+  pthread_mutex_lock(&g_lock);
+  g_stop = 1;
+  pthread_cond_broadcast(&g_asked);
+  pthread_mutex_unlock(&g_lock);
+  while (g_thread_count) pthread_join(g_threads[--g_thread_count], NULL);
+  for (int i = 0; i < AHEAD; ++i) {
+    free(g_ahead[i].px);
+    g_ahead[i].px = NULL;
+    g_ahead[i].state = FREE;
+  }
+  g_waiting = 0;
+}
+
+// With the lock held. 0: there is no room for another.
+static int ask(const char* rel, int wanted) {
+  for (int i = 0; i < AHEAD; ++i) {
+    Ahead* a = &g_ahead[i];
+    if (a->state != FREE) continue;
+    snprintf(a->rel, sizeof a->rel, "%s", rel);
+    a->turn = g_turn++;
+    a->screen = g_screen;
+    a->wanted = wanted;
+    a->px = NULL;
+    a->w = a->h = 0;
+    a->state = ASKED;
+    pthread_cond_signal(&g_asked);
+    return 1;
+  }
+  return 0;
+}
+
+// With the lock held: its pixels are the caller's, and its place is free.
+static Ahead take(Ahead* a) {
+  const Ahead taken = *a;
+  if (a->px) g_waiting -= (size_t)a->w * (size_t)a->h * 4;
   a->px = NULL;
   a->state = FREE;
+  pthread_cond_broadcast(&g_asked);
+  return taken;
+}
+
+static GfxTexture* keep(const char* rel, uint32_t* px, int w, int h) {
+#ifdef OTPV_BENCH
+  const uint64_t since = bench_us();
+#endif
+  GfxTexture* t = px ? gfx_texture_create(px, w, h) : NULL;
+  free(px);
+#ifdef OTPV_BENCH
+  bench_spent(BENCH_TEXTURE, since);
+#endif
+  if (!t) {
+    fprintf(stderr, "skin: missing %s\n", rel);
+    log_line("picture missing: %s", rel);
+  }
+  entry_add(rel, t);
+  return t;
+}
+
+#ifndef __vita__
+static FILE* g_lists;          // OTPV_SCREEN_LISTS: what each screen begins with, for pack_pictures.py
+static char g_beginning[32];
+static int g_begun;            // frames since it has begun, of which two are recorded still
+#endif
+
+// For the log: what skin_get had to decode itself.
+static int g_unexpected;
+static char g_unexpected_last[96];
+int skin_unexpected(const char** last) {
+  const int n = g_unexpected;
+  *last = g_unexpected_last;
+  g_unexpected = 0;
+  return n;
+}
+
+void skin_frame(void) {
+  g_large = 0;
+#ifndef __vita__
+  if (g_begun && ++g_begun > 3) g_beginning[0] = g_begun = 0;
+#endif
 }
 
 int skin_want(const char* rel) {
-  Ahead* unused = NULL;
-  for (int i = 0; i < 2; ++i) {
-    Ahead* a = &g_ahead[i];
-    const int state = __atomic_load_n(&a->state, __ATOMIC_ACQUIRE);
-    if (state == DECODED) {
-      take(a);
-      return !strcmp(a->rel, rel);  // one a frame, as they are large
-    }
-    if (state == FREE) unused = a;
-    else if (!strcmp(a->rel, rel)) return 0;
-  }
   if (entry_of(rel)) return 1;
-  if (!unused) return 0;
-  snprintf(unused->rel, sizeof unused->rel, "%s", rel);
-  snprintf(unused->path, sizeof unused->path, "%s/%s", g_root, rel);
-  unused->state = ASKED;
-  pictures_run(decode_ahead, unused);
-  if (__atomic_load_n(&unused->state, __ATOMIC_ACQUIRE) != DECODED) return 0;
-  take(unused);
+  if (!ahead_start()) {
+    skin_get(rel);
+    return 1;
+  }
+  pthread_mutex_lock(&g_lock);
+  const int i = ahead_of(rel);
+  Ahead got = {0};
+  if (i < 0) ask(rel, 1);
+  else if (g_ahead[i].state == DECODED && !g_large) {  // one a frame, as they are large
+    got = take(&g_ahead[i]);
+    g_large = 1;
+  }
+  else if (g_ahead[i].state == ASKED) g_ahead[i].wanted = 1;
+  pthread_mutex_unlock(&g_lock);
+  if (!got.state) return 0;
+  keep(rel, got.px, got.w, got.h);
   return 1;
+}
+
+void skin_expect(const char* screen) {
+#ifndef __vita__
+  if (!g_lists && getenv("OTPV_SCREEN_LISTS")) g_lists = fopen(getenv("OTPV_SCREEN_LISTS"), "w");
+  if (screen) snprintf(g_beginning, sizeof g_beginning, "%s", screen);
+  g_begun = !screen;
+#endif
+  if (!ahead_start()) return;
+  char* list = screen ? pack_list(screen) : NULL;
+  pthread_mutex_lock(&g_lock);
+  ++g_screen;
+  for (char* at = list; at && *at;) {
+    char* end = strchr(at, '\n');
+    if (end) *end = 0;
+    const int i = ahead_of(at);
+    if (i >= 0) g_ahead[i].screen = g_screen;
+    else if (*at && !entry_of(at) && !ask(at, 0)) break;
+    if (!end) break;
+    at = end + 1;
+  }
+  // What was expected of the one before and has not been asked for.
+  for (int i = 0; i < AHEAD; ++i)
+    if (!g_ahead[i].wanted && g_ahead[i].screen != g_screen && (g_ahead[i].state == ASKED || g_ahead[i].state == DECODED)) free(take(&g_ahead[i]).px);
+  pthread_mutex_unlock(&g_lock);
+  free(list);
+}
+
+int skin_ready(const char* rel) {
+  if (entry_of(rel) || !g_thread_count) return 1;
+  pthread_mutex_lock(&g_lock);
+  const int i = ahead_of(rel), ready = i < 0 || g_ahead[i].state == DECODED;
+  pthread_mutex_unlock(&g_lock);
+  return ready;
 }
 
 GfxTexture* skin_get(const char* rel) {
@@ -181,20 +365,35 @@ GfxTexture* skin_get(const char* rel) {
   const SkinEntry* known = entry_of(rel);
   if (known) return known->tex;
 
-  char path[512];
-  snprintf(path, sizeof path, "%s/%s", g_root, rel);
+#ifndef __vita__
+  if (g_lists && g_beginning[0]) {
+    fprintf(g_lists, "%s %s\n", g_beginning, rel);
+    fflush(g_lists);
+  }
+#endif
 #ifdef OTPV_BENCH
   const uint64_t since = bench_us();
 #endif
-  GfxTexture* t = gfx_texture_load(path);
+  Ahead got = {0};
+  if (g_thread_count) {
+    pthread_mutex_lock(&g_lock);
+    const int i = ahead_of(rel);
+    if (i >= 0) {
+      if (g_ahead[i].state == ASKED) take(&g_ahead[i]);  // no thread has come to it: it is quicker here
+      else {
+        while (g_ahead[i].state == DECODING) pthread_cond_wait(&g_decoded, &g_lock);
+        got = take(&g_ahead[i]);
+      }
+    }
+    pthread_mutex_unlock(&g_lock);
+  }
+  if (!got.state) {
+    got.px = decode(rel, &got.w, &got.h);
+    ++g_unexpected;
+    snprintf(g_unexpected_last, sizeof g_unexpected_last, "%s", rel);
+  }
 #ifdef OTPV_BENCH
   bench_spent(BENCH_PICTURE, since);
-  sceClibPrintf("OTPV_BENCH loads %s\n", rel);
 #endif
-  if (!t) {
-    fprintf(stderr, "skin: missing %s\n", path);
-    return NULL;
-  }
-  entry_add(rel, t);
-  return t;
+  return keep(rel, got.px, got.w, got.h);
 }

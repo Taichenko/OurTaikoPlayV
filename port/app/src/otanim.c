@@ -227,7 +227,11 @@ static int parse_clip(OtClip* c, const unsigned char* chunk, size_t chunk_len) {
       // The difference from the same part drawn in the previous frame, which has been resolved.
       const unsigned char* before = data + c->frames[f - 1];
       const unsigned had = get16(before);
-      for (unsigned q = 0; q < had; ++q) {
+      // Nearly always it has the same place there.
+      const int same = k < had && draw_part(before + 2 + k * DRAW_BYTES) == draw_part(d);
+      int first = same;
+      for (unsigned q = 0; q < k && first; ++q) first = draw_part(before + 2 + q * DRAW_BYTES) != draw_part(d);
+      for (unsigned q = first ? k : 0; q < had; ++q) {
         const unsigned char* e = before + 2 + q * DRAW_BYTES;
         if (draw_part(e) != draw_part(d)) continue;
         for (int j = 7; j < DRAW_BYTES; j += 2) {
@@ -250,6 +254,7 @@ static Otanim* load(const char* path, const char* const* names, int n, int keep)
     fprintf(stderr, "otanim: missing %s\n", path);
     return NULL;
   }
+  setvbuf(f, NULL, _IONBF, 0);  // the pieces are large: straight to where they belong
   Otanim* a = (Otanim*)calloc(1, sizeof(Otanim));
   if (!a) { fclose(f); return NULL; }
   a->vx0 = 0; a->vy0 = 0; a->vx1 = 1; a->vy1 = 1; a->unit = 1;
@@ -395,9 +400,19 @@ void otanim_cover(const Otanim* a, int clip, int frame, uint8_t* cover, int w, i
   }
 }
 
+int otanim_make_texture(Otanim* a) {
+  if (!a->tex) {
+    a->tex = a->px ? gfx_texture_create(a->px, (int)a->tex_w, (int)a->tex_h) : NULL;
+    free(a->px);
+    a->px = NULL;
+  }
+  return a->tex != NULL;
+}
+
 float otanim_fps(const Otanim* a) { return a ? a->clips[0].fps : 0.0f; }
 int otanim_frame_count(const Otanim* a) { return a ? (int)a->clips[0].frame_count : 0; }
 int otanim_clip_frames(const Otanim* a, int clip) { return (int)a->clips[clip].frame_count; }
+float otanim_clip_fps(const Otanim* a, int clip) { return a->clips[clip].fps; }
 
 // What of a four-cornered part is within the rectangle x0, y0, x1, y1 (Sutherland and Hodgman's way).
 static void draw_cut(const GfxTexture* tex, const float xy[8], const float uv[8], const float cut[4], uint32_t tint) {
@@ -446,13 +461,7 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
 
 void otanim_draw_clip(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w,
                       float area_h, float alpha, float shade, const float (*cuts)[4], int ncuts) {
-  if (!a || alpha <= 0.0f) return;
-  if (!a->tex) {
-    a->tex = a->px ? gfx_texture_create(a->px, (int)a->tex_w, (int)a->tex_h) : NULL;
-    free(a->px);
-    a->px = NULL;
-    if (!a->tex) return;
-  }
+  if (!a || alpha <= 0.0f || !otanim_make_texture(a)) return;
   OtClip* c = &a->clips[clip];
   if (c->frame_count == 0) return;
   const double fps = c->fps > 0.0f ? (double)c->fps : 60.0;

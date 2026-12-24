@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "game.h"
 #include "gfx.h"
@@ -28,6 +29,7 @@ static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry
 static void step(uint32_t b) {
   g.voice_playing = 0;
   game_update(&g, 1.0f / 60.0f, 0, 0, b);
+  if (g.screen == OTPV_SCREEN_LOADING) usleep(1000);  // the stage is read on a thread, in its own time
 }
 static void run(int frames) { while (frames-- > 0) step(0); }
 // Until the scene cover has opened on the next screen.

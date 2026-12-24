@@ -23,6 +23,11 @@ void text_moving(int how);
 // From now on a thread makes the characters it is given time for: those of text_ahead, and the ones for the
 // very place of a text that can be shown a little less sharp until then.
 void text_start_thread(void);
+// Texts drawn meanwhile are not: their characters are asked of the thread. Without it they are drawn.
+void text_only_asked(int on);
+// With the thread: once a frame has spent `most` microseconds on making characters itself, further texts wait
+// until the thread has made theirs. 0: they never wait.
+void text_hurry(int most);
 // Has the characters of a text made that will be shown at this size: 1 once they are there. Without the
 // thread it does nothing.
 int text_ahead(float px, int outline, const char* utf8);

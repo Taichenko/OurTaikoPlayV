@@ -32,7 +32,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
@@ -78,6 +78,7 @@ $env:PATH = "<cmake bin>;$env:VITASDK\bin;$env:PATH"
 cmake -S port/app -B build/vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-inline-functions
 cmake --build build/vita
 # 产物：build/vita/OurTaikoPlayV.vpk（安装到 ux0:app/OTPV00002）
+# 配置时会用 Python 打包图片；默认的 Python 没有 Pillow 时加 -DPython3_EXECUTABLE=<python.exe>
 ```
 
 主机回归（不依赖 Vita）：`powershell -ExecutionPolicy Bypass -File port/tools/preview.ps1 -Out <输出目录> -Songs <Songs 目录>`，
@@ -89,7 +90,8 @@ cmake --build build/vita
 - 没有双人模式（PS Vita 不适合，已决定不做）；没有对战、故事模式。
 - 段位道场：本地段位放在 `songs/Dan/*.otdan.json`；段位成绩上传还没有用真实账号验证过。
 - 不播放背景影片（已决定不做）。成绩上传和投票还没有用真实账号验证过。
-- 只在 Vita3K 和主机预览里验证过，没有真机数据。真机性能以 `OTPV_PERF fps10=…` 日志为准。
+- 第二十六轮针对真机的加载、帧率、爆音和缺图做了改动，还没有在真机上复测。真机情况看 `ux0:data/ourtaiko/log.txt`
+  （上一次运行的是 `log_old.txt`），反馈问题时请附上。
 
 ## 致谢
 

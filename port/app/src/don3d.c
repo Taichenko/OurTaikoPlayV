@@ -11,6 +11,16 @@
 
 #include "asset_io.h"
 #include "gfx.h"
+#include "skin.h"
+
+// The console's CPU takes several ms of a frame's 16 for the model unless four vertices are done at a time.
+// The plain C it stands for is what the host runs; port/app/tests/don_test.c built with -DDON_NEON=1 has the other.
+#if defined __vita__ && !defined DON_NEON
+#define DON_NEON 1
+#endif
+#if DON_NEON
+#include <arm_neon.h>
+#endif
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -115,6 +125,16 @@ static float g_scale = 1.0f, g_rot_y = DON_SKIN_ROT_Y;
 static GfxModelVertex s_vert[DON_MAX_VERTS];  // on the 640x640 area, the sheet's raw UV
 static GfxModelVertex s_line[DON_MAX_VERTS];  // the same pushed out for the outline
 static float s_nz[DON_MAX_VERTS];             // view-space normal z, + toward the camera
+#if DON_NEON
+// The vertices that hang on the same joints by the same weights, by four: position, normal and thickness, and
+// which ones they are.
+typedef struct { float px[4], py[4], pz[4], nx[4], ny[4], nz[4], thick[4]; uint16_t at[4]; } DonFour;
+typedef struct { const DonVertex* bound; int count, four; } DonSet;
+static DonFour* s_fours;
+static DonSet s_sets[256];
+static int s_set_n = 0;
+static int32_t s_at[DON_MAX_VERTS][2], s_line_at[DON_MAX_VERTS][2];  // x, y in 1/64: whole numbers compare faster
+#endif
 static int s_pose_anim = -1, s_pose_frame = -1, s_pose_face = -1;
 static float s_rot[9];
 static DonTri s_tris[DON_MAX_SUBTRIS];
@@ -465,6 +485,56 @@ static unsigned char* read_all(const char* path, size_t* out_len) {
   return d;
 }
 
+#if DON_NEON
+static int same_binding(const DonVertex* a, const DonVertex* b) {
+  return !memcmp(a->j, b->j, sizeof a->j) && !memcmp(a->w, b->w, sizeof a->w);
+}
+
+static int make_sets(void) {
+  static uint8_t of[DON_MAX_VERTS];
+  int fours = 0;
+  s_set_n = 0;
+  for (int pi = 0; pi < g_nprim; ++pi)
+    for (int vi = 0; vi < g_prim[pi].vcount; ++vi) {
+      const DonVertex* v = &g_prim[pi].verts[vi];
+      int k = 0;
+      while (k < s_set_n && !same_binding(s_sets[k].bound, v)) ++k;
+      if (k == (int)(sizeof s_sets / sizeof *s_sets)) return 0;
+      if (k == s_set_n) s_sets[s_set_n++] = (DonSet){v, 0, 0};
+      ++s_sets[k].count;
+      of[g_prim[pi].base + vi] = (uint8_t)k;
+    }
+  for (int k = 0; k < s_set_n; ++k) {
+    s_sets[k].four = fours;
+    fours += (s_sets[k].count + 3) / 4;
+    s_sets[k].count = 0;
+  }
+  free(s_fours);
+  s_fours = (DonFour*)calloc((size_t)fours, sizeof *s_fours);
+  if (!s_fours) return 0;
+  for (int pi = 0; pi < g_nprim; ++pi)
+    for (int vi = 0; vi < g_prim[pi].vcount; ++vi) {
+      const DonVertex* v = &g_prim[pi].verts[vi];
+      const int at = g_prim[pi].base + vi;
+      DonSet* set = &s_sets[of[at]];
+      DonFour* f = &s_fours[set->four + set->count / 4];
+      const int k = set->count++ % 4;
+      f->at[k] = (uint16_t)at;
+      f->px[k] = v->px;
+      f->py[k] = v->py;
+      f->pz[k] = v->pz;
+      f->nx[k] = v->nx;
+      f->ny[k] = v->ny;
+      f->nz[k] = v->nz;
+      f->thick[k] = v->thick;
+      s_vert[at].u = v->u;
+      s_vert[at].v = v->v;
+      s_line[at].u = s_line[at].v = 0.0f;
+    }
+  return 1;
+}
+#endif
+
 static int load_all(void) {
   if (g_loaded) return g_loaded > 0;
   g_loaded = -1;
@@ -523,12 +593,15 @@ static int load_all(void) {
     return 0;
   }
   g_total_verts = base;
+#if DON_NEON
+  if (!make_sets()) return 0;
+#endif
   static const char* const tex_names[3] = {"body", "facehip", "face"};
   static const char* const tint_names[3] = {"", "_streak", "_full"};
   for (int t = 0; t < 3; ++t) {
     for (int i = 0; i < 3; ++i) {
-      snprintf(path, sizeof path, "%s/don/%s%s.png", g_root, tex_names[i], tint_names[t]);
-      g_tex[t][i] = gfx_texture_load(path);
+      snprintf(path, sizeof path, "don/%s%s.png", tex_names[i], tint_names[t]);
+      g_tex[t][i] = skin_load(path);
       if (!g_tex[t][i]) {
         fprintf(stderr, "don3d: missing texture %s\n", path);
         return 0;
@@ -562,6 +635,10 @@ void don3d_shutdown(void) {
     }
   }
   s_shown_ready = 0;
+#if DON_NEON
+  free(s_fours);
+  s_fours = NULL;
+#endif
   free(g_bin);
   g_bin = NULL;
   g_loaded = 0;
@@ -569,6 +646,80 @@ void don3d_shutdown(void) {
 }
 
 // ---- posing ---------------------------------------------------------------------------------
+#if DON_NEON
+// 1 / sqrt(v), to all but the last bits; 0 for what is not over 0.
+static float32x4_t inverse_root(float32x4_t v) {
+  float32x4_t r = vrsqrteq_f32(v);
+  r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(v, r), r));
+  r = vmulq_f32(r, vrsqrtsq_f32(vmulq_f32(v, r), r));
+  return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(r), vcgtq_f32(v, vdupq_n_f32(0))));
+}
+
+// A row of the binding's matrix times four positions or normals.
+static float32x4_t row(const float* b, float32x4_t x, float32x4_t y, float32x4_t z) {
+  return vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(x, b[0]), y, b[1]), z, b[2]);
+}
+
+static void pose_set(const DonSet* set, const float* B, float zk) {
+  const float32x4_t push = vdupq_n_f32(DON_OUTLINE * g_scale);
+  for (int i = 0; i < set->count; i += 4) {
+    const DonFour* f = &s_fours[set->four + i / 4];
+    const float32x4_t px = vld1q_f32(f->px), py = vld1q_f32(f->py), pz = vld1q_f32(f->pz);
+    const float32x4_t nx = vld1q_f32(f->nx), ny = vld1q_f32(f->ny), nz = vld1q_f32(f->nz);
+    const float32x4_t x = vaddq_f32(row(B, px, py, pz), vdupq_n_f32(B[3] + DON_ANCHOR_X));
+    const float32x4_t y = vaddq_f32(row(B + 4, px, py, pz), vdupq_n_f32(B[7] + DON_ANCHOR_Y));
+    const float32x4_t z = vaddq_f32(vmulq_n_f32(row(B + 8, px, py, pz), zk), vdupq_n_f32(B[11] * zk + 0.5f));
+    const float32x4_t a = row(B, nx, ny, nz), b = row(B + 4, nx, ny, nz), c = row(B + 8, nx, ny, nz);
+    const float32x4_t n2 = vmlaq_f32(vmulq_f32(a, a), b, b), n3 = vmlaq_f32(n2, c, c);
+    const float32x4_t facing = vnegq_f32(vmulq_f32(c, inverse_root(n3)));
+    // no way to push it where the normal points at the camera
+    const uint32x4_t some = vcgtq_f32(n2, vmulq_n_f32(n3, 1e-12f));
+    const float32x4_t len = vreinterpretq_f32_u32(
+        vandq_u32(some, vreinterpretq_u32_f32(vmulq_f32(vmulq_f32(push, vld1q_f32(f->thick)), inverse_root(n2)))));
+    const float32x4_t lx = vmlaq_f32(x, a, len), ly = vmlaq_f32(y, b, len);
+    float o[6][4];
+    int32_t w[4][4];
+    vst1q_f32(o[0], x);
+    vst1q_f32(o[1], y);
+    vst1q_f32(o[2], z);
+    vst1q_f32(o[3], lx);
+    vst1q_f32(o[4], ly);
+    vst1q_f32(o[5], facing);
+    vst1q_s32(w[0], vcvtq_n_s32_f32(x, 6));
+    vst1q_s32(w[1], vcvtq_n_s32_f32(y, 6));
+    vst1q_s32(w[2], vcvtq_n_s32_f32(lx, 6));
+    vst1q_s32(w[3], vcvtq_n_s32_f32(ly, 6));
+    const int n = set->count - i < 4 ? set->count - i : 4;
+    // moved as bits: the CPU's own registers do it without waiting for the other unit's
+    const uint32_t (*bits)[4] = (const uint32_t (*)[4])o;
+    for (int k = 0; k < n; ++k) {
+      const int at = f->at[k];
+      uint32_t* to = (uint32_t*)&s_vert[at];
+      uint32_t* line = (uint32_t*)&s_line[at];
+      to[0] = bits[0][k];
+      to[1] = bits[1][k];
+      to[2] = line[2] = bits[2][k];
+      line[0] = bits[3][k];
+      line[1] = bits[4][k];
+      ((uint32_t*)s_nz)[at] = bits[5][k];
+      s_at[at][0] = w[0][k];
+      s_at[at][1] = w[1][k];
+      s_line_at[at][0] = w[2][k];
+      s_line_at[at][1] = w[3][k];
+    }
+  }
+}
+#endif
+
+static void blend_joints(const DonVertex* v, float joints[][12], float B[12]) {
+  memset(B, 0, 12 * sizeof *B);
+  for (int i = 0; i < 4; ++i) {
+    const float w = v->w[i];
+    if (w == 0.0f || v->j[i] >= g_joints) continue;
+    for (int c = 0; c < 12; ++c) B[c] += w * joints[v->j[i]][c];
+  }
+}
+
 static void compute_pose(void) {
   const int slot = slot_of(g_cur);
   if (slot < 0) return;
@@ -592,6 +743,13 @@ static void compute_pose(void) {
       for (int c = 0; c < 4; ++c)
         joints[k][4 * r + c] = size * (s_rot[3 * r] * M[c] + s_rot[3 * r + 1] * M[4 + c] + s_rot[3 * r + 2] * M[8 + c]);
   }
+#if DON_NEON
+  for (int k = 0; k < s_set_n; ++k) {
+    float B[12];
+    blend_joints(s_sets[k].bound, joints, B);
+    pose_set(&s_sets[k], B, zk);
+  }
+#else
   for (int pi = 0; pi < g_nprim; ++pi) {
     const DonPrim* p = &g_prim[pi];
     // Runs of vertices hang on the same joints by the same weights (53 sets for 1849 of them), so
@@ -602,12 +760,7 @@ static void compute_pose(void) {
       const DonVertex* v = &p->verts[vi];
       if (!bound || memcmp(v->j, bound->j, sizeof v->j) != 0 || memcmp(v->w, bound->w, sizeof v->w) != 0) {
         bound = v;
-        memset(B, 0, sizeof B);
-        for (int i = 0; i < 4; ++i) {
-          const float w = v->w[i];
-          if (w == 0.0f || v->j[i] >= nj) continue;
-          for (int c = 0; c < 12; ++c) B[c] += w * joints[v->j[i]][c];
-        }
+        blend_joints(v, joints, B);
       }
       const float pos[3] = {B[0] * v->px + B[1] * v->py + B[2] * v->pz + B[3] + DON_ANCHOR_X,
                             B[4] * v->px + B[5] * v->py + B[6] * v->pz + B[7] + DON_ANCHOR_Y,
@@ -636,6 +789,7 @@ static void compute_pose(void) {
       }
     }
   }
+#endif
   s_pose_anim = g_cur;
   s_pose_frame = frame;
   s_pose_face = g_face;
@@ -711,6 +865,21 @@ static uint32_t outline_color(void) {
   return k[g_tint];
 }
 
+// Which way the triangle of three vertices turns on the area, of the model itself or of its pushed out line:
+// under 0 for the model's front faces.
+#if DON_NEON
+static int32_t turns(int line, int a, int b, int c) {
+  const int32_t (*at)[2] = (const int32_t (*)[2])(line ? s_line_at : s_at);
+  return (at[b][0] - at[a][0]) * (at[c][1] - at[a][1]) - (at[c][0] - at[a][0]) * (at[b][1] - at[a][1]);
+}
+#else
+static float turns(int line, int ia, int ib, int ic) {
+  const GfxModelVertex* v = line ? s_line : s_vert;
+  const GfxModelVertex *a = &v[ia], *b = &v[ib], *c = &v[ic];
+  return (b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y);
+}
+#endif
+
 // Chara3D.Draw: the model's front faces (glTF winding), the face plate after the opaque parts, all
 // under the depth test.
 static void draw_model_faces(void) {
@@ -730,11 +899,11 @@ static void draw_model_faces(void) {
       }
       int n = 0;
       for (int t = 0; t + 2 < p->icount; t += 3) {
-        const GfxModelVertex* a = &verts[p->idx[t]];
-        const GfxModelVertex* b = &verts[p->idx[t + 1]];
-        const GfxModelVertex* c = &verts[p->idx[t + 2]];
-        if ((b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y) >= 0.0f) continue;
-        for (int k = 0; k < 3; ++k) s_mi[n++] = p->idx[t + k];
+        const uint16_t* i = &p->idx[t];
+        if (turns(0, p->base + i[0], p->base + i[1], p->base + i[2]) >= 0) continue;
+        s_mi[n++] = i[0];
+        s_mi[n++] = i[1];
+        s_mi[n++] = i[2];
       }
       gfx_model_textured(g_tex[g_tint][p->kind], verts, p->vcount, s_mi, n);
     }
@@ -754,13 +923,10 @@ static void draw_model_outline(void) {
     if (p->kind == 2) continue;
     for (int t = 0; t + 2 < p->icount; t += 3) {
       const int at[3] = {p->base + p->idx[t], p->base + p->idx[t + 1], p->base + p->idx[t + 2]};
+      if (turns(1, at[0], at[1], at[2]) <= 0) continue;
       const float f[3] = {s_nz[at[0]] - DON_OUTLINE_FACING, s_nz[at[1]] - DON_OUTLINE_FACING,
                           s_nz[at[2]] - DON_OUTLINE_FACING};
       if (f[0] > 0.0f && f[1] > 0.0f && f[2] > 0.0f) continue;
-      const GfxModelVertex* a = &s_line[at[0]];
-      const GfxModelVertex* b = &s_line[at[1]];
-      const GfxModelVertex* c = &s_line[at[2]];
-      if ((b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y) <= 0.0f) continue;
       if (ni + 6 > max_i || nv + 2 > max_v) break;
       if (f[0] <= 0.0f && f[1] <= 0.0f && f[2] <= 0.0f) {
         for (int k = 0; k < 3; ++k) s_mi[ni++] = (uint16_t)at[k];

@@ -53,6 +53,6 @@ if [[ $root == *' '* ]]; then
 fi
 
 cmake -S "$tree/port/app" -B "$tree/build/${out##*/}" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS=-fno-inline-functions ${OTPV_BENCH:+-DOTPV_BENCH=ON} -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
+  -DCMAKE_C_FLAGS=-fno-inline-functions ${OTPV_BENCH:+-DOTPV_BENCH=ON} -DPython3_EXECUTABLE="$python" -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
 cmake --build "$tree/build/${out##*/}"
 printf 'built %s\n' "$out/OurTaikoPlayV.vpk"

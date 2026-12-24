@@ -1,12 +1,23 @@
 # OurTaikoPlayV 当前待办清单
 
-更新时间：2026-12-23 11:5x（macOS）
-当前快照：`build/vita/OurTaikoPlayV.vpk`，77,047,788 字节，SHA-256 `65f3f87595b4eb48cb7dc6e2a3653b1efed39abaf06fa685512fd054ab06f2ee`
-（macOS 构建，已在 Vita3K 里启动；未上真机）
+更新时间：2026-12-23 23:3x（macOS）
+当前快照：`build/vita/OurTaikoPlayV.vpk`，76,714,220 字节，SHA-256 `33f8ec49a97bee802612c8a5087368b2e9e7389b55f29b612fa068085f4d3b65`
+（macOS 构建；同一份代码的计时版在 Vita3K 里跑过；未上真机）
 
 决定：不做双人界面；过长文字保持等比缩小；不做背景影片（BGMOVIE）；网页按钮显示二维码，不打开浏览器。
 
 自动回归基准：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
+
+## 第二十六轮：真机的加载、帧率、爆音、缺图与抖动（2026-12-23 23:3x，见 pc28/README.md 同名小节）
+
+- [x] 显存统一分配；顶点区按 GPU 进度轮换（缺图、闪烁）
+- [x] 输出缓冲轮换，解码与混音分开（爆音）
+- [x] 图片打包、按页预读、舞台动画线程读取、曲库缓存（加载）
+- [x] 合并绘制、Don 蒙皮用 NEON、线程分核、字形限时（帧率）
+- [x] 真机日志 `ux0:data/ourtaiko/log.txt`
+- [ ] **真机复测上面四个问题**，把 `log.txt` 带回来；按它的耗时决定下一步优化哪里
+- [ ] 日志里的 `late` 在真机上是否基本不增加
+- [ ] Windows 上重新构建一次（CMake 配置时要用到带 Pillow 的 Python 3）
 
 ## 第二十五轮：Vita3K 的报错、分歧谱面的回放、账号歌单、段位道场（2026-12-23 11:5x，见 pc28/README.md 同名小节）
 

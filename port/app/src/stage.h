@@ -24,8 +24,10 @@ int stage_use_picture(const char* path);
 // Whether it shows, for as long as the stage keeps it.
 void stage_show_picture(int on);
 
-// Loads the next of the stage's files that is not here yet. Returns 0 once there is none. Drawing
-// loads whatever is left at once.
+// Has a thread begin with the stage's files. Without it stage_load_step reads them.
+void stage_prepare(void);
+// Takes over the next of the stage's files that is not here yet. Returns 0 once there is none, and -1 while the
+// thread is still at it. Drawing waits for whatever is left.
 int stage_load_step(void);
 
 // StageRendaView.Hit: a drumroll hit throws a random renda/common_0 clip (hit_0..hit_5) at a

@@ -1,5 +1,5 @@
 // The play screen's 3D Don, drawn by the host renderer frame by frame.
-//   cc -O2 -Iport/app/src port/app/tests/don_test.c port/app/src/don3d.c -lm -o build/verify/don_test
+//   cc -O2 -Iport/app/src port/app/tests/don_test.c port/app/src/don3d.c ... (skin, pack, pictures, ui_font) -o build/verify/don_test
 //   don_test <skin root> png <anim> <frame> <out.png>
 //   don_test <skin root> raw <x> <y> <w> <h> <out.raw>   every frame of every motion: int32 anim,
 //                                                        frame, then w*h RGBA over (255,0,255)
@@ -8,6 +8,7 @@
 #include "../src/gfx_soft.c"
 
 #include "../src/don3d.h"
+#include "../src/skin.h"
 
 static void frame(int anim, int f) {
   don3d_pose(anim, f);
@@ -18,6 +19,7 @@ static void frame(int anim, int f) {
 
 int main(int argc, char** argv) {
   if (argc < 6) return 2;
+  skin_set_root(argv[1]);
   don3d_set_root(argv[1]);
   don3d_reset();
   if (!don3d_ready()) return 3;

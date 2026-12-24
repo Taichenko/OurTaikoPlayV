@@ -16,6 +16,14 @@ static int s_fail;
 
 static const char* const TITLE = "夏祭り Summer 祭";
 
+extern const uint32_t* gfx_soft_pixels(void);
+static int drawn(void) {
+  const uint32_t* p = gfx_soft_pixels();
+  for (int i = 0; i < 960 * 544; ++i)
+    if (p[i] != p[960 * 544 - 1]) return 1;
+  return 0;
+}
+
 static int wait_for(const char* s) {
   for (int i = 0; i < 2000; ++i) {
     text_frame();
@@ -50,6 +58,31 @@ int main(int argc, char** argv) {
     if (turn % 8 == 0) usleep(1000);
   }
   if (argc > 2) gfx_soft_save_png(argv[2]);
+  // Asked for only: nothing is drawn, and later it is all there.
+  text_frame();
+  gfx_soft_clear(OTPV_RGB(90, 90, 90));
+  text_only_asked(1);
+  text_draw(100, 200, 33, 0xFFFFFFFFu, 1, "ただ頼む");
+  text_only_asked(0);
+  CHECK(!drawn());
+  for (int i = 0; i < 300 && !drawn(); ++i) {
+    usleep(1000);
+    text_frame();
+    text_hurry(1);  // so that it is not made here
+    text_draw(100, 900, 90 + (float)i, 0xFFFFFFFFu, 1, "急");
+    text_draw(100, 200, 33, 0xFFFFFFFFu, 1, "ただ頼む");
+  }
+  CHECK(drawn());
+  for (int i = 0; i < 300 && (!i || !drawn()); ++i) {  // a frame's time is over after the first text
+    usleep(1000);
+    text_frame();
+    gfx_soft_clear(OTPV_RGB(90, 90, 90));
+    text_draw(100, 900, 60 + (float)i, 0xFFFFFFFFu, 1, "急");
+    text_draw(100, 200, 35, 0xFFFFFFFFu, 1, "別の文");
+    if (!i) CHECK(!drawn());
+  }
+  CHECK(drawn());
+  text_hurry(0);
   text_free();
   printf("%s\n", s_fail ? "FAILED" : "PASSED");
   return s_fail;

@@ -54,6 +54,7 @@ void dan_begin(OtpvGame* g, int over_play) {
   d->open_sec = -1;
   g->loading_step = 0;
   g->screen = OTPV_SCREEN_DAN_LOADING;
+  expect_screen(OTPV_SCREEN_DAN_LOADING);
 }
 
 static void fail(DanScenes* d, const char* why) {
@@ -256,6 +257,7 @@ void dan_run_covered(OtpvGame* g, float dt_sec) {
   d->load_ms += dt_sec * 1000.0;
   if (d->open_sec < OPEN_SEC) return;
   d->open_sec = OPEN_SEC;
+  skin_expect(NULL);
   skin_evict("dan_loading/");
 }
 

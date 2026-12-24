@@ -89,6 +89,8 @@ typedef enum {
 
 int audio_init(void);
 void audio_fini(void);
+// Since the start, for the log: buffers the music was not decoded in time for, and buffers that came too late.
+void audio_stats(int* starved, int* late);
 void audio_play_sfx(OtSfxKind kind);
 void audio_stop_sfx(OtSfxKind kind);
 // Whether the sound was asked for and has not ended (nor been cut short) yet.

@@ -9,7 +9,13 @@
 #ifdef OTPV_BENCH
 #include <psp2/kernel/clib.h>
 #endif
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#else
+#include <time.h>
+#endif
 #include "gfx.h"
+#include "threads_vita.h"
 #include "ui_font.h"
 
 // TextMesh Pro's mobile SDF shader with the UI faces' materials (UiFonts/*SDF Outline.mat): both the
@@ -97,19 +103,22 @@ static uint32_t* paint(const GfxGlyph* g, float outline, int outlined, const Loo
   const int bw = g->w + 2 * m, bh = g->h + 2 * m, side = 2 * m + 1;
   uint32_t* out = (uint32_t*)malloc((size_t)(bw * bh) * 4);
   float* far = (float*)malloc((size_t)(bw * bh + side * side) * sizeof *far);  // pixels outside the glyph's edge
-  if (!out || !far) {
+  uint8_t* cover = (uint8_t*)calloc((size_t)(bw * bh), 1);  // the glyph's with the room about it
+  if (!out || !far || !cover) {
     free(out);
     free(far);
+    free(cover);
     return NULL;
   }
+  for (int y = 0; y < g->h; ++y) memcpy(&cover[(y + m) * bw + m], &g->cover[y * g->w], (size_t)g->w);
   float* reach = far + bw * bh;  // from one pixel to those about it
   for (int i = 0; i < side * side; ++i) reach[i] = sqrtf((float)((i % side - m) * (i % side - m) + (i / side - m) * (i / side - m)));
   for (int i = 0; i < bw * bh; ++i) far[i] = 1e9f;
-#define COVER(x, y) ((x) < 0 || (y) < 0 || (x) >= g->w || (y) >= g->h ? 0.0f : (float)g->cover[(y) * g->w + (x)] / 255.0f)
   for (int y = 0; y < g->h; ++y)
     for (int x = 0; x < g->w; ++x) {
-      const float c = COVER(x, y);
-      if (c <= 0) continue;
+      const uint8_t* const here = &cover[(y + m) * bw + x + m];
+      if (!*here) continue;
+      const float c = (float)*here / 255.0f;
       float* own = &far[(y + m) * bw + x + m];
       if (c < 1) {
         *own = 0.5f - c;
@@ -117,21 +126,24 @@ static uint32_t* paint(const GfxGlyph* g, float outline, int outlined, const Loo
         float in = 2;
         int bare = 0;  // clear pixels about it; with none, one of the partly covered is nearer to any
         for (int k = 0; k < 9; ++k) {
-          const float n = COVER(x + k % 3 - 1, y + k / 3 - 1);
+          const float n = (float)here[(k / 3 - 1) * bw + k % 3 - 1] / 255.0f;
           bare |= n <= 0;
           if (n < 1) in = fminf(in, (k & 1 ? 1.0f : 1.41421356f) + n - 0.5f);
         }
         *own = -in;
         if (!bare) continue;
       }
-      for (int j = 0; j < side; ++j)
+      for (int j = 0; j < side; ++j) {
+        float* const at = &far[(y + j) * bw + x];
+        const uint8_t* const over = &cover[(y + j) * bw + x];
         for (int i = 0; i < side; ++i) {
-          float* at = &far[(y + j) * bw + x + i];
+          if (over[i]) continue;
           const float d = reach[j * side + i] + 0.5f - c;
-          if (d < *at && COVER(x + i - m, y + j - m) <= 0) *at = d;
+          if (d < at[i]) at[i] = d;
         }
+      }
     }
-#undef COVER
+  free(cover);
   const uint32_t inside = look ? blend(look, 1) : 0, edge = look ? blend(look, 0) : 0;
   for (int i = 0; i < bw * bh; ++i) {
     const float own = clamp01(0.5f - far[i]), all = outlined ? clamp01(0.5f + outline - far[i]) : own;
@@ -211,7 +223,7 @@ static int put(Picture* to, uint32_t c, uint32_t how, const Made* made) {
 
 // ---------------------------------------------------------------- made on a thread
 enum { FREE, ASKED, DONE };
-#define JOBS 192
+#define JOBS 640
 static struct { int state; unsigned turn; uint32_t c, how; Made made; } g_jobs[JOBS];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_wake = PTHREAD_COND_INITIALIZER;
@@ -221,6 +233,7 @@ static unsigned g_turn;
 
 static void* make_all(void* arg) {
   (void)arg;
+  thread_be(PRIORITY_GLYPHS, CORE_HELPERS);
   pthread_mutex_lock(&g_lock);
   while (!g_stop) {
     int next = -1;
@@ -254,6 +267,10 @@ void text_start_thread(void) {
 
 static int ask(Picture* p, uint32_t c, uint32_t how) {
   if (p->how && p->asked) return 1;
+  if (!p->how && g_count >= PICTURES * 3 / 4) {  // the table must not fill up
+    g_full = 1;
+    return 0;
+  }
   int free_one = -1;
   pthread_mutex_lock(&g_lock);
   for (int i = 0; i < JOBS && free_one < 0; ++i)
@@ -290,6 +307,20 @@ static void take_made(void) {
   pthread_mutex_unlock(&g_lock);
 }
 
+// What a frame has spent on making pictures itself, and how much of it is all right (0: any), in microseconds.
+static int g_spent, g_most;
+void text_hurry(int most) { g_most = most; }
+
+static int64_t now_us(void) {
+#ifdef __vita__
+  return (int64_t)sceKernelGetProcessTimeWide();
+#else
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+#endif
+}
+
 static const Picture* picture(uint32_t c, uint32_t how) {
   Picture* p = place_of(c, how);
   if (p->state == HERE) {
@@ -301,8 +332,10 @@ static const Picture* picture(uint32_t c, uint32_t how) {
   const uint64_t since = bench_us();
 #endif
   Made made;
+  const int64_t begun = now_us();
   make(0, c, how, &made);
   const int asked = p->asked, there = put(p, c, how, &made);
+  g_spent += (int)(now_us() - begun);
   p->asked = (uint8_t)asked;
   free(made.rgba);
 #ifdef OTPV_BENCH
@@ -349,8 +382,9 @@ static int was_there(uint32_t mark) {
   return 0;
 }
 
-static int g_moving;
+static int g_moving, g_only_asked;
 void text_moving(int how) { g_moving = how; }
+void text_only_asked(int on) { g_only_asked = on && g_threaded; }
 
 static uint32_t mix(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 
@@ -375,6 +409,7 @@ static void turn_over(void) {
 
 void text_frame(void) {
   g_now = !g_now;
+  g_spent = 0;
   memset(g_seen[g_now], 0, sizeof g_seen[g_now]);
   if (!g_sheets[g_sheet] || g_full) turn_over();
   if (g_threaded) take_made();
@@ -441,6 +476,8 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
       !all_there(face, size, x, floorf(base * 4 + 0.5f) / 4, px, spacing, outline, 0, 1, utf8))
     still = 0;
   if (still) base = floorf(base * 4 + 0.5f) / 4;
+  // Enough of this frame has gone: the thread makes the rest, and the text shows as soon as it is whole.
+  if (g_threaded && !g_only_asked && g_most && g_spent >= g_most && !all_there(face, size, x, base, px, spacing, outline, !still, 1, utf8)) return;
 #ifdef OTPV_BENCH
   const char* const whole = utf8;
   const int made = bench_count(BENCH_GLYPH);
@@ -448,7 +485,14 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
   while (*utf8 && n[0] < 256 && n[1] < 256) {
     const uint32_t c = next_char(&utf8);
     const float at = still ? floorf(x * 4 + 0.5f) / 4 : x, ox = still ? floorf(at) : at, oy = still ? floorf(base) : base;
-    const Picture* p = picture(c, how_of(face, size, (int)((at - ox) * 4), (int)((base - oy) * 4), outline));
+    const uint32_t how = how_of(face, size, (int)((at - ox) * 4), (int)((base - oy) * 4), outline);
+    if (g_only_asked) {
+      Picture* p = place_of(c, how);
+      if (p->state != HERE && !g_full) ask(p, c, how);
+      x += advance(face, c) * px + spacing;
+      continue;
+    }
+    const Picture* p = picture(c, how);
     if (p && p->w)
       pieces[p->sheet][n[p->sheet]++] = (GfxPiece){p->x, p->y, p->w, p->h, ox + (float)p->left * scale, oy + (float)p->top * scale, (float)p->w * scale, (float)p->h * scale};
     x += advance(face, c) * px + spacing;

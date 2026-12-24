@@ -1,4 +1,5 @@
 #include "online.h"
+#include "threads_vita.h"
 
 #include <pthread.h>
 #include <dirent.h>
@@ -530,9 +531,7 @@ std::string hash_of_file(const std::string& path) {
 }
 
 void* catalog_main(void*) {
-#ifdef __vita__
-  sceKernelChangeThreadPriority(0, 180);  // behind the game (160) and its audio
-#endif
+  thread_be(PRIORITY_COVERS + 5, CORE_HELPERS);
   const std::string path = g.dir + "/catalog.json.gz", next = path + ".tmp";
   static const std::atomic<bool> never{false};
   Lock publishing(g.publishing);
@@ -1528,9 +1527,7 @@ void wait_for_work(Lock& lock) {
 }
 
 void* work_main(void*) {
-#ifdef __vita__
-  sceKernelChangeThreadPriority(0, 175);
-#endif
+  thread_be(PRIORITY_COVERS, CORE_HELPERS);
   NetClient net;
   for (;;) {
     Lock lock(g.mutex);

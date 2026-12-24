@@ -11,6 +11,25 @@
 static float g_fb[OTPV_SCREEN_W * OTPV_SCREEN_H][3];
 static int g_blend = GFX_BLEND_ALPHA;
 
+// What a frame asks of the Vita's GPU, for gfx_soft_stats: draw calls, corners, pixels blended.
+static struct { int draws, corners; long pixels; int textures; long bytes, blocks; } g_stats;
+
+static void count_draw(int corners) {
+  ++g_stats.draws;
+  g_stats.corners += corners;
+}
+static void count_texture(int w, int h, int sign) {
+  const long bytes = (long)((w + 7) & ~7) * h * 4;
+  g_stats.textures += sign;
+  g_stats.bytes += sign * bytes;
+  g_stats.blocks += sign * ((bytes + 0x3FFFF) & ~0x3FFFFL);  // a memory block each, as vita2d has them
+}
+void gfx_soft_stats(const char* name) {
+  printf("GFX %-28s draws %4d corners %6d screens blended %5.1f textures %3d, %6.1f MB, in blocks %6.1f MB\n", name, g_stats.draws,
+         g_stats.corners, (double)g_stats.pixels / (OTPV_SCREEN_W * OTPV_SCREEN_H), g_stats.textures, (double)g_stats.bytes / 1048576,
+         (double)g_stats.blocks / 1048576);
+}
+
 void gfx_set_blend(int mode) { g_blend = mode; }
 
 static float light_of(uint32_t value) {
@@ -27,7 +46,11 @@ static unsigned char value_of(float light) {
   return (unsigned char)(fminf(1.0f, fmaxf(0.0f, v)) * 255.0f + 0.5f);
 }
 
+const uint32_t* gfx_soft_pixels(void) { return (const uint32_t*)g_fb; }
+
 void gfx_soft_clear(uint32_t color) {
+  g_stats.draws = g_stats.corners = 0;
+  g_stats.pixels = 0;
   for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)
     for (int c = 0; c < 3; ++c) g_fb[i][c] = light_of(color >> (8 * c));
 }
@@ -59,6 +82,8 @@ void gfx_rect(float x, float y, float w, float h, uint32_t color) {
   if (y0 < 0) y0 = 0;
   if (x1 > OTPV_SCREEN_W) x1 = OTPV_SCREEN_W;
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
+  count_draw(4);
+  if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
   for (int py = y0; py < y1; ++py)
     for (int px = x0; px < x1; ++px) blend_px(px, py, color);
 }
@@ -74,6 +99,8 @@ void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color)
   if (x1 > OTPV_SCREEN_W) x1 = OTPV_SCREEN_W;
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
   const float r2 = r * r;
+  count_draw(36);
+  if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
   for (int py = y0; py < y1; ++py) {
     for (int px = x0; px < x1; ++px) {
       const float fx = (float)px + 0.5f, fy = (float)py + 0.5f;
@@ -273,6 +300,7 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   if (px) memcpy(t->px, px, (size_t)w * (size_t)h * 4);
   t->w = w;
   t->h = h;
+  count_texture(w, h, 1);
   return t;
 }
 
@@ -282,6 +310,7 @@ void gfx_texture_write(GfxTexture* t, int x, int y, int w, int h, const uint32_t
 
 // One pixel out of the texture at texel (u, v): bilinear, clamped.
 static void draw_texel(const GfxTexture* t, int x, int y, float u, float v, const float tint[4]) {
+  ++g_stats.pixels;
   u -= 0.5f;
   v -= 0.5f;
   const int iu = (int)floorf(u), iv = (int)floorf(v);
@@ -319,6 +348,7 @@ GfxTexture* gfx_texture_load(const char* path) {
   }
   stbi_image_free(data);
   t->px = px; t->w = w; t->h = h;
+  count_texture(w, h, 1);
   return t;
 }
 
@@ -339,13 +369,16 @@ GfxTexture* gfx_picture_load(const char* path) {
       const unsigned n = (unsigned)(k * k);
       t->px[y * w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
     }
+  count_texture(t->w, t->h, -1);
   t->w = w;
   t->h = h;
+  count_texture(w, h, 1);
   return t;
 }
 
 void gfx_texture_free(GfxTexture* tex) {
   if (!tex) return;
+  count_texture(tex->w, tex->h, -1);
   free(tex->px);
   free(tex);
 }
@@ -362,6 +395,7 @@ GfxTexture* gfx_texture_load_mem(const void* data, int size) {
     px[i] = OTPV_RGBA(raw[i*4+0], raw[i*4+1], raw[i*4+2], raw[i*4+3]);
   stbi_image_free(raw);
   t->px = px; t->w = w; t->h = h;
+  count_texture(w, h, 1);
   return t;
 }
 
@@ -376,6 +410,7 @@ static void draw_piece(const GfxTexture* tex, const GfxPiece* p, const float k[4
 
 void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, uint32_t tint) {
   if (!tex || !(tint >> 24)) return;
+  count_draw(6 * n);
   const float k[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
   for (; n > 0; --n) draw_piece(tex, p++, k);
 }
@@ -424,6 +459,7 @@ static void draw_tri(const GfxTexture* tex, const float t[6], const float uv[6],
 
 void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float uv[8], uint32_t tint) {
   if (!tex) return;
+  count_draw(4);
   for (int k = 0; k < 2; ++k) {
     const int c[3] = {0, k + 1, k + 2};
     float t[6], v[6];
@@ -437,6 +473,7 @@ void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float
 
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts, uint32_t tint) {
   if (!tex) return;
+  count_draw(nverts);
   for (int i = 0; i + 2 < nverts; i += 3) draw_tri(tex, &xy[2 * i], &uv[2 * i], tint);
 }
 

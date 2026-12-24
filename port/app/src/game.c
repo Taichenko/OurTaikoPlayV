@@ -7,6 +7,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#endif
 
 #include "draw.h"
 #include "gfx.h"
@@ -186,28 +189,45 @@ static const char* const PLAY_PICTURES[] = {
     "rank_result_anim/s86.png"};
 #define PLAY_PICTURE_COUNT ((int)(sizeof PLAY_PICTURES / sizeof *PLAY_PICTURES))
 
-// Loads one more thing for the play screen; 0 when everything is in.
-int preload_play(OtpvGame* g) {
+static void begin_stage(const OtpvGame* g) {
+  stage_use_preset(g->dan_mode ? "dojo" : g->practice_mode ? "practice" : NULL);
+  stage_prepare();
+}
+
+// Loads one more thing for the play screen: 1. 0: everything is in; -1: but for what a thread is still reading.
+static int preload_one(OtpvGame* g) {
   char path[80];
   const int i = g->loading_step;
   if (i < 0) return 0;
   if (i == 0) {
     evict_select_pictures();
-    stage_use_preset(g->dan_mode ? "dojo" : g->practice_mode ? "practice" : NULL);
+    begin_stage(g);
     ++g->loading_step;
     return 1;
   }
-  if (stage_load_step()) return 1;
+  const int stage = stage_load_step();
+  if (stage > 0) return 1;
   if (i <= PLAY_PICTURE_COUNT) snprintf(path, sizeof path, "game/%s", PLAY_PICTURES[i - 1]);
   else if (i <= PLAY_PICTURE_COUNT + 30) snprintf(path, sizeof path, "game/gogo_time/explosion/explosion_%d.png", i - PLAY_PICTURE_COUNT - 1);
   else if (i <= PLAY_PICTURE_COUNT + 38) snprintf(path, sizeof path, "game/gauge/tamashii_fire/%d.png", i - PLAY_PICTURE_COUNT - 31);
   else {
+    if (stage < 0) return -1;
     g->loading_step = -1;
     return 0;
   }
   skin_get(path);
   ++g->loading_step;
   return 1;
+}
+
+int preload_play(OtpvGame* g) {
+  int more = preload_one(g);
+#ifdef __vita__
+  // Nothing moves meanwhile: a frame may be a long one.
+  const uint64_t since = sceKernelGetProcessTimeWide();
+  while (more > 0 && sceKernelGetProcessTimeWide() - since < 40000) more = preload_one(g);
+#endif
+  return more != 0;
 }
 
 static OtpvSongEntry* song_played(const OtpvGame* g) { return g->dan_mode ? dan_song_entry(g) : &g->songs[g->sel_song]; }
@@ -609,6 +629,7 @@ static void open_loading(OtpvGame* g, int files) {
   g->loading_step = 0;
   g->loading_error = -1;
   g->loading_files = files;
+  expect_screen(OTPV_SCREEN_LOADING);
   if (files) online_prepare(&g->songs[g->sel_song]);
 }
 
@@ -1192,6 +1213,9 @@ void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, cons
   if (scores_path) {  // the courses' attempts, next to the scores
     const char* slash = strrchr(scores_path, '/');
     snprintf(g->dan_path, sizeof g->dan_path, "%.*sdan_attempts.txt", slash ? (int)(slash + 1 - scores_path) : 0, scores_path);
+    char scan[sizeof g->dan_path];
+    snprintf(scan, sizeof scan, "%.*ssongs.cache", slash ? (int)(slash + 1 - scores_path) : 0, scores_path);
+    songlib_keep_scan(scan);
   }
   settings_load(&g->settings, settings_path);
   g->search_home = g->search_scope = -1;
@@ -1199,6 +1223,7 @@ void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, cons
   enter_entry(g);
   g->cover = 2;  // the first scene comes out from under the cover too
   g->cover_t = -COVER_WAIT_SEC;
+  expect_screen(OTPV_SCREEN_ENTRY);
   preload_scene(g);
   g->songs = (OtpvSongEntry*)malloc(sizeof(OtpvSongEntry) * OTPV_MAX_LOCAL_SONGS);
   if (!g->songs) return;
@@ -1494,8 +1519,21 @@ static void leave_select(OtpvGame* g) {
   enter_entry(g);
 }
 
+// What the screen begins with is decoded while the one before it still fades (skin.h).
+void expect_screen(OtpvScreen to) {
+  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result"};
+  skin_expect(NAMES[to]);
+}
+
+static void strip_path(int strip, char path[64]);
 void switch_scene(OtpvGame* g, OtpvScreen to) {
   if (g->cover == 1) return;
+  expect_screen(to);
+  if (to == OTPV_SCREEN_SELECT) {  // the list has only the first genre's
+    char path[64];
+    strip_path(g->strip, path);
+    skin_want(path);
+  }
   g->cover = 1;
   g->cover_t = 0;
   g->cover_to = to;
@@ -2890,6 +2928,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     g->intro_curtain_t += dt_sec;
     if (g->intro_curtain_t >= CURTAIN_SEC) {
       g->intro_curtain = 0;
+      skin_expect(NULL);
       curtain_free();
     }
   }
@@ -2907,7 +2946,10 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       g->cover_t = -COVER_WAIT_SEC;  // still shut, the new scene already running
       return;
     }
-    if (g->cover == 2 && g->cover_t >= COVER_OPEN_SEC) g->cover = 0;
+    if (g->cover == 2 && g->cover_t >= COVER_OPEN_SEC) {
+      g->cover = 0;
+      if (g->screen != OTPV_SCREEN_LOADING && g->screen != OTPV_SCREEN_DAN_LOADING) skin_expect(NULL);
+    }
   }
 
   // ---------------------------------------------------------------- Entry
@@ -6173,6 +6215,7 @@ static void render_result(const OtpvGame* g) {
 // The characters of what comes up at the press of a button. Under the shut cover or curtain, where nobody
 // sees them made: a panel's take tens of milliseconds, which its fade would lose.
 static void draw_ahead_of_time(const OtpvGame* g) {
+  text_only_asked(1);
   if (g->screen == OTPV_SCREEN_ENTRY) {
     static LoginPanel login;
     static SettingsPanel settings;
@@ -6229,6 +6272,7 @@ static void draw_ahead_of_time(const OtpvGame* g) {
       pause_menu_draw(&menu);
     }
   }
+  text_only_asked(0);
 }
 
 void game_prepare(const OtpvGame* g) {
@@ -6238,6 +6282,8 @@ void game_prepare(const OtpvGame* g) {
 void game_render(const OtpvGame* g) {
   if (!g->login.open && !g->search.open) gfx_glass_release();
   if (g->cover == 2 && g->cover_t < 0) draw_ahead_of_time(g);
+  // Where nothing is seen yet a frame may take longer.
+  text_hurry((g->cover == 2 && g->cover_t < 0) || (g->intro_curtain && g->intro_curtain_t < 0) ? 0 : 4000);
   switch (g->screen) {
     case OTPV_SCREEN_ENTRY:   render_entry(g);   break;
     case OTPV_SCREEN_SELECT:  render_select(g);  break;
