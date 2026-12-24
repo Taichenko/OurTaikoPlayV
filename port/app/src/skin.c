@@ -172,7 +172,8 @@ typedef struct {
 } Ahead;
 static Ahead g_ahead[AHEAD];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_asked = PTHREAD_COND_INITIALIZER, g_decoded = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_asked[THREADS] = {PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER};  // one each (threads_vita.h)
+static pthread_cond_t g_decoded = PTHREAD_COND_INITIALIZER;
 static pthread_t g_threads[THREADS];
 static int g_thread_count, g_stop, g_large;  // g_large: skin_want has taken one this frame
 static unsigned g_turn, g_screen;
@@ -185,10 +186,14 @@ static int ahead_of(const char* rel) {
   return -1;
 }
 
+static void wake_threads(void) {
+  for (int i = 0; i < THREADS; ++i) pthread_cond_signal(&g_asked[i]);
+}
+
 static void* ahead_main(void* arg) {
   // one of them on each of the helpers' cores
   thread_be(PRIORITY_PICTURES, arg ? CORE_SOUND : CORE_HELPERS & ~CORE_SOUND);
-  (void)arg;
+  pthread_cond_t* const asked = &g_asked[arg ? 1 : 0];
   pthread_mutex_lock(&g_lock);
   while (!g_stop) {
     int next = -1;
@@ -198,7 +203,7 @@ static void* ahead_main(void* arg) {
       if (next < 0 || a->wanted > g_ahead[next].wanted || (a->wanted == g_ahead[next].wanted && (int)(a->turn - g_ahead[next].turn) < 0)) next = i;
     }
     if (next < 0) {
-      pthread_cond_wait(&g_asked, &g_lock);
+      pthread_cond_wait(asked, &g_lock);
       continue;
     }
     Ahead* a = &g_ahead[next];
@@ -228,7 +233,7 @@ static int ahead_start(void) {
 static void ahead_stop(void) {
   pthread_mutex_lock(&g_lock);
   g_stop = 1;
-  pthread_cond_broadcast(&g_asked);
+  wake_threads();
   pthread_mutex_unlock(&g_lock);
   while (g_thread_count) pthread_join(g_threads[--g_thread_count], NULL);
   for (int i = 0; i < AHEAD; ++i) {
@@ -251,7 +256,7 @@ static int ask(const char* rel, int wanted) {
     a->px = NULL;
     a->w = a->h = 0;
     a->state = ASKED;
-    pthread_cond_signal(&g_asked);
+    wake_threads();
     return 1;
   }
   return 0;
@@ -263,7 +268,7 @@ static Ahead take(Ahead* a) {
   if (a->px) g_waiting -= (size_t)a->w * (size_t)a->h * 4;
   a->px = NULL;
   a->state = FREE;
-  pthread_cond_broadcast(&g_asked);
+  wake_threads();
   return taken;
 }
 

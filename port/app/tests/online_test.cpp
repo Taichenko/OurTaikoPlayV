@@ -39,7 +39,8 @@ static std::atomic<bool> down{false}, expired{false};
 static std::atomic<int> login_status{200}, hold_ms{0}, break_files{0}, score_status{200}, dan_status{200};
 static std::atomic<bool> dan_silent{true};
 static std::vector<std::string> dan_keys;
-static std::string sent_key, login_body;
+static std::atomic<bool> stars_hang{false};
+static std::string sent_key, login_body, begun;  // the last: the url now being asked for
 static std::vector<std::string> sent_keys;
 static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b');
 
@@ -52,11 +53,18 @@ NetClient::~NetClient() { (void)handle_; }
 static bool starts(const std::string& s, const std::string& with) { return s.compare(0, with.size(), with) == 0; }
 
 NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
-  for (int waited = 0; waited < hold_ms && !cancel; ++waited) usleep(1000);
+  if (cancel) return NetReply();
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    begun = r.url;
+  }
+  const auto given_up = [&] { return cancel && !(r.keep_on && r.keep_on(0)); };
+  for (int waited = 0; waited < hold_ms && !given_up(); ++waited) usleep(1000);
+  while (stars_hang && starts(r.url, "https://api.github.com/") && !given_up()) usleep(1000);
   std::lock_guard<std::mutex> lock(site_mutex);
   asked.push_back(r.method + " " + r.url + (r.bearer.empty() ? "" : " " + r.bearer.substr(0, 1)) + (r.body.empty() ? "" : " " + r.body));
   NetReply out;
-  if (down || cancel) return out;
+  if (down || given_up()) return out;
   const std::string user = "\"user\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"username\":\"tester\",\"nickname\":\"太鼓 \\\"T\\\"\",\"avatarUrl\":\"https://distrib.ourtaiko.org/sso/avatars/t.webp\"}";
   out.status = 200;
   if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/login") {
@@ -391,15 +399,50 @@ int main(int argc, char** argv) {
   CHECK(wait_until(prepared) && p.state == -1);
   down = false;
 
-  // excerpts
+  // excerpts: of a song that was downloaded, its own music, which asks for nothing
   char path[256], other[256];
+  double start = -1;
   FILE* f = nullptr;
+  const std::string THREE_FILES = "GET " + SITE + "/api/v2/sources/fanmade/charts/" + THIRD + "/resources";
+  auto here = [&](const OtpvSongEntry& song, char (&at)[256]) { return online_preview_ready(&song, at, sizeof at, &start) != 0; };
+  down = true;
+  int so_far = times_asked("GET ");
   online_preview(&one);
-  CHECK(wait_until([&] { return online_preview_ready(&one, path, sizeof path) != 0; }));
-  online_preview(&two);
-  CHECK(wait_until([&] { return online_preview_ready(&two, other, sizeof other) != 0; }) && strcmp(path, other) != 0);
-  CHECK(!online_preview_ready(&one, path, sizeof path));
+  CHECK(wait_until([&] { return here(one, path); }) && strstr(path, sha("audio one").c_str()) && start == 3);
+  CHECK(times_asked("GET ") == so_far);
   online_preview(nullptr);
+  down = false;
+  // and else the server's
+  stars_hang = true;  // a site that does not answer holds nothing up that is heard
+  online_ask_stars();
+  down = true;  // for a moment
+  so_far = times_asked(THREE_FILES);
+  online_preview(&three);
+  CHECK(wait_until([&] { return times_asked(THREE_FILES) > so_far; }));
+  down = false;
+  CHECK(wait_until([&] { return here(three, path); }) && strstr(path, "preview") && start == 0);
+  // the focus moves on while the file comes: it comes all the same, and is there when the focus is back
+  hold_ms = 300;
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    begun.clear();
+  }
+  online_preview(&two);
+  CHECK(!here(two, other) && wait_until([] {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    return begun.find("p.ogg") != std::string::npos;
+  }));
+  online_preview(nullptr);
+  CHECK(wait_until([&] { return here(two, other); }, 1000) && strcmp(path, other) != 0);
+  hold_ms = 0;
+  so_far = times_asked("GET ");
+  online_preview(&two);
+  online_preview(&three);
+  CHECK(here(three, path) && here(two, other) && here(one, path));
+  usleep(20000);
+  CHECK(times_asked("GET ") == so_far);
+  online_preview(nullptr);
+  stars_hang = false;
 
   // covers
   CHECK(!online_cover(&one, path, sizeof path) && wait_until([&] { return online_cover(&one, path, sizeof path) != 0; }) && strstr(path, ".webp"));
@@ -707,7 +750,7 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 30 && wheel_focus(&game.wheel)->kind != WHEEL_SONG; ++i)
     press(wheel_focus(&game.wheel)->kind == WHEEL_FOLDER ? OTPV_BTN_CIRCLE : OTPV_BTN_RIGHT, 40);
   CHECK(wheel_focus(&game.wheel)->song == game.local_songs);
-  CHECK(wait_until([] { press(0); return game.preview_song == game.local_songs; }) && strstr(game.preview_path, "preview"));
+  CHECK(wait_until([] { press(0); return game.preview_song == game.local_songs; }) && strstr(game.preview_path, sha("audio one").c_str()) && game.preview_start == 3);
   press(OTPV_BTN_CIRCLE, 80);
   for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);

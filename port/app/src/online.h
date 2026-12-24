@@ -75,9 +75,9 @@ typedef struct {
 } OnlinePrepare;
 void online_prepare_state(OnlinePrepare* out);
 
-// The excerpt song select plays; NULL when none is wanted any more.
+// The excerpt song select plays; NULL when none is wanted any more. The last ones stay, and are there at once.
 void online_preview(const OtpvSongEntry* song);
-int online_preview_ready(const OtpvSongEntry* song, char* path, int size);
+int online_preview_ready(const OtpvSongEntry* song, char* path, int size, double* start);  // seconds into that file
 
 // The song's cover: whether it is here, and its file. Asking fetches it; ask again every frame it is wanted.
 int online_cover(const OtpvSongEntry* song, char* path, int size);

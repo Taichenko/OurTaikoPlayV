@@ -25,6 +25,9 @@ struct NetRequest {
   bool gzip_as_is = false;          // asks for gzip and hands it over packed
   size_t limit = 4u << 20;          // of `body` in the reply
   std::function<bool(const char*, size_t)> sink;  // takes a 200's body instead; false gives up
+  // Asked again and again once it is cancelled, with the bytes that are here: true lets it go on. Giving up closes
+  // the connection. Without it a request ends when it is cancelled.
+  std::function<bool(long long)> keep_on;
 };
 
 struct NetReply {
