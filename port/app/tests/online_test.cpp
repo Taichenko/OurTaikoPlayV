@@ -151,8 +151,15 @@ static const std::string SITE = "https://net.ourtaiko.org", CATALOG = SITE + "/a
 
 static std::string resource(const char* extension, const std::string& data, const char* type) {
   const std::string path = "fanmade/" + sha(data) + extension;
+  std::lock_guard<std::mutex> lock(site_mutex);
   files["https://mirror.example/" + path] = data;
   return "{\"path\":\"" + path + "\",\"sha256\":\"" + sha(data) + "\",\"size\":" + std::to_string(data.size()) + ",\"contentType\":\"" + type + "\"}";
+}
+
+// Another answer while the site is asked.
+static void put_page(const std::string& url, const std::string& data) {
+  std::lock_guard<std::mutex> lock(site_mutex);
+  pages[url] = data;
 }
 
 static std::string chart(const std::string& id, const char* title, const char* category, const std::string& audio, const char* type = "audio/ogg") {
@@ -242,6 +249,18 @@ static int login_state(OnlineLogin* out = nullptr) {
   return l.state;
 }
 
+// Asks for the lists as the settings do. At the end the thread that reads them rests, also after its first
+// attempt of a run: whether the site answers can change without that attempt seeing half of it.
+static bool lists_asked() {
+  OnlineTask task;
+  return online_begin_task(ONLINE_TASK_LIST) && wait_until([&] { online_task(&task); return !task.running; });
+}
+// The worker takes this question only once it is through with what it was at, like the plays it sends.
+static bool worker_through(const OtpvSongEntry* song) {
+  online_ask_vote(song);
+  return wait_until([] { return online_my_vote() == 0; });
+}
+
 static OtpvGame game;
 static std::string typed;
 static int action(void*, OtpvActionType act, const char* text, double, OtpvSongEntry*, int, int, int, int) {
@@ -260,6 +279,7 @@ static void settle() {
 
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
+  setvbuf(stdout, nullptr, _IOLBF, BUFSIZ);  // what failed is known after a crash too
   const std::string dir = argv[1], seed = dir + "/seed";
   mkdir(seed.c_str(), 0777);
   build_site();
@@ -287,6 +307,12 @@ int main(int argc, char** argv) {
   CHECK(!search_matches(&q, &one));
   const OtpvSongEntry two = lib->songs[1], three = lib->songs[2];
 
+  // The first nameplate is made in the background: it would count among the files asked for below, and its own
+  // would be asked for twice when a song comes in between.
+  OnlinePlate plate;
+  int plate_version = 0;
+  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }));
+
   // a song's files: a damaged one is not kept but asked for elsewhere, and what is here is not loaded again
   OnlinePrepare p;
   auto prepared = [&] { online_prepare_state(&p); return p.state != 0; };
@@ -313,21 +339,30 @@ int main(int argc, char** argv) {
   const std::string resources = SITE + "/api/v2/sources/fanmade/charts/" + SECOND + "/resources", plain = pages[resources];
   std::string more = resource(".LRC", "[00:01.00]la", "text/plain");
   more.insert(more.size() - 1, ",\"format\":\"LRC\"");
-  pages[resources] = plain.substr(0, plain.size() - 2) + ",\"lyrics\":" + more + ",\"bgimage\":" + resource("bg.webp", "picture", "image/webp") + "}}";
+  put_page(resources, plain.substr(0, plain.size() - 2) + ",\"lyrics\":" + more + ",\"bgimage\":" + resource("bg.webp", "picture", "image/webp") + "}}");
   online_prepare(&two);
   CHECK(wait_until(prepared) && p.state == 1 && strstr(p.ogg_path, ".mp3") && strstr(p.lyrics_path, ".lrc") && strstr(p.background_path, ".webp"));
-  files["https://mirror.example/fanmade/" + sha("[00:01.00]la") + ".LRC"] = "[00:01.00]lb";
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    files["https://mirror.example/fanmade/" + sha("[00:01.00]la") + ".LRC"] = "[00:01.00]lb";
+  }
   remove(p.lyrics_path);
   online_prepare(&two);
   CHECK(wait_until(prepared) && p.state == 1 && !p.lyrics_path[0] && p.background_path[0]);
-  pages[resources] = plain;
+  put_page(resources, plain);
   remove((dir + "/online/fanmade-" + SECOND + ".json").c_str());
   hold_ms = 2000;
   online_prepare(&two);
   usleep(20000);
   online_cancel_prepare();
   CHECK(wait_until(prepared, 500) && p.state == -1);
+  // another song instead of one on its way: what is said is about that one alone
+  online_prepare(&two);
+  usleep(20000);
+  online_prepare(&one);
   hold_ms = 0;
+  while (!prepared()) {}  // not a moment is left out
+  CHECK(p.state == 1 && p.offset_sec == -1.5);
   // without the servers what was played before still plays, and nothing else
   down = true;
   online_prepare(&one);
@@ -354,9 +389,7 @@ int main(int argc, char** argv) {
   CHECK(!online_cover(&two, path, sizeof path) && times_asked("GET https://net.ourtaiko.org/api/v2/sources/fanmade/charts/" + SECOND + "/resources") <= listings + 1);
 
   // a guest's nameplate
-  OnlinePlate plate;
-  int plate_version = 0;
-  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !online_plate(&plate, &plate_version));
+  CHECK(!online_plate(&plate, &plate_version));
   CHECK(plate.row_count == 4 && plate.rows[3].role == ONLINE_PLATE_BLANK && !strcmp(plate.rows[3].clip, "off") && !strcmp(plate.rows[0].clip, "1p_coin/3") && plate.rows[1].role == ONLINE_PLATE_BADGE && plate.rows[2].size == 30);
   CHECK(plate.files[ONLINE_PLATE_PLATES][0] && plate.files[ONLINE_PLATE_BADGES][0] && !plate.files[ONLINE_PLATE_BAND_FILE][0] && !plate.title[0]);
   CHECK(times_asked("GET https://mirror.example/nameplate/items/") == 2);
@@ -445,10 +478,13 @@ int main(int argc, char** argv) {
     DanPages pages_of;
     dan_build_pages(&pages_of, nullptr, lists, lib->songs, lib->song_count);
     CHECK(pages_of.pages[1].count == 2 && !strcmp(pages_of.pages[1].courses[0]->title, "段 \"course1\"") && !pages_of.pages[1].courses[0]->error[0] && pages_of.rank_max == 12);
+    free(list);
     char* found = nullptr;
-    CHECK(online_find_dan(1, "AB12CD") && wait_until([&] { return online_found_dan(&found) != 0; }) && found);
-    CHECK(online_found_dan(&found) == 1 && dan_insert(&pages_of, 1, found, lib->songs, lib->song_count) == 1);
-    CHECK(online_find_dan(1, "ZZZZZZ") && wait_until([&] { return online_found_dan(&found) != 0; }) && online_found_dan(&found) == -1);
+    auto found_dan = [&] { free(found); return online_found_dan(&found); };
+    CHECK(online_find_dan(1, "AB12CD") && wait_until([&] { return found_dan() != 0; }) && found);
+    CHECK(found_dan() == 1 && dan_insert(&pages_of, 1, found, lib->songs, lib->song_count) == 1);
+    CHECK(online_find_dan(1, "ZZZZZZ") && wait_until([&] { return found_dan() != 0; }) && found_dan() == -1);
+    free(found);
     const DanCourse* c = pages_of.pages[1].courses[1];
     CHECK(!strcmp(c->id, "course2") && !c->error[0] && c->songs[0].song.courses[c->songs[0].slot].block);
     const std::string RESULTS = "POST https://net.ourtaiko.org/api/v2/sources/fanmade/game/dan-results b ";
@@ -462,8 +498,7 @@ int main(int argc, char** argv) {
     CHECK(wait_until([&] { return online_bests_version() != version; }) && online_bests(songs, 2) && songs[0].courses[1].best_score == 888880);
     CHECK(times_asked(RESULTS + "{\"courseId\":\"course2\",\"verdict\":4,\"scores\":[" + score + ",null]}") == 1);
     // the account centre has not answered: the same attempt goes again with the next, and both are done with
-    usleep(50000);
-    CHECK(files_in(dir + "/online/scores", ".json") == 1);
+    CHECK(worker_through(&one) && files_in(dir + "/online/scores", ".json") == 1);
     dan_silent = false;
     CHECK(online_submit_dan(1, c->id, 0, 0, played, plays) && wait_until([&] { return files_in(dir + "/online/scores") == 0; }));
     const std::vector<std::string> keys = keys_of_dans();
@@ -485,8 +520,7 @@ int main(int argc, char** argv) {
   // the server is in trouble: the play waits, over the next run too
   score_status = 503;
   CHECK(online_submit(&one, &play) && wait_until([&] { return times_asked(POST) == 3; }));
-  usleep(50000);
-  CHECK(files_in(dir + "/online/scores", ".json") == 1 && times_asked(POST) == 3);
+  CHECK(worker_through(&one) && files_in(dir + "/online/scores", ".json") == 1 && times_asked(POST) == 3);
   const std::string waiting = sent_key;
   score_status = 200;
   // the account's nameplate: a title whose effect stays in the band, and a rank with a full combo
@@ -511,9 +545,11 @@ int main(int argc, char** argv) {
     CHECK(sealed.size() > 100 && sealed.find("tester") == std::string::npos && sealed.find(ACCOUNT) == std::string::npos);
   }
   down = true;
+  hold_ms = 60000;  // so that the first is still at it when the second is asked for
   CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret"));
   OnlineTask task;
   CHECK(online_begin_task(ONLINE_TASK_LIST) && !online_begin_task(ONLINE_TASK_LOGIN));
+  hold_ms = 0;
   CHECK(wait_until([&] { online_task(&task); return !task.running; }) && strstr(task.text, "OurTaikoNET：失败") && !online_connected());
   CHECK(online_accounts(&who, 1) == 1 && !online_current(&who) && !online_last_was_guest());
   plate_version = 0;
@@ -567,6 +603,7 @@ int main(int argc, char** argv) {
   CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret"));
   online_use_guest();
   CHECK(!online_current(&who) && online_last_was_guest() && online_accounts(&who, 1) == 1);
+  CHECK(lists_asked() && !online_connected());
   down = false;
   expired = true;
   online_use_account(who.id);
@@ -574,6 +611,7 @@ int main(int argc, char** argv) {
   login_state(&login);
   CHECK(!strcmp(login.message, "太鼓 \"T\" 的登录已过期，请重新登录。"));
   expired = false;
+  CHECK(lists_asked() && online_connected());  // else it asks again in half a minute, and the game has no servers
 
   // a guest's play is nobody's
   CHECK(!online_submit(&one, &play));
@@ -596,9 +634,11 @@ int main(int argc, char** argv) {
   CHECK(game.login.stage == LOGIN_TYPING && game.login.typing == LOGIN_FIELD_PASSWORD);
   game_typed(&game, "wrong");
   CHECK(!strcmp(game.login.password, "wrong"));
+  hold_ms = 60000;  // the answer may come within the frame
   press(OTPV_BTN_CIRCLE);
   CHECK(game.login.stage == LOGIN_WAITING);
   for (char c : game.login.password) CHECK(!c);
+  hold_ms = 0;
   CHECK(wait_until([] { press(0); return game.login.stage == LOGIN_CHOOSE; }) && !strcmp(game.login.message, "用户名或密码错误"));
   CHECK(!strcmp(game.login.name, "tester"));
   press(OTPV_BTN_LEFT);
@@ -637,8 +677,8 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 60 * 60 && game.screen == OTPV_SCREEN_PLAY; ++i)
     press(i == 60 ? OTPV_BTN_L : i == 70 ? OTPV_BTN_DOWN : i == 80 ? OTPV_BTN_CROSS : i == 90 ? OTPV_BTN_R : 0);
   CHECK(game.screen == OTPV_SCREEN_RESULT && game.input_count == 4 && !game.auto_used);
-  CHECK(game.inputs[0].type == 0 && game.inputs[1].type == 1 && game.inputs[2].type == 2 && game.inputs[3].type == 3);
-  CHECK(fabs(game.inputs[3].ms - game.inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
+  CHECK(game.input_count == 4 && game.inputs[0].type == 0 && game.inputs[1].type == 1 && game.inputs[2].type == 2 && game.inputs[3].type == 3);
+  CHECK(game.input_count == 4 && fabs(game.inputs[3].ms - game.inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
   CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":" + std::to_string(game.good) + ",\"ok\":" + std::to_string(game.ok) + ",\"bad\":" + std::to_string(game.bad)) == 1);
   CHECK(wait_until([] { return online_my_vote() == 0; }));
   for (int i = 0; i < 60 * 30 && !game.res_seq.message_done; ++i) press(0);
@@ -676,7 +716,7 @@ int main(int argc, char** argv) {
 
   // the repository's stars, asked for once in ten minutes
   CHECK(online_stars() == -1);
-  pages["https://api.github.com/repos/OurTaiko/OurTaikoPlay"] = "{\"id\":1,\"stargazers_count\":1234}";
+  put_page("https://api.github.com/repos/OurTaiko/OurTaikoPlay", "{\"id\":1,\"stargazers_count\":1234}");
   online_ask_stars();
   CHECK(online_stars() == -1);  // Entry asked already, and there was no answer
 
@@ -706,6 +746,7 @@ int main(int argc, char** argv) {
   plate_version = 0;
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_PLATES] == seed + "/" + sha("composition/plates") + ".otanim" &&
         !plate.files[ONLINE_PLATE_BADGES][0] && plate.row_count == 4);
+  CHECK(lists_asked() && !online_connected());
   // the servers are back and the settings ask: a player in mainland China is asked over there
   const std::string THERE = "https://otnet.sakura-bot.cn";
   {
