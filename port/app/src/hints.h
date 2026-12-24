@@ -7,7 +7,7 @@
 #include "hint_cells.h"
 
 typedef struct {
-  HintIcon icon, also;  // `also` does the same, or the opposite: L and R
+  HintIcon icon, also;  // `also` does the same, or the opposite: a stick, and L and R
   const char* text;
 } Hint;
 #define HINTS_MAX 6
@@ -19,6 +19,7 @@ int hints_courses(const OtpvGame* g, Hint out[HINTS_MAX]);  // the course panel,
 
 // The strip along the bottom of the screen, with them on it. It is there without any as well.
 void hints_bar(const Hint* hints, int n, float alpha);
+int hints_bar_covers(int y);  // of the design's 1080
 // The same in a line about (cx, cy), without the plate.
 void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, float alpha);
 void hint_icon(HintIcon icon, float cx, float cy, float alpha);

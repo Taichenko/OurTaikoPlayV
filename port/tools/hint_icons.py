@@ -82,6 +82,19 @@ def dpad(active, side=SIDE):
     return im
 
 
+def stick(side=SIDE):
+    """Either stick, seen from above, with the four ways it goes."""
+    im, d = canvas(side, side)
+    c = side / 2
+    for r, dy, color in ((11, 0, EDGE), (9.9, 0, BODY), (6.1, 0, EDGE), (5.2, 0, SHINE), (3.6, 0.3, BODY)):
+        d.ellipse(((c - r) * S, (c + dy - r) * S, (c + r) * S, (c + dy + r) * S), fill=color)
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        x, y = c + dx * 8.0, c + dy * 8.0
+        d.polygon(scaled([(x + dx * 1.6, y + dy * 1.6), (x - dx * 1.2 - dy * 2.3, y - dy * 1.2 + dx * 2.3),
+                          (x - dx * 1.2 + dy * 2.3, y - dy * 1.2 - dx * 2.3)]), fill=ACTIVE)
+    return im
+
+
 def label(w, h, top, text, size, corners):
     """A button with its name on it, `h` tall about the middle of the line."""
     im, d = canvas(w, SIDE)
@@ -114,6 +127,7 @@ ICONS = [
     ("LEFT_SMALL", lambda: dpad(("left",), 18)),  # within the result's page switch
     ("RIGHT_SMALL", lambda: dpad(("right",), 18)),
     ("CIRCLE_LARGE", lambda: face(30, "circle", CIRCLE)),  # beside Entry's 56 px words
+    ("STICK", stick),
 ]
 
 
