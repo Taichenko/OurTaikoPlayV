@@ -46,11 +46,15 @@ static unsigned char value_of(float light) {
   return (unsigned char)(fminf(1.0f, fmaxf(0.0f, v)) * 255.0f + 0.5f);
 }
 
+static int g_whole;  // gfx_whole_screen, for this frame
+void gfx_whole_screen(void) { g_whole = 1; }
+
 const uint32_t* gfx_soft_pixels(void) { return (const uint32_t*)g_fb; }
 
 void gfx_soft_clear(uint32_t color) {
   g_stats.draws = g_stats.corners = 0;
   g_stats.pixels = 0;
+  g_whole = 0;
   for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)
     for (int c = 0; c < 3; ++c) g_fb[i][c] = light_of(color >> (8 * c));
 }
@@ -249,7 +253,7 @@ int gfx_soft_save_png(const char* path) {
     unsigned char* row = raw + (size_t)y * stride;
     row[0] = 0;
     // As gfx_vita_end: the layout's edges fill the two rows above and below it.
-    const int from = y < 2 ? 2 : y > OTPV_SCREEN_H - 3 ? OTPV_SCREEN_H - 3 : y;
+    const int from = g_whole ? y : y < 2 ? 2 : y > OTPV_SCREEN_H - 3 ? OTPV_SCREEN_H - 3 : y;
     for (int x = 0; x < OTPV_SCREEN_W; ++x) {
       for (int c = 0; c < 3; ++c) row[1 + x * 4 + c] = value_of(g_fb[from * OTPV_SCREEN_W + x][c]);
       row[1 + x * 4 + 3] = 255;

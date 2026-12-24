@@ -1090,9 +1090,11 @@ static int16_t* decode_ogg_mono(const char* path, int* out_len) {
 }
 
 // The hit and menu sounds come first: they are decoded before the game starts, the rest while it runs.
-#define SOUNDS_AT_START 9
+#define SOUNDS_AT_ONCE 1    // the title page's
+#define SOUNDS_AT_START 10  // with the drum's, which its own thread reads first
 enum { LOOPS = 1, IS_VOICE = 2 };
 static const struct { const char* file; int kind, flags; } SKIN_SOUNDS[] = {
+    {"presented/ourtaiko.ogg", SFX_VOICE_PRESENTED, IS_VOICE},
     {"don.ogg", SFX_DON, 0},
     {"don.ogg", SFX_BIG_DON, 0},
     {"don.ogg", SFX_MENU_OK, 0},
@@ -1197,6 +1199,8 @@ static void load_skin_sounds(int from, int to) {
 
 static int hits_thread(SceSize args, void* argp) {
   (void)args; (void)argp;
+  load_skin_sounds(SOUNDS_AT_ONCE, SOUNDS_AT_START);
+  if (!g_sfx[SFX_DON].data || !g_sfx[SFX_KA].data || !g_sfx[SFX_BALLOON].data) synth_hits();
   while (sceKernelWaitSema(g_hits_sema, 1, NULL) >= 0 && g_running) {
     while (g_running && g_hits_wanted != g_hits_there) {
       static const char* const FILES[2] = {"don.ogg", "ka.ogg"};
@@ -1235,8 +1239,7 @@ void audio_load_skin_sounds(const char* sounds_dir) {
                                                                                                                       : VOLUME_EFFECTS;
   }
   g_sfx[SFX_TICK].group = g_sfx[SFX_TICK_BAR].group = VOLUME_EFFECTS;
-  load_skin_sounds(0, SOUNDS_AT_START);
-  if (!g_sfx[SFX_DON].data || !g_sfx[SFX_KA].data || !g_sfx[SFX_BALLOON].data) synth_hits();
+  load_skin_sounds(0, SOUNDS_AT_ONCE);
   g_load_thread = sceKernelCreateThread("otpv_sounds", load_thread, PRIORITY_COVERS + 5, 0x20000, 0, CORE_HELPERS, NULL);
   if (g_load_thread >= 0) sceKernelStartThread(g_load_thread, 0, NULL);
   g_hits_sema = sceKernelCreateSema("otpv_hits", 0, 0, 1000000, NULL);

@@ -145,6 +145,8 @@ static uint32_t* decode(const char* rel, int* w, int* h) {
   return px;
 }
 
+uint32_t* skin_read(const char* rel, int* w, int* h) { return decode(rel, w, h); }
+
 GfxTexture* skin_load(const char* rel) {
   int w = 0, h = 0;
   uint32_t* px = decode(rel, &w, &h);
@@ -350,6 +352,24 @@ void skin_expect(const char* screen) {
     if (!g_ahead[i].wanted && g_ahead[i].screen != g_screen && (g_ahead[i].state == ASKED || g_ahead[i].state == DECODED)) free(take(&g_ahead[i]).px);
   pthread_mutex_unlock(&g_lock);
   free(list);
+}
+
+int skin_settle(void) {
+  if (!g_thread_count) return 0;
+  Ahead got = {0};
+  int left = 0;
+  pthread_mutex_lock(&g_lock);
+  for (int i = 0; i < AHEAD; ++i) {
+    Ahead* a = &g_ahead[i];
+    if (a->state == FREE || a->wanted || a->screen != g_screen) continue;
+    left = 1;
+    if (a->state == DECODED && (!got.state || (int)(a->turn - got.turn) < 0)) got = *a;
+  }
+  if (got.state) take(&g_ahead[ahead_of(got.rel)]);
+  pthread_mutex_unlock(&g_lock);
+  if (got.state && !entry_of(got.rel)) keep(got.rel, got.px, got.w, got.h);
+  else free(got.px);
+  return left;
 }
 
 int skin_ready(const char* rel) {

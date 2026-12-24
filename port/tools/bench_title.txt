@@ -1,0 +1,17 @@
+# The start-up picture on its way out and the title page, from the program's start, what it does meanwhile, and Entry.
+1 shot title_first0
+1 shot title_first1
+1 shot title_first2
+1 shot title_first3
+300ms shot title_poster
+600ms shot title_fade
+2000ms shot title_card
+1100ms shot title_turn
+1900ms shot title_people
+3000ms shot title_license
+1 press circle
+1 until 0 3000
+1 shot title_entry
+500ms press circle
+700ms shot title_login
+1 quit
