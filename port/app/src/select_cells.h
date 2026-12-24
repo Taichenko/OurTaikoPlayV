@@ -4,11 +4,11 @@
 
 // A flip-book: which packed cell each frame shows, and where the cell sits in its picture.
 typedef struct {
-  const char* sheet;
+  const char* sheets;                  // printf's, of a sheet's number
   const unsigned char* order;
-  int frames, columns;
+  int frames, columns, rows;           // of a sheet
   float x, y, w, h;                    // design px within the picture
-  float cell_w, cell_h, pitch_x, pitch_y;  // atlas px
+  float cell_w, cell_h, pitch_x, pitch_y;  // sheet px
 } OtpvCells;
 
 static const unsigned char otpv_ura_to_ura_order[] = {
@@ -17,7 +17,7 @@ static const unsigned char otpv_ura_to_ura_order[] = {
     48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70,
     71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
 };
-static const OtpvCells otpv_ura_to_ura = {"select/ura_to_ura.png", otpv_ura_to_ura_order, 90, 14,
+static const OtpvCells otpv_ura_to_ura = {"select/ura_to_ura/%d.png", otpv_ura_to_ura_order, 90, 3, 2,
     26, 16, 288, 372, 144, 186, 146, 188};
 
 static const unsigned char otpv_ura_to_oni_order[] = {
@@ -26,7 +26,7 @@ static const unsigned char otpv_ura_to_oni_order[] = {
     48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70,
     71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
 };
-static const OtpvCells otpv_ura_to_oni = {"select/ura_to_oni.png", otpv_ura_to_oni_order, 90, 14,
+static const OtpvCells otpv_ura_to_oni = {"select/ura_to_oni/%d.png", otpv_ura_to_oni_order, 90, 3, 2,
     26, 16, 288, 372, 144, 186, 146, 188};
 
 #endif  // OTPV_SELECT_CELLS_H

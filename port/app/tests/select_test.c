@@ -3,12 +3,13 @@
 //   select_test <empty folder>
 #include "play_test.h"
 
-static int s_skips, s_moves, s_dons;
+static int s_skips, s_moves, s_dons, s_flips;
 static int note_act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc, int cr, int r) {
   (void)u; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
   s_skips += a == OTPV_ACT_SFX_SKIP;
   s_moves += a == OTPV_ACT_SFX_MOVE;
   s_dons += a == OTPV_ACT_SFX_OK;
+  s_flips += a == OTPV_ACT_SFX_URA_SWITCH;
   return 0;
 }
 static void frames(int n) { while (n-- > 0) game_update(&g, 1.f / 60, 0, 0, 0); }
@@ -31,7 +32,7 @@ static void finger(int x, int y, int to_x, int to_y) {  // down at one place, of
   game_pointer(&g, OTPV_POINTER_MOVE, to_x, to_y);
   game_pointer(&g, OTPV_POINTER_UP, to_x, to_y);
 }
-static void forget(void) { s_skips = s_moves = s_dons = 0; }
+static void forget(void) { s_skips = s_moves = s_dons = s_flips = 0; }
 
 static void open_select(void) {
   const OtpvCallbacks cb = {note_act, NULL};
@@ -251,6 +252,51 @@ static void under_the_hints(void) {
   want("back at the wheel", g.select_phase, 1);
 }
 
+// The column Oni and Ura share: one press of right flips it, for a second and a half.
+static void flipping(void) {
+  to_kind(WHEEL_SONG);
+  press(OTPV_BTN_CIRCLE);
+  frames(90);
+  for (int i = 0; i < 6 && g.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  forget();
+  frames(10);
+  want("coming to Oni does not flip it", g.diff_focus == 3 && !g.diff_ura && !s_flips, 1);
+  press(OTPV_BTN_RIGHT);
+  want("one press more does", g.diff_focus == 4 && g.diff_ura && s_flips == 1, 1);
+  want("and it is seen at once", g.diff_ura_frame, 0);
+  press(OTPV_BTN_RIGHT);
+  frames(10);
+  press(OTPV_BTN_RIGHT);
+  want("a hasty press does not turn it back", g.diff_ura && s_flips == 1, 1);
+  int last = g.diff_ura_frame, whole = 1;
+  for (int i = 0; i < 200; ++i) {
+    frames(1);
+    if (g.diff_ura_at < 0) break;
+    whole &= g.diff_ura_frame - last <= 1 && g.diff_ura_frame >= last;
+    last = g.diff_ura_frame;
+  }
+  want("every picture of it is shown", whole && last == 89, 1);
+  want("then it is over", g.diff_ura_frame, -1);
+  g.held = OTPV_BTN_RIGHT;
+  press(OTPV_BTN_RIGHT);
+  frames(200);
+  want("held down it flips once", !g.diff_ura && g.diff_focus == 3 && s_flips == 2, 1);
+  let_go();
+  press(OTPV_BTN_RIGHT);
+  frames(40);  // the card has changed
+  press(OTPV_BTN_RIGHT);
+  want("it can be turned back on its way", !g.diff_ura && s_flips == 4 && g.diff_ura_frame == 0, 1);
+  frames(5);
+  press(OTPV_BTN_CROSS);
+  frames(60);
+  want("leaving in the middle of it", g.select_phase == 1, 1);
+  press(OTPV_BTN_CIRCLE);
+  want("ends it", g.diff_ura_at < 0 && g.diff_ura_frame < 0, 1);
+  frames(60);
+  press(OTPV_BTN_CROSS);
+  frames(60);
+}
+
 static void elsewhere(void) {
   Hint h[HINTS_MAX];
   // R is down as the courses open and is still down as they close.
@@ -443,11 +489,13 @@ static void entry(void) {
 
 int main(int argc, char** argv) {
   s_dir = argc > 1 ? argv[1] : ".";
+  pictures_at_once();
   open_select();
   skipping();
   holding();
   sticks();
   under_the_hints();
+  flipping();
   elsewhere();
   small_wheels();
   entry();

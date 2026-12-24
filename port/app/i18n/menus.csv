@@ -12,8 +12,6 @@ context,zh,en,ja,upstream,comment
 ,选项,Options,オプション,,Hints of the course panel
 ,更改,Change,かえる,,
 ,下一项,Next,つぎへ,,
-,连按切换表谱面,Repeat for Extreme,連打で表へ,,"Menu/select.uraSwitch.toOni, by pressing right again and again"
-,连按切换里谱面,Repeat for Ura,連打で裏へ,,"Menu/select.uraSwitch.toUra, by pressing right again and again"
 ,输入的内容过长。,That is too long.,入力が長すぎます。,,
 ,游客游玩,Play as a guest,ゲストであそぶ,Menu/login.guest,
 ,登录其他账号,Sign in to another account,ほかのアカウントでログイン,Menu/login.other,
