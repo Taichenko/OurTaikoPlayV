@@ -133,9 +133,9 @@ static void prepare(OtpvGame* g) {
 static void tell(TitleScreen* t, int ready, int online, const char* activity) {
   char now[sizeof t->progress] = "";
   if (online) snprintf(now, sizeof now, "%s", activity);
-  else if (t->step <= TITLE_SONGS && songlib_scanned()) snprintf(now, sizeof now, "正在读取本地谱面…（%d）", songlib_scanned());
-  else if (t->step <= TITLE_SONGS) snprintf(now, sizeof now, "正在读取本地谱面…");
-  else if (!ready) snprintf(now, sizeof now, "正在准备界面…");
+  else if (t->step <= TITLE_SONGS && songlib_scanned()) snprintf(now, sizeof now, tr("正在读取本地谱面…（%d）"), songlib_scanned());
+  else if (t->step <= TITLE_SONGS) snprintf(now, sizeof now, "%s", tr("正在读取本地谱面…"));
+  else if (!ready) snprintf(now, sizeof now, "%s", tr("正在准备界面…"));
   if (!strcmp(now, t->progress) || (now[0] && t->progress[0] && t->ms - t->told_ms < 500)) return;
   snprintf(t->progress, sizeof t->progress, "%s", now);
   t->told_ms = t->ms;
@@ -188,7 +188,7 @@ static void draw_page(int page, float alpha) {
     line(960, 410.8f, 44, 0.12f, caption, "Presented by");
     line(960, 575, 150, 0, white, "OurTaiko");
   } else if (page == 1) {
-    line(960, 290.8f, 44, 0.12f, caption, "贡献者");
+    line(960, 290.8f, 44, 0.12f, caption, tr("贡献者"));
     for (int i = 0; i < TITLE_PEOPLE_COUNT; ++i) {
       float at[2];
       title_person_at(i, TITLE_PEOPLE_COUNT, at);
@@ -203,10 +203,10 @@ static void draw_page(int page, float alpha) {
       line(x, y + 98, width > 340 ? fmaxf(20, 32 * 340 / width) : 32, 0, white, TITLE_PEOPLE[i].name);
     }
   } else {
-    static const char* const LICENSE[] = {"本项目以 GNU GPL v3 协议开源。", "欢迎任何有想法的同好参与开发、贡献力量，",
-                                          "一起建造 OurTaiko Community！", "", "github.com/OurTaiko"};
-    line(960, 290.8f, 44, 0.12f, caption, "开源协议");
-    for (int i = 0; i < 5; ++i) line(960, 408.96f + 65.92f * (float)i, 40, 0, white, LICENSE[i]);
+    static const char* const LICENSE[] = {N_("本项目以 GNU GPL v3 协议开源。"), N_("欢迎任何有想法的同好参与开发、贡献力量，"),
+                                          N_("一起建造 OurTaiko Community！"), "", "github.com/OurTaiko"};
+    line(960, 290.8f, 44, 0.12f, caption, tr("开源协议"));
+    for (int i = 0; i < 5; ++i) line(960, 408.96f + 65.92f * (float)i, 40, 0, white, tr(LICENSE[i]));
   }
 }
 

@@ -1,0 +1,83 @@
+context,zh,en,ja,upstream,comment
+,%s：离线,%s: offline,%s: オフライン,,Menu/select.serverOffline
+select,里魔王,Extreme (Ura),おに(裏),Menu/select.courseUra,
+,切换到里谱面,Switch to Ura,裏へきりかえ,Menu/select.uraSwitch.toUra,
+,切换到表谱面,Switch to Extreme,表へきりかえ,Menu/select.uraSwitch.toOni,
+,搜索／排序,Search / Sort,検索・並べ替え,Menu/select.searchTitle,
+,Keyword · 难度 · 星级 · 全连 / 全良,Keyword · Difficulty · Stars · FC / AP,Keyword・むずかしさ・★・FC / AP,Menu/select.searchDescription,
+,随机选曲,Random,ランダム,Menu/select.random,
+board,返回,BACK,もどる,Common/back,
+,从这 %d 首里随机一首,One of these %d songs,この %d 曲から 1 曲,,Menu/select.randomSongs
+,全 %d 曲,%d songs,全 %d 曲,,Menu/select.songCount
+,谱师：%s,Chart: %s,譜面：%s,,Menu/select.charter
+,设置没有保存，请检查存储卡。,The settings were not saved. Check the memory card.,設定を保存できませんでした。メモリーカードを確認してください。,,
+options,开,On,する,Menu/options.on,
+options,关,Off,しない,Menu/options.off,
+,从第 %d 小节 · %d.%d× · 2 秒准备,From measure %d · %d.%d× · 2 s lead-in,%d 小節から · %d.%d× · 準備 2 秒,,Play/practice.start.detail
+,跳过演奏,Skip,演奏スキップ,,"Menu/options.skip, whose ""Skip Performance"" is too long for the panel"
+,个人最佳,Personal Best,自己ベスト,Menu/select.bestScore,
+panel,连打,連打,連打,,"lang: keep, the panel is Japanese art"
+,搜索结果：%d,Results: %d,検索結果: %d,,Menu/search.results
+,练习模式,Practice Mode,練習モード,Menu/entry.practice.title,
+,单人游玩,1 Player,１人プレイ,Menu/entry.credit.onePlayer,
+,开始游戏！,Start!,スタート！,,After a ○; Menu/entry.credit.start is about a drum
+,演奏游戏,Taiko Mode,演奏ゲーム,Menu/entry.enso.title,
+,自动演奏,Auto Play,オート演奏,,The port's own board
+,段位道场,Dan-i Dojo,段位道場,Menu/entry.dan.title,
+,游戏设置,Settings,ゲーム設定,Menu/entry.settings.title,
+,自由选择喜欢的歌曲,Pick any song you like,すきな曲や、むずかしさを,Menu/entry.enso.info0,
+,和难度来游玩！,"and difficulty, and play!",えらんであそべるよ！,Menu/entry.enso.info1,
+,由 AUTO 示范演奏，,"AUTO shows you how,",オートがお手本を演奏するよ、,,
+,成绩不会记录！,no results are kept!,成績は記録されないよ！,,
+,连续演奏三首歌曲，,Play three songs in a row,３曲連続して演奏しながら、,Menu/entry.dan.info0,
+,努力达成所有课题！,and aim to pass every exam!,お題の合格を目指そう！,Menu/entry.dan.info1,
+,合格即可获得段位认定！,Pass to have your skill ranked!,合格すると腕前が認定されるよ！,Menu/entry.dan.info2,
+,选择小节和速度，,Pick the measures and speed,小節とスピードをえらんで,Menu/entry.practice.info0,
+,可以反复练习！,and practice again and again!,くりかえし練習できるよ！,Menu/entry.practice.info1,
+,在这里可以更改,Here you can change,ゲームのせっていを,Menu/entry.settings.info0,
+,游戏的设置！,the game's settings!,かえられるよ！,Menu/entry.settings.info1,
+,1P 的 OurTaiko 登录已过期，请在加入时重新登录。,1P's OurTaiko sign-in has expired. Sign in again when you join.,1PのOurTaikoのログインが切れました。参加するときにもう一度ログインしてください。,,Menu/entry.accountExpired
+,最高分更新！,New Best Score!,ベストスコア更新！,Result/result.newBest,
+,再加把劲,Try a little,もう少し,,"Result/result.message.miss, its first line"
+,咚!,harder!,がんばるドン!,,"Result/result.message.miss, its second line"
+,好可惜咚,So close!,おしかったドン,Result/result.message.near,
+,节奏很棒咚,Nice rhythm!,ノリノリだドン,Result/result.message.success,
+,做得好咚！,Great job!,よくできたドン！,Result/result.message.perfect,
+,调整 A（音频偏移）,Adjust A (Audio Offset),調整 A（音声オフセット）,Result/calibration.adjustAudio,
+,调整 B（判定偏移）,Adjust B (Judge Offset),調整 B（判定オフセット）,Result/calibration.adjustJudge,
+,已调整 · %s,Adjusted · %s,調整済み · %s,,Result/calibration.adjusted
+,每次修正平均偏差的 ½ · 每项限本局一次,Each fix corrects ½ of the average · Once each per play,1回で平均のずれの½を補正・各項目この演奏で1回まで,Result/calibration.hint,
+,保存失败，请重试,Could not save. Please try again.,保存できませんでした。もう一度お試しください,Result/calibration.saveFailed,
+,自动演奏不提供偏移建议,No suggestion for Auto play,オート演奏では提案しません,Result/calibration.autoPlay,
+,暂无有效击打，无法推荐,No hits to base a suggestion on,有効な打撃がないため提案できません,Result/calibration.noHits,
+,偏移设置已变化，请重新游玩,Offsets have changed since; play again,オフセット設定が変わりました。もう一度プレイしてください,Result/calibration.changed,
+,已保存 %s，下次游玩生效,Saved %s; applies from your next play,%s を保存しました。次のプレイから反映されます,,Result/calibration.saved
+,平均偏差不足 1 ms，无需调整,Average offset under 1 ms; no change needed,平均のずれが 1 ms 未満のため調整不要,Result/calibration.belowOne,
+,判定详情,Judge Details,判定詳細,Result/page.details,
+,平均偏差,Mean Offset,平均のずれ,Result/analysis.mean,
+,标准差,Std. Deviation,標準偏差,Result/analysis.deviation,
+,平均绝对偏差,Mean Abs. Offset,平均絶対ずれ,Result/analysis.meanAbsolute,
+,次数,Count,回数,Result/analysis.axisY,
+,早 ← 偏差 ms → 晚    每格 5 ms,Early ← offset ms → Late    5 ms per bar,はやい ← ずれ ms → おそい    1本 5 ms,Result/analysis.axisX,
+,底色：,Bands: ,背景：,,Result/analysis.windows
+,虚线：平均偏差,Dashed line: average offset,点線：平均のずれ,Result/analysis.meanLegend,
+,虚线：平均偏差 · 偏早,Dashed line: average offset · Early,点線：平均のずれ · はやめ,,Result/analysis.meanLegend and leanEarly
+,虚线：平均偏差 · 偏晚,Dashed line: average offset · Late,点線：平均のずれ · おそめ,,Result/analysis.meanLegend and leanLate
+,虚线：平均偏差 · 居中,Dashed line: average offset · Centered,点線：平均のずれ · ちょうど,,Result/analysis.meanLegend and centered
+,有效击打 %d    漏打 %d    自定义判定 不计成绩,Hits %d    Misses %d    Custom judge · Not ranked,有効打 %d    見のがし %d    カスタム判定・記録対象外,,Result/analysis.counts and customJudge
+,有效击打 %d    漏打 %d,Hits %d    Misses %d,有効打 %d    見のがし %d,,Result/analysis.counts
+,早 %d    晚 %d    零偏差 %d,Early %d    Late %d    Exact %d,はやい %d    おそい %d    ジャスト %d,,Result/analysis.sides and exact
+,早 %d    晚 %d,Early %d    Late %d,はやい %d    おそい %d,,Result/analysis.sides
+,自动演奏不统计手动偏差,Auto play records no timing,オート演奏ではタイミングを記録しません,Result/analysis.autoPlay,
+,暂无有效击打,No notes were hit,叩いた音符がありません,Result/analysis.noHits,
+,成绩,Result,成績発表,Result/page.score,
+,/ 点击屏幕  返回选曲,/ Tap: Song Select,/ タップ：曲えらびにもどる,,After a ○; Result/page.backToSelect
+,/ 点击屏幕  跳过演出,/ Tap: Skip,/ タップ：演出スキップ,,After a ○; Result/page.skip
+,正在读取本地谱面…（%d）,Reading the local charts… (%d),ローカルの譜面を読み込み中… (%d),,
+,正在读取本地谱面…,Reading the local charts…,ローカルの譜面を読み込み中…,,
+,正在准备界面…,Getting the screens ready…,画面を準備中…,,
+,贡献者,Contributors,コントリビューター,Menu/presented.contributors,
+,本项目以 GNU GPL v3 协议开源。,OurTaiko is open source under the GNU General Public License v3.,OurTaiko は GNU GPL v3 ライセンスのオープンソースプロジェクトです。,,"Menu/presented.license.body, line 1"
+,欢迎任何有想法的同好参与开发、贡献力量，,Anyone with an idea is welcome to join in and contribute.,アイデアのある方なら、どなたでも開発への参加・貢献を歓迎します。,,"Menu/presented.license.body, line 2"
+,一起建造 OurTaiko Community！,Let's build the OurTaiko Community together!,いっしょに OurTaiko Community をつくりましょう！,,"Menu/presented.license.body, line 3"
+,开源协议,Open Source,オープンソース,Menu/presented.license.title,

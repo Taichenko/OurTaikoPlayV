@@ -23,7 +23,8 @@ struct PlateSet {
   bool read(const Json& set, const Json& items);
 };
 
-// `profile` is the site's answer about the player's nameplate, NONE for a guest or while there is none.
+// `profile` is the site's answer about the player's nameplate, NONE for a guest or while there is none. The
+// title is in the interface's language where the site has it.
 // Files are given by their hashes; "" where the plate wears nothing.
 void plate_compose(const PlateSet& set, const Json& profile, OnlinePlate* out);
 

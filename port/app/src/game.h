@@ -1,6 +1,7 @@
 #ifndef OTPV_GAME_H
 #define OTPV_GAME_H
 
+#include "lang.h"
 #include "songlib.h"
 #include "branch.h"
 #include "result_seq.h"
@@ -205,6 +206,7 @@ typedef struct {
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
   int strip, strip_from, strip_late;  // the backdrop, the one it fades in over; it had to be waited for
   int panel_ahead;                 // which of the course panel's pictures is looked after next
+  Lang lang;                       // the songs' and folders' titles are in
   int titled, titled_in;           // the focus and the wheel's state the titles about were last made for
   double strip_at, strip_genre_at; // since when; the wheel's genre_at it came with
   int jacket_song, jacket_shown;  // the song whose picture is wanted, and the one drawn (-1: none)

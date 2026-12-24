@@ -75,23 +75,6 @@ static double lead_in_ms(const OtpvGame* g) {
 }
 #define END_HOLD_SEC 2.0
 
-// Localized labels: Vita system PVF font renders CJK cleanly; host preview uses ASCII.
-#ifdef __vita__
-#define LBL_GOOD  "良"
-#define LBL_OK    "可"
-#define LBL_BAD   "不可"
-#define LBL_COMBO "连击"
-#define LBL_SOUL  "魂"
-#define LBL_CLEAR "通关"
-#else
-#define LBL_GOOD  "GOOD"
-#define LBL_OK    "OK"
-#define LBL_BAD   "BAD"
-#define LBL_COMBO "COMBO"
-#define LBL_SOUL  "SOUL"
-#define LBL_CLEAR "CLEAR"
-#endif
-
 const char* game_rank_name(int rank) {
   switch (rank) {
     case 7: return "KIWAMI";
@@ -1223,6 +1206,7 @@ static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_pa
   }
   settings_load(&g->settings, settings_path);
   lang_choose(g->settings.language);
+  g->lang = lang_now();
   g->own = g->settings;
   g->account_version = -1;
   g->fps = -1;
@@ -1347,6 +1331,9 @@ static int take_online_library(OtpvGame* g) {
   }
   g->song_count = g->local_songs + count;
   g->folder_count = g->local_folders + folders;
+  // The lists may have been made just before the language was changed.
+  songlib_name_songs(songs + g->local_songs, count);
+  songlib_name_folders(g->folders + g->local_folders, folders);
   online_free_library(g->online);
   g->online = library;
   g->bests_version = -1;
@@ -1708,8 +1695,17 @@ static void name_offline_servers(OtpvGame* g) {
   for (int i = 0; i < 2; ++i) {
     if (scope && scope != i + 1) continue;
     const size_t n = strlen(g->search_status);
-    snprintf(g->search_status + n, sizeof g->search_status - n, "%s%s：离线", n ? " · " : "", NAMES[i]);
+    if (n) snprintf(g->search_status + n, sizeof g->search_status - n, " · ");
+    const size_t at = strlen(g->search_status);
+    snprintf(g->search_status + at, sizeof g->search_status - at, tr("%s：离线"), NAMES[i]);
   }
+}
+
+// What was found in a source, headed by it and their number.
+static void name_found(const OtpvGame* g, OtpvFolder* found, int count) {
+  for (int i = 0; i < count; ++i)
+    snprintf(found[i].title, sizeof found[i].title, "%.80s (%d)", g->folders[source_of(g, g->songs[found[i].songs[0]].folder)].title,
+             found[i].song_count);
 }
 
 static void run_search(OtpvGame* g) {
@@ -1732,7 +1728,6 @@ static void run_search(OtpvGame* g) {
     n = search_songs(&g->query, g->songs, all, n, songs + total);
     if (!n) continue;
     OtpvFolder* found = &folders[sources++];
-    snprintf(found->title, sizeof found->title, "%.80s (%d)", g->folders[f].title, n);
     found->parent = -1;
     found->search = 1;
     found->songs = songs + total;
@@ -1742,6 +1737,7 @@ static void run_search(OtpvGame* g) {
   free(all);
   g->searching = 1;
   g->found_count = total;
+  name_found(g, folders, sources);
   name_offline_servers(g);
   wheel_show(&g->wheel, folders, sources, 1);
   wheel_load_search(&g->wheel, g->sel_ms);
@@ -2018,9 +2014,9 @@ static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   animate_select(g, dt_sec);
 }
 
-static const char* const COURSE_NAMES[5] = {"简单", "普通", "困难", "魔王", "里魔王"};
+static const char* const COURSE_NAMES[5] = {N_("简单"), N_("普通"), N_("困难"), N_("魔王"), NC_("select", "里魔王")};
 static int course_level(const OtpvCourseInfo* c) { return (int)fmax(1, fmin(11, round(c->level))); }
-static const char* const URA_NAMES[2] = {"切换到里谱面", "切换到表谱面"};
+static const char* const URA_NAMES[2] = {N_("切换到里谱面"), N_("切换到表谱面")};
 
 // SongJackets.Get: NULL while the song's picture is on its way, or when it has none.
 static GfxTexture* song_cover(const OtpvSongEntry* s) {
@@ -2106,16 +2102,17 @@ static int fit_ahead(float size, float max_w, int outline, const char* s) {
 }
 
 // A folder board's words, as draw_folder_board has them.
-static const char SEARCH_TITLE[] = "搜索／排序", SEARCH_ABOUT[] = "Keyword · 难度 · 星级 · 全连 / 全良", RANDOM_TITLE[] = "随机选曲";
+static const char SEARCH_TITLE[] = N_("搜索／排序"), SEARCH_ABOUT[] = N_("Keyword · 难度 · 星级 · 全连 / 全良");
+static const char RANDOM_TITLE[] = N_("随机选曲"), BACK_TITLE[] = NC_("board", "返回");
 
 static void random_line(const Wheel* w, int folder, char out[160]) {
-  snprintf(out, 160, "从这 %d 首里随机一首", wheel_folder_songs(w, folder));
+  snprintf(out, 160, tr("从这 %d 首里随机一首"), wheel_folder_songs(w, folder));
 }
 
 // Under a search board's title: what it searches, `scope` a source or -1.
 static void search_line(const OtpvGame* g, int scope, char out[256]) {
-  if (scope >= 0) snprintf(out, 256, "%s · %s", g->folders[scope].title, SEARCH_ABOUT);
-  else snprintf(out, 256, "%s", SEARCH_ABOUT);
+  if (scope >= 0) snprintf(out, 256, "%s · %s", g->folders[scope].title, tr(SEARCH_ABOUT));
+  else snprintf(out, 256, "%s", tr(SEARCH_ABOUT));
 }
 
 // Under a server's category: the server's title.
@@ -2130,8 +2127,8 @@ static int folder_ahead(const Wheel* w, int folder, int opens) {
   int all = fit_ahead(42, 860, 1, w->folders[folder].title);
   if (!opens) return all;
   const char* line = source_line(w, folder);
-  if (line) all &= fit_ahead(32, 860, 1, line);
-  snprintf(text, sizeof text, "全 %d 曲", wheel_folder_songs(w, folder));
+  if (line) all &= fit_ahead(32, 790, 1, line);
+  snprintf(text, sizeof text, tr("全 %d 曲"), wheel_folder_songs(w, folder));
   return all & fit_ahead(40, 780, 1, text);
 }
 
@@ -2146,19 +2143,19 @@ static int board_ahead(const OtpvGame* g, const WheelBoard* b, int opens) {
       all &= fit_ahead(42, 860, 1, s->title);
       if (!opens) break;
       all &= fit_ahead(24, 860, 1, visible_subtitle(s->subtitle));
-      snprintf(text, sizeof text, "谱师：%s", s->maker);
+      snprintf(text, sizeof text, tr("谱师：%s"), s->maker);
       if (s->maker[0]) all &= fit_ahead(40, 780, 1, text);
       break;
     }
     case WHEEL_FOLDER: return folder_ahead(w, b->folder, opens);
-    case WHEEL_BACK: return fit_ahead(42, 860, 1, "返回");
+    case WHEEL_BACK: return fit_ahead(42, 860, 1, trc(BACK_TITLE));
     case WHEEL_RANDOM:
-      all &= fit_ahead(42, 860, 1, RANDOM_TITLE);
+      all &= fit_ahead(42, 860, 1, tr(RANDOM_TITLE));
       if (opens) random_line(w, b->folder, text), all &= fit_ahead(32, 860, 1, text);
       break;
     case WHEEL_SEARCH:
-      all &= fit_ahead(42, 860, 1, SEARCH_TITLE);
-      if (opens) search_line(g, b->folder >= 0 ? b->folder : g->searching ? g->search_scope : -1, text), all &= fit_ahead(32, 860, 1, text);
+      all &= fit_ahead(42, 860, 1, tr(SEARCH_TITLE));
+      if (opens) search_line(g, b->folder >= 0 ? b->folder : g->searching ? g->search_scope : -1, text), all &= fit_ahead(32, 790, 1, text);
       break;
   }
   return all;
@@ -2183,7 +2180,7 @@ static void titles_ahead(OtpvGame* g) {
   if (focus->kind == WHEEL_FOLDER) {
     // Opening it: its search and back boards, the folders in it, then its songs; the focus on the first.
     int left = 9, first = 1;
-    all &= fit_ahead(42, 860, 1, "返回") & fit_ahead(42, 860, 1, RANDOM_TITLE) & fit_ahead(42, 860, 1, SEARCH_TITLE);
+    all &= fit_ahead(42, 860, 1, trc(BACK_TITLE)) & fit_ahead(42, 860, 1, tr(RANDOM_TITLE)) & fit_ahead(42, 860, 1, tr(SEARCH_TITLE));
     for (int f = 0; f < w->folder_count && left > 0; ++f)
       if (w->folders[f].parent == focus->folder) all &= folder_ahead(w, f, first), first = 0, --left;
     const OtpvFolder* folder = &w->folders[focus->folder];
@@ -2193,11 +2190,10 @@ static void titles_ahead(OtpvGame* g) {
     }
   }
   for (int id = 0; id <= 4; ++id) {
-    all &= fit_ahead(34, 174, 1, COURSE_NAMES[id]);
-    all &= fit_ahead(18, 84, 1, COURSE_NAMES[id]);
+    all &= fit_ahead(34, 174, 1, trc(COURSE_NAMES[id]));
+    all &= fit_ahead(18, 84, 1, trc(COURSE_NAMES[id]));
   }
-  all &= fit_ahead(29, 211.6f, 1, URA_NAMES[0]) & fit_ahead(29, 211.6f, 1, URA_NAMES[1]);
-  all &= fit_ahead(24, 200, 0, "选择决定");
+  all &= fit_ahead(29, 211.6f, 1, tr(URA_NAMES[0])) & fit_ahead(29, 211.6f, 1, tr(URA_NAMES[1]));
   if (!all) return;
   g->titled = w->focused;
   g->titled_in = in;
@@ -2510,7 +2506,7 @@ static void login_act(OtpvGame* g, LoginAct act) {
 static void settings_act(OtpvGame* g, int done) {
   if (done & (SETTINGS_CHANGED | SETTINGS_CLOSED)) {
     if (!settings_save(&g->settings, g->settings_path[0] ? g->settings_path : NULL))
-      snprintf(g->overlay.status, sizeof g->overlay.status, "设置没有保存，请检查存储卡。");
+      snprintf(g->overlay.status, sizeof g->overlay.status, "%s", tr("设置没有保存，请检查存储卡。"));
     online_set_line(g->settings.server_line);
   }
   // SettingsOverlay.Preview: the group's own sound, at the volume just set
@@ -2718,7 +2714,7 @@ static void open_pause(OtpvGame* g) {
   m->has_picture = g->has_picture;
   g->press_count = g->pad_faces = 0;  // InputManager.DropDelayed
   m->mode_offered = !g->dan_mode;
-  m->back = g->dan_mode ? "返回" : NULL;
+  m->back = g->dan_mode ? tr("返回") : NULL;
   for (int i = 0; i < c->branch_count; ++i)
     for (int k = 0; k < 3; ++k) m->mode_offered &= c->branches[i].routes[k] == k;  // HasAllRoutes
   m->song = song_played(g)->title;
@@ -2935,21 +2931,24 @@ static void leave_pause(OtpvGame* g) {
   }
 }
 
+// SongOptions' values, on the panel of song select and on the pause menu's of practice.
+static const char* option_on(int on) { return on ? TRC("options", "开") : TRC("options", "关"); }
+static const char* option_random(int random) { return random == 2 ? tr("乱来") : random == 1 ? tr("随性") : option_on(0); }
+
 static void show_pause_values(OtpvGame* g) {
   PauseMenu* m = &g->pause;
-  snprintf(m->value[PAUSE_PICTURE], sizeof m->value[0], "%s", g->picture_on ? "开" : "关");
+  snprintf(m->value[PAUSE_PICTURE], sizeof m->value[0], "%s", option_on(g->picture_on));
   if (!g->practice_mode) return;
   const PracticeProgress* at = &g->practice.at;
   m->route = g->practice.route;
   snprintf(m->value[PAUSE_MEASURE], sizeof m->value[0], "%d / %d", at->measure + 1, at->count);
   snprintf(m->value[PAUSE_SPEED], sizeof m->value[0], "%d.%d×", at->speed / 10, at->speed % 10);
-  snprintf(m->detail, sizeof m->detail, "从第 %d 小节 · %d.%d× · 2 秒准备", at->measure + 1, at->speed / 10, at->speed % 10);
-  snprintf(m->value[PAUSE_OPT_AUTO], sizeof m->value[0], "%s", g->auto_play ? "开" : "关");
+  snprintf(m->detail, sizeof m->detail, tr("从第 %d 小节 · %d.%d× · 2 秒准备"), at->measure + 1, at->speed / 10, at->speed % 10);
+  snprintf(m->value[PAUSE_OPT_AUTO], sizeof m->value[0], "%s", option_on(g->auto_play));
   snprintf(m->value[PAUSE_OPT_SPEED], sizeof m->value[0], "%d.%d", g->opt_speed / 10, g->opt_speed % 10);
-  snprintf(m->value[PAUSE_OPT_DISPLAY], sizeof m->value[0], "%s", g->opt_display ? "开" : "关");
-  snprintf(m->value[PAUSE_OPT_INVERSE], sizeof m->value[0], "%s", g->opt_inverse ? "开" : "关");
-  snprintf(m->value[PAUSE_OPT_RANDOM], sizeof m->value[0], "%s",
-           g->opt_random == 2 ? "乱来" : g->opt_random == 1 ? "随性" : "关");
+  snprintf(m->value[PAUSE_OPT_DISPLAY], sizeof m->value[0], "%s", option_on(g->opt_display));
+  snprintf(m->value[PAUSE_OPT_INVERSE], sizeof m->value[0], "%s", option_on(g->opt_inverse));
+  snprintf(m->value[PAUSE_OPT_RANDOM], sizeof m->value[0], "%s", option_random(g->opt_random));
   snprintf(m->value[PAUSE_OPT_NEIRO], sizeof m->value[0], "%s", settings_neiro_name(g->opt_neiro));
 }
 
@@ -3141,7 +3140,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
         g->intro_curtain_t = -COVER_WAIT_SEC;  // still shut, while the play screen is drawn for the first time
       } else {
         g->loading_error = 0;
-        curtain_status("无法加载谱面", 1);
+        curtain_status(tr("无法加载谱面"), 1);
       }
     }
     return;
@@ -3339,9 +3338,25 @@ static void read_preferences(OtpvGame* g) {
     reset_options(g);
 }
 
+// OnlineManager.NameFolders, SongDisplay on a change of the language: every title anew, where it is. Neither the lists
+// nor the wheel are made again, so that the player stays where they were.
+static void follow_language(OtpvGame* g) {
+  if (g->lang == lang_now()) return;
+  g->lang = lang_now();
+  songlib_name_songs(g->songs, g->song_count);
+  songlib_name_folders(g->folders, g->folder_count);
+  if (g->searching) {
+    name_found(g, g->found_folders, g->wheel.folder_count);
+    name_offline_servers(g);
+  }
+  g->titled = -1;
+  online_language_changed();
+}
+
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed) {
   if (title_opened(g)) {  // until then another thread is at online_start
+    follow_language(g);
     read_preferences(g);
     // Beginning with a plate takes a while, which a page that fades does not have.
     if (g->screen != OTPV_SCREEN_TITLE || title_still(g->title.ms)) plate_update(dt_sec, g->screen);
@@ -3844,7 +3859,7 @@ static void draw_plates(const OtpvGame* g, const OtpvSongEntry* s, float cx, flo
     snprintf(path, sizeof path, "song_select/yellow_box/level_number/%d.png", id * 11 + course_level(c) - 1);
     sel_tex(path, x + 37, py - 24, 48, 48, tint);
     if (c->has_branch) sel_tex("song_select/yellow_box/branch_indicator.png", x - 89, py - 43, 40, 40, tint);
-    sel_text_fit(x - 42, py + 30, 18, 84, tint, 1, COURSE_NAMES[id]);
+    sel_text_fit(x - 42, py + 30, 18, 84, tint, 1, trc(COURSE_NAMES[id]));
   }
 }
 
@@ -3857,7 +3872,7 @@ static void draw_course_card(const OtpvSongEntry* s, int id, float x, int changi
   if (i < 0) return;
   const OtpvCourseInfo* c = &s->courses[i];
   const uint32_t tint = white_a(alpha);
-  sel_text_fit(x, 632, 34, 174, tint, 1, COURSE_NAMES[id]);
+  sel_text_fit(x, 632, 34, 174, tint, 1, trc(COURSE_NAMES[id]));
   if (changing) return;
   snprintf(path, sizeof path, "song_select/diff_select/difficulty_crown/%d.png", c->best_crown < 0 || c->best_crown > 3 ? 0 : c->best_crown);
   sel_tex(path, x - 78, 425, 40, 40, tint);
@@ -3889,8 +3904,9 @@ static float option_slide_out_ms(float ms) {
   return 548.0f;
 }
 
-static void option_text_left(float x, float cy, float size, uint32_t col, const char* s) {
-  text_draw(DSX(x), DSY(cy), size * 0.5f, col, 1, s);
+static void option_text_left(float x, float cy, float size, float max_w, uint32_t col, const char* s) {
+  const float w = sel_text_width(size, s);
+  text_draw(DSX(x), DSY(cy), (w > max_w ? size * max_w / w : size) * 0.5f, col, 1, s);
 }
 
 static const char* option_badge_path(const OtpvGame* g, int row) {
@@ -3931,10 +3947,9 @@ void draw_option_panel(const OtpvGame* g) {
   const float py = g->option_closing ? 532.0f + option_slide_out_ms(ms) : 1080.0f - option_slide_in_ms(ms);
   dtex_r("song_select/modifier/top.png", 5.0f, py, 420.0f, 538.0f);
   dtex_r("song_select/modifier/1p.png", 32.0f, py + 17.0f, 64.0f, 64.0f);
-  sel_text_fit(215.0f, py + 49.0f, 32.0f, 330.0f, WHITE, 1,
-               "演奏选项");
-  static const char* const names[7] = {"自动", "速度", "隐身", "反转",
-                                       "随机", "跳过演奏", "音色"};
+  sel_text_fit(215.0f, py + 49.0f, 32.0f, 330.0f, WHITE, 1, tr("演奏选项"));
+  static const char* const names[7] = {N_("自动"), N_("速度"), N_("隐身"), N_("反转"),
+                                       N_("随机"), N_("跳过演奏"), N_("音色")};
   static const float row_y[7] = {114.0f, 175.0f, 236.0f, 297.0f, 358.0f, 419.0f, 480.0f};
   char val[32];
   // option_cursor.txt: 60-frame pulse 1.0 -> 0.1992 -> 1.0.
@@ -3954,7 +3969,7 @@ void draw_option_panel(const OtpvGame* g) {
     }
     const char* badge = option_badge_path(g, row);
     if (badge) dtex_r(badge, 165.0f, cy - 20.0f, 40.0f, 40.0f);
-    option_text_left(44.0f, cy, 26.0f, WHITE, names[row]);
+    option_text_left(44.0f, cy, 26.0f, row < 5 ? 118.0f : 158.0f, WHITE, tr(names[row]));  // up to the badge, the box
     // Draw mod_box first (yellow tint when off-default), then arrows on current row (OptionPanel.cs).
     const int changed = (row == 0 && g->auto_play) || (row == 1 && g->opt_speed != 10) ||
                         (row == 2 && g->opt_display) || (row == 3 && g->opt_inverse) ||
@@ -3969,15 +3984,12 @@ void draw_option_panel(const OtpvGame* g) {
     }
     val[0] = '\0';
     switch (row) {
-      case 0: snprintf(val, sizeof val, "%s", g->auto_play ? "开" : "关"); break;
+      case 0: snprintf(val, sizeof val, "%s", option_on(g->auto_play)); break;
       case 1: snprintf(val, sizeof val, "%.1f", (g->opt_speed > 0 ? g->opt_speed : 10) / 10.0); break;
-      case 2: snprintf(val, sizeof val, "%s", g->opt_display ? "开" : "关"); break;
-      case 3: snprintf(val, sizeof val, "%s", g->opt_inverse ? "开" : "关"); break;
-      case 4:
-        snprintf(val, sizeof val, "%s",
-                 g->opt_random == 2 ? "乱来" : g->opt_random == 1 ? "随性" : "关");
-        break;
-      case 5: snprintf(val, sizeof val, "关"); break;
+      case 2: snprintf(val, sizeof val, "%s", option_on(g->opt_display)); break;
+      case 3: snprintf(val, sizeof val, "%s", option_on(g->opt_inverse)); break;
+      case 4: snprintf(val, sizeof val, "%s", option_random(g->opt_random)); break;
+      case 5: snprintf(val, sizeof val, "%s", option_on(0)); break;
       case 6: snprintf(val, sizeof val, "%s", settings_neiro_name(g->opt_neiro)); break;
     }
     sel_text_fit(300.0f, cy, 26.0f, 170.0f, WHITE, 1, val);
@@ -4050,10 +4062,10 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
   draw_board_glow(g, b);
   if (b->kind == WHEEL_BACK) {
     draw_board_panel("song_select/box/bar_genre_back.png", b, alpha);
-    sel_text_fit(x, y, 42, 860, white_a(alpha), 1, "返回");
+    sel_text_fit(x, y, 42, 860, white_a(alpha), 1, trc(BACK_TITLE));
     return;
   }
-  const char *title = RANDOM_TITLE, *line = NULL;
+  const char *title = tr(RANDOM_TITLE), *line = NULL;
   char text[256];
   if (b->kind == WHEEL_RANDOM) {
     draw_board_panel("song_select/box/bar_random.png", b, alpha);
@@ -4061,7 +4073,7 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
     if (intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 860, white_a(intro * alpha), 1, text);
   } else {
     if (b->kind == WHEEL_SEARCH) {
-      title = SEARCH_TITLE;
+      title = tr(SEARCH_TITLE);
       search_line(g, b->folder >= 0 ? b->folder : g->searching ? g->search_scope : -1, text);
       line = text;
     } else {
@@ -4084,7 +4096,7 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
     }
   }
   sel_text_fit(x, y - 94.0f * open, 42, 860, white_a(alpha), 1, title);
-  if (line && intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 860, white_a(intro * alpha), 1, line);
+  if (line && intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 790, white_a(intro * alpha), 1, line);
 }
 
 // BoardBalloons: how many songs a folder holds, who charted a song, on the open board's top edge.
@@ -4093,10 +4105,10 @@ static void draw_board_balloon(const OtpvGame* g, const WheelBoard* b) {
   char text[160];
   float alpha = (float)b->alpha;
   if (b->kind == WHEEL_SONG && g->songs[b->song].maker[0]) {
-    snprintf(text, sizeof text, "谱师：%s", g->songs[b->song].maker);
+    snprintf(text, sizeof text, tr("谱师：%s"), g->songs[b->song].maker);
     alpha *= lumen_sample(&otpv_sb_info_a, (float)b->frame, 0.0f);
   } else if (b->kind == WHEEL_FOLDER && wheel_folder_songs(&g->wheel, b->folder) > 0) {
-    snprintf(text, sizeof text, "全 %d 曲", wheel_folder_songs(&g->wheel, b->folder));
+    snprintf(text, sizeof text, tr("全 %d 曲"), wheel_folder_songs(&g->wheel, b->folder));
     alpha *= lumen_sample(&otpv_fb_intro_a, (float)b->frame, 0.0f);
   } else {
     return;
@@ -4141,10 +4153,11 @@ static void draw_best_score(const OtpvGame* g) {
   sel_nineslice("game/judge_counter/panel.png", x, y, 310, 300, 24, 64, 64, WHITE);
   cel_uv("game/lane/lane_difficulty.png", 0, (float)c->course_id * 96.0f, 132, 96, x + 10, y + 12, 64, 48, WHITE);
   sel_nineslice("game/judge_counter/bar.png", x + 76, y + 18, 216, 34, 17, 68, 34, WHITE);
-  sel_text_c(x + 184, y + 35, 28, WHITE, 1, "个人最佳");
+  sel_text_fit(x + 184, y + 35, 28, 204, WHITE, 1, tr("个人最佳"));
   score_digits(c->best_score, x + 288, y + 81, 42, 0, WHITE);
   if (!c->has_counts) return;  // a record from before the counts were kept
-  static const char* const labels[4] = {"良", "可", "不可", "连打"};
+  static const char* const labels[4] = {"良", "可", "不可",  // lang: keep, as the panel beside the lane
+                                       NC_("panel", "连打")};
   const float k = 0.8806818f;  // JudgeCounterBestScore.prefab, at (0,106) in the panel
   for (int i = 0; i < 4; ++i) {
     const float cy = y + 106.0f + k * (35.0f + 45.0f * (float)i);
@@ -4161,7 +4174,7 @@ static void draw_ura_button(int shows_ura, float alpha) {
   gfx_round_rect(DSX(x), DSY(y), DSW(250), DSH(64), DSH(32), with_alpha(OTPV_RGB(0x1e, 0x16, 0x1a), alpha));
   gfx_round_rect(DSX(x + 5), DSY(y + 5), DSW(240), DSH(54), DSH(27),
                  with_alpha(shows_ura ? OTPV_RGB(0xe4, 0x2c, 0x8f) : OTPV_RGB(0x6c, 0x4a, 0xdc), alpha));
-  sel_text_fit(1390, 803, 29, 211.6f, white_a(alpha), 1, URA_NAMES[!!shows_ura]);
+  sel_text_fit(1390, 803, 29, 211.6f, white_a(alpha), 1, tr(URA_NAMES[!!shows_ura]));
 }
 
 static void draw_course_panel(const OtpvGame* g) {
@@ -4204,7 +4217,8 @@ static void draw_course_panel(const OtpvGame* g) {
 static void draw_search_summary(const OtpvGame* g) {
   char found[SEARCH_KEYWORD_BYTES + 60];
   if (!g->searching) return;
-  snprintf(found, sizeof found, "搜索结果：%d%s%s", g->found_count, g->query.keyword[0] ? "  ·  " : "", g->query.keyword);
+  const size_t n = (size_t)snprintf(found, sizeof found, tr("搜索结果：%d"), g->found_count);
+  if (g->query.keyword[0]) snprintf(found + n, sizeof found - n, "  ·  %s", g->query.keyword);
   const int two = g->search_status[0] != 0;
   sel_text_fit(1650, two ? 413 : 430, 28, 440, WHITE, 1, found);
   if (two) sel_text_fit(1650, 447, 28, 440, WHITE, 1, g->search_status);
@@ -4235,7 +4249,7 @@ static void render_select(const OtpvGame* g) {
   draw_best_score(g);
   if (g->auto_play && g->select_phase == 1) dtex_r("song_select/modifier/mod_auto.png", 384, 936, 40, 40);
   if (g->practice_mode)  // SongSelectView.ShowPlayMode
-    text_draw_spaced(DSX(960), DSY(48), 20, 1, WHITE, 1, "练习模式");
+    text_draw_spaced(DSX(960), DSY(48), 20, 1, WHITE, 1, tr("练习模式"));
   if (g->select_phase == 1 && !g->search.open) draw_search_summary(g);
   {
     // Where upstream has ControlGuide, and CourseGuideView once the course panel takes the buttons.
@@ -4283,13 +4297,13 @@ static void draw_entry_credit(float alpha, float frame, float flash) {
   const float message = lumen_sample(&otpv_credit_text_a, frame, 1);
   // 2P's row is not there: the Vita is one player's.
   const float y = 504.0f;
-  static const char label[] = "单人游玩", START[] = "开始游戏！";
+  const char *label = tr("单人游玩"), *start = tr("开始游戏！");
   sel_tex("entry/side_select/credit_pill.png", 380, y - 100, 1160, 200, white_a(alpha));
   const float w = sel_text_width(56, label);
   sel_text_c(517 + w * 0.5f, y, 56, with_alpha(OTPV_RGB(0, 0, 0), alpha), 0, label);
-  hint_text(HINT_CIRCLE_LARGE, 1150, y, 56, white_a(alpha * message), 1, START);
+  hint_text(HINT_CIRCLE_LARGE, 1150, y, 56, white_a(alpha * message), 1, start);
   // credit_row's text_message_instance_2, lit from frame 65 to 94: the same message over itself.
-  if (frame >= 65.0f && frame < 95.0f) hint_text(HINT_CIRCLE_LARGE, 1150, y, 56, white_a(alpha * message), 1, START);
+  if (frame >= 65.0f && frame < 95.0f) hint_text(HINT_CIRCLE_LARGE, 1150, y, 56, white_a(alpha * message), 1, start);
   if (flash > 0.002f) sel_tex("entry/side_select/credit_flash.png", 380, y - 100, 1160, 200, white_a(alpha * flash));
 }
 
@@ -4300,18 +4314,18 @@ static float entry_board_open(float frame) {
 
 // EntryModeList.Show, EntryModeBoard.Draw
 static void entry_board_text(int i, const float at[2], float open, float info, float title) {
-  static const char* const TITLES[ENTRY_BOARDS] = {"演奏游戏", "自动演奏", "段位道场", "练习模式", "游戏设置"};
-  static const char* const INFO[ENTRY_BOARDS][3] = {{"自由选择喜欢的歌曲", "和难度来游玩！"},
-                                                    {"由 AUTO 示范演奏，", "成绩不会记录！"},
-                                                    {"连续演奏三首歌曲，", "努力达成所有课题！", "合格即可获得段位认定！"},
-                                                    {"选择小节和速度，", "可以反复练习！"},
-                                                    {"在这里可以更改", "游戏的设置！"}};
+  static const char* const TITLES[ENTRY_BOARDS] = {N_("演奏游戏"), N_("自动演奏"), N_("段位道场"), N_("练习模式"), N_("游戏设置")};
+  static const char* const INFO[ENTRY_BOARDS][3] = {{N_("自由选择喜欢的歌曲"), N_("和难度来游玩！")},
+                                                    {N_("由 AUTO 示范演奏，"), N_("成绩不会记录！")},
+                                                    {N_("连续演奏三首歌曲，"), N_("努力达成所有课题！"), N_("合格即可获得段位认定！")},
+                                                    {N_("选择小节和速度，"), N_("可以反复练习！")},
+                                                    {N_("在这里可以更改"), N_("游戏的设置！")}};
   const float cx = 960.0f + at[0];
   if (info > 0.001f) {
     const int lines = INFO[i][2] ? 3 : 2;
-    for (int k = 0; k < lines; ++k) sel_text_c(cx, 594.5f + 53 * ((float)k - (float)(lines - 1) * 0.5f) + at[1], 34, white_a(info), 1, INFO[i][k]);
+    for (int k = 0; k < lines; ++k) sel_text_c(cx, 594.5f + 53 * ((float)k - (float)(lines - 1) * 0.5f) + at[1], 34, white_a(info), 1, tr(INFO[i][k]));
   }
-  sel_text_c(cx, 539 - 101 * open + at[1], 72, white_a(title), 1, TITLES[i]);
+  sel_text_c(cx, 539 - 101 * open + at[1], 72, white_a(title), 1, tr(TITLES[i]));
 }
 
 static void draw_entry_boards(const OtpvGame* g) {
@@ -4384,7 +4398,7 @@ static void render_entry(const OtpvGame* g) {
   const float notice = g->expired_at < 0 ? 0 : (float)fmin(1, (8000 - (g->entry_ms - g->expired_at)) / 500);
   if (notice > 0) {
     gfx_rect(DSX(210), DSY(108), DSW(1500), DSH(84), with_alpha(OTPV_RGBA(0, 0, 0, 184), notice));
-    sel_text_fit(960, 150, 40, 1460, white_a(notice), 1, "1P 的 OurTaiko 登录已过期，请在加入时重新登录。");
+    sel_text_fit(960, 150, 40, 1460, white_a(notice), 1, tr("1P 的 OurTaiko 登录已过期，请在加入时重新登录。"));
   }
   if (!g->entry_joined) {
     draw_entry_credit(lumen_sample(&otpv_credit_fade_a, (float)fmin(15, 5 + g->entry_ms * 0.06), 1),
@@ -4460,8 +4474,9 @@ static void draw_judge_counter(const OtpvGame* g) {
   BAR(40.0f, 21.0f, 68.0f);
   {
     const float px = 26.0f * k * 0.5f;
-    text_draw_in(GFX_FONT_TITLE, DSX(x0 + 40 * k) - text_width_in(GFX_FONT_TITLE, px, "良率") * 0.5f, DSY(y0 + 21 * k),
-                 px, WHITE, 1, "良率");
+    const char rate[] = "良率";  // lang: keep, the panel is Japanese art
+    text_draw_in(GFX_FONT_TITLE, DSX(x0 + 40 * k) - text_width_in(GFX_FONT_TITLE, px, rate) * 0.5f, DSY(y0 + 21 * k),
+                 px, WHITE, 1, rate);
   }
   for (int i = 0; i < 4; ++i) {
     BAR(56.0f, row[i].cy, row[i].bar);
@@ -4485,7 +4500,8 @@ static void draw_practice_hud(const OtpvGame* g) {
   const float top = 588;
   sel_nineslice("game/judge_counter/panel.png", 0, top, 489, 492, 24, 64, 64, WHITE);
   sel_nineslice("game/judge_counter/bar.png", 25, top + 36, 150, 60, 17, 68, 34, WHITE);
-  text_draw_in(GFX_FONT_TITLE, DSX(100) - text_width_in(GFX_FONT_TITLE, 26, "良率") * 0.5f, DSY(top + 66), 26, WHITE, 1, "良率");
+  const char rate[] = "良率";  // lang: keep, the panel is Japanese art
+  text_draw_in(GFX_FONT_TITLE, DSX(100) - text_width_in(GFX_FONT_TITLE, 26, rate) * 0.5f, DSY(top + 66), 26, WHITE, 1, rate);
   draw_rate(total ? (int)((g->good * 2L + g->ok) * 500 / total) : 1000, 465, top + 66, 72);
   for (int i = 0; i < 4; ++i) {
     const float cy = top + row[i].y + 30;
@@ -4500,7 +4516,7 @@ static void draw_practice_hud(const OtpvGame* g) {
   char text[2][32];
   snprintf(text[0], sizeof text[0], "%d.%d×", at->speed / 10, at->speed % 10);
   snprintf(text[1], sizeof text[1], "%d / %d", (g->paused ? at->measure : practice_measure_of(at, g->song_ms)) + 1, at->count);
-  const char* const words[4] = {"曲テンポ", text[0], "小節", text[1]};
+  const char* const words[4] = {"曲テンポ", text[0], "小節", text[1]};  // lang: keep, Play.Practice.unity has no other
   float x = 14;
   for (int i = 0; i < 4; ++i) {  // HorizontalLayoutGroup
     text_draw_in(GFX_FONT_TITLE, DSX(x), DSY(564), 16, WHITE, 1, words[i]);
@@ -6069,14 +6085,14 @@ static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, flo
     const float f = OTPV_HS_START + (float)((q->now - q->high_score_ms) * 0.06);
     const float y = lumen_sample(&otpv_hs_ty, f, 0), a = lumen_sample(&otpv_hs_a, f, 1) * alpha;
     sel_tex("result/score/high_score.png", 64 + ox, 266 + y, 448, 64, white_a(a));
-    sel_text_c(218.4f + ox, 292.6f + y, 24, white_a(a), 1, "最高分更新！");
+    sel_text_fit(218.4f + ox, 292.6f + y, 24, 230, white_a(a), 1, tr("最高分更新！"));
     result_digits("result/score/high_score_num.png", 0, 10, g->res_high_diff, 457 + ox, 296 + y, 16, 20, 14, 1, a);
   }
 
   draw_rank_anim(g, ox, alpha);
   draw_result_crown(g, ox, alpha);
   if (q->message_done) {  // result_msg: half size to an overshoot, settled at 150 ms
-    static const char* const TEXTS[4][2] = {{"再加把劲", "咚!"}, {"好可惜咚", NULL}, {"节奏很棒咚", NULL}, {"做得好咚！", NULL}};
+    static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
     const int message = result_message(g);
     const float f = OTPV_MSG_START + (float)((q->now - q->message_ms) * 0.06);
     const float s = lumen_sample(&otpv_msg_sx, f, 1), a = lumen_sample(&otpv_msg_a, f, 1) * alpha;
@@ -6085,7 +6101,7 @@ static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, flo
     result_sprite(path, 0, 1, 670 + ox, 796, 520, 340, s, a);
     const float line = TEXTS[message][1] ? 52 * RESULT_LINE_EM * s : 0;
     for (int i = 0; i < 2 && TEXTS[message][i]; ++i)
-      sel_text_c(670 + ox, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, TEXTS[message][i]);
+      sel_text_c(670 + ox, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(TEXTS[message][i]));
   }
   draw_result_soul_gauge(g, ox, alpha);
   player_tag(g, 2 + ox, 922, alpha);
@@ -6141,9 +6157,9 @@ static int draw_timing_histogram(float x, float y, float w, float h, const float
 // TimingCalibration's two buttons and what there is to say about them.
 static void draw_calibration(const OtpvGame* g, float ox, float alpha) {
   const TimingCalibration* c = &g->calibration;
-  static const char* const TITLES[2] = {"调整 A（音频偏移）", "调整 B（判定偏移）"};
+  static const char* const TITLES[2] = {N_("调整 A（音频偏移）"), N_("调整 B（判定偏移）")};
   const int done[2] = {c->audio_applied, c->judge_applied};
-  char text[96];
+  char text[160], ms[24];
   for (int i = 0; i < 2; ++i) {
     const float cx = (i ? 692 : 272) + ox;
     const int can = calibration_can_apply(c, &g->settings, i);
@@ -6151,23 +6167,23 @@ static void draw_calibration(const OtpvGame* g, float ox, float alpha) {
     sel_vslice("song_select/box/bar_genre_back.png", cx - 192, 870, 384, 68, 22.4f, 140.8f, white_a(a));
     // The button is named only while it does something.
     if (can) hint_icon(i ? HINT_SQUARE : HINT_TRIANGLE, cx - 158, 904, alpha);
-    const float middle = can ? cx + 18 : cx, room = can ? 324 : 372;
-    sel_text_fit(middle, 891, 24, room, white_a(a), 1, TITLES[i]);
+    const float middle = can ? cx + 18 : cx, room = can ? 300 : 372;
+    sel_text_fit(middle, 891, 24, room, white_a(a), 1, tr(TITLES[i]));
     const int from = i ? c->played.judge_offset_ms : c->played.audio_offset_ms, to = calibration_recommended(c, i);
-    if (done[i]) snprintf(text, sizeof text, "已调整 · ");
-    else if (c->known) snprintf(text, sizeof text, from ? "%+d ms → " : "%d ms → ", from);
-    if (c->known) snprintf(text + strlen(text), sizeof text - strlen(text), to ? "%+d ms" : "%d ms", to);
+    snprintf(ms, sizeof ms, to ? "%+d ms" : "%d ms", to);
+    if (done[i]) snprintf(text, sizeof text, tr("已调整 · %s"), ms);
+    else snprintf(text, sizeof text, from ? "%+d ms → %s" : "%d ms → %s", from, ms);
     sel_text_fit(middle, 918, 23, room, white_a(a), 1, c->known ? text : "—");
   }
-  const char* status = "每次修正平均偏差的 ½ · 每项限本局一次";
-  if (g->calibration_failed[0] || g->calibration_failed[1]) status = "保存失败，请重试";
-  else if (g->auto_used) status = "自动演奏不提供偏移建议";
-  else if (!c->known) status = "暂无有效击打，无法推荐";
-  else if (!calibration_matches(c, &g->settings)) status = "偏移设置已变化，请重新游玩";
+  const char* status = tr("每次修正平均偏差的 ½ · 每项限本局一次");
+  if (g->calibration_failed[0] || g->calibration_failed[1]) status = tr("保存失败，请重试");
+  else if (g->auto_used) status = tr("自动演奏不提供偏移建议");
+  else if (!c->known) status = tr("暂无有效击打，无法推荐");
+  else if (!calibration_matches(c, &g->settings)) status = tr("偏移设置已变化，请重新游玩");
   else if (done[0] || done[1]) {
-    snprintf(text, sizeof text, "已保存 %s，下次游玩生效", done[0] && done[1] ? "A / B" : done[0] ? "A" : "B");
+    snprintf(text, sizeof text, tr("已保存 %s，下次游玩生效"), done[0] && done[1] ? "A / B" : done[0] ? "A" : "B");
     status = text;
-  } else if (!c->correction_ms) status = "平均偏差不足 1 ms，无需调整";
+  } else if (!c->correction_ms) status = tr("平均偏差不足 1 ms，无需调整");
   sel_text_fit(482 + ox, 952, 20, 824, with_alpha(OTPV_RGB(44, 37, 31), alpha), 0, status);
 }
 
@@ -6195,9 +6211,9 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
   result_box(482 + ox, 590, 884, 776, 30, ink);
   result_box(482 + ox, 590, 866, 758, 30 / 1.4736842f, cream);
   result_box(482 + ox, 255, 848, 70, 30 / 2.8f, with_alpha(OTPV_RGB(235, 77, 31), alpha));
-  sel_text_c(482 + ox, 255, 42, white_a(alpha), 1, "判定详情");
+  sel_text_c(482 + ox, 255, 42, white_a(alpha), 1, tr("判定详情"));
 
-  static const char* const CAPTIONS[3] = {"平均偏差", "标准差", "平均绝对偏差"};
+  static const char* const CAPTIONS[3] = {N_("平均偏差"), N_("标准差"), N_("平均绝对偏差")};
   char value[3][32] = {"—", "—", "—"}, text[128];
   if (n) {
     snprintf(value[0], sizeof value[0], fabs(mean) < 0.05 ? "0.0 ms" : "%+.1f ms", mean);
@@ -6205,13 +6221,13 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
     snprintf(value[2], sizeof value[2], "%.1f ms", absolute / n);
   }
   for (int i = 0; i < 3; ++i) {
-    sel_text_c(204 + 278 * (float)i + ox, 330, 28, ink, 0, CAPTIONS[i]);
+    sel_text_fit(204 + 278 * (float)i + ox, 330, 28, 270, ink, 0, tr(CAPTIONS[i]));
     sel_text_c(204 + 278 * (float)i + ox, 379, 40, ink, 0, value[i]);
   }
 
   const int top = draw_timing_histogram(135 + ox, 460, 744, 248, g->auto_used ? NULL : g->hit_offsets, n, mean,
                                         windows, range, alpha);
-  sel_text_c(112 + ox, 432, 24, ink, 0, "次数");
+  sel_text_c(112 + ox, 432, 24, ink, 0, tr("次数"));
   for (int i = 0; i <= 4; ++i) {
     snprintf(text, sizeof text, "%d", top * i / 4);
     sel_text_c(98 + ox, 708 - 62 * (float)i, 24, ink, 0, text);
@@ -6220,27 +6236,31 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
     snprintf(text, sizeof text, i ? "%+d" : "%d", i * 50);
     sel_text_c(507 + (float)(i * 50 * 372 / range) + ox, 732, 24, ink, 0, text);
   }
-  sel_text_c(507 + ox, 774, 25, ink, 0, "早 ← 偏差 ms → 晚    每格 5 ms");
+  sel_text_fit(507 + ox, 774, 25, 744, ink, 0, tr("早 ← 偏差 ms → 晚    每格 5 ms"));
   {
     static const struct { const char* s; uint32_t color; } RUNS[6] = {
-        {"底色：", OTPV_RGB(44, 37, 31)}, {"良", OTPV_RGB(0x9A, 0x77, 0x00)}, {" / ", OTPV_RGB(44, 37, 31)},
-        {"可", OTPV_RGB(0xB4, 0x53, 0x29)}, {" / ", OTPV_RGB(44, 37, 31)}, {"不可", OTPV_RGB(0x39, 0x75, 0xA0)}};
-    float widths[6], x = 317 + ox;
-    for (int i = 0; i < 6; ++i) x -= (widths[i] = sel_text_width(23, RUNS[i].s)) * 0.5f;
+        {N_("底色："), OTPV_RGB(44, 37, 31)}, {N_("良"), OTPV_RGB(0x9A, 0x77, 0x00)}, {" / ", OTPV_RGB(44, 37, 31)},
+        {N_("可"), OTPV_RGB(0xB4, 0x53, 0x29)}, {" / ", OTPV_RGB(44, 37, 31)}, {N_("不可"), OTPV_RGB(0x39, 0x75, 0xA0)}};
+    float widths[6], all = 0, size = 23;
+    for (int i = 0; i < 6; ++i) all += widths[i] = sel_text_width(size, tr(RUNS[i].s));
+    const float fit = all > 290 ? 290 / all : 1;  // between the axis' name and the other legend
+    float x = 317 + ox - all * fit * 0.5f;
+    size *= fit;
     for (int i = 0; i < 6; ++i) {
-      sel_text_c(x + widths[i] * 0.5f, 432, 23, with_alpha(RUNS[i].color, alpha), 0, RUNS[i].s);
+      widths[i] *= fit;
+      sel_text_c(x + widths[i] * 0.5f, 432, size, with_alpha(RUNS[i].color, alpha), 0, tr(RUNS[i].s));
       x += widths[i];
     }
   }
-  snprintf(text, sizeof text, "虚线：平均偏差%s", !n ? "" : mean < 0 ? " · 偏早" : mean > 0 ? " · 偏晚" : " · 居中");
-  sel_text_c(676 + ox, 432, 23, with_alpha(OTPV_RGB(133, 38, 135), alpha), 0, text);
-  snprintf(text, sizeof text, "有效击打 %d    漏打 %d%s", n, missed, g->played.judge_custom ? "    自定义判定 不计成绩" : "");
-  sel_text_c(482 + ox, 815, 28, ink, 0, text);
-  snprintf(text, sizeof text, "早 %d    晚 %d", early, late);
-  if (n > early + late) snprintf(text, sizeof text, "早 %d    晚 %d    零偏差 %d", early, late, n - early - late);
-  sel_text_c(482 + ox, 850, 28, ink, 0, text);
+  const char* legend = !n ? tr("虚线：平均偏差") : mean < 0 ? tr("虚线：平均偏差 · 偏早") : mean > 0 ? tr("虚线：平均偏差 · 偏晚") : tr("虚线：平均偏差 · 居中");
+  sel_text_fit(676 + ox, 432, 23, 368, with_alpha(OTPV_RGB(133, 38, 135), alpha), 0, legend);
+  snprintf(text, sizeof text, g->played.judge_custom ? tr("有效击打 %d    漏打 %d    自定义判定 不计成绩") : tr("有效击打 %d    漏打 %d"), n, missed);
+  sel_text_fit(482 + ox, 815, 28, 824, ink, 0, text);
+  if (n > early + late) snprintf(text, sizeof text, tr("早 %d    晚 %d    零偏差 %d"), early, late, n - early - late);
+  else snprintf(text, sizeof text, tr("早 %d    晚 %d"), early, late);
+  sel_text_fit(482 + ox, 850, 28, 824, ink, 0, text);
   if (!n)
-    sel_text_c(507 + ox, 584, 32, ink, 0, g->auto_used ? "自动演奏不统计手动偏差" : "暂无有效击打");
+    sel_text_c(507 + ox, 584, 32, ink, 0, g->auto_used ? tr("自动演奏不统计手动偏差") : tr("暂无有效击打"));
   draw_calibration(g, ox, alpha);
 }
 
@@ -6254,9 +6274,9 @@ static void draw_result_navigation(const OtpvGame* g, float ease) {
   result_box(marker, 1027, 140, 40, 20, OTPV_RGB(238, 82, 39));
   hint_icon(HINT_LEFT_SMALL, 398, 1027, 1);
   hint_icon(HINT_RIGHT_SMALL, 726, 1027, 1);
-  sel_text_c(489, 1027, 24, g->res_page ? ink : WHITE, 0, "成绩");
-  sel_text_c(635, 1027, 24, g->res_page ? WHITE : ink, 0, "判定详情");
-  hint_text(HINT_CIRCLE, 984, 1028, 30, WHITE, 1, g->res_seq.message_done ? "/ 点击屏幕  返回选曲" : "/ 点击屏幕  跳过演出");
+  sel_text_fit(489, 1027, 24, 128, g->res_page ? ink : WHITE, 0, tr("成绩"));
+  sel_text_fit(635, 1027, 24, 128, g->res_page ? WHITE : ink, 0, tr("判定详情"));
+  hint_text(HINT_CIRCLE, 984, 1028, 30, WHITE, 1, g->res_seq.message_done ? tr("/ 点击屏幕  返回选曲") : tr("/ 点击屏幕  跳过演出"));
 }
 
 static void render_result(const OtpvGame* g) {

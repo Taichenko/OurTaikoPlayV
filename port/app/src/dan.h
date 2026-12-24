@@ -76,7 +76,7 @@ int dan_insert(DanPages* pages, int server, const char* json, const OtpvSongEntr
 const char* dan_page_title(int page);
 // Six capital letters or digits, or 0.
 int dan_clean_code(const char* typed, char out[7]);
-// "初段"; "" for a rank there is none of.
+// "初段" in the interface's language; "" for a rank there is none of.
 const char* dan_rank_name(int rank);
 void dan_free_course(DanCourse* course);
 DanCourse* dan_copy_course(const DanCourse* course);

@@ -111,6 +111,10 @@ def suggestion(zh, upstream):
     return ["", "", "", " | ".join(f"{name}: {en} / {ja}" for name, en, ja in found)]
 
 
+def conversions(text):
+    return [c for c in CONVERSION.findall(text) if c != "%%"]  # takes nothing: ％ is a character in the others
+
+
 def check_rows(table):
     wrong = []
     upstream = read_upstream()
@@ -120,7 +124,7 @@ def check_rows(table):
             text = row[lang]
             if not text:
                 wrong.append(f"{row['where']}: no {lang}")
-            if CONVERSION.findall(text) != CONVERSION.findall(row["zh"]):
+            if conversions(text) != conversions(row["zh"]):
                 wrong.append(f"{row['where']}: other %-conversions in {lang}: {text}")
             if faces:
                 lost = [c for c in text if c != "\n" and (ord(c) > 0xFFFF or not faces[ord(c)] >> 2)]
