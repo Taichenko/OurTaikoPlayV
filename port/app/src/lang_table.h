@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 465
-static const char* const otpv_texts[465][3] = {
+#define OTPV_TEXTS 463
+static const char* const otpv_texts[463][3] = {
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d ％以上", "%d%% or more", "%d ％以上"},
     {"%s  ·  方向键调整，○ 确定，× 取消", "%s  ·  D-pad changes, ○ keeps, × cancels", "%s  ·  方向キーで変更、○ で決定、× で取り消し"},
@@ -432,8 +432,6 @@ static const char* const otpv_texts[465][3] = {
     {"返回选曲", "Back to Song Select", "曲えらびにもどる"},
     {"还原", "Undo", "もどす"},
     {"这张谱怎么样？", "How was this chart?", "この譜面はどうだった？"},
-    {"连按切换表谱面", "Repeat for Extreme", "連打で表へ"},
-    {"连按切换里谱面", "Repeat for Ura", "連打で裏へ"},
     {"连接 OurTaikoNET 时使用的地址，「自动」会按所在地区选择。当前使用：%s", "The address OurTaikoNET is reached at. Automatic goes by your region. In use: %s.", "OurTaikoNET への接続先です。「自動」は地域に合わせて選びます。使用中：%s"},
     {"连续演奏三首歌曲，", "Play three songs in a row", "３曲連続して演奏しながら、"},
     {"退出 1P 的登录，并把该账号从本机移除。", "Sign 1P out and take its account off this device.", "1P をログアウトし、アカウントをこのデバイスから削除します。"},

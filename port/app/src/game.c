@@ -1362,7 +1362,6 @@ static void focus_course(OtpvGame* g, int id) {
 // lowest; Back before any was.
 static void new_course_cursor(OtpvGame* g) {
   const OtpvSongEntry* s = &g->songs[g->sel_song];
-  g->diff_ura_presses = 0;
   g->diff_ura = course_index(s, 4) >= 0 && (g->diff_ura || course_index(s, 3) < 0);
   const int desired = g->last_course > 3 ? 3 : g->last_course;
   int pick = -2;
@@ -1388,13 +1387,70 @@ static void new_course_cursor(OtpvGame* g) {
   focus_course(g, pick);
 }
 
-static int toggle_ura_course(OtpvGame* g) {
+static int has_ura_switch(const OtpvGame* g) {
   const OtpvSongEntry* s = &g->songs[g->sel_song];
-  if (course_index(s, 3) < 0 || course_index(s, 4) < 0) return 0;
-  g->diff_ura_presses = 0;
+  return course_index(s, 3) >= 0 && course_index(s, 4) >= 0;
+}
+
+// SongSelectScene.UraChangeMs and UraSwapMs: the shared column's flip, and when the card behind it changes.
+#define URA_CHANGE_MS 1500.0
+#define URA_SWAP_MS 450.0
+static const OtpvCells* ura_flip(int to_ura) { return to_ura ? &otpv_ura_to_ura : &otpv_ura_to_oni; }
+static int cell_sheet(const OtpvCells* book, int frame) { return book->order[frame] / (book->columns * book->rows); }
+
+// The flip's cells are 10 MB each way. Two sheets of either wait while the courses are chosen from; the others are read
+// while it runs, two ahead of the one shown, and go once they have been.
+enum { URA_SHEETS_KEPT = 2 };
+static int want_ura_sheet(const OtpvCells* book, int sheet) {
+  char path[80];
+  snprintf(path, sizeof path, book->sheets, sheet);
+  return skin_want(path);
+}
+
+static void drop_ura_sheets(const OtpvCells* book, int from, int to) {
+  char path[80];
+  for (int i = from < URA_SHEETS_KEPT ? URA_SHEETS_KEPT : from; i < to; ++i) {
+    snprintf(path, sizeof path, book->sheets, i);
+    skin_evict(path);
+  }
+}
+
+static void end_ura_flip(OtpvGame* g) {
+  const OtpvCells* book = ura_flip(g->diff_ura);
+  if (g->diff_ura_frame >= 0) drop_ura_sheets(book, 0, cell_sheet(book, book->frames - 1) + 1);
+  g->diff_ura_at = g->diff_ura_frame = -1;
+}
+
+static void run_ura_flip(OtpvGame* g, float dt_sec) {
+  if (g->select_phase == 1 || !has_ura_switch(g)) return;
+  if (g->diff_ura_at >= 0) {
+    const OtpvCells* book = ura_flip(g->diff_ura);
+    const double turn = g->sel_ms - g->diff_ura_at;
+    if (turn >= URA_CHANGE_MS) {
+      end_ura_flip(g);
+      return;
+    }
+    const int frame = (int)(turn / URA_CHANGE_MS * book->frames), sheet = cell_sheet(book, frame);
+    if (want_ura_sheet(book, sheet)) {
+      if (g->diff_ura_frame >= 0) drop_ura_sheets(book, cell_sheet(book, g->diff_ura_frame), sheet);
+      g->diff_ura_frame = frame;
+    } else g->diff_ura_at += dt_sec * 1000.0;  // it is late: the flip waits, not the game
+    const int last = cell_sheet(book, book->frames - 1);
+    for (int i = sheet + 1; i <= sheet + 2 && i <= last; ++i) want_ura_sheet(book, i);
+  }
+  if (g->select_phase == 2)
+    for (int i = 0; i < 2 * URA_SHEETS_KEPT; ++i)
+      if (!want_ura_sheet(ura_flip((i & 1) ^ !g->diff_ura), i >> 1)) return;
+}
+
+// 1: it flips. Not again before the card has changed, so that a hasty second press does not undo the first.
+static int toggle_ura_course(OtpvGame* g) {
+  if (!has_ura_switch(g) || (g->diff_ura_at >= 0 && g->sel_ms - g->diff_ura_at < URA_SWAP_MS)) return 0;
+  end_ura_flip(g);
   g->diff_ura = !g->diff_ura;
   focus_course(g, g->diff_ura ? 4 : 3);
   g->diff_ura_at = g->sel_ms;
+  run_ura_flip(g, 0);
   emit(g, OTPV_ACT_SFX_URA_SWITCH, NULL, 0, NULL, 0, 0, 0, 0);
   return 1;
 }
@@ -1408,10 +1464,8 @@ static void course_left(OtpvGame* g) {
 }
 
 static void course_right(OtpvGame* g) {
-  const OtpvSongEntry* s = &g->songs[g->sel_song];
-  if (g->diff_focus >= 3 && course_index(s, 3) >= 0 && course_index(s, 4) >= 0) {
-    // every tenth right press on the shared column flips it
-    if (++g->diff_ura_presses >= 10) toggle_ura_course(g);
+  if (g->diff_focus >= 3 && has_ura_switch(g)) {  // upstream flips the shared column on the tenth press
+    toggle_ura_course(g);
     return;
   }
   if (g->diff_focus == -2) { focus_course(g, -1); return; }
@@ -1521,7 +1575,7 @@ static void enter_select(OtpvGame* g, int song) {
   g->diff_ura = 0;
   g->preview_of = -1;
   g->wheel.shown = 0;
-  g->diff_ura_at = -1;
+  g->diff_ura_at = g->diff_ura_frame = -1;
   g->jacket_song = g->jacket_shown = -1;
   g->jacket_alpha = g->table_alpha = 0;
   g->table_folder = g->best_song = -1;
@@ -1650,8 +1704,8 @@ void reset_options(OtpvGame* g) {
 static void enter_courses(OtpvGame* g) {
   reset_options(g);
   g->sel_song = wheel_focus(&g->wheel)->song;
+  end_ura_flip(g);
   new_course_cursor(g);
-  g->diff_ura_at = -1;
   g->select_phase = 2;
   wheel_enter_courses(&g->wheel, g->sel_ms);
 }
@@ -1986,7 +2040,7 @@ static void animate_select(OtpvGame* g, float dt_sec);
 static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   g->sel_ms += dt_sec * 1000.0;
   run_options(g, dt_sec);
-  if (g->diff_ura_at >= 0 && g->sel_ms - g->diff_ura_at >= 1500.0) g->diff_ura_at = -1;
+  run_ura_flip(g, dt_sec);
   if (g->search.open) {
     g->search.shown_sec += dt_sec;
     search_act(g, search_panel_input(&g->search, pressed));
@@ -3451,7 +3505,7 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   const OtpvSongEntry* s = &g->songs[g->sel_song];
-  if (course_index(s, 3) >= 0 && course_index(s, 4) >= 0 && abs(x - 1390) < 125 && abs(y - 803) < 32) {
+  if (has_ura_switch(g) && abs(x - 1390) < 125 && abs(y - 803) < 32) {
     toggle_ura_course(g);
     return;
   }
@@ -3807,8 +3861,10 @@ static void draw_score_table(const OtpvGame* g) {
 
 // One frame of a flip-book whose picture has its top left at (x, y).
 static void draw_cell(const OtpvCells* book, int frame, float x, float y, float alpha) {
-  const int k = book->order[frame];
-  dtex_uv(book->sheet, (float)(k % book->columns) * book->pitch_x + 1, (float)(k / book->columns) * book->pitch_y + 1,
+  const int k = book->order[frame] % (book->columns * book->rows);
+  char path[80];
+  snprintf(path, sizeof path, book->sheets, cell_sheet(book, frame));
+  dtex_uv(path, (float)(k % book->columns) * book->pitch_x + 1, (float)(k / book->columns) * book->pitch_y + 1,
           book->cell_w, book->cell_h, x + book->x, y + book->y, book->w, book->h, white_a(alpha));
 }
 
@@ -4189,10 +4245,8 @@ static void draw_course_panel(const OtpvGame* g) {
   }
   snprintf(path, sizeof path, "song_select/diff_select/difficulty_back/%d.png", wheel_focus(&g->wheel)->genre);
   sel_tex(path, 324, 48, 1272, 784, tint);
-  // the flip of the shared column: 90 cells in 1500 ms, the card behind them changing at 450
-  const double turn = g->diff_ura_at < 0 ? -1 : g->sel_ms - g->diff_ura_at;
-  const int turning = turn >= 0;
-  const int shows_ura = turning && turn < 450 ? !g->diff_ura : g->diff_ura;
+  const int turning = g->diff_ura_at >= 0 && g->diff_ura_frame >= 0;
+  const int shows_ura = g->diff_ura_at >= 0 && g->sel_ms - g->diff_ura_at < URA_SWAP_MS ? !g->diff_ura : g->diff_ura;
   const float x = column >= 0 ? 745.0f + 215.0f * (float)column : column == -1 ? 572.0f : 440.0f;
   const int hidden = column == 3 && turning;
   if (column < 0) sel_tex("song_select/yellow_box/s_crown_clear.png", x - 84, 378, 168, 168, tint);
@@ -4202,14 +4256,11 @@ static void draw_course_panel(const OtpvGame* g) {
   if (column >= 0 && !hidden) sel_tex("song_select/diff_select/difficulty_select_bar.png", x - 124, 379, 248, 408, tint);
   for (int i = 0; i < 4; ++i)
     draw_course_card(s, i == 3 && shows_ura ? 4 : i, 745.0f + 215.0f * (float)i, i == 3 && turning, fade);
-  if (turning) {
-    const int cell = (int)(turn / 1500.0 * 90.0);
-    draw_cell(g->diff_ura ? &otpv_ura_to_ura : &otpv_ura_to_oni, cell > 89 ? 89 : cell, 1220, 373, fade);
-  }
+  if (turning) draw_cell(ura_flip(g->diff_ura), g->diff_ura_frame, 1220, 373, fade);
   sel_text_fit(960, 178, 48, 1000, tint, 1, s->title);
   sel_text_fit(960, 242, 30, 1000, tint, 1, visible_subtitle(s->subtitle));
   if (!hidden) sel_tex("song_select/diff_select/1p_balloon.png", x - 62, 308, 124, 124, tint);
-  if (course_index(s, 3) >= 0 && course_index(s, 4) >= 0 && !g->option_open) draw_ura_button(g->diff_ura, fade);
+  if (has_ura_switch(g) && !g->option_open) draw_ura_button(g->diff_ura, fade);
 }
 
 // SongSearchView.RefreshSummary: only while a search is on.

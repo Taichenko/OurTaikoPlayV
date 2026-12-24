@@ -1,0 +1,42 @@
+# The courses, and the column Oni and Ura share: one press flips it, and no frame of that may read a picture (OTPV_SLOW pictures=0).
+1 until 0 3000
+500ms note at_entry
+1 press circle
+700ms note at_login
+1 press left
+700ms note at_login_guest
+1 press circle
+2000ms note at_modes
+1 press circle
+1 until 1 3000
+700ms note at_select_root
+1 press circle
+1000ms press right
+300ms press right
+300ms press right
+1500ms note at_select
+1 press circle
+1000ms press right
+200ms press right
+200ms press right
+200ms press right
+200ms press right
+400ms note at_course
+1000ms note flips
+300ms press right
+150ms shot ura_there_a
+250ms shot ura_there_b
+200ms shot ura_there_c
+2000ms note over 1
+300ms press right
+150ms shot ura_back_a
+250ms shot ura_back_b
+200ms shot ura_back_c
+2000ms note over 2
+300ms press right
+150ms shot ura_again_a
+250ms shot ura_again_b
+200ms shot ura_again_c
+2000ms note over 3
+1 press left
+500ms quit

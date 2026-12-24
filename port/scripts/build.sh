@@ -34,7 +34,7 @@ python=$build/venv/bin/python
 export PATH=$VITASDK/bin:$build/venv/bin:$PATH
 
 stale=0
-for f in skin/don/don3d.bin skin/global/rainbow_transition/stars.png skin/select/ura_to_ura.png \
+for f in skin/don/don3d.bin skin/global/rainbow_transition/stars.png \
   skin/global/overlay/touch_drum.png fonts/faces.bin; do
   [[ -f $OTPV_ASSETS/$f ]] || stale=1
 done
@@ -44,8 +44,9 @@ if [[ ${1:-} == --assets ]] || ((stale)); then
     --stage "$game/Resources/Stage" --fonts "$build/fonts" --out "$OTPV_ASSETS"
   "$python" "$root/port/tools/curtain_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
   "$python" "$root/port/tools/don_bake.py"
-  "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
 fi
+[[ $OTPV_ASSETS/skin/select/ura_to_oni/0.png -nt $root/port/tools/select_bake.py ]] ||
+  "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
 [[ $OTPV_ASSETS/skin/hints/buttons.png -nt $root/port/tools/hint_icons.py ]] ||
   "$python" "$root/port/tools/hint_icons.py" --out "$OTPV_ASSETS"
 poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.json
@@ -53,7 +54,7 @@ poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.jso
   "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
 mkdir -p "$OTPV_ASSETS/skin/pad" && cp "$root/port/app/assets/pad/pad.png" "$OTPV_ASSETS/skin/pad/"
 # What an earlier build staged and nothing shows any more.
-rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/guide_{ka,don}.png
+rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/{guide_ka,guide_don,ura_to_ura,ura_to_oni}.png
 
 # The nameplates are the site's, not the game's: without a network the build goes on with what it has, or without.
 if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/plate/nameplate-set.json ]]; then

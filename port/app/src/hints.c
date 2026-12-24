@@ -70,8 +70,8 @@ int hints_courses(const OtpvGame* g, Hint out[HINTS_MAX]) {
   n = add(out, n, HINT_CIRCLE, HINT_NONE, tr(DOES[g->diff_focus == -2 ? 0 : g->diff_focus == -1 ? 1 : 2]));
   among(&out[n - 1], DOES, 3);
   n = add(out, n, HINT_CROSS, HINT_NONE, tr("返回"));
-  if (g->diff_focus >= 3 && has_course(g, 3) && has_course(g, 4))  // course_right: the tenth press turns the column
-    n = add(out, n, HINT_RIGHT, HINT_NONE, g->diff_ura ? tr("连按切换表谱面") : tr("连按切换里谱面"));
+  if (g->diff_focus >= 3 && has_course(g, 3) && has_course(g, 4))  // course_right
+    n = add(out, n, HINT_RIGHT, HINT_NONE, g->diff_ura ? tr("切换到表谱面") : tr("切换到里谱面"));
   return add_auto(g, out, n);
 }
 

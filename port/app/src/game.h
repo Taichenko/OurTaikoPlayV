@@ -313,8 +313,8 @@ typedef struct {
   // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
   int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
   int diff_ura;          // the shared column shows Ura
-  int diff_ura_presses;  // right presses on Oni/Ura column (10 flips)
   double diff_ura_at;    // sel_ms of the last flip, -1 when it is over
+  int diff_ura_frame;    // of the flip, -1 before its first picture is there
   int last_course;       // SceneSwitcher.LastDifficulty: the course last decided on, -1 for none
   int option_open;       // until it has slid out
   int option_closing;

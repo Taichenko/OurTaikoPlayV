@@ -553,13 +553,13 @@ int main(int argc, char** argv) {
     game.sel_ms = now;
   }
   if (game.diff_focus == 3) {
-    for (int k = 0; k < 10; ++k) press(OTPV_BTN_RIGHT);
+    press(OTPV_BTN_RIGHT);
     if (game.diff_ura_at >= 0) {
       run(20);
       shot("ura_change.png");
       run(75);
       shot("select_ura.png");
-      for (int k = 0; k < 10; ++k) press(OTPV_BTN_RIGHT);
+      press(OTPV_BTN_RIGHT);
       run(95);
     }
   }
