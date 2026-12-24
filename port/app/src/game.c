@@ -1269,6 +1269,7 @@ void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, cons
 void game_init_title(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
                      OtpvCallbacks cb, void (*also)(void)) {
   begin_game(g, songs_dir, scores_path, settings_path, cb);
+  enter_entry(g);  // as it will be, for draw_entry_ahead
   title_begin(g, also);
 }
 
@@ -3332,7 +3333,8 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
                  uint32_t pressed) {
   if (title_opened(g)) {  // until then another thread is at online_start
     read_preferences(g);
-    plate_update(dt_sec, g->screen);
+    // Beginning with a plate takes a while, which a page that fades does not have.
+    if (g->screen != OTPV_SCREEN_TITLE || title_still(g->title.ms)) plate_update(dt_sec, g->screen);
   }
   if (dt_sec > 0.05f) dt_sec = 0.05f;
   update_screen(g, dt_sec, external_song_ms, use_external_clock, pressed);
@@ -5722,6 +5724,7 @@ static float st_poly(float f, const float* keys, int count) {
   return keys[(count - 1) * 2 + 1];
 }
 
+static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen);
 static void render_loading(const OtpvGame* g) {
   // The closing half runs over song select; frame 55 stays while the song loads.
   if (!curtain_covers(g->loading_timer, 0)) {
@@ -6262,7 +6265,7 @@ static void render_result(const OtpvGame* g) {
 
 // The characters of what comes up at the press of a button. Under the shut cover or curtain, where nobody
 // sees them made: a panel's take tens of milliseconds, which its fade would lose.
-void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen) {
+static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen) {
   text_only_asked(1);
   if (screen == OTPV_SCREEN_ENTRY) {
     static LoginPanel login;
@@ -6283,6 +6286,7 @@ void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen) {
       card.fade_sec = 1;
       page_card_draw(&card);
     }
+    draw_entry_credit(1, 5, 0);  // it fades in
     for (int focus = 0; focus < ENTRY_BOARDS; ++focus)
       for (int i = 0; i < ENTRY_BOARDS; ++i)
         for (int moving = 1; moving >= 0; --moving) {
@@ -6321,6 +6325,13 @@ void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen) {
       pause_menu_draw(&menu);
     }
   }
+  text_only_asked(0);
+}
+
+void draw_entry_ahead(const OtpvGame* g) {
+  draw_ahead_of_time(g, OTPV_SCREEN_ENTRY);
+  text_only_asked(1);
+  render_entry(g);
   text_only_asked(0);
 }
 

@@ -73,6 +73,8 @@ void title_begin(OtpvGame* g, void (*also)(void)) {
   g->screen = OTPV_SCREEN_TITLE;
   memset(&g->title, 0, sizeof g->title);
   expect_screen(OTPV_SCREEN_TITLE);
+  skin_want(PEOPLE);  // first; and Entry's are asked for before anything moves
+  expect_screen(OTPV_SCREEN_ENTRY);
   s_opening.game = g;
   s_opening.also = also;
   s_opening.through = 0;
@@ -97,7 +99,6 @@ static void prepare(OtpvGame* g) {
   TitleScreen* t = &g->title;
   if (t->step == TITLE_TEXTS) {  // title_draw has asked for the pages'
     if (t->ms < 100 || !skin_want(PEOPLE)) return;
-    expect_screen(OTPV_SCREEN_ENTRY);
     ++t->step;
   } else if (!title_still(t->ms)) {
     return;
@@ -112,7 +113,10 @@ static void prepare(OtpvGame* g) {
   } else if (t->step == TITLE_AHEAD) {  // title_draw has asked for Entry's
     ++t->step;
   } else if (t->step == TITLE_DON) {
-    if (g->settings.chara_3d) don3d_ready();
+    if (g->settings.chara_3d) {  // its textures, and once what only its first picture costs
+      don3d_place_still();
+      don3d_prepare();
+    }
     ++t->step;
   }
 }
@@ -129,8 +133,15 @@ static void tell(TitleScreen* t, int ready, int online, const char* activity) {
   t->told_ms = t->ms;
 }
 
+// The card fades in from the first frame on: its characters are made before, on the thread.
+static int card_ahead(void) { return text_ahead_in(GFX_FONT_UI, DSH(44), 0, "Presented by") & text_ahead_in(GFX_FONT_UI, DSH(150), 0, "OurTaiko"); }
+
 void title_update(OtpvGame* g, float dt_sec) {
   TitleScreen* t = &g->title;
+  if (t->ms == 0 && t->held_ms < 500 && !card_ahead()) {
+    t->held_ms += dt_sec * 1000.0;
+    return;
+  }
   t->ms += dt_sec * 1000.0;
   if (t->left) return;
   if (!t->announced && t->ms >= TITLE_ANNOUNCE_MS) {
@@ -193,12 +204,12 @@ void title_draw(const OtpvGame* g) {
     for (int page = 0; page < TITLE_PAGES; ++page) draw_page(page, 1);
     text_only_asked(0);
   } else if (t->step == TITLE_AHEAD && title_still(t->ms)) {
-    draw_ahead_of_time(g, OTPV_SCREEN_ENTRY);
+    draw_entry_ahead(g);
   }
   gfx_rect(0, 0, 960, 544, OTPV_RGB(0, 0, 0));
   for (int page = 0; page < TITLE_PAGES; ++page) {
     const float alpha = title_page_alpha(page, t->ms);
     if (alpha > 0) draw_page(page, alpha);
   }
-  line(960, 951, 30, 0, PROGRESS, t->progress);
+  if (text_ahead_in(GFX_FONT_UI, DSH(30), 0, t->progress)) line(960, 951, 30, 0, PROGRESS, t->progress);
 }
