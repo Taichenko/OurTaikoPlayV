@@ -7,6 +7,7 @@
 
 #include "game.h"
 #include "keyscheme.h"
+#include "lang.h"
 
 static const struct {
   const char* name;
@@ -30,6 +31,7 @@ static const struct {
     FIELD(chara_3d, 0, 1, 1),
     FIELD(picture, 0, 1, 1),
     FIELD(lyrics, 0, 1, 1),
+    FIELD(language, LANG_EN, LANG_SYSTEM, LANG_SYSTEM),
     NAMED("volume_master", volume[VOLUME_MASTER], 0, 200, 100),
     NAMED("volume_bgm", volume[VOLUME_BGM], 0, 200, 100),
     NAMED("volume_track", volume[VOLUME_TRACK], 0, 200, 100),

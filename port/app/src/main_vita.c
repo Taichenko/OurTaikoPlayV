@@ -16,6 +16,7 @@
 #include "game_parts.h"
 #include "gfx.h"
 #include "keyboard_vita.h"
+#include "lang.h"
 #include "log_vita.h"
 #include "online.h"
 #include "skin.h"
@@ -183,6 +184,7 @@ int main(void) {
   log_line("OurTaikoPlayV " OTPV_VERSION ", clocks %d/%d/%d/%d", scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
            scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 
+  lang_set_system(lang_of_console(keyboard_init()));
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
   touch_start();
   skin_set_root("app0:/data/skin");

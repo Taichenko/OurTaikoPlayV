@@ -103,6 +103,7 @@ add_executable(${PROJECT_NAME}
   src/search.c
   src/settings.c
   src/keyscheme.c
+  src/lang.c
   src/stick.c
   src/settings_overlay.c
   src/pad_diagram.c
