@@ -155,12 +155,12 @@ std::string trimmed(const std::string& s) {
 // OnlineManager.GenreFrame: the board and backdrop a genre wears.
 int genre_frame(const std::string& genre) {
   static const struct { const char* name; int frame; } known[] = {
-      {"j-pop", 1}, {"pop", 1}, {"ポップス", 1}, {"anime", 2}, {"アニメ", 2},
-      {"game", 3}, {"game music", 3}, {"ゲームミュージック", 3},
-      {"namco", 4}, {"namco original", 4}, {"ナムコオリジナル", 4},
-      {"classical", 5}, {"classic", 5}, {"クラシック", 5},
-      {"variety", 6}, {"バラエティー", 6}, {"バラエティ", 6},
-      {"children", 7}, {"どうよう", 7}, {"vocaloid", 8}, {"ボーカロイド", 8},
+      {"j-pop", 1}, {"pop", 1}, {"ポップス", 1}, {"anime", 2}, {"アニメ", 2},  // lang: keep
+      {"game", 3}, {"game music", 3}, {"ゲームミュージック", 3},  // lang: keep
+      {"namco", 4}, {"namco original", 4}, {"ナムコオリジナル", 4},  // lang: keep
+      {"classical", 5}, {"classic", 5}, {"クラシック", 5},  // lang: keep
+      {"variety", 6}, {"バラエティー", 6}, {"バラエティ", 6},  // lang: keep
+      {"children", 7}, {"どうよう", 7}, {"vocaloid", 8}, {"ボーカロイド", 8},  // lang: keep
   };
   const std::string g = lower(trimmed(genre));
   for (const auto& k : known)
@@ -201,10 +201,34 @@ bool file_exists(const char* path) {
   return true;
 }
 
+// As copy_str, without half a character at the end.
+void copy_text(char* dst, size_t cap, const std::string& src) {
+  size_t n = std::min(cap - 1, src.size());
+  while (n < src.size() && n > 0 && ((unsigned char)src[n] & 0xC0) == 0x80) --n;
+  std::memcpy(dst, src.data(), n);
+  dst[n] = '\0';
+}
+
+// SongInfo.TitleLanguage: a header's ending as a language of the interface, -1 for another one.
+int title_language(const std::string& ending) {
+  static const struct { const char* ending; Lang lang; } known[] = {
+      {"en", LANG_EN}, {"ja", LANG_JA}, {"jp", LANG_JA}, {"zh", LANG_ZH}, {"cn", LANG_ZH}, {"zh_cn", LANG_ZH}, {"zh-cn", LANG_ZH},
+  };
+  for (const auto& k : known)
+    if (ending == k.ending) return k.lang;
+  return -1;
+}
+
+const char* kept_text(const std::string& text) {
+  char* kept = (char*)std::malloc(text.size() + 1);
+  if (kept) std::memcpy(kept, text.c_str(), text.size() + 1);
+  return kept;
+}
+
 // SongSearchQuery.MatchesLocal: the values of the TITLE*, SUBTITLE* and MAKER headers. For
-// songlib_free_search.
-const char* search_text(const std::string& text) {
-  std::string found;
+// songlib_free_search. SongInfo.Read has the song's names from the same headers.
+void read_names(const std::string& text, const std::string& title, const std::string& subtitle, OtpvSongEntry* e) {
+  std::string found, names[2][LANGUAGES];
   for (size_t at = 0; at < text.size();) {
     size_t end = text.find('\n', at);
     if (end == std::string::npos) end = text.size();
@@ -215,12 +239,15 @@ const char* search_text(const std::string& text) {
     if (colon == std::string::npos || line[0] == '#') continue;
     const std::string key = lower(trimmed(line.substr(0, colon)));
     if (key.compare(0, 5, "title") != 0 && key.compare(0, 8, "subtitle") != 0 && key != "maker") continue;
-    if (!found.empty()) found += '\n';
-    found += trimmed(line.substr(colon + 1));
+    std::string value = line.substr(colon + 1);
+    value = trimmed(value.substr(0, value.find("//")));
+    songlib_search_line(&found, value);
+    const int which = key[0] == 's', lang = key == "maker" ? -1 : title_language(key.substr(which ? 8 : 5));
+    if (lang >= 0) names[which][lang] = value;
   }
-  char* kept = (char*)std::malloc(found.size() + 1);
-  if (kept) std::memcpy(kept, found.c_str(), found.size() + 1);
-  return kept;
+  songlib_set_names(e, &found, 0, title, names[0]);
+  songlib_set_names(e, &found, 1, subtitle, names[1]);
+  e->search = kept_text(found);
 }
 
 bool fill_entry_from_text(const std::string& text, const char* tja_path, int builtin_idx,
@@ -237,7 +264,7 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
   e->bpm = r.song.bpm;
   e->offset_sec = r.song.offset_sec;
   e->builtin_idx = builtin_idx;
-  e->search = search_text(text);
+  read_names(text, r.song.title, r.song.subtitle, e);
   if (tja_path && *tja_path) {
     copy_str(e->tja_path, sizeof e->tja_path, tja_path);
     if (!r.song.wave.empty()) {
@@ -319,11 +346,11 @@ void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vecto
   std::sort(files->begin(), files->end());
 }
 
-// LocalSongScanner.ReadBoxDef: "#KEY:value" lines, the last of a key winning. The port's texts are
-// Simplified Chinese, so #TITLEZHHANS is its localized title.
+// LocalSongScanner.ReadBoxDef: "#KEY:value" lines, the last of a key winning. Its title in a language is in
+// #TITLEEN, #TITLEJA or #TITLEZH; the port has always read #TITLEZHHANS too.
 OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
-  std::string title, localized, genre, collection;
-  bool has_genre = false;
+  std::string title, names[LANGUAGES], zh_hans, genre, collection;
+  bool has_genre = false, named[LANGUAGES] = {};
   std::string text = read_text(path.c_str());
   for (size_t at = 0; at < text.size();) {
     size_t end = text.find('\n', at);
@@ -334,13 +361,20 @@ OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
     if (line.empty() || line[0] != '#' || colon == std::string::npos) continue;
     const std::string key = trimmed(line.substr(0, colon)), value = trimmed(line.substr(colon + 1));
     if (key == "#TITLE") title = value;
-    else if (key == "#TITLEZHHANS") localized = value;
+    else if (key == "#TITLEEN") { names[LANG_EN] = value; named[LANG_EN] = true; }
+    else if (key == "#TITLEJA") { names[LANG_JA] = value; named[LANG_JA] = true; }
+    else if (key == "#TITLEZH") { names[LANG_ZH] = value; named[LANG_ZH] = true; }
+    else if (key == "#TITLEZHHANS") zh_hans = value;
     else if (key == "#GENRE") { genre = value; has_genre = true; }
     else if (key == "#COLLECTION") collection = value;
   }
   OtpvFolder f = {};
-  if (!localized.empty()) title = localized;
-  copy_str(f.title, sizeof f.title, title.empty() ? dir_name : title);
+  if (!named[LANG_ZH] && !zh_hans.empty()) { names[LANG_ZH] = zh_hans; named[LANG_ZH] = true; }
+  for (int lang = 0; lang < LANGUAGES; ++lang) {
+    const std::string& name = named[lang] ? names[lang] : title;
+    copy_text(f.names[lang], sizeof f.names[lang], name.empty() ? dir_name : name);
+  }
+  songlib_name_folders(&f, 1);
   f.genre = genre_frame(has_genre ? genre : collection);
   return f;
 }
@@ -357,7 +391,7 @@ struct Remembered {
 std::string g_memory_path;
 std::unordered_map<std::string, Remembered> g_memory;
 bool g_memory_changed;
-constexpr uint32_t MEMORY_MAGIC = 0x3153544Fu;  // "OTS1"; to be raised when fill_entry_from_text makes other entries
+constexpr uint32_t MEMORY_MAGIC = 0x3253544Fu;  // "OTS2"; to be raised when fill_entry_from_text makes other entries
 
 bool stamp_of(const std::string& path, uint64_t* size, uint64_t* time) {
 #ifdef __vita__
@@ -377,7 +411,7 @@ bool stamp_of(const std::string& path, uint64_t* size, uint64_t* time) {
   return true;
 }
 
-// Each: the search text's length, size, time, the entry (its path is the key), the search text.
+// Each: the search text's length, size, time, the search text, the entry (its path is the key).
 void recall() {
   g_memory.clear();
   g_memory_changed = false;
@@ -388,9 +422,10 @@ void recall() {
     uint64_t about[3];
     Remembered r;
     r.seen = false;
-    while (std::fread(about, sizeof about, 1, f) == 1 && about[0] < 65536 && std::fread(&r.entry, sizeof r.entry, 1, f) == 1) {
+    while (std::fread(about, sizeof about, 1, f) == 1 && about[0] < 65536) {
       r.search.resize((size_t)about[0]);
       if (about[0] && std::fread(&r.search[0], 1, r.search.size(), f) != r.search.size()) break;
+      if (std::fread(&r.entry, sizeof r.entry, 1, f) != 1) break;
       OtpvSongEntry& e = r.entry;
       if (e.num_courses < 1 || e.num_courses > OTPV_MAX_COURSES || !std::memchr(e.tja_path, 0, sizeof e.tja_path)) break;
       r.size = about[1];
@@ -414,8 +449,8 @@ void remember() {
         const Remembered& r = m.second;
         if (!r.seen) continue;
         const uint64_t about[3] = {r.search.size(), r.size, r.time};
-        written = written && std::fwrite(about, sizeof about, 1, f) == 1 && std::fwrite(&r.entry, sizeof r.entry, 1, f) == 1 &&
-                  std::fwrite(r.search.data(), 1, r.search.size(), f) == r.search.size();
+        written = written && std::fwrite(about, sizeof about, 1, f) == 1 &&
+                  std::fwrite(r.search.data(), 1, r.search.size(), f) == r.search.size() && std::fwrite(&r.entry, sizeof r.entry, 1, f) == 1;
       }
       written = std::fclose(f) == 0 && written;
       std::remove(g_memory_path.c_str());
@@ -435,10 +470,7 @@ bool read_entry(const std::string& path, OtpvSongEntry* e) {
     if (known != g_memory.end() && known->second.size == size && known->second.time == time && known->second.entry.ogg_path[0] &&
         stamp_of(known->second.entry.ogg_path, &some, &some)) {
       *e = known->second.entry;
-      const std::string& search = known->second.search;
-      char* kept = (char*)std::malloc(search.size() + 1);
-      if (kept) std::memcpy(kept, search.c_str(), search.size() + 1);
-      e->search = kept;
+      e->search = kept_text(known->second.search);
       known->second.seen = true;
       return true;
     }
@@ -583,9 +615,71 @@ std::vector<std::string> songlib_files(const std::string& dir, const char* suffi
 std::string songlib_text(const std::string& path) { return read_text(path.c_str()); }
 uint64_t songlib_hash(const std::string& text) { return fnv1a_64(text); }
 
+bool songlib_blank(const std::string& text) {
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text.compare(i, 3, "\u3000") == 0) i += 2;
+    else if (!std::strchr(" \t\r\n\v\f", text[i])) return false;
+  }
+  return true;
+}
+
+uint16_t songlib_search_line(std::string* search, std::string line) {
+  for (char& c : line) if (c == '\n' || c == '\r') c = ' ';
+  if (line.empty()) return 1;
+  for (size_t at = 0; at < search->size();) {
+    const size_t end = std::min(search->find('\n', at), search->size());
+    if (end - at == line.size() && search->compare(at, end - at, line) == 0) return at < 65000 ? (uint16_t)(at + 2) : 0;
+    at = end + 1;
+  }
+  if (!search->empty()) *search += '\n';
+  const size_t at = search->size();
+  *search += line;
+  return at < 65000 ? (uint16_t)(at + 2) : 0;
+}
+
+void songlib_set_names(OtpvSongEntry* song, std::string* search, int which, const std::string& own, const std::string (&translated)[LANGUAGES]) {
+  song->names[which][0] = songlib_search_line(search, own);
+  for (int lang = 0; lang < LANGUAGES; ++lang)
+    song->names[which][1 + lang] = songlib_blank(translated[lang]) ? song->names[which][0] : songlib_search_line(search, translated[lang]);
+}
+
 extern "C" {
 
 int songlib_scanned(void) { return g_scanned; }
+
+static void name_of(const OtpvSongEntry* s, int which, int column, char (&out)[96]) {
+  const int place = s->names[which][column];
+  if (!place || !s->search) return;
+  const char* from = place > 1 ? s->search + place - 2 : "";
+  copy_text(out, sizeof out, std::string(from, std::strcspn(from, "\n")));
+  if (!which && !s->server && !out[0]) copy_text(out, sizeof out, "Untitled");
+}
+
+void songlib_name_songs(OtpvSongEntry* songs, int count) {
+  const int column = 1 + lang_now();
+  for (int i = 0; i < count; ++i) {
+    name_of(&songs[i], 0, column, songs[i].title);
+    name_of(&songs[i], 1, column, songs[i].subtitle);
+  }
+}
+
+void songlib_own_names(const OtpvSongEntry* song, char title[96], char subtitle[96]) {
+  char names[2][96];
+  std::memcpy(names[0], song->title, sizeof names[0]);
+  std::memcpy(names[1], song->subtitle, sizeof names[1]);
+  for (int which = 0; which < 2; ++which) name_of(song, which, 0, names[which]);
+  std::memcpy(title, names[0], sizeof names[0]);
+  std::memcpy(subtitle, names[1], sizeof names[1]);
+}
+
+void songlib_name_folders(OtpvFolder* folders, int count) {
+  const Lang lang = lang_now();
+  for (int i = 0; i < count; ++i) {
+    OtpvFolder& f = folders[i];
+    if (f.text) copy_text(f.title, sizeof f.title, tr(f.text));
+    else if (f.names[lang][0]) std::memcpy(f.title, f.names[lang], sizeof f.title);
+  }
+}
 
 void songlib_keep_scan(const char* path) { g_memory_path = path ? path : ""; }
 
@@ -616,7 +710,7 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
   Library lib = {out, 0, max_songs, {}, {}};
   g_scanned = 0;
   OtpvFolder local = {};
-  copy_str(local.title, sizeof local.title, "本地谱面");  // select.local
+  local.text = N_("本地谱面");
   local.parent = -1;
   lib.folders.push_back(local);
   recall();
@@ -640,6 +734,8 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
     if (lib.folders[out[i].folder].genre) out[i].genre_frame = lib.folders[out[i].folder].genre;
   *folder_count = (int)lib.folders.size();
   for (int f = 0; f < *folder_count; ++f) folders[f] = lib.folders[f];
+  songlib_name_songs(out, lib.count);
+  songlib_name_folders(folders, *folder_count);
   return lib.count;
 }
 

@@ -56,6 +56,7 @@ struct DanScenes {
 
   // CourseSelect.Dan, on g->sel_ms
   int page, lists_version, left;
+  Lang lang;               // its courses' titles and what is wrong with them are in
   int rank_max;            // the highest rank its pages listed
   DanSelect flow;
   double slid_from, slid_to, slid_at;  // the first course shown, before and after the ribbon's last slide

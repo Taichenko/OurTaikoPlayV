@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "lang.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -143,7 +145,7 @@ typedef struct {
 #define OTPV_MAX_LOCAL_SONGS 600
 
 typedef struct {
-  char title[96];
+  char title[96];       // these two in the interface's language: songlib_name_songs
   char subtitle[96];
   char maker[128];
   char genre[48];
@@ -161,6 +163,9 @@ typedef struct {
   // What a search looks through, one text a line: titles, subtitles, makers; "#n" is a number a
   // keyword must equal. Its owner is the library the song came with.
   const char* search;
+  // Which lines of `search` the title (0) and the subtitle (1) are: the chart's own, then by Lang. The line's place
+  // plus 2; 1 for an empty text, 0 where nothing is known and the text stays as it is.
+  uint16_t names[2][1 + LANGUAGES];
   // A chart of an online source (online.h): its source from 1 on, 0 for a local song, and its id.
   // ogg_path and tja_path are filled in once its files are here, and OFFSET is the server's.
   int server;
@@ -171,7 +176,9 @@ typedef struct {
 // followed by the folders inside it. The online sources follow, each with its categories and playlists.
 #define OTPV_MAX_FOLDERS 192
 typedef struct {
-  char title[96];
+  char title[96];              // in the interface's language: songlib_name_folders
+  char names[LANGUAGES][96];   // it in each, all of them or none: a directory's name, a search's folder
+  const char* text;            // an N_() instead of them: the game's own folder
   int genre;   // GenreFrame, 0 for none
   int parent;  // -1 for a source folder
   int playlist;          // its songs are listed in other folders of the source too
@@ -217,6 +224,12 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
                  int* folder_count);
 // Frees what a scan made for the search of its songs, which leaves them without it.
 void songlib_free_search(OtpvSongEntry* songs, int count);
+// OnlineManager.NameFolders, SongDisplay: the titles in the language of now. A scan and the servers' lists come
+// with them; it is for after lang_choose, and on the game's thread.
+void songlib_name_songs(OtpvSongEntry* songs, int count);
+void songlib_name_folders(OtpvFolder* folders, int count);
+// What the chart itself calls the song, whatever the language.
+void songlib_own_names(const OtpvSongEntry* song, char title[96], char subtitle[96]);
 // How many songs that scan has found so far, for any thread to ask.
 int songlib_scanned(void);
 // Lists each folder's songs from their `folder`. The lists live in the array returned, for free().
@@ -244,6 +257,12 @@ std::vector<std::string> songlib_files(const std::string& dir, const char* suffi
 // A file's text as UTF-8, "" when there is none.
 std::string songlib_text(const std::string& path);
 uint64_t songlib_hash(const std::string& text);
+// Adds a line to a song's `search` text unless it is there. Returns its place in OtpvSongEntry.names.
+uint16_t songlib_search_line(std::string* search, std::string line);
+// Its titles (which 0) or subtitles (1): the chart's own, and the translations by Lang, a blank one for none.
+void songlib_set_names(OtpvSongEntry* song, std::string* search, int which, const std::string& own, const std::string (&translated)[LANGUAGES]);
+// string.IsNullOrWhiteSpace, for a translation that was left empty.
+bool songlib_blank(const std::string& text);
 #endif
 
 #endif  // OTPV_SONGLIB_H

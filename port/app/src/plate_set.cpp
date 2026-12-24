@@ -75,7 +75,7 @@ void plate_compose(const PlateSet& set, const Json& profile, OnlinePlate* out) {
 
   // ProfileNameplate.From
   const Json& title = profile["title"];
-  std::string name = title["nameTranslations"]["zh-Hans"].text;
+  std::string name = title["nameTranslations"][lang_now() == LANG_ZH ? "zh-Hans" : lang_code()].text;
   if (name.empty()) name = title["name"].text;
   const bool has_title = !name.empty() && name != DEFAULT_TITLE;
   const Json& dan = profile["dan"];

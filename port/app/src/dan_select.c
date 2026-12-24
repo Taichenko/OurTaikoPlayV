@@ -152,6 +152,7 @@ static void build_pages(OtpvGame* g) {
   dan_free_pages(&d->pages);
   dan_build_pages(&d->pages, g->songs_dir[0] ? g->songs_dir : NULL, (const char* const*)lists, g->songs, g->song_count);
   d->lists_version = online_dans_version();
+  d->lang = lang_now();
   free(lists[1]);
   free(lists[2]);
   // Back from a course: its page and chip again.
@@ -296,15 +297,15 @@ static void submit_code(OtpvGame* g) {
   DanScenes* d = g->dan;
   if (!d->code.open || d->code.asking) return;
   if (!dan_clean_code(d->code.text, d->code.asked)) {
-    snprintf(d->code.message, sizeof d->code.message, "请输入 6 位字母或数字的代码");
+    snprintf(d->code.message, sizeof d->code.message, "%s", tr("请输入 6 位字母或数字的代码"));
     return;
   }
   if (!online_find_dan(d->page, d->code.asked)) {
-    snprintf(d->code.message, sizeof d->code.message, "未连接到服务器");
+    snprintf(d->code.message, sizeof d->code.message, "%s", tr("未连接到服务器"));
     return;
   }
   sfx(g, OTPV_ACT_SFX_OK);
-  snprintf(d->code.message, sizeof d->code.message, "搜索中…");
+  snprintf(d->code.message, sizeof d->code.message, "%s", tr("搜索中…"));
   d->code.asking = 1;
 }
 
@@ -321,11 +322,11 @@ static void poll_code(OtpvGame* g) {
   int at = -1;
   if (!d->code.open) {
   } else if (found == -1) {
-    snprintf(d->code.message, sizeof d->code.message, "没有代码为 %s 的段位", d->code.asked);
+    snprintf(d->code.message, sizeof d->code.message, tr("没有代码为 %s 的段位"), d->code.asked);
   } else if (found < 0) {
-    snprintf(d->code.message, sizeof d->code.message, "获取失败：%.160s", text ? text : "?");
+    snprintf(d->code.message, sizeof d->code.message, tr("获取失败：%.160s"), text && text[0] ? text : "?");
   } else if ((at = dan_insert(&d->pages, d->page, text, g->songs, g->song_count)) < 0) {
-    snprintf(d->code.message, sizeof d->code.message, "获取失败：?");
+    snprintf(d->code.message, sizeof d->code.message, tr("获取失败：%.160s"), "?");
   } else {
     free(d->found);
     d->found = text;
@@ -434,7 +435,7 @@ void dan_update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   run_intro(g);
   poll_code(g);
   // The servers' lists may come only now, where upstream has them before Entry.
-  if (d->lists_version != online_dans_version() && d->flow.phase == DAN_BROWSING && !d->code.open && !d->left) {
+  if ((d->lists_version != online_dans_version() || d->lang != lang_now()) && d->flow.phase == DAN_BROWSING && !d->code.open && !d->left) {
     const int page = d->page, at = d->flow.selected;
     build_pages(g);
     if (!d->course) open_page(d, page, at < page_of(d)->count ? at : 0);
@@ -590,7 +591,7 @@ static const char* const EXAM[8] = {"exam_gauge", "exam_judgeperfect", "exam_jud
 static void draw_best(const DanScenes* d, const DanExam* e, int exam, int k, float left, float right, float top, uint32_t tint) {
   char value[24];
   snprintf(value, sizeof value, e->type == DAN_GAUGE ? "%d %%" : "%d", d->bests.value[exam][k]);
-  dan_text(left + 12, 0, top + 15, DAN_TEXT_MIDDLE, 20, 1000, tint, "个人最佳");
+  dan_text(left + 12, 0, top + 15, DAN_TEXT_MIDDLE, 20, 1000, tint, TRC("dan", "个人最佳"));
   dan_text(right, 2, top + 15, DAN_TEXT_MIDDLE, 26, 1000, tint, value);
 }
 
@@ -605,7 +606,7 @@ static void draw_exams(const DanScenes* d, const DanCourse* c, uint32_t tint) {
     sel_tex(BOX "exam_gauge_box.png", 436, 615, 321, 171, tint);
     sel_tex(BOX "exam_gauge.png", 464, 617, 260, 44, tint);
     dan_caption(&c->exams[gauge], c->exams[gauge].course.red, caption, sizeof caption);
-    dan_text(740, 2, 668.5f + 25, DAN_TEXT_INK, 36, 1000, tint, caption);
+    dan_text(740, 2, 668.5f + 25, DAN_TEXT_INK, 36, 248, tint, caption);
     draw_best(d, &c->exams[gauge], gauge, 0, 450, 740, 668.5f + 64.5f, tint);
   }
   for (int i = 0, row = 0; i < c->exam_count && row < 3; ++i) {
@@ -619,7 +620,7 @@ static void draw_exams(const DanScenes* d, const DanCourse* c, uint32_t tint) {
       DanBorder border;
       if (dan_border(e, e->per_song ? k : -1, &border)) dan_caption(e, border.red, caption, sizeof caption);
       else snprintf(caption, sizeof caption, "―");
-      dan_text(1092 + x, 2, 657 + y + 22, DAN_TEXT_INK, 28, 1000, tint, caption);
+      dan_text(1092 + x, 2, 657 + y + 22, DAN_TEXT_INK, 28, 264, tint, caption);
       draw_best(d, e, i, k, 792 + x, 1092 + x, 657 + y + 50, tint);
     }
     snprintf(path, sizeof path, BOX "%s.png", EXAM[e->type]);
@@ -644,8 +645,8 @@ static void draw_board(const OtpvGame* g) {
   if (playable(c)) draw_exams(d, c, tint);
   else if (c->gaiden) {
     const float line = 36 * LINE_EM[GFX_FONT_UI] * 0.5f;
-    sel_text_c(1102, 760 - line, 36, tint, 1, "输入段位代码，可以挑战列表中没有的段位。");
-    hint_text(HINT_CIRCLE, 1102, 760 + line, 36, tint, 1, "输入代码");
+    sel_text_fit(1102, 760 - line, 36, 1300, tint, 1, tr("输入段位代码，可以挑战列表中没有的段位。"));
+    hint_text(HINT_CIRCLE, 1102, 760 + line, 36, tint, 1, tr("输入代码"));
   } else {
     const float lines = ceilf(sel_text_width(36, c->error) / 1300);
     panel_text_wrap(1102, 760 - 23 * lines, 36, 1300, tint, 1, c->error);
@@ -702,13 +703,13 @@ static void draw_code(const OtpvGame* g) {
   char title[80];
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGBA(0, 0, 0, 153));
   box(560, 300, 800, 320, rgba(0.08f, 0.08f, 0.1f, 0.96f));
-  snprintf(title, sizeof title, "输入%s的段位代码", dan_page_title(d->page));
+  snprintf(title, sizeof title, tr("输入%s的段位代码"), dan_page_title(d->page));
   sel_text_c(960, 349, 36, WHITE, 1, title);
   box(720, 400, 480, 80, white_a(0.95f));
   // TMP's characterSpacing is hundredths of an em
   text_draw_spaced(DSX(960), DSY(440), 20, 4, d->code.text[0] ? gray(0.1f, 1) : gray(0.5f, 1), 0, d->code.text[0] ? d->code.text : "ABC123");
   sel_text_fit(960, 520, 24, 780, WHITE, 1, d->code.message);
-  sel_text_c(960, 570, 22, white_a(0.6f), 1, "○ 输入代码　× 返回");
+  sel_text_c(960, 570, 22, white_a(0.6f), 1, tr("○ 输入代码　× 返回"));
 }
 
 void dan_draw_select(const OtpvGame* g) {
@@ -723,8 +724,8 @@ void dan_draw_select(const OtpvGame* g) {
   if (d->flow.count) draw_board(g);
   else {
     const float line = 40 * LINE_EM[GFX_FONT_UI] * 0.5f;
-    sel_text_c(960, 560 - line, 40, WHITE, 1, "没有段位");
-    sel_text_c(960, 560 + line, 40, WHITE, 1, "请把 .otdan.json 放进歌曲文件夹的 Dan/ 中");
+    sel_text_c(960, 560 - line, 40, WHITE, 1, tr("没有段位"));
+    sel_text_c(960, 560 + line, 40, WHITE, 1, tr("请把 .otdan.json 放进歌曲文件夹的 Dan/ 中"));
   }
   draw_ribbon(g);
   player_tag(g, 14, 908, 1);

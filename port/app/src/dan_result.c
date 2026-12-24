@@ -335,7 +335,7 @@ static void draw_exam(const OtpvGame* g, int i, double on, uint32_t tint) {
     sel_tex(EXAM "exam_overlay_1.png", 783, 366 + y, 1008, 128, tint);
     draw_bar(0, share < 1 ? dan_fill_bar(p) : v->bar, 801, 389 + y, (float)(972 * p), g->time_sec, tint);
     dan_caption(e, v->red, text, sizeof text);
-    dan_text(776, 2, 416 + y, DAN_TEXT_TOP, 36, 1000, tint, text);
+    dan_text(776, 2, 416 + y, DAN_TEXT_TOP, 36, 290, tint, text);
     sel_tex(EXAM "exam_overlay_2.png", 783, 366 + y, 1008, 128, tint);
     snprintf(text, sizeof text, "%d", v->counter);
     if (numbers) dan_digits(share >= 1 && v->bar == DAN_BAR_MAX ? EXAM "value_counter_max/" : EXAM "value_counter/", text, 807, 346 + y, 52, 80, 96, tint);
@@ -463,6 +463,6 @@ void dan_draw_result(const OtpvGame* g) {
   don3d_draw();
   if (!d->recorded) {
     sel_tex(INFO "nosave.png", 1344, 22, 610, 70, WHITE);
-    sel_text_fit(1649, 57, 24, 600, WHITE, 1, "本次挑战不会被记录");
+    sel_text_fit(1649, 57, 24, 600, WHITE, 1, tr("本次挑战不会被记录"));
   }
 }

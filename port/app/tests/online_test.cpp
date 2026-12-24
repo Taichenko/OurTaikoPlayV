@@ -198,14 +198,14 @@ static void build_plates() {
       "{\"presets\":[{\"name\":\"wood\",\"kind\":\"player\",\"layers\":{\"band\":\"band/lumen-title-wood\",\"effect\":null,\"icon\":null}},"
       "{\"name\":\"gold\",\"kind\":\"player\",\"layers\":{\"band\":\"band/gold\",\"effect\":\"effect/gold\",\"icon\":\"icon/star\",\"effectOverflow\":false}}]}";
   pages["https://net.ourtaiko.org/api/v2/users/0123456789abcdef0123456789abcdef/nameplate"] =
-      "{\"title\":{\"name\":\"Title\",\"nameTranslations\":{\"zh-Hans\":\"称号\"},\"style\":\"gold\"},\"dan\":{\"index\":11,\"verdict\":5,\"gold\":false}}";
+      "{\"title\":{\"name\":\"Title\",\"nameTranslations\":{\"zh-Hans\":\"称号\",\"en\":\"An Honour\"},\"style\":\"gold\"},\"dan\":{\"index\":11,\"verdict\":5,\"gold\":false}}";
   files["https://mirror.example/sso/avatars/t.webp"] = "a picture";
 }
 
 static const std::string FIRST(32, '1'), SECOND(32, '2'), THIRD(32, '3');
 
 // What the account keeps on Fanmade: one with a chart twice and one nobody has, and one with nothing here.
-static const std::string OWN = "{\"id\":\"mine\",\"title\":\"Mine\",\"titleTranslations\":{},\"genre\":\"VOCALOID\",\"kind\":\"owned\",\"chartIds\":[\"" +
+static const std::string OWN = "{\"id\":\"mine\",\"title\":\"Mine\",\"titleTranslations\":{\"en\":\"My Own\"},\"genre\":\"VOCALOID\",\"kind\":\"owned\",\"chartIds\":[\"" +
     std::string(SECOND) + "\",\"gone\",\"" + SECOND + "\",\"" + FIRST + "\"]},{\"id\":\"bare\",\"title\":\"Bare\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"gone\"]}";
 
 static std::vector<std::string> keys_of_dans() {
@@ -223,7 +223,7 @@ static std::string catalog_text;  // pages[CATALOG], as it is before gzip
 static void build_site() {
   std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two", "audio/mpeg") + "," +
                        chart(THIRD, "Three", "pop", "audio three", "audio/flac");
-  const std::string lists = "\"categories\":[{\"id\":\"pop\",\"title\":\"Pop\",\"titleTranslations\":{\"zh\":\"流行\"},\"genre\":\"J-POP\"},"
+  const std::string lists = "\"categories\":[{\"id\":\"pop\",\"title\":\"Pop\",\"titleTranslations\":{\"zh\":\"流行\",\"ja\":\"ポップ\",\"en\":\" \"},\"genre\":\"J-POP\"},"
       "{\"id\":\"vocaloid\",\"title\":\"Vocaloid\",\"titleTranslations\":{},\"genre\":\"VOCALOID\"},{\"id\":\"empty\",\"title\":\"Empty\",\"titleTranslations\":{},\"genre\":\"GAME\"}]";
   catalog_text = "{\"sources\":[{\"id\":\"fanmade\",\"name\":\"Fanmade\",\"catalog\":{" + lists + ",\"charts\":[" + charts +
                         "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
@@ -315,6 +315,17 @@ int main(int argc, char** argv) {
   snprintf(q.keyword, sizeof q.keyword, "432");
   CHECK(!search_matches(&q, &one));
   const OtpvSongEntry two = lib->songs[1], three = lib->songs[2];
+
+  // OnlineManager.NameFolders: in each language, by its own name where there is none in it
+  auto called = [&](Lang lang, const char* song, const char* category) {
+    lang_set(lang);
+    songlib_name_songs(lib->songs, lib->song_count);
+    songlib_name_folders(lib->folders, lib->folder_count);
+    return !strcmp(lib->songs[0].title, song) && !strcmp(lib->folders[1].title, category) && !strcmp(lib->folders[2].title, "Vocaloid");
+  };
+  CHECK(called(LANG_EN, "One", "Pop"));
+  CHECK(called(LANG_JA, "\xF0\x9F\xA5\x81", "ポップ"));
+  CHECK(called(LANG_ZH, "中文 One", "流行") && !strcmp(lib->songs[0].subtitle, one.subtitle));
 
   // The first nameplate is made in the background: it would count among the files asked for below, and its own
   // would be asked for twice when a song comes in between.
@@ -429,6 +440,11 @@ int main(int argc, char** argv) {
   refused("登录尝试次数过多，请稍后再试");
   login_status = 503;
   refused("失败（HTTP 503）");
+  for (const auto& said : {std::pair<Lang, const char*>{LANG_EN, "failed (HTTP 503)"}, {LANG_JA, "失敗しました (HTTP 503)"}, {LANG_ZH, "失败（HTTP 503）"}}) {
+    lang_set(said.first);  // what was put together before the language changed
+    login_state(&login);
+    CHECK(!strcmp(login.message, said.second));
+  }
   login_status = 200;
   online_password("tester", "right \"one\"");
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
@@ -461,6 +477,10 @@ int main(int argc, char** argv) {
     CHECK(!strcmp(own->folders[3].title, "Mine") && own->folders[3].playlist && own->folders[3].parent == 0 && own->folders[3].genre == songlib_genre_frame("VOCALOID"));
     CHECK(own->folders[3].song_count == 2 && own->folders[3].songs[0] == 1 && own->folders[3].songs[1] == 0);
     CHECK(!strcmp(own->folders[4].title, "Hot") && own->folders[4].song_count == 2);
+    lang_set(LANG_EN);
+    songlib_name_folders(own->folders, own->folder_count);
+    CHECK(!strcmp(own->folders[3].title, "My Own") && !strcmp(own->folders[4].title, "Hot"));
+    lang_set(LANG_ZH);
   }
   online_free_library(own);
   // a play goes up with its key, and what the server makes of it is the best
@@ -535,6 +555,13 @@ int main(int argc, char** argv) {
   // the account's nameplate: a title whose effect stays in the band, and a rank with a full combo
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && !strcmp(plate.dan_clip, "1dan_gold"));
   CHECK(plate.row_count == 3 && plate.cut_effect && !plate.cut_band && plate.files[ONLINE_PLATE_SHAPE][0] && plate.files[ONLINE_PLATE_ICON_FILE][0]);
+  // NameplateAsync(userId, language): made again for the language, in its own words where it has none
+  auto title_becomes = [&](Lang lang, const char* title) {
+    lang_set(lang);
+    online_language_changed();
+    return wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, title);
+  };
+  CHECK(title_becomes(LANG_EN, "An Honour") && title_becomes(LANG_JA, "Title") && title_becomes(LANG_ZH, "称号"));
   f = fopen(plate.files[ONLINE_PLATE_EMBLEM], "rb");
   char said[32] = "";
   if (f) {
@@ -560,6 +587,10 @@ int main(int argc, char** argv) {
   CHECK(online_begin_task(ONLINE_TASK_LIST) && !online_begin_task(ONLINE_TASK_LOGIN));
   hold_ms = 0;
   CHECK(wait_until([&] { online_task(&task); return !task.running; }) && strstr(task.text, "OurTaikoNET：失败") && !online_connected());
+  lang_set(LANG_EN);
+  online_task(&task);
+  CHECK(strstr(task.text, "OurTaikoNET: failed (") != nullptr);
+  lang_set(LANG_ZH);
   CHECK(wait_until([&] { return !online_starting(doing, sizeof doing); }));  // a list that failed is no longer waited for
   CHECK(online_accounts(&who, 1) == 1 && !online_current(&who) && !online_last_was_guest());
   plate_version = 0;
@@ -715,6 +746,20 @@ int main(int argc, char** argv) {
   settle();
   CHECK(game.screen == OTPV_SCREEN_SELECT);
 
+  // the language changed where the player stands: every name anew, nothing asked for, and nobody moved
+  {
+    const int focused = game.wheel.focused, boards = game.wheel.count, song = wheel_focus(&game.wheel)->song, asked_before = times_asked("GET " + CATALOG);
+    const int folder = game.local_folders + 1, selected = game.sel_song;
+    struct Said { Lang lang; const char *song, *category, *local; };
+    for (const Said& said : {Said{LANG_EN, "Three", "Pop", "Local"}, Said{LANG_JA, "\xF0\x9F\xA5\x81", "ポップ", "ローカル"}, Said{LANG_ZH, "中文 Three", "流行", "本地谱面"}}) {
+      lang_choose(said.lang);
+      press(0);
+      CHECK(!strcmp(game.songs[song].title, said.song) && !strcmp(game.wheel.folders[folder].title, said.category) && !strcmp(game.folders[0].title, said.local));
+      CHECK(game.wheel.focused == focused && game.wheel.count == boards && wheel_focus(&game.wheel)->song == song && game.sel_song == selected);
+    }
+    CHECK(game.screen == OTPV_SCREEN_SELECT && times_asked("GET " + CATALOG) == asked_before);
+  }
+
   // the keyword's way through the caller's keyboard, and a search of the servers' songs alone
   press(0, 40);
   for (int i = 0; i < 40 && wheel_focus(&game.wheel)->kind != WHEEL_SEARCH; ++i) press(OTPV_BTN_LEFT, 10);
@@ -725,7 +770,13 @@ int main(int argc, char** argv) {
   game_typed(&game, "tWo");
   for (int i = 0; i < 9 && game.search.row != SEARCH_ROW_APPLY; ++i) press(OTPV_BTN_DOWN);
   press(OTPV_BTN_CIRCLE, 40);
-  CHECK(game.searching && game.found_count == 1);
+  CHECK(game.searching && game.found_count == 1 && !strcmp(game.found_folders[0].title, "Fanmade (1)"));
+  // and in what was found
+  lang_choose(LANG_EN);
+  press(0);
+  CHECK(game.searching && !strcmp(game.songs[game.found_folders[0].songs[0]].title, "Two") && !strcmp(game.found_folders[0].title, "Fanmade (1)"));
+  lang_choose(LANG_ZH);
+  press(0);
 
   // the repository's stars, asked for once in ten minutes
   CHECK(online_stars() == -1);
@@ -799,6 +850,10 @@ int main(int argc, char** argv) {
   down = false;
   CHECK(wait_until([] { return online_begin_task(ONLINE_TASK_LIST) != 0; }));
   CHECK(wait_until([&] { online_task(&task); return !task.running; }) && !strcmp(task.text, "OurTaiko Fanmade：3 首歌曲   •   OurTaiko Database：0 首歌曲"));
+  lang_set(LANG_JA);
+  online_task(&task);
+  CHECK(!strcmp(task.text, "OurTaiko Fanmade: 3 曲   •   OurTaiko Database: 0 曲"));
+  lang_set(LANG_ZH);
   CHECK(online_connected() && online_line() == ONLINE_LINE_MAINLAND && times_asked("GET " + THERE + "/api/v2/game/sources") == 1 && !times_asked("GET " + CATALOG));
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_BADGES][0]);  // and what was missing comes
   // a line of the player's own choice, at once; automatic waits for the next list
