@@ -15,8 +15,7 @@ static int add(Hint* out, int n, HintIcon icon, HintIcon also, const char* text)
 int hints_entry(const OtpvGame* g, Hint out[HINTS_MAX]) {
   int n = 0;
   if (g->login.open || g->overlay.visible || g->page_card.visible) return 0;  // they have their own
-  if (!g->entry_joined) return add(out, n, HINT_CIRCLE, HINT_NONE, "开始");
-  if (g->entry_shown_at < 0) return 0;
+  if (!g->entry_joined || g->entry_shown_at < 0) return 0;  // the credit row has ○ in it
   n = add(out, n, HINT_DPAD, HINT_STICK, "选择");
   n = add(out, n, HINT_CIRCLE, HINT_NONE, "确定");
   return add(out, n, HINT_CROSS, HINT_NONE, "返回");
@@ -112,10 +111,10 @@ void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, floa
 }
 
 // Opaque and from edge to edge: the wheel's and the list's last board runs out of the screen here.
-void hints_bar(const Hint* hints, int n, float alpha) {
+void hints_bar(const Hint* hints, int n, float bar, float alpha) {
   const uint32_t ink = OTPV_RGB(44, 37, 31);
-  gfx_rect(0, BAR_TOP, OTPV_SCREEN_W, OTPV_SCREEN_H - BAR_TOP, ink);
-  gfx_rect(0, BAR_TOP + 2, OTPV_SCREEN_W, OTPV_SCREEN_H - BAR_TOP - 2, OTPV_RGB(255, 250, 232));
+  gfx_rect(0, BAR_TOP, OTPV_SCREEN_W, OTPV_SCREEN_H - BAR_TOP, with_alpha(ink, bar));
+  gfx_rect(0, BAR_TOP + 2, OTPV_SCREEN_W, OTPV_SCREEN_H - BAR_TOP - 2, with_alpha(OTPV_RGB(255, 250, 232), bar));
   if (n > 0 && alpha > 0.002f) hints_line(hints, n, 960, BAR_Y, ink, alpha);
 }
 

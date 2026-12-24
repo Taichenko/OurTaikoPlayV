@@ -4239,7 +4239,7 @@ static void render_select(const OtpvGame* g) {
     // Where upstream has ControlGuide, and CourseGuideView once the course panel takes the buttons.
     Hint hints[HINTS_MAX];
     const int browsing = g->select_phase == 1;
-    hints_bar(hints, browsing ? hints_wheel(g, hints) : hints_courses(g, hints), browsing ? 1.0f : course_fade(g));
+    hints_bar(hints, browsing ? hints_wheel(g, hints) : hints_courses(g, hints), 1, browsing ? 1.0f : course_fade(g));
   }
   if (g->option_open) draw_option_panel(g);
   draw_fps(g);
@@ -4259,17 +4259,19 @@ static void draw_entry_background(double ms) {
   const double frames = ms * 0.06;
   const float f = (float)fmod(frames, 360.0);
   dtex_r("entry/background/bg.png", 0, 0, 1920, 1080);
+  const uint32_t glow = white_a(lumen_sample(&otpv_lantern_a, f, 1));
+  sel_tex("entry/background/glow/0.png", 0, 186, 589, 328, glow);
+  sel_tex("entry/background/glow/1.png", 1331, 234, 589, 328, glow);
+  if (frames < 19.0)  // the lights come on once
+    sel_tex("entry/background/street_lit.png", 0, 0, 1920, 1080, white_a(lumen_sample(&otpv_street_a, (float)frames, 0)));
+  // Last, where upstream has them under the glows: those are opaque pieces of the street, and cut off what of a
+  // firework is within them.
   for (int i = 0; i < 4; ++i) {
     const float a = f < TWINKLES[i].a->first || f > TWINKLES[i].a->last ? 0 : lumen_sample(TWINKLES[i].a, f, 0);
     if (a <= 0.002f) continue;
     const float side = TWINKLES[i].size * lumen_sample(TWINKLES[i].sx, f, 1);
     sel_tex(STARS[i], TWINKLES[i].x - side * 0.5f, TWINKLES[i].y - side * 0.5f, side, side, white_a(a));
   }
-  const uint32_t glow = white_a(lumen_sample(&otpv_lantern_a, f, 1));
-  sel_tex("entry/background/glow/0.png", 0, 186, 589, 328, glow);
-  sel_tex("entry/background/glow/1.png", 1331, 234, 589, 328, glow);
-  if (frames < 19.0)  // the lights come on once
-    sel_tex("entry/background/street_lit.png", 0, 0, 1920, 1080, white_a(lumen_sample(&otpv_street_a, (float)frames, 0)));
 }
 
 // EntryCredit.Draw: 1P's row, the message blinking on credit_row `frame`, and its white flash.
@@ -4392,11 +4394,11 @@ static void render_entry(const OtpvGame* g) {
   }
   const float plate = joined < 0 ? 0.0f : (float)fmin(1, joined / 200.0);
   {
-    // Where upstream has ControlGuide; it comes and goes with the list's boards.
-    const double shown = joined < 0 ? 1 : fmin(1, (g->entry_ms - g->entry_shown_at) / 200);
+    // Where upstream has ControlGuide; it comes with the list. Before that the credit row says what to press.
+    const double shown = fmin(1, (g->entry_ms - g->entry_shown_at) / 200);
     const double gone = g->entry_selected_at < 0 ? 0 : (g->entry_ms - g->entry_selected_at) / ENTRY_FADE_MS;
     Hint hints[HINTS_MAX];
-    hints_bar(hints, hints_entry(g, hints), (float)(shown - gone));
+    if (joined >= 0) hints_bar(hints, hints_entry(g, hints), plate, (float)(shown - gone));
   }
   // Entry.unity Nameplate (14,910) 408x96; EntryDons stands the Don above everything on the Stage.
   player_tag(g, 14, 910, plate);
