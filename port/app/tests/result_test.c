@@ -1,8 +1,16 @@
 // Result under a finger: a tap anywhere but on the page switch and 判定详情's two buttons is a don, a swipe
 // anywhere turns the page, and what is neither does nothing.
 //   result_test <empty folder>
+#include "../src/online.h"
+static int s_vote = -99;
+static int voted_nothing(void) { return 0; }
+static void keep_vote(const OtpvSongEntry* song, int vote) { (void)song; s_vote = vote; }
+#define online_my_vote voted_nothing
+#define online_vote keep_vote
 #include "play_test.h"
+#include "../src/touch_panel.h"
 
+static void press(uint32_t b) { game_update(&g, 1.f / 60, 0, 0, b); }
 static void frames(int n) { while (n-- > 0) game_update(&g, 1.f / 60, 0, 0, 0); }
 // Down at one place, over to the other in `n` frames, and off there.
 static void finger(int x, int y, int to_x, int to_y, int n) {
@@ -84,5 +92,44 @@ int main(int argc, char** argv) {
   frames(30);
   finger(1400, 300, 1400, 300, 3);
   want("and from there a tap leaves as well", leaves(), 1);
+
+  // The question about an online chart, under a finger that taps on.
+  for (int k = 0; k < 3; ++k) {
+    open_result(0);
+    g.rating_due = 1;
+    for (int i = 0; i < 3; ++i) { finger(620 + 340 * k, 600, 620 + 340 * k, 600, 3); frames(8); }
+    want("three quick taps answer nothing", g.rating.open && s_vote == -99 && !leaves(), 1);
+    press(OTPV_BTN_CIRCLE);
+    want("nor does a button at once", g.rating.open && s_vote == -99, 1);
+    frames(40);
+    finger(620 + 340 * k, 600, 620 + 340 * k, 600, 3);
+    want("a tap after a look does", !g.rating.open && s_vote == (k == 1 ? -99 : 1 - k) && leaves(), 1);
+    s_vote = -99;
+  }
+
+  // Two fingers, and one from the play.
+  static TouchPanel panel;
+  const TouchSample two = {2, {{1, 1300, 500}, {2, 1500, 500}}}, moved = {2, {{1, 1100, 500}, {2, 1300, 500}}}, one = {1, {{2, 1300, 500}}}, none = {0};
+  open_result(1);
+  const TouchSample* const SWIPE[] = {&two, &moved, &one, &none};
+  for (int i = 0; i < 4; ++i) { touch_panel_read(&panel, &g, SWIPE[i], 1, 1); frames(12); }
+  want("two fingers turn the page once and do not leave", g.res_page == 1 && !leaves(), 1);
+  touch_panel_read(&panel, &g, &two, 1, 1);
+  frames(120);
+  touch_panel_read(&panel, &g, &one, 1, 1);
+  frames(3);
+  touch_panel_read(&panel, &g, &none, 1, 1);
+  want("two that rested and go one by one do not leave", !leaves(), 1);
+  touch_panel_read(&panel, &g, &one, 1, 1);
+  frames(3);
+  touch_panel_read(&panel, &g, &none, 1, 1);
+  want("one by itself does", leaves(), 1);
+
+  open_chart("", "1111,", 1);
+  g.res_ms = 30000;  // the song before was looked at for long
+  g.settings.drum_pad = 0;
+  game_pointer(&g, OTPV_POINTER_DOWN, 300, 700);
+  finish_song(&g);
+  want("a finger that rested through the play is none on Result", g.pointer.down, 0);
   return s_fail;
 }

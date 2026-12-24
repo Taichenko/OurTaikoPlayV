@@ -49,7 +49,7 @@ fi
 [[ $OTPV_ASSETS/skin/hints/buttons.png -nt $root/port/tools/hint_icons.py ]] ||
   "$python" "$root/port/tools/hint_icons.py" --out "$OTPV_ASSETS"
 poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.json
-[[ $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
+[[ -f ${poster%/*}/people.png && $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
   "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
 # What an earlier build staged and nothing shows any more.
 rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/guide_{ka,don}.png
