@@ -2,8 +2,8 @@
 #ifndef OTPV_PAD_PARTS_H
 #define OTPV_PAD_PARTS_H
 
-#define PAD_W 424
-#define PAD_H 214
+#define PAD_W 448
+#define PAD_H 207
 // The parts in the order of OTPV_BTN_*: a part's number is its button's bit.
 enum {
   PAD_PART_LEFT,
@@ -31,26 +31,26 @@ enum {
 
 // Where it is on the sheet and how large, and where on the console.
 static const struct { short sx, sy, w, h, x, y; } PAD_PLACES[PAD_PARTS] = {
-  [PAD_PART_LEFT] = {0, 215, 37, 26, 19, 63},
-  [PAD_PART_RIGHT] = {38, 215, 37, 26, 60, 63},
-  [PAD_PART_UP] = {76, 215, 26, 37, 45, 37},
-  [PAD_PART_DOWN] = {103, 215, 26, 37, 45, 78},
-  [PAD_PART_CIRCLE] = {130, 215, 30, 30, 375, 61},
-  [PAD_PART_CROSS] = {161, 215, 30, 30, 351, 85},
-  [PAD_PART_SQUARE] = {192, 215, 30, 30, 327, 61},
-  [PAD_PART_TRIANGLE] = {223, 215, 30, 30, 351, 37},
-  [PAD_PART_L] = {254, 215, 70, 42, 28, 3},
-  [PAD_PART_R] = {325, 215, 70, 42, 326, 3},
-  [PAD_PART_LEFT_STICK_LEFT] = {396, 215, 16, 20, 41, 135},
-  [PAD_PART_LEFT_STICK_RIGHT] = {0, 258, 16, 20, 91, 135},
-  [PAD_PART_LEFT_STICK_UP] = {17, 258, 20, 16, 64, 112},
-  [PAD_PART_LEFT_STICK_DOWN] = {38, 258, 20, 16, 64, 162},
-  [PAD_PART_RIGHT_STICK_LEFT] = {59, 258, 16, 20, 317, 135},
-  [PAD_PART_RIGHT_STICK_RIGHT] = {76, 258, 16, 20, 367, 135},
-  [PAD_PART_RIGHT_STICK_UP] = {93, 258, 20, 16, 340, 112},
-  [PAD_PART_RIGHT_STICK_DOWN] = {114, 258, 20, 16, 340, 162},
-  [PAD_PART_SELECT] = {135, 258, 16, 16, 335, 173},
-  [PAD_PART_START] = {152, 258, 16, 16, 357, 173},
+  [PAD_PART_LEFT] = {0, 208, 23, 18, 25, 64},
+  [PAD_PART_RIGHT] = {24, 208, 23, 18, 53, 64},
+  [PAD_PART_UP] = {48, 208, 18, 23, 42, 47},
+  [PAD_PART_DOWN] = {67, 208, 18, 23, 42, 75},
+  [PAD_PART_CIRCLE] = {86, 208, 22, 22, 404, 62},
+  [PAD_PART_CROSS] = {109, 208, 22, 22, 386, 80},
+  [PAD_PART_SQUARE] = {132, 208, 22, 22, 368, 62},
+  [PAD_PART_TRIANGLE] = {155, 208, 22, 22, 386, 44},
+  [PAD_PART_L] = {178, 208, 72, 36, 17, 2},
+  [PAD_PART_R] = {251, 208, 72, 36, 359, 2},
+  [PAD_PART_LEFT_STICK_LEFT] = {324, 208, 11, 15, 34, 120},
+  [PAD_PART_LEFT_STICK_RIGHT] = {336, 208, 11, 15, 70, 120},
+  [PAD_PART_LEFT_STICK_UP] = {348, 208, 15, 10, 50, 104},
+  [PAD_PART_LEFT_STICK_DOWN] = {364, 208, 15, 11, 50, 140},
+  [PAD_PART_RIGHT_STICK_LEFT] = {380, 208, 11, 15, 367, 120},
+  [PAD_PART_RIGHT_STICK_RIGHT] = {392, 208, 11, 15, 403, 120},
+  [PAD_PART_RIGHT_STICK_UP] = {404, 208, 15, 10, 383, 104},
+  [PAD_PART_RIGHT_STICK_DOWN] = {420, 208, 15, 11, 383, 140},
+  [PAD_PART_SELECT] = {0, 245, 19, 11, 369, 159},
+  [PAD_PART_START] = {20, 245, 20, 11, 392, 159},
 };
 
 #endif  // OTPV_PAD_PARTS_H

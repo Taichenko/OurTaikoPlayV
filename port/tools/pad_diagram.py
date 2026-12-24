@@ -1,6 +1,8 @@
 #!/usr/bin/env python
 """Draw the console of the settings' 操作类型 page (pad_diagram.c): one sheet with the body, and with every button
-once more by itself, white, for the game to colour as it is bound. Drawn here, taken from nowhere.
+once more by itself, white, for the game to colour as it is bound. Drawn here, taken from nowhere: a PCH-1000 in
+its own proportions (182.0 x 83.5 mm), without the maker's marks. Its buttons are a little larger than they are, to be
+read, and the screen a little smaller, for them to stand clear of it, of the edge and of each other.
 
   port/app/assets/pad/pad.png   the sheet, one texel a screen pixel
   port/app/src/pad_parts.h      where each part is on the sheet, and on the console
@@ -14,15 +16,17 @@ from PIL import Image
 
 APP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app")
 FINE = 8  # samples a pixel, each way
-W, H = 424, 214  # the body and a margin
-X0, X1, Y0, Y1, R = 5, 419, 5, 209, 102  # the body to the outside of its line
-INK, WHITE, SHELL, SCREEN = (22, 27, 40), (255, 255, 255), (238, 241, 247), (11, 13, 20)
-CAP, WELL, FAINT = (142, 148, 160), (252, 253, 255), (170, 179, 196)
-LINE = 2.25
+W, H = 468, 216  # the body and a margin, in the units of what follows
+SIZE = 448 / W  # and a unit in screen pixels
+X0, X1, Y0, Y1 = 4, 464, 4, 212  # the body
+END = 88  # how far its rounded ends go in
+RIM = 3.5  # of the metal round the black face
+INK, WHITE = (13, 15, 21), (255, 255, 255)
+LINE = 1.75
 
-PAD, SIGNS = (58, 76), (W - 58, 76)
-STICKS = ((74, 145), (W - 74, 145))
-SMALL = {"PS": (63, 181), "SELECT": (W - 81, 181), "START": (W - 59, 181)}
+PAD, SIGNS = (53, 76), (W - 53, 76)
+STICKS = ((60, 133), (W - 60, 133))
+SMALL = {"PS": (60, 172, 12, 5.5), "SELECT": (W - 73, 172, 9.5, 5), "START": (W - 48, 172, 9.5, 5)}
 
 
 # ---- shapes: how far a point is outside, below 0 inside -----------------------------------------------------------
@@ -94,15 +98,64 @@ def turned(f, cx, cy, quarters):
     return g
 
 
+def pill(cx, cy, w, h):
+    return round_box(cx - w, cy - h, cx + w, cy + h, h)
+
+
+def apart(a, b):
+    return lambda x, y: np.maximum(a(x, y), -b(x, y))
+
+
+def melted(a, b, soft):
+    """Both, with the corner between them filled."""
+    def f(x, y):
+        p, q = a(x, y), b(x, y)
+        t = np.clip(0.5 + (q - p) / (2 * soft), 0, 1)
+        return q + (p - q) * t - soft * t * (1 - t)
+    return f
+
+
+def console(x, y):
+    """The body: straight above and below, half an ellipse at each end. Near its edge only, as a distance."""
+    a, b = END, (Y1 - Y0) / 2
+    dx, dy = np.maximum(abs(x - W / 2) - (X1 - X0) / 2 + a, 0), abs(y - H / 2)
+    q = np.hypot(dx / a, dy / b)
+    return q * (q - 1) / np.maximum(np.hypot(dx / a ** 2, dy / b ** 2), 1e-6)
+
+
+def notch(x, y):
+    """Below 0 in the four corners, which the shoulder buttons and the eyes for the strap take from the face."""
+    side, depth = W / 2 - abs(x - W / 2), H / 2 - abs(y - H / 2)
+    t = np.clip((side - 57) / 29, 0, 1)
+    edge = 33 - 32 * t * t * (3 - 2 * t)
+    steep = -32 * 6 * t * (1 - t) / 29
+    return (depth - edge) / np.hypot(1, steep)
+
+
+# ---- colours: one, or one for every point -------------------------------------------------------------------------
+def fade(top, bottom, y0, y1, slant=0.0):
+    """From one to the other downwards; `slant`: and by so much of that to the right."""
+    def f(x, y):
+        t = np.clip((y + slant * x - y0) / (y1 - y0), 0, 1)[..., None]
+        return np.array(top) * (1 - t) + np.array(bottom) * t
+    return f
+
+
 # ---- painting -----------------------------------------------------------------------------------------------------
+def pixels(x0, y0, w, h):
+    """The whole pixels a box is within."""
+    x, y = int(np.floor(x0 * SIZE + 1e-6)), int(np.floor(y0 * SIZE + 1e-6))
+    return x, y, int(np.ceil((x0 + w) * SIZE - 1e-6)) - x, int(np.ceil((y0 + h) * SIZE - 1e-6)) - y
+
+
 def paint(x0, y0, w, h, layers):
-    """Layers (shape, colour) from below, averaged as light: so the game blends them, too."""
-    x, y = np.meshgrid(x0 + (np.arange(w * FINE) + 0.5) / FINE, y0 + (np.arange(h * FINE) + 0.5) / FINE)
+    """Layers (shape, colour) from below, averaged as light: so the game blends them, too. None is a hole."""
+    x, y = np.meshgrid((x0 + (np.arange(w * FINE) + 0.5) / FINE) / SIZE, (y0 + (np.arange(h * FINE) + 0.5) / FINE) / SIZE)
     colour, cover = np.zeros((h * FINE, w * FINE, 3)), np.zeros((h * FINE, w * FINE))
     for shape, c in layers:
         on = shape(x, y) <= 0
-        colour[on] = (np.array(c) / 255.0) ** 2.2
-        cover[on] = 1
+        cover[on] = c is not None
+        colour[on] = 0 if c is None else ((c(x, y)[on] if callable(c) else np.array(c)) / 255.0) ** 2.2
     mean = lambda a: a.reshape((h, FINE, w, FINE) + a.shape[2:]).mean(axis=(1, 3))
     alpha, light = mean(cover), mean(colour)
     value = np.where(alpha[..., None] > 0, light / np.maximum(alpha, 1e-6)[..., None], 0) ** (1 / 2.2)
@@ -110,23 +163,44 @@ def paint(x0, y0, w, h, layers):
     return Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8), "RGBA")
 
 
-def button(shape, *signs, line=LINE):
-    return [(shape, INK), (grown(shape, -line), WHITE)] + [(s, INK) for s in signs]
-
-
-BODY = round_box(X0, Y0, X1, Y1, R)
+def button(shape, y0, y1, *signs, line=LINE):
+    """Lit from above, in the grey that the game's colour is taken down by."""
+    return [(shape, INK), (grown(shape, -line), fade(WHITE, (205, 205, 205), y0, y1))] + [(s, INK) for s in signs]
 
 
 def body():
-    out = [(grown(BODY, 2), WHITE), (BODY, INK), (grown(BODY, -2.75), SHELL), (round_box(113, 40, W - 113, 172, 5), INK),
-           (round_box(115, 42, W - 115, 170, 3), SCREEN)]
+    face = both(grown(console, -RIM), lambda x, y: -notch(x, y))
+    out = [(console, fade((226, 229, 234), (128, 133, 143), Y0, Y1)),
+           (grown(console, -1.25), fade((190, 194, 202), (98, 103, 113), Y0, Y1)),
+           (grown(face, 1), INK), (face, fade((52, 55, 63), (24, 26, 32), Y0, Y1))]
+    # The eyes for a strap, under the lower corners.
+    for side in (1, -1):
+        eye = [(37, 188.5), (57, 188.5), (72, 201), (63, 202.5)]
+        if side < 0:
+            eye = [(W - x, y) for x, y in reversed(eye)]
+        out += [(polygon(eye, 2), (58, 62, 70)), (polygon(shrink(eye, 1.5), 1), None)]
+    # What the cross, the four and the sticks lie in.
+    for (ax, ay), (bx, by) in zip((PAD, SIGNS), STICKS):
+        well = melted(circle(ax, ay, 33), circle(bx, by, 27), 9)
+        out += [(grown(well, 1.25), INK), (well, fade((66, 70, 79), (92, 96, 106), 42, 160))]
     for cx, cy in STICKS:
-        out += [(circle(cx, cy, 16.5), INK), (circle(cx, cy, 14.25), WELL), (circle(cx, cy, 11), CAP)]
-    return out + [(ring(circle(cx, cy, 5.5), 1.5), FAINT) for cx, cy in SMALL.values()]
+        out += [(circle(cx, cy, 13), INK), (circle(cx, cy, 12), fade((232, 235, 240), (120, 125, 135), cy - 12, cy + 12)),
+                (circle(cx, cy, 10), INK), (circle(cx, cy, 9), fade((104, 108, 118), (48, 51, 59), cy - 9, cy + 9)),
+                (circle(cx, cy, 6.75), fade((52, 55, 63), (86, 90, 100), cy - 7, cy + 7))]
+    # The screen, on: the caller writes there.
+    out += [(round_box(100, 21, W - 100, 173, 2), INK), (round_box(101, 22, W - 101, 172, 1), fade((58, 74, 122), (16, 21, 41), 40, 345, 0.55))]
+    for side in (1, -1):  # the speakers
+        for i in range(6):
+            x, y = 14 + 4.75 * (i % 3) + (1 if i > 2 else 0), 130.5 + 5 * (i // 3)
+            out.append((circle(x if side > 0 else W - x, y, 1.5), INK))
+    out += [(circle(W - 86, 43, 4.25), INK), (circle(W - 86, 43, 3.25), (58, 62, 71)), (circle(W - 86, 43, 1.75), INK)]  # the camera
+    for x, y, w, h in SMALL.values():
+        out += [(pill(x, y, w, h), INK), (pill(x, y, w - 1, h - 1), fade((92, 96, 106), (56, 59, 68), y - h, y + h))]
+    return out
 
 
 def parts():
-    """(name, x, y, w, h, layers), the box in whole pixels of the console."""
+    """(name, x, y, w, h, layers), the box on the console."""
     # The four of a cross, as OTPV_BTN_* has them: left, right, up, down; made as the upper one.
     TURNS = (3, 1, 0, 2)
     at = lambda cx, cy, x0, y0, x1, y1, q: {0: (cx + x0, cy + y0), 1: (cx - y1, cy + x0), 2: (cx - x1, cy - y1), 3: (cx + y0, cy - x1)}[q]
@@ -136,51 +210,59 @@ def parts():
         for side, q in zip(("LEFT", "RIGHT", "UP", "DOWN"), TURNS):
             yield (name + side, *at(cx, cy, *box, q), *size(*box, q), [(turned(s, cx, cy, q), c) for s, c in layers])
 
-    arm = polygon([(-12.5, -38), (12.5, -38), (12.5, -15.5), (0, -3), (-12.5, -15.5)], 3.5)
-    yield from cross("PAD_", *PAD, (-13, -39, 13, -2), button(arm, polygon([(0, -31), (4.5, -24.5), (-4.5, -24.5)], 0.75)))
+    arm = polygon([(-8.75, -25.5), (8.75, -25.5), (8.75, -12), (0, -3.25), (-8.75, -12)], 2.5)
+    for part in cross("PAD_", *PAD, (-9, -26, 9, -3), [(arm, None), (polygon([(0, -21.5), (3.75, -15.75), (-3.75, -15.75)], 0.5), INK)]):
+        # Lit from above whichever way it points.
+        name, x, y, w, h, ((shape, _), sign) = part
+        yield (name, x, y, w, h, button(shape, y, y + h) + [sign])
 
     cx, cy = SIGNS
-    for name, dx, dy in (("CIRCLE", 24, 0), ("CROSS", 0, 24), ("SQUARE", -24, 0), ("TRIANGLE", 0, -24)):
+    for name, dx, dy in (("CIRCLE", 19, 0), ("CROSS", 0, 19), ("SQUARE", -19, 0), ("TRIANGLE", 0, -19)):
         x, y = cx + dx, cy + dy
         sign = {
-            "CIRCLE": [ring(circle(x, y, 6.25), 2)],
-            "CROSS": [stroke(x - 5, y - 5, x + 5, y + 5, 2), stroke(x - 5, y + 5, x + 5, y - 5, 2)],
-            "SQUARE": [ring(round_box(x - 5.5, y - 5.5, x + 5.5, y + 5.5, 0.5), 2)],
-            "TRIANGLE": [ring(polygon([(x, y - 7.5), (x + 6.75, y + 4.5), (x - 6.75, y + 4.5)], 0.5), 2)],
+            "CIRCLE": [ring(circle(x, y, 4.75), 1.75)],
+            "CROSS": [stroke(x - 3.5, y - 3.5, x + 3.5, y + 3.5, 1.75), stroke(x - 3.5, y + 3.5, x + 3.5, y - 3.5, 1.75)],
+            "SQUARE": [ring(round_box(x - 4, y - 4, x + 4, y + 4, 0.5), 1.75)],
+            "TRIANGLE": [ring(polygon([(x, y - 5.75), (x + 5.25, y + 3.25), (x - 5.25, y + 3.25)], 0.5), 1.75)],
         }[name]
-        yield (name, x - 15, y - 15, 30, 30, button(circle(x, y, 14), *sign))
+        yield (name, x - 11, y - 11, 22, 22, button(circle(x, y, 10.75), y - 11, y + 11, *sign))
 
-    for name, cx in (("L", 43), ("R", W - 43)):
-        # What the shoulder button leaves to be seen from the front: the body's corner, to its line.
-        cut = both(BODY, circle(cx, -16, 51))
-        yield (name, 28 if name == "L" else W - 98, 3, 70, 42,
-               [(cut, INK), (both(grown(BODY, -2.75), circle(cx, -16, 51 - LINE)), WHITE)])
+    for name in ("L", "R"):
+        shoulder = both(both(console, notch), lambda x, y, left=name == "L": x - W / 2 if left else W / 2 - x)
+        x, y = 55.5 if name == "L" else W - 55.5, 23.25
+        letter = [stroke(x - 2.5, y - 4.25, x - 2.5, y + 4, 2), stroke(x - 2.5, y + 4, x + 3, y + 4, 2)] if name == "L" else \
+            [stroke(x - 3, y - 4, x - 3, y + 4.25, 2), stroke(x + 0.5, y + 0.75, x + 3, y + 4.25, 2),
+             ring(round_box(x - 3, y - 4, x + 3, y + 0.75, 2.25), 2)]
+        yield (name, 18 if name == "L" else W - 92, 3, 74, 36, button(shoulder, 8, 36, *letter))
 
     for name, (cx, cy) in zip(("LEFT_STICK_", "RIGHT_STICK_"), STICKS):
-        head = polygon([(0, -32.5), (10, -18), (-10, -18)], 1)
-        yield from cross(name, cx, cy, (-10, -33, 10, -17), button(head, line=1.75))
+        head = polygon([(0, -23.5), (6.5, -15), (-6.5, -15)], 0.75)
+        for part in cross(name, cx, cy, (-7, -24, 7, -14), [(head, None)]):
+            yield (*part[:5], button(part[5][0][0], part[2], part[2] + part[4], line=1.25))
     for name in ("SELECT", "START"):
-        x, y = SMALL[name]
-        yield (name, x - 8, y - 8, 16, 16, button(circle(x, y, 7)))
+        x, y, w, h = SMALL[name]
+        yield (name, x - w, y - h, 2 * w, 2 * h, button(pill(x, y, w, h), y - h, y + h, line=1.25))
 
 
 def main():
-    sheet, x, y, row = Image.new("RGBA", (W, 512)), 0, H + 1, 0
-    sheet.paste(paint(0, 0, W, H, body()), (0, 0))
+    _, _, width, height = pixels(0, 0, W, H)
+    sheet, x, y, row = Image.new("RGBA", (width, 512)), 0, height + 1, 0
+    sheet.paste(paint(0, 0, width, height, body()), (0, 0))
     lines = []
     for name, px, py, w, h, layers in parts():
-        if x + w > W:
+        px, py, w, h = pixels(px, py, w, h)
+        if x + w > width:
             x, y, row = 0, y + row + 1, 0
         sheet.paste(paint(px, py, w, h, layers), (x, y))
         lines.append("  [PAD_PART_%s] = {%d, %d, %d, %d, %d, %d},\n" % (name.replace("PAD_", ""), x, y, w, h, px, py))
         x, row = x + w + 1, max(row, h)
-    sheet = sheet.crop((0, 0, W, y + row))
+    sheet = sheet.crop((0, 0, width, y + row))
     os.makedirs(os.path.join(APP, "assets", "pad"), exist_ok=True)
     sheet.save(os.path.join(APP, "assets", "pad", "pad.png"), optimize=True)
     names = [line.split("[")[1].split("]")[0] for line in lines]
     with open(os.path.join(APP, "src", "pad_parts.h"), "w", newline="\n", encoding="utf-8") as f:
         f.write("// Written by port/tools/pad_diagram.py, with pad/pad.png: the console of pad_diagram.c, in screen pixels.\n")
-        f.write("#ifndef OTPV_PAD_PARTS_H\n#define OTPV_PAD_PARTS_H\n\n#define PAD_W %d\n#define PAD_H %d\n" % (W, H))
+        f.write("#ifndef OTPV_PAD_PARTS_H\n#define OTPV_PAD_PARTS_H\n\n#define PAD_W %d\n#define PAD_H %d\n" % (width, height))
         f.write("// The parts in the order of OTPV_BTN_*: a part's number is its button's bit.\nenum {\n")
         order = ["LEFT", "RIGHT", "UP", "DOWN", "CIRCLE", "CROSS", "SQUARE", "TRIANGLE", "L", "R", "START", "SELECT"] + \
             [s + d for s in ("LEFT_STICK_", "RIGHT_STICK_") for d in ("LEFT", "RIGHT", "UP", "DOWN")]
