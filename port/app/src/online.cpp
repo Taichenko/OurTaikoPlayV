@@ -40,7 +40,9 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 
 namespace {
 
-const char* const SITE = "https://net.ourtaiko.org";
+// ServerConfig.Site and SiteLines.MainlandSite: one site at two addresses. Kept under the first whichever is used.
+const char* const LINES[2] = {"https://net.ourtaiko.org", "https://otnet.sakura-bot.cn"};
+const char* const SITE_NAME = "OurTaikoNET";
 const char* const DISTRIBUTION = "https://distrib.ourtaiko.org/";  // Distribution.CanonicalBase
 const char* const ISSUER = "https://sso.ourtaiko.org";
 const char* const SERVICE = "OurTaikoNet";
@@ -100,13 +102,21 @@ struct State {
   pthread_t catalog_thread, work_thread;
   std::string dir, secret;
 
+  std::atomic<bool> mainland{false};   // SiteLines.Current
+  int line = ONLINE_LINE_AUTOMATIC;    // what the settings ask for
+  bool line_wanted = false, line_chosen = false;
+  std::string root;                    // where the public files come from; "" until the site was asked
+  std::string seed;                    // the plates that came with the game
+
   OnlineLibrary* library = nullptr;
-  bool connected = false;
-  std::string list_status;
+  bool connected = false, list_wanted = false;
+  int listed[3] = {};                  // songs, by server
+  OnlineTask task = {};
 
   // What the worker is to do, the first of these first.
   bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, preview_wanted = false, cover_wanted = false, stars_wanted = false;
-  enum LoginJob { NO_LOGIN, AUTHORIZE, USE_ACCOUNT, SIGN_IN } login_job = NO_LOGIN;
+  enum LoginJob { NO_LOGIN, PASSWORD, USE_ACCOUNT, SIGN_IN, CHECK } login_job = NO_LOGIN;
+  std::string username, password;      // of a sign-in that is about to begin; wiped as it does
   std::vector<std::pair<OtpvSongEntry, int>> votes;
   std::vector<std::string> logouts;  // tokens nobody uses any more
   OtpvSongEntry prepare_song, vote_song, preview_song, cover_song;
@@ -136,6 +146,7 @@ struct State {
   std::map<std::string, std::string> covers;  // by song, "" for one that has none
   OnlinePlate plate;
   int plate_version = 0;
+  bool plate_fresh = false;            // the set is the site's of today
 
   std::vector<Account> accounts;       // those kept
   Account current;                     // token "" for a guest
@@ -144,9 +155,23 @@ struct State {
   Account login_account;               // the one a sign-in is about
   bool login_save = false;
   OnlineLogin login;
+  bool settings_wanted = false;
+  std::string settings_text;           // the current account's, as the site last gave them
+  OnlineSettings settings;
+  int settings_version = 0;
 } g;
 
 // ---------------------------------------------------------------- small helpers
+
+std::string site() { return LINES[g.mainland]; }
+
+void wipe(std::string* secret) {
+  volatile char* at = secret->empty() ? nullptr : &(*secret)[0];
+  for (size_t i = 0; i < secret->size(); ++i) at[i] = 0;
+  secret->clear();
+}
+
+void note(const std::string& line) { net_log(line.c_str()); }
 
 std::string hex(const std::string& bytes) {
   static const char DIGITS[] = "0123456789abcdef";
@@ -398,6 +423,7 @@ bool read_catalogs(const std::string& path, std::vector<Catalog>* out) {
 // Which source a song's `server` is; the order never changes within a data folder's life.
 int server_number(const std::string& id) { return id == "fanmade" ? 1 : id == "official" ? 2 : 0; }
 const char* server_id(int number) { return number == 1 ? "fanmade" : "official"; }
+const char* server_name(int number) { return number == 1 ? "OurTaiko Fanmade" : "OurTaiko Database"; }  // ServerConfig.BuiltIn
 
 // OnlineManager.BuildFolders: a source with its categories, then its playlists.
 OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
@@ -506,18 +532,13 @@ bool publish_catalog(const std::string& path) {
     return false;
   }
   Lock lock(g.mutex);
+  g.listed[1] = g.listed[2] = 0;
+  for (int i = 0; i < library->song_count; ++i) ++g.listed[library->songs[i].server == 1 ? 1 : 2];
   ++g.dans_version;
   std::swap(library, g.library);
   lock.unlock();
   online_free_library(library);
   return true;
-}
-
-void set_list_status(const char* text, bool connected) {
-  Lock lock(g.mutex);
-  g.list_status = text;
-  g.connected = connected;
-  g.wake.notify_all();
 }
 
 std::string hash_of_file(const std::string& path) {
@@ -530,55 +551,17 @@ std::string hash_of_file(const std::string& path) {
   return hash.digest();
 }
 
-void* catalog_main(void*) {
-  thread_be(PRIORITY_COVERS + 5, CORE_HELPERS);
-  const std::string path = g.dir + "/catalog.json.gz", next = path + ".tmp";
-  static const std::atomic<bool> never{false};
-  Lock publishing(g.publishing);
-  finish_replace(path);
-  const bool had = publish_catalog(path);
-  publishing.unlock();
-  if (!had) set_list_status("正在检查服务器…", false);
-  NetClient net;
-  for (double wait = 30; !g.stop; wait = std::min(wait * 2, 600.0)) {
-    FILE* file = fopen(next.c_str(), "wb");
-    if (!file) return nullptr;
-    size_t size = 0;
-    NetRequest request;
-    request.url = std::string(SITE) + "/api/v2/game/sources?parts=catalog,dans";
-    request.timeout_sec = 120;
-    request.gzip_as_is = true;
-    request.sink = [&](const char* data, size_t n) { return (size += n) <= (32u << 20) && fwrite(data, 1, n, file) == n; };
-    const NetReply reply = net.send(request, g.stop);
-    const bool written = fclose(file) == 0;
-    if (reply.status == 200 && written) {
-      const bool same = had && hash_of_file(next) == hash_of_file(path);
-      publishing.lock();
-      const bool good = same || publish_catalog(next);
-      if (same) remove(next.c_str());
-      else if (good) replace_file(next, path);
-      publishing.unlock();
-      if (good) {
-        set_list_status("", true);
-        return nullptr;
-      }
-    }
-    remove(next.c_str());
-    if (g.stop) break;
-    set_list_status("OurTaiko 服务器：离线", false);
-    if (!wait_for(wait, never)) break;
-  }
-  return nullptr;
-}
-
 // ---------------------------------------------------------------- the site
 
 enum Outcome { OK, REFUSED, OFFLINE };  // an answer that is not 2xx, and none at all
+
+std::string no_answer(const NetReply& reply) { return reply.body.empty() ? "no answer" : reply.body; }
 
 struct Answer {
   Outcome outcome = OFFLINE;
   int status = 0, retry_after = 0;
   Json json;
+  std::string error;  // of one that is not OK
 };
 
 Answer call(NetClient& net, const NetRequest& request, const std::atomic<bool>& cancel) {
@@ -586,6 +569,7 @@ Answer call(NetClient& net, const NetRequest& request, const std::atomic<bool>& 
   Answer out;
   out.status = reply.status;
   out.retry_after = reply.retry_after;
+  out.error = reply.status ? "HTTP " + std::to_string(reply.status) : no_answer(reply);
   if (!reply.status) return out;
   const bool parsed = json_parse(reply.body, &out.json) || request.sink;
   out.outcome = reply.status >= 200 && reply.status < 300 && parsed ? OK : REFUSED;
@@ -603,7 +587,7 @@ Answer call(NetClient& net, const std::string& url, const std::atomic<bool>& can
 }
 
 // ServerConfig.Address: a source's own calls are under its name on the site.
-std::string source_url(int server) { return std::string(SITE) + "/api/v2/sources/" + server_id(server); }
+std::string source_url(int server) { return site() + "/api/v2/sources/" + server_id(server); }
 
 std::string chart_url(const OtpvSongEntry& song) { return source_url(song.server) + "/charts/" + song.online_id; }
 
@@ -639,15 +623,220 @@ Json resources_of(NetClient& net, const OtpvSongEntry& song, const std::atomic<b
   return files = listed.json["resources"];
 }
 
-// Distribution.RootAsync, asked once.
-std::string distribution_root(NetClient& net, const std::atomic<bool>& cancel) {
-  static std::string root;
-  if (!root.empty()) return root;
-  const Answer answer = call(net, std::string(SITE) + "/api/v2/distribution/source", cancel);
+// Distribution.AnswerAsync: one question to the site at `address`, which root this player's files come from.
+bool ask_root(NetClient& net, const std::string& address, const std::atomic<bool>& cancel, std::string* root, bool* mirror) {
+  NetRequest request;
+  request.url = address + "/api/v2/distribution/source";
+  request.timeout_sec = 10;
+  request.limit = 16 * 1024;
+  const Answer answer = call(net, request, cancel);
+  if (answer.outcome != OK) return false;
   const std::string& base = answer.json["baseUrl"].text;
-  if (answer.outcome == OFFLINE) return DISTRIBUTION;
-  root = base.compare(0, 8, "https://") == 0 && base.back() == '/' && base.find_first_of("?#@") == std::string::npos ? base : DISTRIBUTION;
+  const bool good = base.compare(0, 8, "https://") == 0 && base.back() == '/' && base.find_first_of("?#@") == std::string::npos;
+  *root = good ? base : DISTRIBUTION;
+  *mirror = good && answer.json["mirror"].type == Json::BOOL && answer.json["mirror"].number != 0;
+  return true;
+}
+
+// Distribution.RootAsync, asked once on the line in use.
+std::string distribution_root(NetClient& net, const std::atomic<bool>& cancel) {
+  bool mainland, mirror;
+  {
+    Lock lock(g.mutex);
+    if (!g.root.empty()) return g.root;
+    mainland = g.mainland;
+  }
+  std::string root;
+  if (!ask_root(net, LINES[mainland], cancel, &root, &mirror)) return DISTRIBUTION;
+  Lock lock(g.mutex);
+  if (g.mainland == mainland) g.root = root;
   return root;
+}
+
+// ---------------------------------------------------------------- the server line and the song list
+
+bool start_thread(pthread_t* thread, void* (*run)(void*), void* user = nullptr) {
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, 512 * 1024);  // TLS and the JSON reader want more than the default
+  const bool started = pthread_create(thread, &attr, run, user) == 0;
+  pthread_attr_destroy(&attr);
+  return started;
+}
+
+// SiteLines.Use, with the mutex held.
+void use_line(bool mainland) {
+  if (g.mainland == mainland) return;
+  g.mainland = mainland;
+  g.root.clear();  // the other line may not have answered: asked again on this one
+}
+
+struct LineAsker {
+  std::string address;
+  pthread_t thread;
+  bool running = false;
+  std::atomic<bool> cancel{false};
+  bool done = false, good = false, mirror = false;  // these with the mutex held
+  std::string root;
+} askers[2];
+
+void* ask_line(void* user) {
+  LineAsker& a = *(LineAsker*)user;
+  thread_be(PRIORITY_COVERS + 5, CORE_HELPERS);
+  std::string root;
+  bool mirror = false, good;
+  {
+    NetClient net;
+    good = ask_root(net, a.address, a.cancel, &root, &mirror);
+  }
+  Lock lock(g.mutex);
+  a.root = root;
+  a.mirror = mirror;
+  a.good = good;
+  a.done = true;
+  g.wake.notify_all();
+  return nullptr;
+}
+
+void join_askers() {
+  for (LineAsker& a : askers) {
+    a.cancel = true;
+    if (a.running) pthread_join(a.thread, nullptr);
+    a.running = false;
+  }
+}
+
+// SiteLines.ChooseAsync, PickAsync: the line the player set; by themselves both are asked at once where the
+// player is, as the one that can be reached is not known before. A player in mainland China gets the line
+// there and any other the origin, or the other one when that does not answer within three seconds of it.
+void choose_line() {
+  int wish;
+  {
+    Lock lock(g.mutex);
+    wish = g.line;
+    g.line_wanted = false;
+  }
+  if (wish == ONLINE_LINE_AUTOMATIC) {
+    join_askers();
+    for (int i = 0; i < 2; ++i) {
+      LineAsker& a = askers[i];
+      a.address = LINES[i];
+      a.cancel = false;
+      a.done = a.good = false;
+      a.running = start_thread(&a.thread, ask_line, &a);
+      if (!a.running) a.done = true;
+    }
+    Lock lock(g.mutex);
+    auto changed = [] { return g.stop.load() || g.line_wanted; };
+    g.wake.wait(lock, [&] { return changed() || askers[0].done || askers[1].done; });
+    int first = askers[0].done ? 0 : 1;
+    if (!askers[first].good) {
+      first = 1 - first;
+      g.wake.wait(lock, [&] { return changed() || askers[first].done; });
+    }
+    if (askers[first].done && askers[first].good) {
+      const int wanted = askers[first].mirror ? 1 : 0;
+      if (wanted != first) {
+        g.wake.wait_for(lock, std::chrono::seconds(3), [&] { return changed() || askers[wanted].done; });
+        if (askers[wanted].done && askers[wanted].good) first = wanted;
+      }
+      if (!changed()) {
+        use_line(first == 1);
+        g.root = askers[first].root;
+      }
+    } else if (!changed()) {
+      note("online: no server line answered");
+    }
+    for (LineAsker& a : askers) a.cancel = true;  // the line not waited for need not go on
+  }
+  Lock lock(g.mutex);
+  if (wish != ONLINE_LINE_AUTOMATIC) use_line(wish == ONLINE_LINE_MAINLAND);
+  if (!g.line_chosen) g.plate_wanted = true;
+  g.line_chosen = true;
+  g.wake.notify_all();
+  note(std::string("online: asking ") + (g.mainland ? "the mainland line" : "the origin line"));
+}
+
+// With the mutex held: what a row of the settings page shows of its action, or how it went.
+void show_task(int task, const std::string& text, bool running) {
+  if (g.task.running != task) return;
+  if (!running) g.task.running = 0;
+  put(g.task.text, text);
+}
+
+// OnlineManager.Item
+std::string item(const std::string& who, const std::string& what) { return who + "：" + what; }
+
+// OnlineClient.LoadSiteAsync. Returns "" when the lists are the site's, else what went wrong.
+std::string fetch_catalog(NetClient& net, const std::string& path, bool had) {
+  const std::string next = path + ".tmp";
+  FILE* file = fopen(next.c_str(), "wb");
+  if (!file) return "no file";
+  size_t size = 0;
+  NetRequest request;
+  request.url = site() + "/api/v2/game/sources?parts=catalog,dans";
+  request.timeout_sec = 120;
+  request.gzip_as_is = true;
+  request.sink = [&](const char* data, size_t n) { return (size += n) <= (32u << 20) && fwrite(data, 1, n, file) == n; };
+  const NetReply reply = net.send(request, g.stop);
+  const bool written = fclose(file) == 0;
+  if (reply.status == 200 && written) {
+    Lock publishing(g.publishing);
+    const bool same = had && hash_of_file(next) == hash_of_file(path);
+    if (same || publish_catalog(next)) {
+      if (same) remove(next.c_str());
+      else replace_file(next, path);
+      return "";
+    }
+  }
+  remove(next.c_str());
+  return reply.status == 200 ? "API_JSON_INVALID" : reply.status ? "HTTP " + std::to_string(reply.status) : no_answer(reply);
+}
+
+// OnlineManager.LoadSongListAsync at the start and whenever the settings ask for it. While the site cannot be
+// reached it is asked again by itself, ever less often.
+void* catalog_main(void*) {
+  thread_be(PRIORITY_COVERS + 5, CORE_HELPERS);
+  const std::string path = g.dir + "/catalog.json.gz";
+  Lock publishing(g.publishing);
+  finish_replace(path);
+  bool had = publish_catalog(path);
+  publishing.unlock();
+  NetClient net;
+  double wait = 30;
+  while (!g.stop) {
+    choose_line();
+    {
+      Lock lock(g.mutex);
+      show_task(ONLINE_TASK_LIST, std::string("正在加载歌曲列表 (1 / 1)：") + SITE_NAME + "…", true);
+    }
+    const std::string error = fetch_catalog(net, path, had);
+    had = had || error.empty();
+    Lock lock(g.mutex);
+    if (error.empty()) {
+      g.connected = true;
+      if (!g.plate_fresh) g.plate_wanted = true;
+    }
+    show_task(ONLINE_TASK_LIST,
+              error.empty() ? item(server_name(1), std::to_string(g.listed[1]) + " 首歌曲") + "   •   " + item(server_name(2), std::to_string(g.listed[2]) + " 首歌曲")
+                            : item(SITE_NAME, "失败（" + error + "）"),
+              false);
+    g.list_wanted = false;
+    g.wake.notify_all();
+    // The settings may ask in the meantime: for another line alone, or for the lists.
+    for (;;) {
+      auto asked = [] { return g.stop.load() || g.list_wanted || g.line_wanted; };
+      if (g.connected) g.wake.wait(lock, asked);
+      else g.wake.wait_for(lock, std::chrono::milliseconds((long long)(wait * 1000)), asked);
+      if (g.stop || g.list_wanted || !g.line_wanted || !g.connected) break;
+      lock.unlock();
+      choose_line();
+      lock.lock();
+    }
+    wait = std::min(wait * 2, 600.0);
+  }
+  join_askers();
+  return nullptr;
 }
 
 typedef std::function<void(const std::string&)> Report;
@@ -896,9 +1085,15 @@ void ask_stars(NetClient& net) {
 
 // ---------------------------------------------------------------- nameplates
 
+// The worker's own, and of one run.
+struct {
+  PlateSet set;
+  bool opened;
+  std::map<std::string, std::string> whole;  // files found whole, and where
+} plates;
+
 // Puts a plate on: with `fetch`, what of it is not here is downloaded first; else it is left out.
 void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::string& player, bool fetch) {
-  static std::map<std::string, bool> checked;  // files found whole in this run
   OnlinePlate plate;
   plate_compose(set, profile, &plate);
   for (auto& file : plate.files) {
@@ -906,10 +1101,11 @@ void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::s
     Resource r;
     r.hash = file;
     r.path = "nameplate/items/" + r.hash + ".otanim";
-    const std::string path = object_path(r, ".otanim");
-    bool& here = checked[r.hash];
-    if (!here) here = fetch ? fetch_file(net, r, path, g.plate_cancel, [](const std::string&) {}) == 0 : file_is(path, r);
-    if (here) put(file, path);
+    const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
+    std::string& here = plates.whole[r.hash];
+    if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
+    if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const std::string&) {}) == 0 : file_is(kept, r))) here = kept;
+    if (!here.empty()) put(file, here);
     else file[0] = 0;
   }
   Lock lock(g.mutex);
@@ -919,31 +1115,36 @@ void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::s
 }
 
 // NameplateDownloads.UseKept, RefreshAsync; OnlineManager.NameplateAsync, ShowAccount. What the site said last
-// is worn until it answers, and instead when it does not.
+// is worn until it answers, and instead when it does not; where it never answered, what came with the game.
 void nameplate(NetClient& net) {
-  static PlateSet set;
-  static bool opened, fresh;
+  PlateSet& set = plates.set;
   const std::atomic<bool>& cancel = g.plate_cancel;
   const std::string kept_set = g.dir + "/nameplate-set.json";
   std::string player;
+  bool ask_now, fresh;
   {
     Lock lock(g.mutex);
     player = g.current.id;
+    ask_now = g.line_chosen;  // else this comes again once it is known where to ask
+    fresh = g.plate_fresh;
   }
-  if (!opened) {
-    opened = true;
-    Json v;
+  if (!plates.opened) {
+    plates.opened = true;
     finish_replace(kept_set);
-    if (json_parse(read_file(kept_set), &v)) set.read(v["set"], v["parts"]);
+    for (const std::string& from : {kept_set, g.seed + "/nameplate-set.json"}) {
+      Json v;
+      if (set.titles.empty() && json_parse(read_file(from), &v)) set.read(v["set"], v["parts"]);
+    }
   }
   const std::string kept = g.dir + "/plate-" + player + ".json";
   Json profile;
   if (is_hex(player, 32)) json_parse(read_file(kept), &profile);
   if (!set.titles.empty()) wear(net, set, profile, player, false);
+  if (!ask_now) return;
 
   auto ask = [&](const std::string& path, std::string* text, Json* json) {
     NetRequest request;
-    request.url = std::string(SITE) + path;
+    request.url = site() + path;
     request.timeout_sec = 30;
     const NetReply reply = net.send(request, cancel);
     *text = reply.body;
@@ -953,8 +1154,9 @@ void nameplate(NetClient& net) {
   Json answers[2], now;
   if (!fresh && ask("/api/v2/nameplate/set", &texts[0], &answers[0]) && ask("/api/v2/title/items", &texts[1], &answers[1]) &&
       set.read(answers[0], answers[1])) {
-    fresh = true;
     write_file(kept_set, "{\"set\":" + texts[0] + ",\"parts\":" + texts[1] + "}");
+    Lock lock(g.mutex);
+    g.plate_fresh = true;
   }
   if (is_hex(player, 32) && ask("/api/v2/users/" + player + "/nameplate", &text, &now)) {
     profile = now;
@@ -1054,6 +1256,46 @@ Answer trade(NetClient& net, const std::string& token, const std::atomic<bool>& 
   return answer;
 }
 
+// PlayerGameSettings.Read: what is not there, or not known to this game, follows the device (-1).
+OnlineSettings read_settings(const Json& v) {
+  OnlineSettings s;
+  auto which = [](const Json& value, std::initializer_list<const char*> names) {
+    int i = 0;
+    for (const char* name : names) {
+      if (value.type == Json::STRING && value.text == name) return i;
+      ++i;
+    }
+    return -1;
+  };
+  auto on = [](const Json& value) { return value.type == Json::BOOL ? value.number != 0 : -1; };
+  auto whole = [](const Json& value) { return value.type == Json::NUMBER && value.number == std::floor(value.number); };
+  s.table_courses = which(v["scoreTableCourses"], {"oni_ura", "easy", "normal", "hard", "oni", "ura"});
+  s.table_scope = which(v["scoreTableScope"], {"folder", "all"});
+  s.timing_display = which(v["timingDisplay"], {"good_ok", "ok", "off"});
+  s.judge_counter = on(v["judgeCounter"]);
+  s.practice_review = on(v["practiceTimingReview"]);
+  const Json& o = v["playOptions"];
+  s.random = which(o["random"], {"none", "kimagure", "detarame"});
+  s.vanish = on(o["doron"]);
+  s.inverse = on(o["abekobe"]);
+  s.speed = whole(o["speed"]) ? (int)o["speed"].number : 0;
+  s.neiro = whole(o["neiro"]) && o["neiro"].number >= -1 && o["neiro"].number <= INT_MAX ? (int)o["neiro"].number : -2;
+  s.has_options = s.random >= 0 && s.vanish >= 0 && s.inverse >= 0 && s.speed >= 1 && s.speed <= 40 && s.neiro >= -1;
+  return s;
+}
+
+// OnlineSettings.Use, with the mutex held. "" for a guest and an account whose were never read.
+void use_settings(const std::string& text) {
+  if (g.settings_version && text == g.settings_text) return;
+  Json v;
+  json_parse(text, &v);
+  g.settings_text = text;
+  g.settings = read_settings(v);
+  ++g.settings_version;
+}
+
+std::string settings_path(const std::string& player) { return g.dir + "/settings-" + player + ".json"; }
+
 // With the mutex held: the player who sat here leaves, and a sign-in for this once goes with them.
 void unseat() {
   if (!g.current.token.empty() && !g.current_kept) g.logouts.push_back(g.current.token);
@@ -1066,6 +1308,8 @@ void unseat() {
   ++g.bests_version;
   g.relist_wanted = g.relist_wanted || !g.own_lists.empty();
   g.own_lists.clear();
+  g.settings_wanted = false;
+  use_settings("");
 }
 
 // With the mutex held: the account centre refuses the account, which is no longer kept.
@@ -1121,68 +1365,54 @@ void sign_in(NetClient& net, Account account, bool save) {
   save_accounts();
   g.login.who = shown(account);
   g.login.state = ONLINE_LOGIN_DONE;
-  g.plate_wanted = g.bests_wanted = true;
+  if (is_hex(account.id, 32)) use_settings(read_file(settings_path(account.id)));
+  g.plate_wanted = g.bests_wanted = g.settings_wanted = true;
   g.bests_at = g.upload_at = std::chrono::steady_clock::now();
 }
 
-// AccountCenter.AuthorizeAsync: a code the player confirms on their phone.
-void authorize(NetClient& net) {
+// OnlineManager.Describe
+std::string describe(const Answer& answer) {
+  return answer.status == 401 || answer.status == 403 ? "用户名或密码错误"
+         : answer.status == 429                      ? "登录尝试次数过多，请稍后再试"
+                                                     : "失败（" + answer.error + "）";
+}
+
+// AccountCenter.LoginAsync. The password goes to the account centre and nowhere else, and is kept nowhere.
+void password_login(NetClient& net, std::string username, std::string password) {
   const std::atomic<bool>& cancel = g.login_cancel;
-  const std::string base = std::string(ISSUER) + "/api/v1/game/account/device";
-  const Answer start = call(net, base, cancel, "POST", std::string("{\"deviceName\":") + json_quote(DEVICE_NAME) + "}");
-  const std::string device = start.json["deviceCode"].text, code = start.json["userCode"].text;
-  const double seconds = start.json["expiresIn"].number;
-  double interval = start.json["interval"].number;
-  if (start.outcome != OK || !is_hex(device, 64) || code.size() != 8 ||
-      code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") != std::string::npos || seconds < 1 || seconds > 600) {
-    login_failed("暂时无法登录。");
+  NetRequest request;
+  request.url = std::string(ISSUER) + "/api/v1/game/account/login";
+  request.method = "POST";
+  std::string quoted = json_quote(password);
+  request.body.reserve(quoted.size() + username.size() * 6 + 160);  // no copy is left behind as it grows
+  request.body += "{\"username\":" + json_quote(username) + ",\"deviceName\":" + json_quote(DEVICE_NAME) + ",\"password\":";
+  request.body += quoted;
+  request.body += '}';
+  wipe(&quoted);
+  wipe(&password);
+  const Answer answer = call(net, request, cancel);
+  wipe(&request.body);
+  if (answer.outcome != OK) {
+    login_failed(describe(answer));
     return;
   }
-  interval = std::min(std::max(interval, 1.0), seconds);
-  {
-    Lock lock(g.mutex);
-    if (cancel) return;
-    put(g.login.user_code, code);
-    put(g.login.page, std::string(ISSUER) + "/game/authorize/?code=" + code);
-    g.login.state = ONLINE_LOGIN_CODE;
+  const Account account = read_account(answer.json);
+  if (account.token.empty() || account.id.empty()) {
+    login_failed("失败（API_TOKEN_INVALID）");
+    return;
   }
-  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds((long long)(seconds * 1000));
-  while (wait_for(interval, cancel)) {
-    if (std::chrono::steady_clock::now() >= until) {
-      login_failed("授权已过期，请重新发起。");
-      return;
-    }
-    const Answer poll = call(net, base + "/token", cancel, "POST", "{\"deviceCode\":" + json_quote(device) + "}");
-    if (poll.outcome == OK) {
-      if (poll.json["pending"].number) continue;
-      const Account account = read_account(poll.json);
-      if (account.token.empty() || account.id.empty()) {
-        login_failed("暂时无法登录。");
-        return;
-      }
-      Lock lock(g.mutex);
-      if (cancel) {
-        g.logouts.push_back(account.token);
-        return;
-      }
-      g.login_account = account;
-      g.login.who = shown(account);
-      g.login.state = ONLINE_LOGIN_AUTHORIZED;
-      lock.unlock();
-      const std::string picture = avatar(net, account.avatar, cancel);
-      lock.lock();
-      if (!cancel) put(g.login.picture, picture);
-      return;
-    }
-    if (poll.status == 429) interval = std::min(seconds, std::max(interval + 5, (double)poll.retry_after));
-    else if (poll.outcome == OFFLINE) interval = std::min(interval * 2, seconds);
-    else {
-      login_failed(poll.status == 410   ? "授权已过期，请重新发起。"
-                   : poll.status == 403 ? "已拒绝本次授权。"
-                                        : "暂时无法登录。");
-      return;
-    }
+  Lock lock(g.mutex);
+  if (cancel) {  // given up meanwhile: nobody will use the sign-in
+    g.logouts.push_back(account.token);
+    return;
   }
+  g.login_account = account;
+  g.login.who = shown(account);
+  g.login.state = ONLINE_LOGIN_AUTHORIZED;
+  lock.unlock();
+  const std::string picture = avatar(net, account.avatar, cancel);
+  lock.lock();
+  if (!cancel) put(g.login.picture, picture);
 }
 
 // OnlineEndpoint.AuthorizedAsync: with the player's session, traded once more when it ran out. Not sent
@@ -1226,6 +1456,26 @@ NetRequest vote_request(const OtpvSongEntry& song) {
 // ---------------------------------------------------------------- scores
 
 const std::chrono::seconds RETRY(30);  // OnlineClient.RetryInterval
+
+// OnlineSettings.FetchAsync
+void fetch_settings(NetClient& net) {
+  std::string player;
+  {
+    Lock lock(g.mutex);
+    player = g.current.id;
+  }
+  NetRequest request;
+  request.url = site() + "/api/v2/game/settings";
+  const Answer answer = authorized(net, request, player);
+  const Json& settings = answer.json["settings"];
+  if (answer.outcome != OK || settings.type != Json::OBJECT) return;
+  const std::string text = json_text(settings);
+  Lock lock(g.mutex);
+  if (g.current.id != player || !is_hex(player, 32)) return;
+  use_settings(text);
+  lock.unlock();
+  write_file(settings_path(player), text);
+}
 
 // OnlineEndpoint.AccountIdOf: a server's own address and who plays there.
 std::string queue_account(int server, const std::string& user) {
@@ -1314,7 +1564,7 @@ void load_bests(NetClient& net) {
   if (!file) return;
   long long size = 0;
   NetRequest request;
-  request.url = std::string(SITE) + "/api/v2/game/sources?parts=scores,playlists";
+  request.url = site() + "/api/v2/game/sources?parts=scores,playlists";
   request.timeout_sec = 60;
   request.gzip_as_is = true;
   request.sink = [&](const char* data, size_t n) { return (size += (long long)n) <= (32LL << 20) && fwrite(data, 1, n, file) == n; };
@@ -1388,6 +1638,49 @@ void finish_upload(const std::string& key, bool rejected) {
   }
   Lock lock(g.mutex);
   g.uploads.erase(std::remove_if(g.uploads.begin(), g.uploads.end(), [&](const Upload& u) { return u.key == key; }), g.uploads.end());
+}
+
+// OnlineManager.LoginAsync, for the settings' row: the account is checked and what is the player's read again.
+void check_account(NetClient& net) {
+  Account account;
+  {
+    Lock lock(g.mutex);
+    account = g.current;
+    if (account.token.empty()) {
+      show_task(ONLINE_TASK_LOGIN, item("1P", "游客（未登录）"), false);
+      return;
+    }
+    show_task(ONLINE_TASK_LOGIN, "正在检查 1P 的 OurTaiko 账号…", true);
+  }
+  std::string session;
+  const Answer answer = trade(net, account.token, g.stop, &session);
+  if (answer.outcome != OK) {
+    Lock lock(g.mutex);
+    if (answer.status == 401 && g.current.token == account.token) {
+      forget(account.id);
+      g.expired = g.plate_wanted = true;
+    }
+    show_task(ONLINE_TASK_LOGIN,
+              answer.status == 401            ? item("1P", "登录已过期")
+              : answer.outcome == OFFLINE     ? item("1P", "离线（" + answer.error + "）")
+                                              : item(std::string("1P ") + SITE_NAME, describe(answer)),
+              false);
+    return;
+  }
+  {
+    Lock lock(g.mutex);
+    if (g.current.token != account.token) {
+      show_task(ONLINE_TASK_LOGIN, item("1P", "已取消"), false);
+      return;
+    }
+    g.session = session;
+    g.plate_wanted = true;
+    show_task(ONLINE_TASK_LOGIN, std::string("正在将 1P 登录到 ") + SITE_NAME + "…", true);
+  }
+  fetch_settings(net);
+  load_bests(net);
+  Lock lock(g.mutex);
+  show_task(ONLINE_TASK_LOGIN, item(std::string("1P ") + SITE_NAME, "已登录为 " + account.nickname), false);
 }
 
 const long long AWARD_RETRY = 7 * 24 * 3600;  // OnlineClient.DanAwardRetryPeriod
@@ -1484,7 +1777,7 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
 
 // With the mutex held.
 bool wants_worker() {
-  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.preview_wanted || g.cover_wanted || g.stars_wanted;
 }
 
@@ -1543,11 +1836,16 @@ void* work_main(void*) {
       const State::LoginJob job = g.login_job;
       const Account account = g.login_account;
       const bool save = g.login_save;
+      std::string username, password;
+      username.swap(g.username);
+      password.swap(g.password);
       g.login_job = State::NO_LOGIN;
       g.login_cancel = false;
       lock.unlock();
-      if (job == State::AUTHORIZE) authorize(net);
+      if (job == State::PASSWORD) password_login(net, username, password);
+      else if (job == State::CHECK) check_account(net);
       else sign_in(net, account, save);
+      wipe(&password);
     } else if (g.dan_wanted) {
       g.dan_wanted = false;
       const std::string code = g.dan_code, url = source_url(g.dan_server) + "/game/dans/" + code;
@@ -1567,6 +1865,10 @@ void* work_main(void*) {
       nameplate(net);
       lock.lock();
       if (g.plate_cancel) g.plate_wanted = true;  // something more pressing came: again after it
+    } else if (g.settings_wanted) {
+      g.settings_wanted = false;
+      lock.unlock();
+      fetch_settings(net);
     } else if (!g.votes.empty()) {
       const auto vote = g.votes.front();
       g.votes.erase(g.votes.begin());
@@ -1674,17 +1976,9 @@ int keep_upload(Upload* made, const std::string& body) {
   return 1;
 }
 
-bool start_thread(pthread_t* thread, void* (*run)(void*)) {
-  pthread_attr_t attr;
-  pthread_attr_init(&attr);
-  pthread_attr_setstacksize(&attr, 512 * 1024);  // TLS and the JSON reader want more than the default
-  const bool started = pthread_create(thread, &attr, run, nullptr) == 0;
-  pthread_attr_destroy(&attr);
-  return started;
-}
-
 void begin_login(State::LoginJob job, int state) {
   g.login_cancel = true;  // whatever was still at it
+  if (g.login_job == State::CHECK) show_task(ONLINE_TASK_LOGIN, item("1P", "已取消"), false);
   memset(&g.login, 0, sizeof g.login);
   g.login.state = state;
   g.login_job = job;
@@ -1696,8 +1990,13 @@ void begin_login(State::LoginJob job, int state) {
 
 extern "C" {
 
-int online_start(const char* data_dir, const char* ca_file, const char* secret) {
+int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret) {
   if (g.started || !data_dir || !net_start(ca_file ? ca_file : "")) return 0;
+  g.seed = seed_dir ? seed_dir : "";
+  plates.set = PlateSet();
+  plates.whole.clear();
+  plates.opened = false;
+  g.plate_version = 0;
   g.dir = std::string(data_dir) + "/online";
   g.secret = secret ? secret : "";
   otpv_mkdir(g.dir.c_str());
@@ -1705,6 +2004,10 @@ int online_start(const char* data_dir, const char* ca_file, const char* secret) 
   g.current = Account();
   g.session.clear();
   g.connected = g.current_kept = g.last_guest = g.expired = false;
+  g.line_wanted = g.line_chosen = g.list_wanted = g.plate_fresh = g.settings_wanted = g.mainland = false;
+  g.root.clear();
+  memset(&g.task, 0, sizeof g.task);
+  use_settings("");
   load_accounts();
   load_uploads();
   g.bests.clear();
@@ -1762,9 +2065,64 @@ int online_connected(void) {
   return g.connected;
 }
 
-void online_list_status(char* out, int size) {
+void online_set_line(int line) {
   Lock lock(g.mutex);
-  snprintf(out, (size_t)size, "%s", g.started ? g.list_status.c_str() : "");
+  if (g.line == line) return;
+  g.line = line;
+  g.line_wanted = true;
+  g.wake.notify_all();
+}
+
+int online_line(void) { return g.mainland ? ONLINE_LINE_MAINLAND : ONLINE_LINE_ORIGIN; }
+
+int online_begin_task(int task) {
+  Lock lock(g.mutex);
+  if (g.task.running) return 0;
+  memset(&g.task, 0, sizeof g.task);
+  if (!g.started) {
+    put(g.task.text, "失败（没有网络）");
+    return 1;
+  }
+  if (task == ONLINE_TASK_SIGN_OUT) {  // OnlineManager.ForgetAsync
+    const Account account = g.current;
+    if (!account.token.empty()) {
+      g.current_kept = true;  // the one below is enough
+      forget(account.id);
+      g.logouts.push_back(account.token);
+      g.plate_wanted = true;
+    }
+    put(g.task.text, account.token.empty() ? "1P 未登录。" : "1P 已退出登录。");
+    g.wake.notify_all();
+    return 1;
+  }
+  g.task.running = task;
+  if (task == ONLINE_TASK_LIST) {
+    g.list_wanted = true;
+    put(g.task.text, "正在选择服务器线路…");
+  } else {
+    g.login_job = State::CHECK;
+    put(g.task.text, "正在检查 1P 的 OurTaiko 账号…");
+  }
+  g.wake.notify_all();
+  return 1;
+}
+
+void online_task(OnlineTask* out) {
+  Lock lock(g.mutex);
+  *out = g.task;
+}
+
+void online_forget_task(void) {
+  Lock lock(g.mutex);
+  memset(&g.task, 0, sizeof g.task);
+}
+
+int online_settings(OnlineSettings* out, int* version) {
+  Lock lock(g.mutex);
+  if (!g.settings_version || *version == g.settings_version) return 0;
+  *out = g.settings;
+  *version = g.settings_version;
+  return 1;
 }
 
 void online_prepare(const OtpvSongEntry* song) {
@@ -2013,9 +2371,12 @@ void online_use_account(const char* id) {
     }
 }
 
-void online_authorize(void) {
+void online_password(const char* username, const char* password) {
   Lock lock(g.mutex);
-  begin_login(State::AUTHORIZE, ONLINE_LOGIN_ASKING);
+  begin_login(State::PASSWORD, ONLINE_LOGIN_WORKING);
+  g.username = username;
+  wipe(&g.password);
+  g.password = password;
 }
 
 void online_sign_in(int save) {
@@ -2032,7 +2393,8 @@ void online_login_cancel(void) {
   // Authorized, and then not wanted after all.
   if (g.login.state == ONLINE_LOGIN_AUTHORIZED) g.logouts.push_back(g.login_account.token);
   g.login_cancel = true;
-  g.login_job = State::NO_LOGIN;
+  if (g.login_job != State::CHECK) g.login_job = State::NO_LOGIN;
+  wipe(&g.password);
   memset(&g.login, 0, sizeof g.login);
   g.wake.notify_all();
 }

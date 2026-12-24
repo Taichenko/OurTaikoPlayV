@@ -87,6 +87,12 @@ typedef enum {
   SFX_KINDS
 } OtSfxKind;
 
+// Percent, in the order of settings.h's VOLUME_*: the whole's, then each group's.
+void audio_set_volumes(const int* percent);
+// The drum's sounds (SFX_DON, SFX_KA) come from set `set` of the skin's hit_sounds. Every frame; the set is read
+// in the background, and a sound asked for meanwhile is heard once it is there.
+void audio_use_hit_sounds(int set);
+
 int audio_init(void);
 void audio_fini(void);
 // Since the start, for the log: buffers the music was not decoded in time for, and buffers that came too late.

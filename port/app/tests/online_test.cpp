@@ -1,6 +1,7 @@
 // The online side (online.cpp) and the screens that use it, against a site that lives in this file.
 //   online_test <empty folder>
 #include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -33,16 +34,17 @@ static int checks, failures;
 static std::mutex site_mutex;
 static std::map<std::string, std::string> pages, files;
 static std::vector<std::string> asked;  // "METHOD url [token] body"
-static std::atomic<bool> down{false}, expired{false}, denied{false};
-static std::atomic<int> polls{0}, hold_ms{0}, break_files{0}, score_status{200}, dan_status{200};
+static std::atomic<bool> down{false}, expired{false};
+static std::atomic<int> login_status{200}, hold_ms{0}, break_files{0}, score_status{200}, dan_status{200};
 static std::atomic<bool> dan_silent{true};
 static std::vector<std::string> dan_keys;
-static std::string sent_key;
+static std::string sent_key, login_body;
 static std::vector<std::string> sent_keys;
 static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b');
 
 bool net_start(const std::string&) { return true; }
 void net_stop() {}
+void net_log(const char*) {}
 NetClient::NetClient() : handle_(nullptr) {}
 NetClient::~NetClient() { (void)handle_; }
 
@@ -56,11 +58,15 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   if (down || cancel) return out;
   const std::string user = "\"user\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"username\":\"tester\",\"nickname\":\"太鼓 \\\"T\\\"\",\"avatarUrl\":\"https://distrib.ourtaiko.org/sso/avatars/t.webp\"}";
   out.status = 200;
-  if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/device") {
-    out.body = "{\"deviceCode\":\"" + std::string(64, 'd') + "\",\"userCode\":\"ABCD2345\",\"expiresIn\":600,\"interval\":1}";
-  } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/device/token") {
-    if (denied) out.status = 403, out.body = "{}";
-    else out.body = ++polls < 2 ? "{\"pending\":true}" : "{\"token\":\"" + ACCOUNT + "\"," + user + "}";
+  if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/login") {
+    login_body = r.body;
+    if (login_status != 200) out.status = login_status, out.body = "{}";
+    else if (r.body.find("\"password\":\"right \\\"one\\\"\"") == std::string::npos) out.status = 401, out.body = "{}";
+    else out.body = "{\"token\":\"" + ACCOUNT + "\"," + user + "}";
+  } else if (r.url == "https://net.ourtaiko.org/api/v2/game/settings") {
+    if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
+    else out.body = "{\"settings\":{\"scoreTableCourses\":\"ura\",\"scoreTableScope\":\"later\",\"timingDisplay\":\"ok\",\"judgeCounter\":false,"
+                    "\"playOptions\":{\"speed\":15,\"doron\":true,\"abekobe\":false,\"random\":\"kimagure\",\"neiro\":3}}}";
   } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/tokens") {
     if (expired || r.bearer != ACCOUNT) out.status = 401, out.body = "{}";
     else out.body = "{\"accessToken\":\"" + SESSION + "\"," + user + "}";
@@ -254,10 +260,11 @@ static void settle() {
 
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
-  const std::string dir = argv[1];
+  const std::string dir = argv[1], seed = dir + "/seed";
+  mkdir(seed.c_str(), 0777);
   build_site();
   build_plates();
-  CHECK(online_start(dir.c_str(), "", "device secret") && online_enabled());
+  CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret") && online_enabled());
 
   // the lists
   CHECK(wait_until([] { return online_connected() != 0; }));
@@ -363,24 +370,35 @@ int main(int argc, char** argv) {
   OnlineLogin login;
   OnlineAccount who;
   CHECK(!online_current(&who) && online_accounts(&who, 1) == 0);
-  online_authorize();
-  CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_CODE; }));
-  login_state(&login);
-  CHECK(!strcmp(login.user_code, "ABCD2345") && !strcmp(login.page, "https://sso.ourtaiko.org/game/authorize/?code=ABCD2345"));
+  online_password("tes\\ter", "right \"one\"");
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
+  Json sent;
+  CHECK(json_parse(login_body, &sent) && sent["username"].text == "tes\\ter" && sent["password"].text == "right \"one\"" && !sent["deviceName"].text.empty());
   online_login_cancel();  // not wanted after all: the account centre is told
   CHECK(wait_until([] { return times_asked("POST https://sso.ourtaiko.org/api/v1/game/account/logout a") == 1; }));
-  denied = true;
-  online_authorize();
-  CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_FAILED; }));
-  login_state(&login);
-  CHECK(!strcmp(login.message, "已拒绝本次授权。"));
-  denied = false;
-  online_authorize();
+  auto refused = [&](const char* message) {
+    online_password("tester", "wrong");
+    CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_FAILED; }));
+    login_state(&login);
+    CHECK(!strcmp(login.message, message));
+  };
+  refused("用户名或密码错误");
+  login_status = 429;
+  refused("登录尝试次数过多，请稍后再试");
+  login_status = 503;
+  refused("失败（HTTP 503）");
+  login_status = 200;
+  online_password("tester", "right \"one\"");
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
   CHECK(wait_until([&] { login_state(&login); return login.picture[0] != 0; }));
   online_sign_in(1);
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) && online_current(&who) && !strcmp(who.nickname, "太鼓 \"T\""));
+  // its game settings: what is not known follows the device, and they are there again without the site
+  OnlineSettings own_settings;
+  int settings_version = 0;
+  CHECK(wait_until([&] { return online_settings(&own_settings, &settings_version) && own_settings.has_options; }));
+  CHECK(own_settings.table_courses == 5 && own_settings.table_scope == -1 && own_settings.timing_display == 1 && own_settings.judge_counter == 0 &&
+        own_settings.practice_review == -1 && own_settings.speed == 15 && own_settings.vanish == 1 && own_settings.random == 1 && own_settings.neiro == 3);
   online_ask_vote(&one);
   CHECK(wait_until([] { return online_my_vote() == 0; }));
   online_vote(&one, -1);
@@ -493,9 +511,10 @@ int main(int argc, char** argv) {
     CHECK(sealed.size() > 100 && sealed.find("tester") == std::string::npos && sealed.find(ACCOUNT) == std::string::npos);
   }
   down = true;
-  CHECK(online_start(dir.c_str(), "", "device secret"));
-  char status[96];
-  CHECK(wait_until([&] { online_list_status(status, sizeof status); return strstr(status, "离线") != nullptr; }) && !online_connected());
+  CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret"));
+  OnlineTask task;
+  CHECK(online_begin_task(ONLINE_TASK_LIST) && !online_begin_task(ONLINE_TASK_LOGIN));
+  CHECK(wait_until([&] { online_task(&task); return !task.running; }) && strstr(task.text, "OurTaikoNET：失败") && !online_connected());
   CHECK(online_accounts(&who, 1) == 1 && !online_current(&who) && !online_last_was_guest());
   plate_version = 0;
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !plate.title[0] && plate.files[ONLINE_PLATE_PLATES][0]);
@@ -508,7 +527,7 @@ int main(int argc, char** argv) {
   const std::string id = who.id;
   online_stop();
   down = false;
-  CHECK(online_start(dir.c_str(), "", "device secret") && wait_until([] { return online_connected() != 0; }));
+  CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret") && wait_until([] { return online_connected() != 0; }));
   usleep(50000);
   CHECK(times_asked(POST) == 3);  // nobody has signed in yet
   online_use_account(id.c_str());
@@ -545,7 +564,7 @@ int main(int argc, char** argv) {
   }
   online_stop();
   down = true;
-  CHECK(online_start(dir.c_str(), "", "device secret"));
+  CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret"));
   online_use_guest();
   CHECK(!online_current(&who) && online_last_was_guest() && online_accounts(&who, 1) == 1);
   down = false;
@@ -571,8 +590,28 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 5 && game.login.cursor != LOGIN_NEW; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE);
   press(OTPV_BTN_CIRCLE);
+  CHECK(game.login.stage == LOGIN_TYPING && game.login.typing == LOGIN_FIELD_NAME && typed == "asked:");
+  game_typed(&game, "tester");  // on to the password
+  press(OTPV_BTN_CIRCLE);
+  CHECK(game.login.stage == LOGIN_TYPING && game.login.typing == LOGIN_FIELD_PASSWORD);
+  game_typed(&game, "wrong");
+  CHECK(!strcmp(game.login.password, "wrong"));
+  press(OTPV_BTN_CIRCLE);
   CHECK(game.login.stage == LOGIN_WAITING);
-  CHECK(wait_until([] { press(0); return game.login.stage == LOGIN_ASK_SAVE; }, 4000) && game.login.qr.size == 33);
+  for (char c : game.login.password) CHECK(!c);
+  CHECK(wait_until([] { press(0); return game.login.stage == LOGIN_CHOOSE; }) && !strcmp(game.login.message, "用户名或密码错误"));
+  CHECK(!strcmp(game.login.name, "tester"));
+  press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_CIRCLE);
+  CHECK(typed == "asked:tester");
+  game_typed(&game, NULL);  // the name stays as it was
+  CHECK(game.login.stage == LOGIN_CHOOSE && !strcmp(game.login.name, "tester"));
+  press(OTPV_BTN_RIGHT);
+  press(OTPV_BTN_CIRCLE);
+  CHECK(typed == "asked:");
+  game_typed(&game, "right \"one\"");
+  press(OTPV_BTN_CIRCLE);
+  CHECK(wait_until([] { press(0); return game.login.stage == LOGIN_ASK_SAVE; }, 4000));
   press(OTPV_BTN_RIGHT);
   CHECK(!game.login.save);
   press(OTPV_BTN_CIRCLE);
@@ -647,6 +686,48 @@ int main(int argc, char** argv) {
   online_ask_vote(&one);
   CHECK(wait_until([&] { return !online_current(&who); }) && online_take_expired() && !online_take_expired());
   game_fini(&game);
+  online_stop();
+  expired = false;
+
+  // a console that was never online: the plate that came with the game, without what is not in it
+  const std::string away = dir + "/away";
+  mkdir(away.c_str(), 0777);
+  auto put_file = [](const std::string& path, const std::string& data) {
+    if (FILE* out = fopen(path.c_str(), "wb")) {
+      fwrite(data.data(), 1, data.size(), out);
+      fclose(out);
+    }
+  };
+  put_file(seed + "/nameplate-set.json", "{\"set\":" + pages[SITE + "/api/v2/nameplate/set"] + ",\"parts\":" + pages[SITE + "/api/v2/title/items"] + "}");
+  put_file(seed + "/" + sha("composition/plates") + ".otanim", "composition/plates");
+  put_file(seed + "/" + sha("composition/badges") + ".otanim", "damaged");
+  down = true;
+  CHECK(online_start(away.c_str(), seed.c_str(), "", "device secret"));
+  plate_version = 0;
+  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_PLATES] == seed + "/" + sha("composition/plates") + ".otanim" &&
+        !plate.files[ONLINE_PLATE_BADGES][0] && plate.row_count == 4);
+  // the servers are back and the settings ask: a player in mainland China is asked over there
+  const std::string THERE = "https://otnet.sakura-bot.cn";
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    pages[SITE + "/api/v2/distribution/source"] = pages[THERE + "/api/v2/distribution/source"] = "{\"mirror\":true,\"baseUrl\":\"https://mirror.example/\"}";
+    for (const char* page : {"/api/v2/game/sources?parts=catalog,dans", "/api/v2/nameplate/set", "/api/v2/title/items"}) pages[THERE + page] = pages[SITE + page];
+    asked.clear();
+  }
+  CHECK(online_line() == ONLINE_LINE_ORIGIN);
+  down = false;
+  CHECK(wait_until([] { return online_begin_task(ONLINE_TASK_LIST) != 0; }));
+  CHECK(wait_until([&] { online_task(&task); return !task.running; }) && !strcmp(task.text, "OurTaiko Fanmade：3 首歌曲   •   OurTaiko Database：0 首歌曲"));
+  CHECK(online_connected() && online_line() == ONLINE_LINE_MAINLAND && times_asked("GET " + THERE + "/api/v2/game/sources") == 1 && !times_asked("GET " + CATALOG));
+  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_BADGES][0]);  // and what was missing comes
+  // a line of the player's own choice, at once; automatic waits for the next list
+  online_set_line(ONLINE_LINE_ORIGIN);
+  CHECK(wait_until([] { return online_line() == ONLINE_LINE_ORIGIN; }));
+  CHECK(online_begin_task(ONLINE_TASK_LOGIN) && wait_until([&] { online_task(&task); return !task.running; }) && !strcmp(task.text, "1P：游客（未登录）"));
+  CHECK(online_begin_task(ONLINE_TASK_SIGN_OUT));
+  online_task(&task);
+  CHECK(!task.running && !strcmp(task.text, "1P 未登录。"));
+  online_set_line(ONLINE_LINE_AUTOMATIC);
   online_stop();
   printf("online_test: %d checks, %d failed\n", checks, failures);
   return failures != 0;

@@ -1,19 +1,20 @@
-// Entry's sign-in (LoginPanel, LoginPanelFlow): a guest, an account of this device, or a new one
-// through the account centre, by a QR code for the player's phone.
+// Entry's sign-in (LoginPanel, LoginPanelFlow): a guest, an account of this device, or a new one by its
+// username and password (OnlineManager.LoginAsync), which the system's keyboard takes.
 #ifndef OTPV_LOGIN_H
 #define OTPV_LOGIN_H
 
 #include <stdint.h>
 
 #include "online.h"
-#include "qr.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-typedef enum { LOGIN_CHOOSE, LOGIN_WAITING, LOGIN_ASK_SAVE, LOGIN_WORKING } LoginStage;
-enum { LOGIN_GUEST, LOGIN_NEW, LOGIN_ACCOUNTS };  // the ring's items; the QR method comes after it
+typedef enum { LOGIN_CHOOSE, LOGIN_TYPING, LOGIN_WAITING, LOGIN_ASK_SAVE, LOGIN_WORKING } LoginStage;
+enum { LOGIN_GUEST, LOGIN_NEW, LOGIN_ACCOUNTS };  // the ring's items; the form comes after it
+enum { LOGIN_FIELD_NAME, LOGIN_FIELD_PASSWORD, LOGIN_FIELD_SUBMIT, LOGIN_FIELDS };
+#define LOGIN_TEXT_BYTES 256
 
 typedef struct {
   int open;
@@ -28,13 +29,18 @@ typedef struct {
   float drag_x, drag_speed;
   char message[160];
   OnlineLogin login;
-  QrCode qr;
+  int typing;           // the field the keyboard is up for
+  char name[LOGIN_TEXT_BYTES];
+  char password[LOGIN_TEXT_BYTES];  // until it is handed over or the panel is left; never written anywhere
 } LoginPanel;
 
-// LOGIN_GUEST_JOINED: at once, on the press.
-typedef enum { LOGIN_NOTHING, LOGIN_KA, LOGIN_DON, LOGIN_CLOSED, LOGIN_JOINED, LOGIN_GUEST_JOINED } LoginAct;
+// LOGIN_GUEST_JOINED: at once, on the press. LOGIN_TYPE: the keyboard is wanted for p->typing.
+typedef enum { LOGIN_NOTHING, LOGIN_KA, LOGIN_DON, LOGIN_CLOSED, LOGIN_JOINED, LOGIN_GUEST_JOINED, LOGIN_TYPE } LoginAct;
 
 void login_open(LoginPanel* p);
+void login_close(LoginPanel* p);
+// The keyboard is gone; NULL leaves the field as it was.
+LoginAct login_typed(LoginPanel* p, const char* text);
 // Each frame; LOGIN_JOINED once somebody plays.
 LoginAct login_update(LoginPanel* p, float dt_sec);
 LoginAct login_input(LoginPanel* p, uint32_t pressed);

@@ -195,25 +195,71 @@ int main(int argc, char** argv) {
   shot("entry_settings.png");
   press(OTPV_BTN_CIRCLE);
   run(15);
-  if (!game.settings_panel.open) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+#define EXPECT(what) if (!(what)) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16
+  EXPECT(game.overlay.open && game.overlay.zone == ZONE_RAIL);
+  shot("settings_rail.png");
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_CIRCLE);  // 演奏
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);
   press(OTPV_BTN_DOWN);
   press(OTPV_BTN_RIGHT);
-  if (game.settings.audio_offset_ms != -3 || game.settings.judge_offset_ms != 1) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
-  shot("settings.png");
-  tap(1060, 520);  // the row's minus
+  EXPECT(game.settings.audio_offset_ms == -3 && game.settings.judge_offset_ms == 1);
+  run(30);
+  shot("settings_play.png");
   press(OTPV_BTN_DOWN);
-  press(OTPV_BTN_LEFT);
-  press(OTPV_BTN_LEFT);  // off already
-  if (game.settings.lyrics) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
-  tap(1450, 678);
-  if (!game.settings.lyrics) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
-  press(OTPV_BTN_UP);
-  press(OTPV_BTN_UP);
-  press(OTPV_BTN_TRI);
-  if (game.settings.audio_offset_ms || game.settings.judge_offset_ms) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  press(OTPV_BTN_CIRCLE);
+  EXPECT(game.settings.judge_custom);
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_CIRCLE);
+  for (int i = 0; i < 5; ++i) press(OTPV_BTN_R);
+  run(30);
+  shot("settings_custom.png");
+  EXPECT(game.settings.judge_ms[0] == 25);  // not before it is confirmed
   press(OTPV_BTN_CROSS);
-  if (game.settings_panel.open) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 16;
+  press(OTPV_BTN_UP);
+  press(OTPV_BTN_LEFT);
+  EXPECT(!game.settings.judge_custom && game.settings.judge_ms[0] == 25);
+  for (int i = 0; i < 4; ++i) press(OTPV_BTN_DOWN);
+  run(40);
+  shot("settings_pad.png");
+  press(OTPV_BTN_CROSS);
+  static const char* const PAGE_SHOTS[] = {"settings_display.png", "settings_sound.png", "settings_accounts.png", "settings_personal.png",
+                                           "settings_sidebar.png"};
+  for (int i = 0; i < 5; ++i) {
+    press(OTPV_BTN_DOWN);
+    press(OTPV_BTN_CIRCLE);
+    run(30);
+    shot(PAGE_SHOTS[i]);  // a frame that fills the characters' sheet leaves some to the next
+    shot(PAGE_SHOTS[i]);
+    if (i == 3) {
+      for (int k = 0; k < 4; ++k) press(OTPV_BTN_DOWN);
+      press(OTPV_BTN_CIRCLE);
+      press(OTPV_BTN_DOWN);
+      run(40);
+      shot("settings_list.png");
+      press(OTPV_BTN_CIRCLE);
+      press(0);
+      EXPECT(game.settings.neiro == 1 && game.opt_neiro == 1);
+      run(20);
+      shot("settings_personal_low.png");
+    }
+    press(OTPV_BTN_CROSS);
+  }
+  for (int i = 0; i < 6; ++i) press(OTPV_BTN_UP);
+  press(OTPV_BTN_CIRCLE);  // 按键
+  run(30);
+  shot("settings_keys.png");
+  press(OTPV_BTN_CIRCLE);
+  run(30);
+  shot("settings_keys_sheet.png");
+  press(OTPV_BTN_CIRCLE);
+  shot("settings_capture.png");
+  press(OTPV_BTN_SELECT);
+  EXPECT(game.settings.keys[KEY_LEFT_DON] & OTPV_BTN_SELECT);
+  settings_defaults(&game.settings);
+  press(OTPV_BTN_CROSS);
+  press(OTPV_BTN_CROSS);
+  EXPECT(!game.overlay.open);
   run(20);  // it fades
   // The login panel as a player with two accounts sees it; the network stays out of this program.
   game.login.open = 1;
@@ -228,13 +274,17 @@ int main(int argc, char** argv) {
   shot("login.png");
   game.login.cursor = LOGIN_ACCOUNTS + 2;
   game.login.turned = LOGIN_NEW;
-  snprintf(game.login.message, sizeof game.login.message, "授权已过期，请重新发起。");
+  shot("login_empty.png");
+  snprintf(game.login.name, sizeof game.login.name, "player_one");
+  snprintf(game.login.password, sizeof game.login.password, "not a password");
+  game.login.cursor = LOGIN_ACCOUNTS + 2 + LOGIN_FIELD_SUBMIT;
+  shot("login_form.png");
+  game.login.password[0] = 0;
+  game.login.cursor = LOGIN_ACCOUNTS + 2 + LOGIN_FIELD_PASSWORD;
+  snprintf(game.login.message, sizeof game.login.message, "用户名或密码错误");
   shot("login_new.png");
   game.login.stage = LOGIN_WAITING;
-  game.login.login.state = ONLINE_LOGIN_CODE;
-  snprintf(game.login.login.user_code, sizeof game.login.login.user_code, "ABCD2345");
-  qr_encode(&game.login.qr, "https://sso.ourtaiko.org/game/authorize/?code=ABCD2345");
-  shot("login_code.png");
+  shot("login_waiting.png");
   game.login.stage = LOGIN_ASK_SAVE;
   game.login.save = 1;
   game.login.login.who = game.login.accounts[0];
@@ -517,7 +567,7 @@ int main(int argc, char** argv) {
     tap(272, 904);
     if (game.settings.judge_offset_ms != suggested || !game.settings.audio_offset_ms) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 19;
     shot("result_adjusted.png");
-    memset(&game.settings, 0, sizeof game.settings);
+    settings_defaults(&game.settings);
     rating_open(&game.rating, game.songs[game.sel_song].title);
     press(OTPV_BTN_RIGHT);
     shot("rating.png");

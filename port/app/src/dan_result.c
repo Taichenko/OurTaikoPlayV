@@ -143,10 +143,10 @@ static void hit(OtpvGame* g) {
   const DanResultPhase before = r->phase;
   const double since = d->result_ms - r->changed_at;
   if (!dan_result_hit(r, d->result_ms)) {
-    if (since >= LOCK_MS && before != DAN_RESULT_CONGRATS && before != DAN_RESULT_LEFT) sfx(g, OTPV_ACT_SFX_DON);
+    if (since >= LOCK_MS && before != DAN_RESULT_CONGRATS && before != DAN_RESULT_LEFT) sfx(g, OTPV_ACT_SFX_OK);
     return;
   }
-  sfx(g, OTPV_ACT_SFX_DON);
+  sfx(g, OTPV_ACT_SFX_OK);
   if (before == DAN_RESULT_SONGS) d->plates_heard = r->songs;
   if (before == DAN_RESULT_SONGS && r->phase == DAN_RESULT_TOTALS) sfx(g, OTPV_ACT_SFX_DAN_TOTAL_INTRO);
   if (before == DAN_RESULT_TOTALS && r->phase == DAN_RESULT_CELEBRATING) rank_clip(d, "rankup_start");

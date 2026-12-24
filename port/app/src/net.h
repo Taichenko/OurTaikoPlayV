@@ -13,6 +13,7 @@
 // Certificates are checked against `ca_file` (the system's own when it is empty).
 bool net_start(const std::string& ca_file);
 void net_stop();
+void net_log(const char* line);  // into the console's log.txt; nothing elsewhere
 
 struct NetRequest {
   std::string url;                  // https only

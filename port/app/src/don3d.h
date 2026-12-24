@@ -46,6 +46,7 @@ enum {
 void don3d_set_root(const char* skin_root);
 void don3d_shutdown(void);
 int don3d_ready(void);
+void don3d_show(int on);  // display.chara3D: off, nothing of it is drawn
 
 // A new play: the Don at its spot under the lane, in the skin's pose (23 degrees).
 void don3d_reset(void);

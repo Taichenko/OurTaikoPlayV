@@ -9,7 +9,7 @@
 
 ## 已实现
 
-- **完整流程**：Entry（含扫码登录）→ 歌曲选择（搜索、触摸滑动）→ 演奏（Loading 幕布、暂停菜单）→ 结算（评级、真打/达人、
+- **完整流程**：Entry（含账号密码登录、游戏设置）→ 歌曲选择（搜索、触摸滑动）→ 演奏（Loading 幕布、暂停菜单）→ 结算（评级、真打/达人、
   ScoreRank 入场、结算演出）。
 - **演奏**：TJA 解析（`port/src/tja`，C++17 无平台依赖）、音符 / 连打 / 气球 / 大玉 / 分支谱面、
   灵魂槽与 Shinuchi 计分、判定、连击、分数、早/晚显示、Modifier 徽章、Drumroll 计数、
@@ -20,6 +20,7 @@
 - **舞台与 HUD**：`.otanim`（`otanim.c`）子帧插值、Header / Scene / Clear / Footer / Crowd /
   Renda / Dancers 等阶段动画；演奏页各视图基本按上游 prefab / 动画曲线逐项复刻。
 - **在线曲库**：列出、试听、下载并演奏 net.ourtaiko.org 的谱面；下载过的可以离线玩。
+- **设置**：按键绑定、偏移与自定义判定、触屏鼓、分组音量、21 组音色、默认演奏选项等，结构与文字按上游的设置面板。
 - **输入 / 音频**：Vita 按键与触摸、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
 
 详细逐轮保真记录（含上游源码依据、对比截图、测试结果与 VPK 快照）见
@@ -32,7 +33,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
@@ -73,6 +74,9 @@ python port/tools/optimize_assets.py --skin ref/OurTaikoPlay/Assets/OurTaiko/Def
 python port/tools/curtain_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics --out build/assets
 python port/tools/don_bake.py
 
+#    命名牌素材（需要联网；没有它也能构建，主机联网后才会显示命名牌）
+python port/tools/nameplate_fetch.py --out build/assets/plate
+
 # 3. 配置并构建 VPK（仓库路径不要带空格，VitaSDK 的打包宏会按空格切开）
 $env:PATH = "<cmake bin>;$env:VITASDK\bin;$env:PATH"
 cmake -S port/app -B build/vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-inline-functions
@@ -90,8 +94,9 @@ cmake --build build/vita
 - 没有双人模式（PS Vita 不适合，已决定不做）；没有对战、故事模式。
 - 段位道场：本地段位放在 `songs/Dan/*.otdan.json`；段位成绩上传还没有用真实账号验证过。
 - 不播放背景影片（已决定不做）。成绩上传和投票还没有用真实账号验证过。
-- 第二十六轮针对真机的加载、帧率、爆音和缺图做了改动，还没有在真机上复测。真机情况看 `ux0:data/ourtaiko/log.txt`
-  （上一次运行的是 `log_old.txt`），反馈问题时请附上。
+- 登录用账号密码，还没有用真实账号验证过。密码只发给账号中心，不保存在主机上。
+- 设置里没有：界面语言、皮肤包、轨道不透明度、自动偏移、响度均衡、输出设备。
+- 反馈问题时请附上真机的 `ux0:data/ourtaiko/log.txt`（上一次运行的是 `log_old.txt`）。
 
 ## 致谢
 

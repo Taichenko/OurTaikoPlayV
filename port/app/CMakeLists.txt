@@ -39,6 +39,7 @@ get_filename_component(OTPV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(OTPV_SKIN_DIR  "${OTPV_ROOT}/build/assets/skin"  CACHE PATH "Staged OTPlayNijiiroSkin Graphics folder")
 set(OTPV_STAGE_DIR "${OTPV_ROOT}/build/assets/stage" CACHE PATH "Staged .otanim folder (header/scene/footer/dancers)")
 set(OTPV_FONT_DIR  "${OTPV_ROOT}/build/assets/fonts" CACHE PATH "ui.ttf and title.ttf")
+set(OTPV_PLATE_DIR "${OTPV_ROOT}/build/assets/plate" CACHE PATH "What nameplate_fetch.py wrote")
 set(OTPV_SOUND_DIR "${OTPV_ROOT}/ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Sounds" CACHE PATH "OTPlayNijiiroSkin Sounds folder")
 
 if(NOT EXISTS "${OTPV_SKIN_DIR}/game/lane/drum.png")
@@ -84,6 +85,7 @@ add_executable(${PROJECT_NAME}
   src/text.c
   src/search.c
   src/settings.c
+  src/settings_overlay.c
   src/prompts.c
   src/login.c
   src/qr.c
@@ -165,10 +167,18 @@ target_link_libraries(${PROJECT_NAME}
 
 # ---- stage the assets the game reads ------------------------------------------------------
 set(STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/stage")
-file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound")
+file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound" "${STAGE_DIR}/data/plate")
 file(COPY "${OTPV_SKIN_DIR}" DESTINATION "${STAGE_DIR}/data" PATTERN "tj_select" EXCLUDE PATTERN "select_nijiiro" EXCLUDE)
 file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "crowd" EXCLUDE)
 file(COPY "${OTPV_FONT_DIR}" DESTINATION "${STAGE_DIR}/data")
+# A guest's nameplate, for before the console has fetched its own (nameplate_fetch.py); a build without it goes on.
+set(PLATE_ARGS)
+if(EXISTS "${OTPV_PLATE_DIR}/nameplate-set.json")
+  file(COPY "${OTPV_PLATE_DIR}/" DESTINATION "${STAGE_DIR}/data/plate")
+  set(PLATE_ARGS FILE ${STAGE_DIR}/data/plate data/plate)
+else()
+  message(WARNING "No nameplates at OTPV_PLATE_DIR=${OTPV_PLATE_DIR}: they show once the console has been online")
+endif()
 # Packed OurTaikoPlay select-screen sheets (same layout as the reference OurTaikoPlayV port).
 # They live under data/skin/select_nijiiro because the select renderer resolves them through skin_get().
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/select_nijiiro" DESTINATION "${STAGE_DIR}/data/skin")
@@ -185,7 +195,11 @@ file(REMOVE ${OTPV_PICTURES})
 file(COPY "${OTPV_PACK}" DESTINATION "${STAGE_DIR}/data/skin")
 set(SOUND_ARGS)
 # What audio_vita.c's SKIN_SOUNDS and main_vita.c's MUSIC name.
-foreach(s
+set(HIT_SOUNDS)
+foreach(n RANGE 20)  # settings.h: NEIRO_SETS
+  list(APPEND HIT_SOUNDS hit_sounds/${n}/don.ogg hit_sounds/${n}/ka.ogg)
+endforeach()
+foreach(s ${HIT_SOUNDS}
   don.ogg ka.ogg balloon_pop.ogg kusudama_pop.ogg adlib.ogg entry/select_mode.ogg
   song_select/ura_switch.ogg song_select/cancel.ogg song_select/voice_start_song_1p.ogg
   combo/50_1p.ogg combo/100_1p.ogg combo/200_1p.ogg combo/300_1p.ogg combo/400_1p.ogg
@@ -227,5 +241,6 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE ${STAGE_DIR}/data/stage data/stage
   FILE ${STAGE_DIR}/data/fonts data/fonts
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/assets/cacert.pem data/cacert.pem
+  ${PLATE_ARGS}
   ${SOUND_ARGS}
 )

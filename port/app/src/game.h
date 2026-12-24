@@ -7,6 +7,7 @@
 #include "wheel.h"
 #include "lyrics.h"
 #include "settings.h"
+#include "settings_overlay.h"
 #include "search.h"
 #include "about.h"
 #include "login.h"
@@ -152,7 +153,7 @@ typedef struct {
 
 // PlayOptions, with what a shuffle of the colours came to.
 typedef struct {
-  int auto_play, speed, display, inverse, random, mute;
+  int auto_play, speed, display, inverse, random, neiro;
   unsigned roll;
 } OtpvPlayOptions;
 
@@ -173,6 +174,11 @@ typedef struct {
   char songs_dir[256], scores_path[256], settings_path[256], dan_path[272];
 
   OtpvSettings settings;
+  // PlayerDefaults: the device's settings with the account's own, where it has them, in their place.
+  OtpvSettings own;
+  OnlineSettings account;
+  int account_version;
+  int options_played;  // a song was played since the options were last put back
   int sel_song;       // the song whose courses were last opened
   int sel_course;     // index into its courses
 
@@ -203,6 +209,7 @@ typedef struct {
   OtpvFolder* found_folders;
   int* found_songs;
   int found_count;
+  char search_status[96];         // the servers out of reach as it was run
 
   // The finger on the screen, in design px.
   struct {
@@ -216,7 +223,7 @@ typedef struct {
   int entry_focus;         // the board in focus: 0 plays, 1 lets AUTO play, 2 段位道場, 3 practises, 4 the settings
   int entry_auto_mode;
   LoginPanel login;
-  SettingsPanel settings_panel;
+  SettingsOverlay overlay;
   PageCard page_card;
   char player_name[64];    // the account's, "" for a guest
   int entry_joined;
@@ -254,6 +261,7 @@ typedef struct {
   PauseMenu pause;
   PauseRow pause_choice;  // what closes the menu
   int has_picture, picture_on;  // the chart's BGIMAGE
+  int keeps_picture;            // a retry goes on with what the pause menu made of it
   Lyrics* lyrics;               // of the song at hand, NULL for none
   char online_lyrics[256], online_background[256];  // what came with the server's song, "" for none
   int kept_picture;
@@ -298,7 +306,7 @@ typedef struct {
   int opt_display;       // ドロン: notes hidden
   int opt_inverse;       // あべこべ: notes colour swapped
   int opt_random;        // 0 off, 1 気まぐれ (30%), 2 でたらめ (50%)
-  int opt_mute;          // 無音 hit sound
+  int opt_neiro;         // 音色: a set of drum sounds, NEIRO_MUTE for none
   int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
   float opt_nudge_timer; // counts down from 0.25s
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
@@ -442,6 +450,15 @@ typedef struct {
   // Set by the caller before each game_update: the buttons held down, and whether the voice of
   // Entry's join or of a decided song still plays.
   uint32_t held;
+  // InputManager: the drum's presses that wait out the input delay, as bits of KEY_LEFT_DON to KEY_RIGHT_KA,
+  // and the touch drum's (DrumPad) since the last frame.
+  struct { double due_ms; int faces; } presses[32];
+  int press_count;
+  int pad_faces;
+  double pad_at_ms[2];  // real_ms at which each side was struck: it squeezes
+  // FpsCounter
+  int fps_frames, fps;  // -1 before the first count
+  float fps_sec;
   int saved_counts[4];  // 良 可 不可 連打 of the play that OTPV_ACT_SAVE_SCORE is about
   int music_over;  // the song has played to its end, or there is none; the caller's to say
   int voice_playing;
@@ -459,7 +476,11 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
 // Call before game_render, outside the frame's GPU scene: draws what has a target of its own.
 void game_prepare(const OtpvGame* g);
 void game_render(const OtpvGame* g);
+// Once a frame, with the time since the last: for the frame rate shown in a corner.
+void game_count_frame(OtpvGame* g, float sec);
 // The front touch panel's first finger, in design px.
+// Every finger that comes down goes here first: 1 when the touch drum took it, and it is no pointer.
+int game_touch_drum(OtpvGame* g, int design_x, int design_y);
 typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);
 // The keyboard OTPV_ACT_TYPE_KEYWORD asked for is gone; NULL when it was cancelled.

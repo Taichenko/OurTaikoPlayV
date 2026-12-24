@@ -238,6 +238,7 @@ play game/combo/gleam.png
 play game/gauge/tick.png
 play game/notes/moji_drumroll_mid.png
 play game/notes/moji_drumroll_mid_big.png
+play global/overlay/touch_drum.png
 result result/gauge/rainbow_hard.png
 result result/gauge/rainbow_normal.png
 result result/background/footer_1p.png

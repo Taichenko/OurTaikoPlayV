@@ -17,6 +17,7 @@
 
 #include "log_vita.h"
 #include "mp3_file.h"
+#include "settings.h"
 #include "threads_vita.h"
 
 #define AUDIO_SR 48000
@@ -30,6 +31,7 @@ typedef struct {
   int len;
   int voice;  // one voice speaks at a time: a new one cuts the last short
   int loop;
+  int group;  // VOLUME_*
 } SfxSample;
 
 typedef struct {
@@ -42,6 +44,7 @@ typedef struct {
 } Voice;
 
 static SfxSample g_sfx[SFX_KINDS];
+static volatile float g_volume[VOLUMES] = {1, 1, 1, 1, 1, 1};  // of each group, the whole's in it
 static Voice g_voices[MAX_VOICES];
 static volatile int g_sfx_queue[SFX_QUEUE];  // a kind to play, or ~kind to stop it
 static volatile uint32_t g_sfx_asked[SFX_KINDS], g_sfx_done[SFX_KINDS];
@@ -566,16 +569,21 @@ static int decode_thread(SceSize args, void* argp) {
 static void mix_menu_music(int32_t* left, int32_t* right) {
   int16_t in[AUDIO_BUFSAMPLES][2];
   int n = 0;
+  static float track = 1, bgm = 1;  // the volumes the last buffer ended with
   float from = MENU_MUSIC_GAIN, to = MENU_MUSIC_GAIN;
   ring_lock();
   if (g_menu[MENU_PREVIEW].stream && g_menu[MENU_PREVIEW].have == g_menu[MENU_PREVIEW].generation &&
       g_menu[MENU_PREVIEW].ring.wrote >= 8 * PIECE) {
     n = ring_take(&g_menu[MENU_PREVIEW].ring, in, AUDIO_BUFSAMPLES);
+    from *= track;
+    to *= track = g_volume[VOLUME_TRACK];
   } else if (g_menu[MENU_MUSIC].stream && g_menu[MENU_MUSIC].have == g_menu[MENU_MUSIC].generation &&
              g_menu[MENU_MUSIC].ring.wrote >= 8 * PIECE) {
     from = g_music_gain;
     to = g_music_gain = MENU_MUSIC_GAIN * g_music_volume;
     n = ring_take(&g_menu[MENU_MUSIC].ring, in, AUDIO_BUFSAMPLES);
+    from *= bgm;
+    to *= bgm = g_volume[VOLUME_BGM];
   } else {
     ring_unlock();
     return;
@@ -688,6 +696,27 @@ static void spawn_voice(int kind) {
   g_voices[slot].gain = (kind == SFX_TICK || kind == SFX_TICK_BAR) ? 0.65f : 0.90f;
 }
 
+// The drum's sounds of another set: read by a thread of its own, put in place by the one that plays them.
+static SfxSample g_new_hits[2];
+static volatile int g_hits_wanted = 0, g_hits_read = 0, g_hits_there = 0, g_hits_swap = 0;  // sets; and whether to swap
+static uint32_t g_hits_missed = 0;  // SFX_DON, SFX_KA: asked for while they were not there, bits
+static SceUID g_hits_thread = -1, g_hits_sema = -1;
+
+static void swap_hits(void) {
+  if (!g_hits_swap) return;
+  for (int i = 0; i < 2; ++i) {
+    if (!g_new_hits[i].data) continue;
+    stop_kind(SFX_DON + i);
+    int16_t* const old = g_sfx[SFX_DON + i].data;
+    g_sfx[SFX_DON + i].data = g_new_hits[i].data;
+    g_sfx[SFX_DON + i].len = g_new_hits[i].len;
+    g_new_hits[i].data = old;  // the other thread's to free
+  }
+  g_hits_there = g_hits_read;
+  __sync_synchronize();
+  g_hits_swap = 0;
+}
+
 static int audio_thread(SceSize args, void* argp) {
   (void)args; (void)argp;
   // sceAudioOutOutput comes back while the console still plays from the buffer it was given: writing the next
@@ -696,6 +725,7 @@ static int audio_thread(SceSize args, void* argp) {
   uint64_t before = 0;
   for (unsigned turn = 0; g_running; ++turn) {
     int16_t* out = outs[turn % 4];
+    swap_hits();
     // Drain SFX queue
     while (g_sfx_tail != g_sfx_head) {
       int k = g_sfx_queue[g_sfx_tail % SFX_QUEUE];
@@ -729,13 +759,15 @@ static int audio_thread(SceSize args, void* argp) {
         }
       }
       ring_unlock();
-      mix((const int16_t (*)[2])in, n, first, mixL, mixR, g_song_fade, g_song_fade);
+      const float volume = g_song_fade * g_volume[VOLUME_TRACK];
+      mix((const int16_t (*)[2])in, n, first, mixL, mixR, volume, volume);
     }
     mix_menu_music(mixL, mixR);
 
     // Active SFX voices
     for (int v = 0; v < MAX_VOICES; ++v) {
       if (!g_voices[v].active) continue;
+      const float gain = g_voices[v].gain * g_volume[g_sfx[g_voices[v].kind].group];
       for (int i = 0; i < AUDIO_BUFSAMPLES; ++i) {
         if (g_voices[v].pos >= g_voices[v].len) {
           if (!g_sfx[g_voices[v].kind].loop) {
@@ -744,7 +776,7 @@ static int audio_thread(SceSize args, void* argp) {
           }
           g_voices[v].pos = 0;
         }
-        int32_t s = (int32_t)((float)g_voices[v].data[g_voices[v].pos++] * g_voices[v].gain);
+        int32_t s = (int32_t)((float)g_voices[v].data[g_voices[v].pos++] * gain);
         mixL[i] += s;
         mixR[i] += s;
       }
@@ -811,8 +843,9 @@ int audio_init(void) {
 void audio_fini(void) {
   g_running = 0;
   sceKernelSignalSema(g_open_sema, 1);
-  SceUID* const helpers[3] = {&g_decode_thread, &g_open_thread, &g_load_thread};
-  for (int i = 0; i < 3; ++i) {
+  if (g_hits_sema >= 0) sceKernelSignalSema(g_hits_sema, 1);
+  SceUID* const helpers[4] = {&g_decode_thread, &g_open_thread, &g_load_thread, &g_hits_thread};
+  for (int i = 0; i < 4; ++i) {
     if (*helpers[i] < 0) continue;
     sceKernelWaitThreadEnd(*helpers[i], NULL, NULL);
     sceKernelDeleteThread(*helpers[i]);
@@ -834,6 +867,8 @@ void audio_fini(void) {
   if (g_port >= 0) { sceAudioOutReleasePort(g_port); g_port = -1; }
   if (g_mtx >= 0) { sceKernelDeleteMutex(g_mtx); g_mtx = -1; }
   if (g_ring_mtx >= 0) { sceKernelDeleteMutex(g_ring_mtx); g_ring_mtx = -1; }
+  if (g_hits_sema >= 0) { sceKernelDeleteSema(g_hits_sema); g_hits_sema = -1; }
+  for (int i = 0; i < 2; ++i) { free(g_new_hits[i].data); g_new_hits[i].data = NULL; }
   free_all_sfx();
 }
 
@@ -847,11 +882,33 @@ static int enqueue(int command) {
 
 void audio_play_sfx(OtSfxKind kind) {
   if (kind >= SFX_KINDS) return;
+  if ((kind == SFX_DON || kind == SFX_KA) && g_hits_wanted != g_hits_there && g_hits_thread >= 0) {
+    g_hits_missed |= 1u << kind;
+    return;
+  }
   ++g_sfx_asked[kind];
   if (!enqueue((int)kind)) --g_sfx_asked[kind];
 }
 
 void audio_stop_sfx(OtSfxKind kind) { enqueue(~(int)kind); }
+
+void audio_set_volumes(const int* percent) {
+  for (int i = 0; i < VOLUMES; ++i)
+    g_volume[i] = (float)percent[VOLUME_MASTER] * (i == VOLUME_MASTER ? 1.0f : (float)percent[i] / 100.0f) / 100.0f;
+}
+
+void audio_use_hit_sounds(int set) {
+  if (set >= 0 && set != g_hits_wanted) {
+    g_hits_wanted = set;
+    if (g_hits_sema >= 0) sceKernelSignalSema(g_hits_sema, 1);
+  }
+  if (g_hits_missed && g_hits_wanted == g_hits_there) {
+    const uint32_t missed = g_hits_missed;
+    g_hits_missed = 0;
+    for (int i = 0; i < 2; ++i)
+      if (missed >> (SFX_DON + i) & 1) audio_play_sfx((OtSfxKind)(SFX_DON + i));
+  }
+}
 
 int audio_sfx_playing(OtSfxKind kind) { return g_sfx_asked[kind] != g_sfx_done[kind]; }
 
@@ -1138,6 +1195,30 @@ static void load_skin_sounds(int from, int to) {
   }
 }
 
+static int hits_thread(SceSize args, void* argp) {
+  (void)args; (void)argp;
+  while (sceKernelWaitSema(g_hits_sema, 1, NULL) >= 0 && g_running) {
+    while (g_running && g_hits_wanted != g_hits_there) {
+      static const char* const FILES[2] = {"don.ogg", "ka.ogg"};
+      const int set = g_hits_wanted;
+      for (int i = 0; i < 2; ++i) {
+        char path[512];
+        free(g_new_hits[i].data);
+        snprintf(path, sizeof path, "%s/hit_sounds/%d/%s", g_sounds_dir, set, FILES[i]);
+        g_new_hits[i].data = decode_ogg_mono(path, &g_new_hits[i].len);
+      }
+#ifdef OTPV_BENCH
+      sceClibPrintf("OTPV_BENCH note drum set %d: %d and %d samples\n", set, g_new_hits[0].len, g_new_hits[1].len);
+#endif
+      g_hits_read = set;
+      __sync_synchronize();
+      g_hits_swap = 1;
+      while (g_running && g_hits_swap) sceKernelDelayThread(2000);
+    }
+  }
+  return 0;
+}
+
 static int load_thread(SceSize args, void* argp) {
   (void)args; (void)argp;
   load_skin_sounds(SOUNDS_AT_START, SKIN_SOUND_COUNT);
@@ -1147,8 +1228,18 @@ static int load_thread(SceSize args, void* argp) {
 void audio_load_skin_sounds(const char* sounds_dir) {
   if (!sounds_dir || !*sounds_dir) return;
   snprintf(g_sounds_dir, sizeof g_sounds_dir, "%s", sounds_dir);
+  for (int i = 0; i < SKIN_SOUND_COUNT; ++i) {
+    const int kind = SKIN_SOUNDS[i].kind;
+    g_sfx[kind].group = kind <= SFX_BIG_KA || kind == SFX_ADLIB ? VOLUME_DRUM
+                        : SKIN_SOUNDS[i].flags & IS_VOICE || (kind >= SFX_COMBO_50 && kind <= SFX_ENDING_DONDERFUL) ? VOLUME_VOICE
+                                                                                                                      : VOLUME_EFFECTS;
+  }
+  g_sfx[SFX_TICK].group = g_sfx[SFX_TICK_BAR].group = VOLUME_EFFECTS;
   load_skin_sounds(0, SOUNDS_AT_START);
   if (!g_sfx[SFX_DON].data || !g_sfx[SFX_KA].data || !g_sfx[SFX_BALLOON].data) synth_hits();
   g_load_thread = sceKernelCreateThread("otpv_sounds", load_thread, PRIORITY_COVERS + 5, 0x20000, 0, CORE_HELPERS, NULL);
   if (g_load_thread >= 0) sceKernelStartThread(g_load_thread, 0, NULL);
+  g_hits_sema = sceKernelCreateSema("otpv_hits", 0, 0, 1000000, NULL);
+  g_hits_thread = sceKernelCreateThread("otpv_hits", hits_thread, PRIORITY_MUSIC + 1, 0x20000, 0, CORE_HELPERS, NULL);
+  if (g_hits_thread >= 0) sceKernelStartThread(g_hits_thread, 0, NULL);
 }

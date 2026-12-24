@@ -183,6 +183,17 @@ def stage_skin(skin_root: str, out_root: str) -> None:
                         shutil.copyfile(full, dst_full)
 
 
+def stage_touch_drum(skin_root: str, out_root: str) -> None:
+    """DrumPad's picture, 1920x1080 with the half drum at its bottom: that part (settings_overlay.c: DRUM_X), halved."""
+    rel = os.path.join("global", "overlay", "touch_drum.png")
+    dst = os.path.join(out_root, "skin", rel)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    buf = io.BytesIO()
+    Image.open(os.path.join(skin_root, rel)).convert("RGBA").crop((396, 614, 1524, 1080)).save(buf, format="PNG")
+    with open(dst, "wb") as f:
+        f.write(downscale_png(buf.getvalue()))
+
+
 def repack_otanim(src_path: str, dst_path: str) -> None:
     data = open(src_path, "rb").read()
     out = bytearray()
@@ -234,6 +245,7 @@ def main() -> int:
     os.makedirs(a.out, exist_ok=True)
     stage_skin(a.skin, a.out)
     stage_ending(a.skin, a.out)
+    stage_touch_drum(a.skin, a.out)
     # EntryAbout's icons (Resources/About), each as large as it is shown.
     about = os.path.join(a.out, "skin", "about")
     os.makedirs(about, exist_ok=True)

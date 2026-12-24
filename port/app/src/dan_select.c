@@ -302,7 +302,7 @@ static void submit_code(OtpvGame* g) {
     snprintf(d->code.message, sizeof d->code.message, "未连接到服务器");
     return;
   }
-  sfx(g, OTPV_ACT_SFX_DON);
+  sfx(g, OTPV_ACT_SFX_OK);
   snprintf(d->code.message, sizeof d->code.message, "搜索中…");
   d->code.asking = 1;
 }
@@ -358,7 +358,7 @@ static void press_don(OtpvGame* g) {
   if (d->flow.phase == DAN_BROWSING) {
     const DanCourse* c = chosen(d);
     if (c && c->gaiden) {
-      sfx(g, OTPV_ACT_SFX_DON);
+      sfx(g, OTPV_ACT_SFX_OK);
       d->code.open = 1;
       d->code.text[0] = d->code.message[0] = 0;
       ask_code(g);
@@ -369,18 +369,18 @@ static void press_don(OtpvGame* g) {
       return;
     }
     reset_options(g);
-    sfx(g, OTPV_ACT_SFX_DON);
+    sfx(g, OTPV_ACT_SFX_OK);
     sfx(g, OTPV_ACT_SFX_DAN_CONFIRM_BOX);
     sfx(g, OTPV_ACT_SFX_VOICE_DAN_CONFIRM);
     return;
   }
   switch (dan_select_decide(&d->flow, g->sel_ms)) {
     case DAN_CHOICE_OPTION:
-      sfx(g, OTPV_ACT_SFX_DON);
+      sfx(g, OTPV_ACT_SFX_OK);
       open_options(g);
       break;
     case DAN_CHOICE_YES:
-      sfx(g, OTPV_ACT_SFX_DON);
+      sfx(g, OTPV_ACT_SFX_OK);
       d->left = 1;
       if (d->course) dan_free_course(d->course);
       d->course = dan_copy_course(chosen(d));

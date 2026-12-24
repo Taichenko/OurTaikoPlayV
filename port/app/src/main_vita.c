@@ -92,7 +92,12 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
                          g_game.saved_counts);
       break;
     case OTPV_ACT_TYPE_KEYWORD:
-      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? "输入段位代码" : "歌曲搜索", ogg_path)) game_typed(&g_game, NULL);
+      if (g_game.login.open) {
+        const int secret = g_game.login.typing == LOGIN_FIELD_PASSWORD;
+        if (!keyboard_open(secret ? "密码" : "用户名", ogg_path, secret ? KEYBOARD_PASSWORD : KEYBOARD_NAME)) game_typed(&g_game, NULL);
+        break;
+      }
+      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? "输入段位代码" : "歌曲搜索", ogg_path, KEYBOARD_TEXT)) game_typed(&g_game, NULL);
       break;
     case OTPV_ACT_STOP_COUNT_LOOP:
       audio_stop_sfx(SFX_COUNT_LOOP);
@@ -148,17 +153,27 @@ static void start_online(void) {
   memset(&id, 0, sizeof id);
   sceKernelGetOpenPsId(&id);
   for (int i = 0; i < (int)sizeof id.id; ++i) sceClibSnprintf(secret + 2 * i, 3, "%02x", (unsigned char)id.id[i]);
-  if (!online_start(DATA_ROOT, "app0:/data/cacert.pem", secret)) sceClibPrintf("OTPV no network\n");
+  if (!online_start(DATA_ROOT, "app0:/data/plate", "app0:/data/cacert.pem", secret)) log_line("online: the network library did not start");
 }
 
 // The front panel's first finger. It reports 1920x1080; the design canvas sits 2 screen px lower.
 static void read_touch(void) {
   static int down, id, x, y;
+  static uint32_t held;  // the fingers on the panel, each a bit of its number, whether or not it is followed
+  static uint32_t drums; // those of them the touch drum took
   SceTouchData touch;
   if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) <= 0) return;
+  uint32_t now = 0;
+  for (int i = 0; i < (int)touch.reportNum; ++i) {
+    const uint32_t bit = 1u << (touch.report[i].id & 31);
+    now |= bit;
+    if (!(held & bit) && game_touch_drum(&g_game, touch.report[i].x, touch.report[i].y - 4)) drums |= bit;
+  }
+  held = now;
+  drums &= now;
   const SceTouchReport* finger = NULL;
   for (int i = 0; i < (int)touch.reportNum && !finger; ++i)
-    if (!down || touch.report[i].id == id) finger = &touch.report[i];
+    if (down ? touch.report[i].id == id : !(drums & 1u << (touch.report[i].id & 31))) finger = &touch.report[i];
   if (!finger) {
     if (down) game_pointer(&g_game, OTPV_POINTER_UP, x, y);
     down = 0;
@@ -206,6 +221,7 @@ int main(void) {
   OtpvCallbacks cb = {on_game_action, NULL};
   game_init(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb);
   log_line("the game is up: %d songs", g_game.song_count);
+  online_set_line(g_game.settings.server_line);
   text_start_thread();
   start_online();
 
@@ -254,12 +270,16 @@ int main(void) {
       perf_frames = 0;
     }
     if (dt < 0.0f) dt = 0.0166667f;
+    game_count_frame(&g_game, dt);
     if (dt > 0.05f) dt = 0.05f;
     if (bench_still()) dt = 0;
 
     // While the keyboard is up its buttons and touches are not the game's.
     const char* typed;
-    if (keyboard_poll(&typed)) game_typed(&g_game, typed);
+    if (keyboard_poll(&typed)) {
+      game_typed(&g_game, typed);
+      keyboard_forget();
+    }
     else if (!keyboard_up()) read_touch();
     if (keyboard_up()) edge = 0;
     edge |= bench_input(&g_game, &prev_btn);
@@ -280,6 +300,8 @@ int main(void) {
       song_ms = 1000.0 * rate * song_clock_tick(&clock, (double)now_us / 1e6, heard / 1000.0);
     }
     g_game.music_over = audio_song_over();
+    audio_set_volumes(g_game.settings.volume);
+    audio_use_hit_sounds(g_game.opt_neiro);
     game_update(&g_game, dt, song_ms, clock_runs, map_buttons(edge));
     if (g_game.screen == OTPV_SCREEN_PLAY && g_game.song_running && !g_game.paused && !clock_runs) {
       // Until the music has begun half of the silence before it is there to meet it.

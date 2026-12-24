@@ -306,7 +306,7 @@ static void end_song(OtpvGame* g) {
   dan_progress_update(&d->progress, &s, percent(g));
   if (dan_progress_end_song(&d->progress)) sfx(g, OTPV_ACT_SFX_DAN_FAILED);
   if (d->progress.ended && d->song + 1 < d->course->song_count) d->failed_out = 1;
-  d->auto_used |= g->auto_used;
+  d->auto_used |= g->auto_used || g->played.judge_custom;
   // PlayResult.From, StoredCrown; the song counts as cleared unless the course failed on it
   DanSongResult* r = &d->results[d->result_count++];
   const int full = s.bad == 0 && s.mines == 0 && s.good + s.ok > 0;
@@ -317,7 +317,7 @@ static void end_song(OtpvGame* g) {
   r->counts[1] = s.ok;
   r->counts[2] = s.bad;
   r->counts[3] = s.rolls;
-  if (g->auto_used || !dan_song_entry(g)->server) return;
+  if (g->auto_used || g->played.judge_custom || !dan_song_entry(g)->server) return;
   r->play = make_play(g, r->crown);
   r->play.good = s.good;
   r->play.ok = s.ok;

@@ -50,7 +50,7 @@ static void to_utf8(const uint16_t* s, char* out) {
   *out = 0;
 }
 
-int keyboard_open(const char* title, const char* text) {
+int keyboard_open(const char* title, const char* text, KeyboardKind kind) {
   static int configured;
   if (!configured) {
     // The dialogs take the console's language and its enter button.
@@ -71,7 +71,9 @@ int keyboard_open(const char* title, const char* text) {
   to_utf16(title, g_title, SCE_IME_DIALOG_MAX_TITLE_LENGTH);
   to_utf16(text, g_initial, MAX_LENGTH);
   memset(g_input, 0, sizeof g_input);
-  param.type = SCE_IME_TYPE_DEFAULT;
+  param.type = kind == KEYBOARD_PASSWORD ? SCE_IME_TYPE_BASIC_LATIN : SCE_IME_TYPE_DEFAULT;
+  if (kind != KEYBOARD_TEXT) param.option = SCE_IME_OPTION_NO_AUTO_CAPITALIZATION | SCE_IME_OPTION_NO_ASSISTANCE;
+  if (kind == KEYBOARD_PASSWORD) param.textBoxMode = SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD;
   param.title = g_title;
   param.maxTextLength = MAX_LENGTH;
   param.initialText = g_initial;
@@ -92,4 +94,13 @@ int keyboard_poll(const char** text) {
   to_utf8(g_input, g_text);
   *text = result.button == SCE_IME_DIALOG_BUTTON_ENTER ? g_text : NULL;
   return 1;
+}
+
+void keyboard_forget(void) {
+  volatile unsigned char* at = (volatile unsigned char*)g_input;
+  for (size_t i = 0; i < sizeof g_input; ++i) at[i] = 0;
+  at = (volatile unsigned char*)g_initial;
+  for (size_t i = 0; i < sizeof g_initial; ++i) at[i] = 0;
+  at = (volatile unsigned char*)g_text;
+  for (size_t i = 0; i < sizeof g_text; ++i) at[i] = 0;
 }

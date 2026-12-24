@@ -1,23 +1,101 @@
 #include "settings.h"
 
 #include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "game.h"
+
+static const struct {
+  const char* name;
+  size_t at;
+  int least, most, usual;
+} FIELDS[] = {
+#define FIELD(name, least, most, usual) {#name, offsetof(OtpvSettings, name), least, most, usual}
+#define NAMED(name, member, least, most, usual) {name, offsetof(OtpvSettings, member), least, most, usual}
+    FIELD(audio_offset_ms, -9999, 9999, 0),
+    FIELD(judge_offset_ms, -9999, 9999, 0),
+    FIELD(judge_custom, 0, 1, 0),
+    NAMED("judge_good_ms", judge_ms[0], 1, 300, 25),
+    NAMED("judge_ok_ms", judge_ms[1], 1, 300, 75),
+    NAMED("judge_bad_ms", judge_ms[2], 1, 300, 108),
+    FIELD(input_delay_ms, 0, 100, 0),
+    FIELD(drum_pad, 0, 1, 0),
+    FIELD(drum_pad_sides, 0, 1, 0),
+    FIELD(drum_pad_size, 50, 150, 100),
+    FIELD(fps_counter, 0, 1, 1),
+    FIELD(chara_3d, 0, 1, 1),
+    FIELD(picture, 0, 1, 1),
+    FIELD(lyrics, 0, 1, 1),
+    NAMED("volume_master", volume[VOLUME_MASTER], 0, 200, 100),
+    NAMED("volume_bgm", volume[VOLUME_BGM], 0, 200, 100),
+    NAMED("volume_track", volume[VOLUME_TRACK], 0, 200, 100),
+    NAMED("volume_drum", volume[VOLUME_DRUM], 0, 200, 100),
+    NAMED("volume_effects", volume[VOLUME_EFFECTS], 0, 200, 100),
+    NAMED("volume_voice", volume[VOLUME_VOICE], 0, 200, 100),
+    FIELD(server_line, ONLINE_LINE_AUTOMATIC, ONLINE_LINE_MAINLAND, ONLINE_LINE_AUTOMATIC),
+    FIELD(speed, 1, 40, 10),
+    FIELD(vanish, 0, 1, 0),
+    FIELD(inverse, 0, 1, 0),
+    FIELD(random, 0, 2, 0),
+    FIELD(neiro, NEIRO_MUTE, NEIRO_SETS - 1, 0),
+    FIELD(table_courses, TABLE_ONI_AND_URA, TABLE_URA, TABLE_ONI_AND_URA),
+    FIELD(table_scope, TABLE_FOLDER, TABLE_ALL, TABLE_FOLDER),
+    FIELD(timing_display, TIMING_GOOD_AND_OK, TIMING_OFF, TIMING_GOOD_AND_OK),
+    FIELD(judge_counter, 0, 1, 1),
+    FIELD(practice_review, 0, 1, 1),
+    FIELD(hidden_pages, 0, (1 << PAGE_SIDEBAR) - 1, 0),
+#define PRESSED(name, key, usual) NAMED(name, keys[key], 0, OTPV_BTN_SELECT * 2 - 1, usual)
+    PRESSED("key_left_don", KEY_LEFT_DON, OTPV_BTN_LEFT | OTPV_BTN_DOWN | OTPV_BTN_RIGHT),
+    PRESSED("key_right_don", KEY_RIGHT_DON, OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_CIRCLE),
+    PRESSED("key_left_ka", KEY_LEFT_KA, OTPV_BTN_L | OTPV_BTN_UP),
+    PRESSED("key_right_ka", KEY_RIGHT_KA, OTPV_BTN_R | OTPV_BTN_TRI),
+    PRESSED("key_pause", KEY_PAUSE, OTPV_BTN_START),
+    PRESSED("key_restart", KEY_RESTART, 0),
+};
+enum { FIELD_COUNT = sizeof FIELDS / sizeof FIELDS[0] };
+_Static_assert(FIELD_COUNT == sizeof(OtpvSettings) / sizeof(int), "a setting that is not kept");
+
+static int* field(OtpvSettings* s, int i) { return (int*)((char*)s + FIELDS[i].at); }
+
+void settings_defaults(OtpvSettings* s) {
+  for (int i = 0; i < FIELD_COUNT; ++i) *field(s, i) = FIELDS[i].usual;
+}
+
+int settings_default_key(int key) {
+  OtpvSettings s;
+  settings_defaults(&s);
+  return s.keys[key];
+}
+
+void settings_set_judge(OtpvSettings* s, int window, int ms) {
+  int* w = s->judge_ms;
+  w[window] = ms < 1 ? 1 : ms > 300 ? 300 : ms;
+  for (int i = window + 1; i < 3; ++i) if (w[i] < w[i - 1]) w[i] = w[i - 1];
+  for (int i = window - 1; i >= 0; --i) if (w[i] > w[i + 1]) w[i] = w[i + 1];
+}
+
+void settings_set_key(OtpvSettings* s, int key, int buttons) {
+  for (int i = 0; i < KEYS; ++i) s->keys[i] &= ~buttons;
+  s->keys[key] = buttons;
+}
+
 void settings_load(OtpvSettings* s, const char* path) {
-  memset(s, 0, sizeof *s);
-  s->lyrics = 1;
+  settings_defaults(s);
   FILE* f = path ? fopen(path, "r") : NULL;
   if (!f) return;
   char line[128], key[64];
   int value;
   while (fgets(line, sizeof line, f)) {
-    if (sscanf(line, " %63[a-z_] = %d", key, &value) != 2) continue;
-    if (!strcmp(key, "audio_offset_ms")) s->audio_offset_ms = value;
-    else if (!strcmp(key, "judge_offset_ms")) s->judge_offset_ms = value;
-    else if (!strcmp(key, "lyrics")) s->lyrics = value != 0;
+    if (sscanf(line, " %63[a-z0-9_] = %d", key, &value) != 2) continue;
+    for (int i = 0; i < FIELD_COUNT; ++i)
+      if (!strcmp(key, FIELDS[i].name))
+        *field(s, i) = value < FIELDS[i].least ? FIELDS[i].least : value > FIELDS[i].most ? FIELDS[i].most : value;
   }
   fclose(f);
+  settings_set_judge(s, 1, s->judge_ms[1]);
+  for (int i = 0, used = 0; i < KEYS; used |= s->keys[i++]) s->keys[i] &= ~used;  // a button does one thing
 }
 
 int settings_save(const OtpvSettings* s, const char* path) {
@@ -26,7 +104,8 @@ int settings_save(const OtpvSettings* s, const char* path) {
   if (snprintf(temporary, sizeof temporary, "%s.tmp", path) >= (int)sizeof temporary) return 0;
   FILE* f = fopen(temporary, "w");
   if (!f) return 0;
-  int ok = fprintf(f, "audio_offset_ms = %d\njudge_offset_ms = %d\nlyrics = %d\n", s->audio_offset_ms, s->judge_offset_ms, s->lyrics) > 0;
+  int ok = 1;
+  for (int i = 0; i < FIELD_COUNT; ++i) ok = fprintf(f, "%s = %d\n", FIELDS[i].name, *field((OtpvSettings*)s, i)) > 0 && ok;
   ok = fclose(f) == 0 && ok;
   if (!ok) { remove(temporary); return 0; }
   // The Vita's rename does not replace a file.

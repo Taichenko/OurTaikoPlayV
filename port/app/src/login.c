@@ -26,6 +26,14 @@
 static int ring_count(const LoginPanel* p) { return LOGIN_ACCOUNTS + p->account_count; }
 static int on_ring(const LoginPanel* p) { return p->cursor < ring_count(p); }
 
+// The field the cursor is on, -1 on the ring.
+static int field(const LoginPanel* p) { return on_ring(p) ? -1 : p->cursor - ring_count(p); }
+
+static void wipe(char* secret, size_t size) {
+  volatile char* at = secret;
+  while (size--) *at++ = 0;
+}
+
 // LoginPanelFlow.Front: past the ring, the new account it leads on from faces the player.
 static int front(const LoginPanel* p) { return on_ring(p) ? p->cursor : LOGIN_NEW; }
 
@@ -44,6 +52,11 @@ void login_open(LoginPanel* p) {
   p->turned = (float)p->cursor;
 }
 
+void login_close(LoginPanel* p) {
+  wipe(p->password, sizeof p->password);
+  p->open = 0;
+}
+
 // Items ahead of the front, the short way round.
 static float ahead(const LoginPanel* p, float item) {
   const float n = (float)ring_count(p);
@@ -54,9 +67,11 @@ static float ahead(const LoginPanel* p, float item) {
 }
 
 static void back_to_choose(LoginPanel* p, const char* message) {
+  const int at = field(p);
   p->stage = LOGIN_CHOOSE;
   read_accounts(p);
-  if (p->cursor > ring_count(p)) p->cursor = LOGIN_NEW;
+  if (at >= 0) p->cursor = ring_count(p) + LOGIN_FIELD_PASSWORD;  // the name stays, the password is gone
+  else if (p->cursor >= ring_count(p)) p->cursor = LOGIN_NEW;
   p->turned = fmodf(p->turned, (float)ring_count(p));
   snprintf(p->message, sizeof p->message, "%s", message);
 }
@@ -67,14 +82,13 @@ LoginAct login_update(LoginPanel* p, float dt_sec) {
     const float left = ahead(p, (float)front(p));
     p->turned += fabsf(left) < 0.002f ? left : left * (1.0f - expf(-14.0f * dt_sec));
   }
-  if (p->stage == LOGIN_CHOOSE) return LOGIN_NOTHING;
+  if (p->stage == LOGIN_CHOOSE || p->stage == LOGIN_TYPING) return LOGIN_NOTHING;
   online_login_state(&p->login);
   if (p->login.state == ONLINE_LOGIN_FAILED) {
     back_to_choose(p, p->login.message);
     return LOGIN_NOTHING;
   }
   if (p->stage == LOGIN_WAITING) {
-    if (p->login.state == ONLINE_LOGIN_CODE && !p->qr.size) qr_encode(&p->qr, p->login.page);
     if (p->login.state == ONLINE_LOGIN_AUTHORIZED) {
       p->stage = LOGIN_ASK_SAVE;
       p->save = 1;
@@ -92,16 +106,40 @@ static LoginAct cancel(LoginPanel* p) {
 }
 
 static LoginAct move(LoginPanel* p, int delta) {
-  if (p->stage == LOGIN_WORKING) return LOGIN_NOTHING;
+  if (p->stage == LOGIN_WORKING || p->stage == LOGIN_TYPING) return LOGIN_NOTHING;
   if (p->stage == LOGIN_WAITING) return cancel(p);
   if (p->stage == LOGIN_ASK_SAVE) p->save = !p->save;
   else if (on_ring(p)) p->cursor = (p->cursor + delta + ring_count(p)) % ring_count(p);
-  else p->cursor = LOGIN_NEW;
+  else if (field(p) + delta < 0) p->cursor = LOGIN_NEW;
+  else if (field(p) + delta < LOGIN_FIELDS) p->cursor += delta;
   return LOGIN_KA;
 }
 
+static LoginAct type_into(LoginPanel* p, int into) {
+  p->cursor = ring_count(p) + into;
+  p->typing = into;
+  p->stage = LOGIN_TYPING;
+  return LOGIN_TYPE;
+}
+
+LoginAct login_typed(LoginPanel* p, const char* text) {
+  if (p->stage != LOGIN_TYPING) return LOGIN_NOTHING;
+  p->stage = LOGIN_CHOOSE;
+  if (!text) return LOGIN_NOTHING;
+  char* to = p->typing == LOGIN_FIELD_NAME ? p->name : p->password;
+  p->message[0] = 0;
+  wipe(to, LOGIN_TEXT_BYTES);
+  if (strlen(text) >= LOGIN_TEXT_BYTES) {
+    snprintf(p->message, sizeof p->message, "输入的内容过长。");
+    return LOGIN_NOTHING;
+  }
+  strcpy(to, text);
+  if (to[0]) p->cursor = ring_count(p) + p->typing + 1;  // on to what is left to do
+  return LOGIN_DON;
+}
+
 static LoginAct confirm(LoginPanel* p) {
-  if (p->stage == LOGIN_WORKING || p->stage == LOGIN_WAITING) return LOGIN_NOTHING;
+  if (p->stage == LOGIN_WORKING || p->stage == LOGIN_WAITING || p->stage == LOGIN_TYPING) return LOGIN_NOTHING;
   if (p->stage == LOGIN_ASK_SAVE) {
     online_sign_in(p->save);
     p->stage = LOGIN_WORKING;
@@ -117,10 +155,14 @@ static LoginAct confirm(LoginPanel* p) {
   } else if (on_ring(p)) {
     online_use_account(p->accounts[p->cursor - LOGIN_ACCOUNTS].id);
     p->stage = LOGIN_WORKING;
+  } else if (field(p) != LOGIN_FIELD_SUBMIT) {
+    return type_into(p, field(p));
+  } else if (!p->name[0] || !p->password[0]) {
+    return type_into(p, p->name[0] ? LOGIN_FIELD_PASSWORD : LOGIN_FIELD_NAME);
   } else {
     memset(&p->login, 0, sizeof p->login);
-    p->qr.size = 0;
-    online_authorize();
+    online_password(p->name, p->password);
+    wipe(p->password, sizeof p->password);
     p->stage = LOGIN_WAITING;
   }
   return LOGIN_DON;
@@ -131,7 +173,7 @@ LoginAct login_input(LoginPanel* p, uint32_t pressed) {
     // LoginPanelFlow.Back: a sign-in under way and the question after one are not left this way.
     if (p->stage == LOGIN_WAITING) return cancel(p);
     if (p->stage != LOGIN_CHOOSE) return LOGIN_NOTHING;
-    p->open = 0;
+    login_close(p);
     return LOGIN_CLOSED;
   }
   if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_START)) return confirm(p);
@@ -163,6 +205,9 @@ static void by_depth(const LoginPanel* p, int order[LOGIN_ACCOUNTS + ONLINE_MAX_
   }
 }
 
+// The form's parts, from the list's top.
+static const float FIELD_TOP[LOGIN_FIELDS] = {0, 122, 248}, FIELD_H[LOGIN_FIELDS] = {106, 106, 84};
+
 LoginAct login_tap(LoginPanel* p, int x, int y) {
   if (p->stage == LOGIN_CHOOSE && panel_hit(x, y, 1514, 192, 60, 60)) return login_input(p, OTPV_BTN_CROSS);
   if (p->stage == LOGIN_WAITING && panel_hit(x, y, RIGHT_X, 836, RIGHT_W, 64)) return cancel(p);
@@ -179,7 +224,8 @@ LoginAct login_tap(LoginPanel* p, int x, int y) {
     return move(p, x < 616 ? -1 : 1);
   }
   int target = -1, order[LOGIN_ACCOUNTS + ONLINE_MAX_ACCOUNTS];
-  if (panel_hit(x, y, RIGHT_X, LIST_TOP, RIGHT_W, 124)) target = ring_count(p);
+  for (int i = 0; i < LOGIN_FIELDS; ++i)
+    if (panel_hit(x, y, RIGHT_X, LIST_TOP + FIELD_TOP[i], RIGHT_W, FIELD_H[i])) target = ring_count(p) + i;
   by_depth(p, order);
   for (int k = ring_count(p) - 1; k >= 0 && target < 0; --k) {
     const Pedestal at = pedestal(p, order[k]);
@@ -187,8 +233,8 @@ LoginAct login_tap(LoginPanel* p, int x, int y) {
     if (fabsf(lx) <= 100 && up >= -30 && up <= 300) target = order[k];
   }
   if (target < 0) return LOGIN_NOTHING;
-  // The front one and the method are picked at once, another one of the ring comes to the front.
-  if (target == p->cursor || target == ring_count(p)) {
+  // The front one and the form's parts are picked at once, another one of the ring comes to the front.
+  if (target == p->cursor || target >= ring_count(p)) {
     p->cursor = target;
     return confirm(p);
   }
@@ -299,26 +345,27 @@ static void draw_ring(const LoginPanel* p, float a) {
   }
 }
 
-static void draw_code(const LoginPanel* p, float a) {
-  const uint32_t ink = with_alpha(GLASS_INK, a);
-  panel_qr(1108, LIST_TOP, 308, &p->qr, a);
-  // The code a letter at a time, eight px further apart than the font has them.
-  char code[20];
-  snprintf(code, sizeof code, "%.4s %.4s", p->login.user_code, strlen(p->login.user_code) > 4 ? p->login.user_code + 4 : "");
-  const int n = (int)strlen(code);
-  float width = 0, x;
-  for (int pass = 0; pass < 2; ++pass) {
-    x = RIGHT_X + RIGHT_W * 0.5f - width * 0.5f;
-    for (int i = 0; i < n; ++i) {
-      const char one[2] = {code[i], 0};
-      const float w = code[i] == ' ' ? 20 : sel_text_width(64, one);
-      if (pass) sel_text_c(x + w * 0.5f, 644 + 64 * 0.8f, 64, ink, 0, one);
-      x += w + 8;
+// Username, password and the button. The password shows as one dot a character.
+static void draw_form(const LoginPanel* p, float a) {
+  const uint32_t ink = with_alpha(GLASS_INK, a), muted = with_alpha(GLASS_MUTED, a);
+  static const char* const NAMES[] = {"用户名", "密码"};
+  for (int i = 0; i < LOGIN_FIELDS; ++i) {
+    const float top = LIST_TOP + FIELD_TOP[i];
+    choice(RIGHT_X, top, RIGHT_W, FIELD_H[i], field(p) == i, a);
+    if (i == LOGIN_FIELD_SUBMIT) {
+      sel_text_fit(RIGHT_X + RIGHT_W * 0.5f, top + 23 + 34 * 0.8f, 34, 560, p->name[0] && p->password[0] ? ink : muted, 0, "登录");
+      continue;
     }
-    if (!pass) width = x - (RIGHT_X + RIGHT_W * 0.5f) - 8;
+    const char* text = i == LOGIN_FIELD_NAME ? p->name : p->password;
+    label(RIGHT_X + 30, top + 12, 24, 560, muted, NAMES[i]);
+    if (!text[0]) label(RIGHT_X + 30, top + 50, 32, 560, muted, "按 咚 输入");
+    else if (i == LOGIN_FIELD_NAME) label(RIGHT_X + 30, top + 48, 34, 560, ink, text);
+    else {
+      int n = 0;
+      for (const char* c = text; *c; ++c) n += (*c & 0xC0) != 0x80;
+      for (int k = 0; k < n && k < 24; ++k) panel_dot(RIGHT_X + 40 + 23 * (float)k, top + 69, 14, 14, ink);
+    }
   }
-  panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, 740, 24, RIGHT_W, with_alpha(GLASS_MUTED, a), 0,
-                  "扫码后请确认页面显示相同的验证码，然后确认授权。");
 }
 
 void login_draw(const LoginPanel* p) {
@@ -352,19 +399,16 @@ void login_draw(const LoginPanel* p) {
     }
     centred(716, 24, muted, "保存后下次可直接选择，无需重新登录。");
   } else if (p->stage == LOGIN_WAITING) {
-    label(RIGHT_X, 282, 26, RIGHT_W, muted, "扫码登录");
-    if (p->login.state == ONLINE_LOGIN_CODE && p->qr.size) draw_code(p, a);
-    else centred(478, 30, ink, "正在向账号中心发起请求…");
+    label(RIGHT_X, 282, 26, RIGHT_W, muted, "账号密码登录");
+    centred(478, 30, ink, "正在向账号中心发起请求…");
     choice(RIGHT_X, 836, RIGHT_W, 64, 0, a);
     centred(846, 28, ink, "咔：取消");
     return;
   } else {
     label(RIGHT_X, 282, 26, RIGHT_W, muted, "登录其他账号");
-    choice(RIGHT_X, LIST_TOP, RIGHT_W, 124, !on_ring(p), a);
-    label(RIGHT_X + 30, LIST_TOP + 16, 36, 560, ink, "扫码登录");
-    label(RIGHT_X + 30, LIST_TOP + 72, 24, 560, muted, "用手机扫描二维码授权");
+    draw_form(p, a);
     if (p->message[0])
-      panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, LIST_TOP + 140, 26, RIGHT_W, with_alpha(GLASS_WARN, a), 0, p->message);
+      panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, LIST_TOP + 356, 26, RIGHT_W, with_alpha(GLASS_WARN, a), 0, p->message);
   }
   sel_text_fit(960, 856 + 26 * 0.8f, 26, 1228, muted, 0, "咔：切换      咚：确认");
 }

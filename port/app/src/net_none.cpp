@@ -3,6 +3,7 @@
 
 bool net_start(const std::string&) { return false; }
 void net_stop() {}
+void net_log(const char*) {}
 NetClient::NetClient() : handle_(nullptr) {}
 NetClient::~NetClient() {}
 NetReply NetClient::send(const NetRequest&, const std::atomic<bool>&) { return {}; }

@@ -8,7 +8,11 @@
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/sysmodule.h>
+
+#include "log_vita.h"
 #endif
+
+#include <ctime>
 
 namespace {
 
@@ -37,7 +41,21 @@ int on_progress(void* user, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
   return ((Transfer*)user)->cancel->load() ? 1 : 0;
 }
 
+// The log names the host alone: what follows it may say who plays.
+std::string host_of(const std::string& url) {
+  const size_t from = url.find("://");
+  return from == std::string::npos ? "?" : url.substr(from + 3, url.find('/', from + 3) - from - 3);
+}
+
 }  // namespace
+
+void net_log(const char* line) {
+#ifdef __vita__
+  log_line("%s", line);
+#else
+  (void)line;
+#endif
+}
 
 #ifdef __vita__
 // curl takes any answer but 0 for "this is an IP address" when it checks a certificate's name. The
@@ -107,14 +125,24 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
   }
   if (request.method != "GET") curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, request.method.c_str());
   curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-#ifdef OTPV_BENCH
   char why[CURL_ERROR_SIZE] = "";
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, why);
-#endif
   const CURLcode result = curl_easy_perform(curl);
   curl_slist_free_all(headers);
-#ifdef OTPV_BENCH
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, nullptr);
+#ifdef __vita__
+  if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK) {
+    // A certificate is refused when the console's clock is wrong, and nothing answers without Wi-Fi.
+    int state = -1;
+    sceNetCtlInetGetState(&state);
+    const time_t now = time(nullptr);
+    char day[32] = "";
+    if (const struct tm* t = gmtime(&now)) strftime(day, sizeof day, "%Y-%m-%d %H:%M", t);
+    log_line("net: %s: %s (curl %d); Wi-Fi state %d, clock %s UTC", host_of(request.url).c_str(), why[0] ? why : curl_easy_strerror(result),
+             (int)result, state, day);
+  }
+#endif
+#ifdef OTPV_BENCH
   curl_off_t took = 0, came = 0;
   curl_easy_getinfo(curl, CURLINFO_TOTAL_TIME_T, &took);
   curl_easy_getinfo(curl, CURLINFO_SIZE_DOWNLOAD_T, &came);
@@ -127,6 +155,7 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
     curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &after);
     reply.status = (int)status;
     reply.retry_after = (int)after;
+    if (status >= 400) net_log(("net: " + host_of(request.url) + ": HTTP " + std::to_string(status)).c_str());
   } else {
     reply.timed_out = result == CURLE_OPERATION_TIMEDOUT;
     reply.body = curl_easy_strerror(result);

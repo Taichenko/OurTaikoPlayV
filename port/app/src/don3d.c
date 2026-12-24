@@ -622,6 +622,9 @@ void don3d_set_root(const char* skin_root) {
   snprintf(g_root, sizeof g_root, "%s", skin_root);
 }
 
+static int s_shown = 1;
+void don3d_show(int on) { s_shown = on; }
+
 int don3d_ready(void) {
   if (!g_loaded) load_all();
   return g_loaded > 0;
@@ -1054,7 +1057,7 @@ static void draw_painter(float dx, float alpha) {
 }
 
 void don3d_prepare(void) {
-  if (!don3d_ready() || !gfx_model_ready()) return;
+  if (!s_shown || !don3d_ready() || !gfx_model_ready()) return;
   float x, y;
   area_origin(&x, &y);
   const float fx = x - floorf(x), fy = y - floorf(y);
@@ -1090,7 +1093,7 @@ int don3d_frames(int anim_id) {
 void don3d_draw(void) { don3d_draw_at(0.0f, 1.0f); }
 
 void don3d_draw_at(float dx, float alpha) {
-  if (!don3d_ready()) return;
+  if (!s_shown || !don3d_ready()) return;
   if (gfx_model_ready()) {
     float x, y;
     area_origin(&x, &y);
@@ -1106,7 +1109,7 @@ void don3d_place_still(void) {
 }
 
 void don3d_still(float x, float y, float scale, float alpha) {
-  if (!don3d_ready() || !gfx_model_ready() || !s_shown_ready) return;
+  if (!s_shown || !don3d_ready() || !gfx_model_ready() || !s_shown_ready) return;
   float ax, ay;
   area_origin(&ax, &ay);
   gfx_model_show(x * 0.5f - (g_spot_x * 0.5f - floorf(ax)) * scale, y * 0.5f + 2.0f - (g_spot_y * 0.5f + 2.0f - floorf(ay)) * scale, scale, alpha);

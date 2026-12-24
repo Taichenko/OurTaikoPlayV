@@ -10,9 +10,10 @@
 extern "C" {
 #endif
 
-// `data_dir` keeps the catalog, the songs' files and the accounts, the last sealed with `secret`.
+// `data_dir` keeps the catalog, the songs' files and the accounts, the last sealed with `secret`; `seed_dir`
+// holds the nameplates that came with the game (nameplate_fetch.py), or is NULL.
 // Returns 0 where the build has no network code; everything below then does nothing.
-int online_start(const char* data_dir, const char* ca_file, const char* secret);
+int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret);
 void online_stop(void);
 int online_enabled(void);
 
@@ -32,8 +33,30 @@ OnlineLibrary* online_take_library(void);
 void online_free_library(OnlineLibrary* library);
 // The lists came from the servers in this run, not only from the copy kept before.
 int online_connected(void);
-// What is going on with the lists, "" for nothing worth saying.
-void online_list_status(char* out, int size);
+
+// ---- the site's addresses (SiteLines) ----
+enum { ONLINE_LINE_AUTOMATIC, ONLINE_LINE_ORIGIN, ONLINE_LINE_MAINLAND };
+void online_set_line(int line);  // before online_start too
+int online_line(void);           // the one in use: never automatic
+
+// ---- what the settings' account page does (OnlineManager.LoadSongListAsync, LoginAsync, SignOutAsync) ----
+enum { ONLINE_TASK_NONE, ONLINE_TASK_LIST, ONLINE_TASK_LOGIN, ONLINE_TASK_SIGN_OUT };
+typedef struct {
+  int running;     // which one is at it
+  char text[256];  // what it is doing, then how it went
+} OnlineTask;
+int online_begin_task(int task);  // 0 while another one runs
+void online_task(OnlineTask* out);
+void online_forget_task(void);    // nobody waits for it any more; it goes on
+
+// ---- the account's own game settings (OnlineSettings, PlayerGameSettings) ----
+typedef struct {  // -1 where the device's stand
+  int table_courses, table_scope, timing_display, judge_counter, practice_review;
+  int has_options;  // the five below, together or not at all
+  int speed, vanish, inverse, random, neiro;  // neiro -1 is no sound
+} OnlineSettings;
+// Who plays has others than `*version` says; it says so then.
+int online_settings(OnlineSettings* out, int* version);
 
 // ---- a song's files (OnlineClient.PrepareAsync) ----
 void online_prepare(const OtpvSongEntry* song);
@@ -122,17 +145,13 @@ int online_last_was_guest(void);
 
 typedef enum {
   ONLINE_LOGIN_IDLE,
-  ONLINE_LOGIN_WORKING,     // signing in
-  ONLINE_LOGIN_ASKING,      // asking the account centre for a code
-  ONLINE_LOGIN_CODE,        // user_code and page wait for the player's phone
-  ONLINE_LOGIN_AUTHORIZED,  // the player agreed: online_sign_in goes on
+  ONLINE_LOGIN_WORKING,     // signing in, or asking the account centre about a password
+  ONLINE_LOGIN_AUTHORIZED,  // it knows the player: online_sign_in goes on
   ONLINE_LOGIN_DONE,
   ONLINE_LOGIN_FAILED,
 } OnlineLoginState;
 typedef struct {
   int state;
-  char user_code[16];
-  char page[160];
   OnlineAccount who;
   char message[160];  // why it failed
   char picture[256];  // the authorized account's, "" until it is here
@@ -140,7 +159,7 @@ typedef struct {
 
 void online_use_guest(void);
 void online_use_account(const char* id);
-void online_authorize(void);
+void online_password(const char* username, const char* password);  // neither is kept
 void online_sign_in(int save);
 void online_login_cancel(void);
 void online_login_state(OnlineLogin* out);

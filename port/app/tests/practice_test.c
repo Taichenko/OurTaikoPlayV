@@ -10,8 +10,8 @@ static int note_act(void* u, OtpvActionType a, const char* o, double f, OtpvSong
   (void)u; (void)o; (void)s; (void)c; (void)cr; (void)r;
   if (a == OTPV_ACT_SEEK_SONG) { ++s_seeks; s_seek_ms = f; s_seek_tenths = sc; }
   s_resumes += a == OTPV_ACT_RESUME_SONG;
-  s_ka += a == OTPV_ACT_SFX_KA;
-  s_don += a == OTPV_ACT_SFX_DON;
+  s_ka += a == OTPV_ACT_SFX_MOVE;
+  s_don += a == OTPV_ACT_SFX_OK;
   return 0;
 }
 static void frames(int n) { while (n-- > 0) game_update(&g, 1.f / 60, 0, 0, 0); }

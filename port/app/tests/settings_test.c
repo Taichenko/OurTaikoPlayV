@@ -1,0 +1,258 @@
+// What the settings do: how they are kept, the overlay's focus (SettingsNavigator) and what each row is for in
+// play. Arguments: a folder to write to.
+#include "play_test.h"
+
+static SettingsOverlay o;
+static OtpvSettings s;
+static int key(uint32_t button) {
+  const int done = settings_overlay_input(&o, &s, button, button, 1.0f / 60);
+  settings_overlay_update(&o, &s, 1.0f / 60);
+  settings_overlay_input(&o, &s, 0, 0, 1.0f / 60);
+  return done;
+}
+static void go(int page) {
+  while (o.zone != ZONE_RAIL) key(OTPV_BTN_CROSS);
+  while (o.page > 0) key(OTPV_BTN_UP);
+  while (o.page < o.page_count && o.pages[o.page] != page) key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+}
+static void rest(void) { for (int i = 0; i < 120; ++i) settings_overlay_update(&o, &s, 1.0f / 60); }
+static int touch(int x, int y) {
+  const int done = settings_overlay_press(&o, &s, x, y);
+  settings_overlay_release(&o);
+  return done | settings_overlay_tap(&o, &s, x, y);
+}
+
+static void kept(void) {
+  char path[600];
+  OtpvSettings a, b;
+  snprintf(path, sizeof path, "%s/settings.txt", s_dir);
+  FILE* f = fopen(path, "w");
+  fprintf(f, "audio_offset_ms = -12\njudge_offset_ms = 7\nlyrics = 0\nspeed = 99\nunknown = 3\nkey_pause = 16\n");
+  fclose(f);
+  settings_load(&a, path);
+  want("a file from before keeps its three", a.audio_offset_ms == -12 && a.judge_offset_ms == 7 && !a.lyrics, 1);
+  want("what it lacks is as usual", a.volume[VOLUME_MASTER] == 100 && a.neiro == 0 && a.judge_ms[2] == 108, 1);
+  want("what is out of range is not", a.speed, 40);
+  want("a button does one thing", a.keys[KEY_PAUSE], 0);
+  a.neiro = NEIRO_MUTE;
+  a.hidden_pages = 5;
+  settings_set_judge(&a, 0, 90);
+  want("saved", settings_save(&a, path), 1);
+  settings_load(&b, path);
+  want("and read back", memcmp(&a, &b, sizeof a), 0);
+  want("a wider good takes ok along", a.judge_ms[1] == 90 && a.judge_ms[2] == 108, 1);
+  settings_set_judge(&a, 2, 20);
+  want("a narrower bad the other two", a.judge_ms[0] == 20 && a.judge_ms[1] == 20, 1);
+}
+
+static void navigate(void) {
+  settings_defaults(&s);
+  settings_overlay_open(&o, &s);
+  want("opens on the rail", o.zone == ZONE_RAIL && o.page == 0 && o.page_count == PAGES, 1);
+  want("the rail's end", key(OTPV_BTN_UP), 0);
+  go(PAGE_PLAY);
+  want("into the page", o.zone == ZONE_ROWS && o.row == 0, 1);
+  want("right: a step", key(OTPV_BTN_RIGHT) == (SETTINGS_CHANGED | SETTINGS_KA) && s.audio_offset_ms == 1, 1);
+  key(OTPV_BTN_CIRCLE);
+  for (int i = 0; i < 4; ++i) key(OTPV_BTN_L);
+  want("adjusting changes nothing yet", o.zone == ZONE_ADJUST && s.audio_offset_ms == 1 && o.adjust == -3, 1);
+  key(OTPV_BTN_CROSS);
+  want("nor when it is called off", o.zone == ZONE_ROWS && s.audio_offset_ms == 1, 1);
+  key(OTPV_BTN_CIRCLE);
+  key(OTPV_BTN_L);
+  want("confirmed it does", (key(OTPV_BTN_CIRCLE) & SETTINGS_CHANGED) && s.audio_offset_ms == 0, 1);
+  {
+    int steps = 0;
+    settings_overlay_input(&o, &s, OTPV_BTN_RIGHT, OTPV_BTN_RIGHT, 0);
+    for (int i = 0; i < 60; ++i) steps += settings_overlay_input(&o, &s, 0, OTPV_BTN_RIGHT, 1.0f / 60) != 0;
+    settings_overlay_input(&o, &s, 0, 0, 0);
+    want("a held key goes on by itself", steps >= 8 && steps <= 14 && s.audio_offset_ms == steps + 1, 1);
+  }
+  const int rows = o.row_count;
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+  want("the custom windows bring their rows", o.row_count == rows + 3 && s.judge_custom, 1);
+  want("the focus stays on its row", o.row, 2);
+  key(OTPV_BTN_LEFT);
+  want("left turns it off", !s.judge_custom && o.row_count == rows, 1);
+  want("off already", key(OTPV_BTN_LEFT), 0);
+  key(OTPV_BTN_UP);
+  key(OTPV_BTN_UP);
+  key(OTPV_BTN_UP);
+  want("past the first row is the rail", o.zone, ZONE_RAIL);
+
+  go(PAGE_SOUND);
+  for (int i = 0; i < 3; ++i) key(OTPV_BTN_DOWN);
+  want("the drum's volume is heard", key(OTPV_BTN_LEFT) == (SETTINGS_CHANGED | SETTINGS_DRUM) && s.volume[VOLUME_DRUM] == 95, 1);
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_DOWN);
+  want("the voice's too", key(OTPV_BTN_RIGHT) == (SETTINGS_CHANGED | SETTINGS_SPEECH) && s.volume[VOLUME_VOICE] == 105, 1);
+
+  go(PAGE_PERSONAL);
+  key(OTPV_BTN_CIRCLE);
+  want("a list opens at its value", o.zone == ZONE_SHEET && o.sheet == 9, 1);
+  key(OTPV_BTN_UP);
+  key(OTPV_BTN_CIRCLE);
+  want("and sets it", o.zone == ZONE_ROWS && s.speed == 9, 1);
+  s.speed = 25;
+  key(OTPV_BTN_CIRCLE);
+  want("a speed between two shows the slower", o.sheet, 19);
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+  want("the last is 4.0", s.speed, 40);
+  for (int i = 0; i < 4; ++i) key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+  for (int i = 0; i < NEIRO_SETS + 3; ++i) key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+  want("silence is the last sound", s.neiro, NEIRO_MUTE);
+
+  go(PAGE_CONTROLS);
+  key(OTPV_BTN_CIRCLE);
+  key(OTPV_BTN_CIRCLE);
+  want("waits for a button", o.zone, ZONE_CAPTURE);
+  key(OTPV_BTN_CROSS);
+  want("any is taken, from what had it", (s.keys[KEY_LEFT_DON] & OTPV_BTN_CROSS) && !(s.keys[KEY_RIGHT_DON] & OTPV_BTN_CROSS), 1);
+  key(OTPV_BTN_CIRCLE);
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+  want("the first is removed", s.keys[KEY_LEFT_DON] & OTPV_BTN_LEFT, 0);
+  key(OTPV_BTN_CIRCLE);
+  for (int i = 0; i < 9; ++i) key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+  want("all are", s.keys[KEY_LEFT_DON], 0);
+  key(OTPV_BTN_CIRCLE);
+  key(OTPV_BTN_DOWN);
+  key(OTPV_BTN_CIRCLE);
+  want("the usual ones are back", s.keys[KEY_LEFT_DON], settings_default_key(KEY_LEFT_DON));
+
+  go(PAGE_SIDEBAR);
+  key(OTPV_BTN_CIRCLE);
+  want("a page is hidden, the focus stays", s.hidden_pages == 1 && o.page_count == PAGES - 1 && o.pages[o.page] == PAGE_SIDEBAR && o.row == 0, 1);
+  key(OTPV_BTN_CIRCLE);
+  want("and shown", !s.hidden_pages && o.page_count == PAGES, 1);
+  key(OTPV_BTN_CROSS);
+  key(OTPV_BTN_DOWN);
+  want("the rail's last closes", (key(OTPV_BTN_CIRCLE) & SETTINGS_CLOSED) && !o.open, 1);
+
+  // Fingers: a row's first gives it the focus; its control acts at once.
+  settings_defaults(&s);
+  settings_overlay_open(&o, &s);
+  rest();
+  touch(200, 330);
+  want("a page", o.zone == ZONE_RAIL && o.pages[o.page] == PAGE_PLAY, 1);
+  rest();
+  touch(1770, 435);
+  want("a stepper's arrow", s.audio_offset_ms == 1 && o.row == 0 && o.zone == ZONE_ROWS, 1);
+  rest();
+  settings_overlay_press(&o, &s, 1770, 435);
+  for (int i = 0; i < 60; ++i) settings_overlay_input(&o, &s, 0, 0, 1.0f / 60);
+  settings_overlay_release(&o);
+  want("held it goes on", s.audio_offset_ms > 8, 1);
+  settings_overlay_tap(&o, &s, 1770, 435);
+  const int offset = s.audio_offset_ms;
+  for (int i = 0; i < 60; ++i) settings_overlay_input(&o, &s, 0, 0, 1.0f / 60);
+  want("and stops with the finger", s.audio_offset_ms, offset);
+  while (o.pages[o.page] != PAGE_SOUND) touch(200, 550);
+  rest();
+  settings_overlay_press(&o, &s, 1300, 435);
+  settings_overlay_drag(&o, &s, 1690 - 4, 435, 0);
+  want("a slider follows the finger", s.volume[VOLUME_MASTER], 200);
+  settings_overlay_drag(&o, &s, 1267 + 210, 700, 265);
+  want("wherever it goes", s.volume[VOLUME_MASTER], 100);
+  settings_overlay_release(&o);
+  touch(200, 885);
+  touch(200, 885);
+  want("the rail's button closes", o.open, 0);
+}
+
+static void frame(uint32_t pressed) { game_update(&g, 1.0f / 60, 0, 0, pressed); }
+static void at(double ms) { while (g.song_ms < ms) game_update(&g, 0.001f, 0, 0, 0); }
+
+static void play(void) {
+  // One measure of dons, 500 ms apart.
+  open_chart("", "1111,\n1111,", 0);
+  g.settings.judge_custom = 1;
+  g.settings.judge_ms[0] = 5;
+  g.settings.judge_ms[1] = 10;
+  g.settings.judge_ms[2] = 15;
+  begin();
+  at(8);
+  frame(OTPV_BTN_CIRCLE);
+  want("custom windows judge", g.ok + g.bad, 1);
+  finish_song(&g);
+  want("such a play is no record", g.res_high_diff, 0);
+
+  open_chart("", "1111,\n1111,", 0);
+  g.settings.input_delay_ms = 50;
+  begin();
+  at(-50);
+  game_update(&g, 0.001f, 0, 0, OTPV_BTN_CIRCLE);
+  want("a press waits", g.good, 0);
+  at(5);
+  want("and is judged as it comes out", g.good == 1 && fabs(g.last_offset_ms) < 5, 1);
+  game_update(&g, 0.001f, 0, 0, OTPV_BTN_CIRCLE);
+  frame(OTPV_BTN_START);
+  want("the pause", g.paused, 1);
+  want("drops those that wait", g.press_count, 0);
+
+  open_chart("", "1111,\n1111,", 0);
+  g.settings.timing_display = TIMING_OK;
+  settings_set_key(&g.settings, KEY_RIGHT_DON, OTPV_BTN_START);
+  settings_set_key(&g.settings, KEY_RESTART, OTPV_BTN_SELECT);
+  begin();
+  at(0);
+  frame(OTPV_BTN_START);
+  want("a button does what it is bound to", g.good == 1 && !g.paused, 1);
+  want("a good hit's timing stays out", g.real_ms - g.timing_ms > 1e6, 1);
+  at(530);
+  frame(OTPV_BTN_CIRCLE);
+  want("one no longer bound does nothing", g.ok, 0);
+  frame(OTPV_BTN_START);
+  want("an ok one's shows", g.ok == 1 && g.real_ms - g.timing_ms < 100, 1);
+  frame(OTPV_BTN_SELECT);
+  want("the restart key", g.cover == 1 && g.cover_to == OTPV_SCREEN_PLAY, 1);
+
+  open_chart("", "1111,\n1111,", 0);
+  want("no touch drum", game_touch_drum(&g, 960, 1000), 0);
+  g.settings.drum_pad = 1;
+  begin();
+  at(0);
+  want("the pause button is its own", game_touch_drum(&g, 60, 36), 0);
+  want("the touch drum", game_touch_drum(&g, 960, 1000), 1);
+  frame(0);
+  want("strikes", g.good, 1);
+  want("a don within, a ka about it",
+       settings_drum_pad_zone(0, 100, 900, 700) == KEY_LEFT_DON && settings_drum_pad_zone(0, 100, 900, 600) == KEY_LEFT_KA &&
+           settings_drum_pad_zone(0, 100, 1500, 1000) == KEY_RIGHT_KA, 1);
+  want("one in each corner", settings_drum_pad_zone(1, 100, 100, 1000) == KEY_LEFT_DON && settings_drum_pad_zone(1, 100, 960, 1000) == KEY_RIGHT_KA, 1);
+
+  // PlayerDefaults
+  open_chart("", "1111,\n1111,", 0);
+  g.screen = OTPV_SCREEN_SELECT;
+  g.settings.speed = 15;
+  g.settings.neiro = 3;
+  frame(0);
+  want("other defaults are the next song's options", g.opt_speed == 15 && g.opt_neiro == 3, 1);
+  g.opt_speed = 20;
+  frame(0);
+  want("a change for the song at hand stays", g.opt_speed, 20);
+  begin();
+  want("in play too", g.opt_speed, 20);
+  g.screen = OTPV_SCREEN_SELECT;
+  frame(0);
+  want("back at the songs it is gone", g.opt_speed, 15);
+}
+
+int main(int argc, char** argv) {
+  if (argc < 2) return 2;
+  s_dir = argv[1];
+  kept();
+  navigate();
+  play();
+  game_fini(&g);
+  printf(s_fail ? "settings: FAILED\n" : "settings: all as wanted\n");
+  return s_fail;
+}
