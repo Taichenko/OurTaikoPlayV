@@ -97,10 +97,10 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_TYPE_KEYWORD:
       if (g_game.login.open) {
         const int secret = g_game.login.typing == LOGIN_FIELD_PASSWORD;
-        if (!keyboard_open(secret ? "密码" : "用户名", ogg_path, secret ? KEYBOARD_PASSWORD : KEYBOARD_NAME)) game_typed(&g_game, NULL);
+        if (!keyboard_open(secret ? tr("密码") : tr("用户名"), ogg_path, secret ? KEYBOARD_PASSWORD : KEYBOARD_NAME)) game_typed(&g_game, NULL);
         break;
       }
-      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? "输入段位代码" : "歌曲搜索", ogg_path, KEYBOARD_TEXT)) game_typed(&g_game, NULL);
+      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? tr("输入段位代码") : tr("歌曲搜索"), ogg_path, KEYBOARD_TEXT)) game_typed(&g_game, NULL);
       break;
     case OTPV_ACT_STOP_COUNT_LOOP:
       audio_stop_sfx(SFX_COUNT_LOOP);

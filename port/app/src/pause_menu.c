@@ -7,10 +7,11 @@
 #include "draw.h"
 #include "game.h"
 #include "hints.h"
+#include "lang.h"
 #include "text.h"
 
 // PauseMenuView, SettingsOverlayView: design px and colours
-#define WIDTH 498.0f
+#define WIDTH PAUSE_WIDTH
 #define HEADER 108.0f
 #define FOOTER 90.0f
 #define PAD 30.0f
@@ -301,20 +302,39 @@ static uint32_t mix(uint32_t a, uint32_t b, float t) {
   return out;
 }
 
-static void draw_section(float y, const char* title) {
+// The label beside a value, whose room is made for two characters of Chinese: of more than one word it goes on
+// two lines before it is too small to read.
+static void label_text(float x, float cy, float max_w, uint32_t color, const char* s) {
+  const char* space = strchr(s, ' ');
+  if (!space || sel_text_width(34, s) * 0.7f <= max_w) {
+    left_text(x, cy, 34, max_w, color, s);
+    return;
+  }
+  char first[32];
+  snprintf(first, sizeof first, "%.*s", (int)(space - s), s);
+  const float size = 28 * fminf(1, max_w / fmaxf(sel_text_width(28, first), sel_text_width(28, space + 1)));
+  left_text(x, cy - size * 0.55f, size, max_w, color, first);
+  left_text(x, cy + size * 0.55f, size, max_w, color, space + 1);
+}
+
+static void draw_section(float y, const char* name) {
+  char title[64];
+  snprintf(title, sizeof title, "%s", name);
+  for (char* c = title; *c; ++c)
+    if (*c >= 'a' && *c <= 'z') *c = (char)(*c - 32);  // FontStyles.UpperCase
   if (y > HEADER - SECTION && y < 1080 - FOOTER)
     text_draw_spaced(DSX(s_x + PAD + 12) + text_spaced_width(11, 6 * 0.11f, title) * 0.5f, DSY(y + SECTION * 0.5f), 11, 6 * 0.11f,
                      with_alpha(SECTION_INK, s_a), 1, title);
 }
 
 static void draw_row(const PauseMenu* m, PauseRow row, float y, float h) {
-  static const char* const LABELS[PAUSE_ROWS] = {"小节", "速度", "分支", "继续", "重新开始", NULL,
-                                                 "自动", "流速", "隐身", "反转", "随机", "音色", "背景图片", "返回选曲"};
-  static const char* const ROUTES[3] = {"普通", "玄人", "达人"};
-  const char* label = row == PAUSE_MODE     ? (m->practice ? "切换到普通演奏" : "切换到练习模式")
-                      : row == PAUSE_RESUME && m->practice ? "开始练习"
+  static const char* const LABELS[PAUSE_ROWS] = {N_("小节"), NC_("practice", "速度"), N_("分支"), N_("继续"), NC_("pause", "重新开始"), NULL, N_("自动"),
+                                                 N_("流速"), N_("隐身"), N_("反转"), N_("随机"), N_("音色"), N_("背景图片"), N_("返回选曲")};
+  static const char* const ROUTES[3] = {NC_("branch", "普通"), NC_("branch", "玄人"), NC_("branch", "达人")};
+  const char* label = row == PAUSE_MODE     ? (m->practice ? tr("切换到普通演奏") : tr("切换到练习模式"))
+                      : row == PAUSE_RESUME && m->practice ? tr("开始练习")
                       : row == PAUSE_BACK && m->back       ? m->back
-                                                           : LABELS[row];
+                                                           : trc(LABELS[row]);
   const float cy = y + h * 0.5f, right = WIDTH - PAD - EDGE, x = PAD + PAD;
   const uint32_t back = row == m->focus ? (m->adjusting ? with_alpha(AMBER, 0.14f) : OTPV_RGBA(79, 217, 235, 26))
                         : row == PAUSE_BACK ? 0 : OTPV_RGBA(255, 255, 255, 9);
@@ -323,16 +343,16 @@ static void draw_row(const PauseMenu* m, PauseRow row, float y, float h) {
   if (!enabled(m, row)) ink = with_alpha(ink, 0.5f);
   if (row == PAUSE_ROUTE) {
     const float left = right - ROUTES_W;
-    left_text(x, cy, 34, left - 10 - x, ink, label);
+    label_text(x, cy, left - 10 - x, ink, label);
     box(left, cy - ROUTE_H * 0.5f - INNER, ROUTES_W, ROUTE_H + 2 * INNER, 18, GROOVE);
     for (int i = 0; i < 3; ++i) {
       const float at = left + INNER + (float)i * (ROUTE_W + ROUTE_GAP);
       if (i == m->route) box(at, cy - ROUTE_H * 0.5f, ROUTE_W, ROUTE_H, 12, CYAN);
-      middle_text(at + ROUTE_W * 0.5f, cy, 24, ROUTE_W - 8, i == m->route ? DARK : MUTED, i != m->route, ROUTES[i]);
+      middle_text(at + ROUTE_W * 0.5f, cy, 24, ROUTE_W - 8, i == m->route ? DARK : MUTED, i != m->route, trc(ROUTES[i]));
     }
   } else if (has_arrows(row)) {
     const float previous = right - 2 * ARROW - 2 * INNER - VALUE;
-    left_text(x, cy, 34, previous - 10 - x, ink, label);
+    label_text(x, cy, previous - 10 - x, ink, label);
     box(right - ARROW, cy - ARROW * 0.5f, ARROW, ARROW, 16, BUTTON);
     box(previous, cy - ARROW * 0.5f, ARROW, ARROW, 16, BUTTON);
     middle_text(right - ARROW * 0.5f, cy, 44, ARROW, INK, 1, "›");
@@ -346,14 +366,40 @@ static void draw_row(const PauseMenu* m, PauseRow row, float y, float h) {
   }
 }
 
-// ShowHints: what the buttons do on the focused row.
+// ShowHints: what the buttons do on the focused row. The buttons' pictures leave some words less room than they
+// ask for: these stand closer together, and are smaller. Returns the size, and where the last one ends.
+static float footer_hints(const PauseMenu* m, Hint hints[3], float* apart, float* end) {
+  const Hint are[3] = {
+      {m->adjusting ? HINT_LEFT_RIGHT : HINT_UP_DOWN, HINT_STICK, m->adjusting ? tr("改值") : TRC("pause", "移动"), 0},
+      {HINT_CIRCLE, HINT_NONE, m->adjusting ? TRC("pause", "确定") : has_arrows((PauseRow)m->focus) ? TRC("pause", "调整") : TRC("pause", "决定"), 0},
+      {HINT_START, HINT_NONE, m->adjusting ? tr("还原") : m->practice ? tr("开始") : tr("继续"), 0}};
+  float icons = 0, words = 0, size = 22;
+  memcpy(hints, are, sizeof are);
+  for (int i = 0; i < 3; ++i) {
+    icons += hint_icon_width(are[i].icon) + (are[i].also ? 4 + hint_icon_width(are[i].also) : 0) + 8;
+    words += sel_text_width(22, are[i].text);
+  }
+  const float room = WIDTH - 18 - 30 - icons;
+  *apart = 22;
+  if (words + 2 * *apart > room) {
+    *apart = 12;
+    size *= fminf(1, (room - 2 * *apart) / words);
+  }
+  *end = 30 + icons + words * size / 22 + 2 * *apart;
+  return size;
+}
+
+float pause_menu_hints_end(const PauseMenu* m) {
+  Hint hints[3];
+  float apart, end;
+  footer_hints(m, hints, &apart, &end);
+  return end;
+}
+
 static void draw_hints(const PauseMenu* m) {
-  const Hint hints[3] = {
-      {m->adjusting ? HINT_LEFT_RIGHT : HINT_UP_DOWN, HINT_STICK, m->adjusting ? "改值" : "移动"},
-      {HINT_CIRCLE, HINT_NONE, m->adjusting ? "确定" : has_arrows((PauseRow)m->focus) ? "调整" : "决定"},
-      {HINT_START, HINT_NONE, m->adjusting ? "还原" : m->practice ? "开始" : "继续"}};
-  const float cy = 1080 - FOOTER * 0.5f;
-  float x = 30;
+  Hint hints[3];
+  float apart, end, x = 30;
+  const float cy = 1080 - FOOTER * 0.5f, size = footer_hints(m, hints, &apart, &end);
   for (int i = 0; i < 3; ++i) {
     const HintIcon icons[2] = {hints[i].icon, hints[i].also};
     for (int k = 0; k < 2 && icons[k]; ++k) {
@@ -362,13 +408,13 @@ static void draw_hints(const PauseMenu* m) {
       x += w + 4;
     }
     x += 4;
-    left_text(x, cy, 22, WIDTH, INK, hints[i].text);
-    x += sel_text_width(22, hints[i].text) + 22;
+    left_text(x, cy, size, WIDTH, INK, hints[i].text);
+    x += sel_text_width(size, hints[i].text) + apart;
   }
 }
 
 void pause_menu_draw(const PauseMenu* m) {
-  static const char* const TITLES[SECTIONS] = {"练习设定", "演奏", "演奏选项", "背景"};
+  static const char* const TITLES[SECTIONS] = {N_("练习设定"), N_("演奏"), N_("演奏选项"), N_("背景")};
   if (!m->open || m->alpha <= 0.0f) return;
   s_a = m->alpha;
   // The whole stage is shaded, or all of it but the lane band.
@@ -385,7 +431,7 @@ void pause_menu_draw(const PauseMenu* m) {
   s_x = -(WIDTH + 36) * left * left * left;
   box(-36, 0, WIDTH + 36, 1080, 36, OTPV_RGB(13, 20, 36));
   text_moving(left > 0);
-  left_text(36, 42, 40, WIDTH - 72, INK, m->practice ? "练习模式" : "暂停");
+  left_text(36, 42, 40, WIDTH - 72, INK, m->practice ? TRC("pause", "练习模式") : TRC("pause", "暂停"));
   left_text(36, 81, 22, WIDTH - 72, MUTED, m->song);
   const uint32_t line = with_alpha(OTPV_RGBA(255, 255, 255, 18), s_a);
   gfx_rect(DSX(s_x), DSY(HEADER - 2), DSW(WIDTH), DSH(2), line);
@@ -395,7 +441,7 @@ void pause_menu_draw(const PauseMenu* m) {
   const float origin = HEADER - m->scroll;
   gfx_clip(DSY(HEADER), DSY(1080 - FOOTER));
   for (int i = 0; i < SECTIONS; ++i)
-    if (l.section[i] >= 0) draw_section(origin + l.section[i], TITLES[i]);
+    if (l.section[i] >= 0) draw_section(origin + l.section[i], tr(TITLES[i]));
   for (int row = 0; row < PAUSE_ROWS; ++row) {
     const float y = origin + l.top[row];
     if (l.shown[row] && y > HEADER - l.height[row] && y < 1080 - FOOTER) draw_row(m, (PauseRow)row, y, l.height[row]);

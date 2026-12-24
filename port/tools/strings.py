@@ -35,7 +35,7 @@ LITERALS = r'((?:"(?:[^"\\\n]|\\.)*"\s*)+)'
 MARKED = re.compile(r"\b(?:tr|N_)\(\s*" + LITERALS + r"\)|\b(?:TRC|NC_)\(\s*" + LITERALS + r",\s*" + LITERALS + r"\)")
 LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 HAN_KANA = re.compile("[\u3040-\u30ff\u4e00-\u9fff]")
-CONVERSION = re.compile(r"%(?:%|[-+ #0]*(?:\*|\d+)?(?:\.(?:\*|\d+))?(?:hh|h|ll|l|z)?[a-zA-Z])")
+CONVERSION = re.compile(r"%(?:%|[-+#0]*(?:\*|\d+)?(?:\.(?:\*|\d+))?(?:hh|h|ll|l|z)?[a-zA-Z])")
 COMMENT = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*.*?\*/', re.S)
 
 

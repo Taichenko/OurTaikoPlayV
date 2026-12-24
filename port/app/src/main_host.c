@@ -284,6 +284,13 @@ int main(int argc, char** argv) {
     run(30);
     shot(PAGE_SHOTS[i]);  // a frame that fills the characters' sheet leaves some to the next
     shot(PAGE_SHOTS[i]);
+    if (i == 0) {
+      press(OTPV_BTN_CIRCLE);
+      run(40);
+      shot("settings_language.png");
+      press(OTPV_BTN_CROSS);
+      run(20);
+    }
     if (i == 3) {
       for (int k = 0; k < 4; ++k) press(OTPV_BTN_DOWN);
       press(OTPV_BTN_CIRCLE);

@@ -6,6 +6,7 @@
 
 #include "draw.h"
 #include "game.h"
+#include "lang.h"
 #include "version.h"
 
 #define REPOSITORY "https://github.com/OurTaiko/OurTaikoPlay"
@@ -23,8 +24,6 @@
 
 #define GITHUB_X (RIGHT - BUTTON / 2)
 #define FEEDBACK_X (RIGHT - BUTTON * 1.5f - BUTTON_GAP)
-
-static const char* const REQUEST = "喜欢的话，点个 Star 吧！";
 
 // GitHubProject.Abbreviate: rounded down.
 void about_abbreviate(int count, char out[16]) {
@@ -49,7 +48,7 @@ static Pill pill(int stars) {
     x = p.line_x + 3 + 10;
   }
   p.request_x = x;
-  p.width = x + sel_text_width(22, REQUEST) + 20;
+  p.width = x + sel_text_width(22, tr("喜欢的话，点个 Star 吧！")) + 20;
   return p;
 }
 
@@ -87,7 +86,7 @@ void about_draw(int stars, AboutPart held) {
     panel_text_left(left + p.count_x, y, 26, 0, INK, p.count);
     panel_box(left + p.line_x, y - 11, 3, 22, 1.5f, with_alpha(INK, 0.25f));
   }
-  panel_text_left(left + p.request_x, y, 22, 0, INK, REQUEST);
+  panel_text_left(left + p.request_x, y, 22, 0, INK, tr("喜欢的话，点个 Star 吧！"));
 }
 
 #define CARD_OPEN_SEC 0.18f  // SettingsOverlayView's
@@ -116,9 +115,9 @@ void page_card_draw(const PageCard* c) {
   if (a <= 0.0f) return;
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, with_alpha(OTPV_RGBA(7, 12, 24, 158), a));
   panel_box(500, 140, 920, 800, 36, with_alpha(OTPV_RGBA(13, 20, 36, 240), a));
-  sel_text_fit(960, 214, 48, 840, with_alpha(GLASS_INK, a), 0, c->part == ABOUT_FEEDBACK ? "反馈问题" : "OurTaikoPlay 的 GitHub 主页");
+  sel_text_fit(960, 214, 48, 840, with_alpha(GLASS_INK, a), 0, c->part == ABOUT_FEEDBACK ? tr("反馈问题") : tr("OurTaikoPlay 的 GitHub 主页"));
   panel_qr(740, 276, 440, &c->qr, a);
   sel_text_fit(960, 770, 28, 860, with_alpha(GLASS_INK, a), 0, about_url(c->part) + strlen("https://"));
-  sel_text_fit(960, 826, 24, 860, with_alpha(GLASS_MUTED, a), 0, "用手机扫描二维码打开");
-  sel_text_fit(960, 892, 24, 860, with_alpha(GLASS_MUTED, a), 0, "○ × 或点按屏幕返回");
+  sel_text_fit(960, 826, 24, 860, with_alpha(GLASS_MUTED, a), 0, tr("用手机扫描二维码打开"));
+  sel_text_fit(960, 892, 24, 860, with_alpha(GLASS_MUTED, a), 0, tr("○ × 或点按屏幕返回"));
 }

@@ -6,6 +6,7 @@
 
 #include "draw.h"
 #include "hints.h"
+#include "lang.h"
 #include "text.h"
 
 // ---------------------------------------------------------------- ChartRatingPrompt
@@ -38,21 +39,22 @@ int rating_tap(RatingPrompt* p, int x, int y) {
 }
 
 void rating_draw(const RatingPrompt* p) {
-  static const char* const LABELS[3] = {"好评", "取消", "差评"};
+  static const char* const LABELS[3] = {N_("好评"), NC_("rating", "取消"), N_("差评")};
   static const char* const FACES[3] = {"rating/good.png", "rating/skip.png", "rating/bad.png"};
   static const uint32_t COLORS[3] = {OTPV_RGB(255, 158, 51), OTPV_RGB(184, 199, 224), OTPV_RGB(189, 153, 245)};
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGBA(0, 0, 0, 158));
   sel_nineslice("multi/panel.png", 400, 235, 1120, 610, 32, 96, 96, WHITE);
-  sel_text_fit(960, 316, 60, 1000, WHITE, 1, "这张谱怎么样？");
+  sel_text_fit(960, 316, 60, 1000, WHITE, 1, tr("这张谱怎么样？"));
   sel_text_fit(960, 388, 34, 1000, OTPV_RGB(255, 230, 128), 1, p->title);
   for (int i = 0; i < 3; ++i) {
     const float x = ANSWER_X[i];
     sel_nineslice("multi/plate.png", x - 150, 457, 300, 330, 32, 96, 96, COLORS[i]);
     sel_tex(FACES[i], x - 102, 481, 204, 204, WHITE);
-    sel_text_fit(x, 727, 44, 260, OTPV_RGB(26, 20, 41), 0, LABELS[i]);
+    sel_text_fit(x, 727, 44, 260, OTPV_RGB(26, 20, 41), 0, trc(LABELS[i]));
     if (i == p->focus) sel_nineslice("multi/focus.png", x - 167, 438, 334, 364, 44, 120, 120, WHITE);
   }
-  static const Hint KEYS[] = {{HINT_LEFT_RIGHT, HINT_NONE, "选择"}, {HINT_CIRCLE, HINT_NONE, "确定"}, {HINT_CROSS, HINT_NONE, "取消"}};
-  sel_nineslice("multi/plate.png", 670, 864, 580, 72, 32, 96, 96, OTPV_RGB(255, 250, 232));
+  const Hint KEYS[] = {{HINT_LEFT_RIGHT, HINT_NONE, tr("选择"), 0}, {HINT_CIRCLE, HINT_NONE, tr("确定"), 0}, {HINT_CROSS, HINT_NONE, tr("取消"), 0}};
+  const float plate = fmaxf(580, hints_width(KEYS, 3) + 56);
+  sel_nineslice("multi/plate.png", 960 - plate * 0.5f, 864, plate, 72, 32, 96, 96, OTPV_RGB(255, 250, 232));
   hints_line(KEYS, 3, 960, 900, OTPV_RGB(44, 37, 31), 1);
 }

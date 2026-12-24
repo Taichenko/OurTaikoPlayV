@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "draw.h"
+#include "lang.h"
 #include "text.h"
 #include "ui_font.h"
 
@@ -131,6 +132,8 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
   char line[256];
   int used = 0, lines = 0;
   float width = 0;
+  int space = 0;  // where the line's last word begins, 0 without one
+  const int by_words = lang_now() == LANG_EN;
   if (!s) return 0;
   const int face = ui_font_pick(s);
   while (*s) {
@@ -140,17 +143,22 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
     memcpy(one, s, (size_t)(n < 7 ? n : 7));
     const float w = text_width_in(face, size, one);
     if (*s == '\n' || (used && width + w > max_w) || used + n >= (int)sizeof line) {
-      line[used] = 0;
+      const int within = by_words && (unsigned char)*s < 0x80 && *s != '\n' && *s != ' ' && space;  // a word: it goes on whole
+      if (within) s -= used - space;
+      line[within ? space : used] = 0;
       sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, outline, line);
       ++lines;
-      used = 0;
+      used = space = 0;
       width = 0;
-      if (*s == '\n') { ++s; continue; }
+      if (*s == '\n' || (by_words && *s == ' ')) { ++s; continue; }
+      if (within) continue;
     }
     memcpy(line + used, s, (size_t)n);
     used += n;
     width += w;
     s += n;
+    if (one[0] == ' ') space = used;
+    else if (n > 1) space = 0;
   }
   if (used) {
     line[used] = 0;
