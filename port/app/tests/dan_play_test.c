@@ -77,10 +77,10 @@ static void play_frame(void) {
       const int late = s_ok_every && (i + 1) % s_ok_every == 0 ? 50 : 0;
       if (n->kind <= OTPV_NOTE_BIG_KA) {
         if (g.song_ms + 17 < n->time_ms + late) break;
-        press = note_is_ka(n) ? OTPV_BTN_L : OTPV_BTN_CIRCLE;
+        press = note_is_ka(n) ? OTPV_BTN_L : OTPV_BTN_CROSS;
         ++s_hits;
       } else if (g.song_ms > n->time_ms && g.song_ms < n->end_ms && ++s_hits % 4 == 0) {
-        press = OTPV_BTN_CIRCLE;
+        press = OTPV_BTN_CROSS;
       }
     }
   }

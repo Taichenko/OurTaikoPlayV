@@ -6,7 +6,9 @@
 
 #include "draw.h"
 #include "game.h"
+#include "keyscheme.h"
 #include "online.h"
+#include "pad_diagram.h"
 #include "text.h"
 
 // ---------------------------------------------------------------- SettingsCatalog
@@ -18,15 +20,17 @@ enum {
   ID_SERVER_LINE, ID_SIGN_OUT, ID_REFRESH_LIST, ID_REFRESH_LOGIN,
   ID_SPEED, ID_VANISH, ID_INVERSE, ID_RANDOM, ID_NEIRO,
   ID_TABLE_COURSES, ID_TABLE_SCOPE, ID_TIMING_DISPLAY, ID_JUDGE_COUNTER, ID_PRACTICE_REVIEW,
+  ID_SCHEME = 30,  // and the SCHEME_*
   ID_VOLUME = 40,  // and the VOLUME_* on top
   ID_KEY = 50,     // and the KEY_*
   ID_SHOW = 60     // and the PAGE_*
 };
 
-static const char* const PAGE_TITLES[PAGES] = {"按键", "演奏", "画面", "声音", "账号", "个性化设置", "侧栏"};
+static const int PAGE_ORDER[PAGES] = {PAGE_CONTROLS, PAGE_SCHEME, PAGE_PLAY, PAGE_DISPLAY, PAGE_SOUND, PAGE_ACCOUNTS, PAGE_PERSONAL, PAGE_SIDEBAR};
+static const char* const PAGE_TITLES[PAGES] = {"按键", "演奏", "画面", "声音", "账号", "个性化设置", "侧栏", "操作类型"};
 static const char* const PAGE_SUBTITLES[PAGES] = {
-    "演奏时的按键", "偏移、判定与触屏", "帧率显示、咚酱与背景", "音量", "加入时登录；这里可以退出登录",
-    "可以跟随账号的设置在本机的默认值", "选择要在侧栏中显示的分类。"};
+    "演奏时的按键与摇杆", "偏移、判定与触屏", "帧率显示、咚酱与背景", "音量", "加入时登录；这里可以退出登录",
+    "可以跟随账号的设置在本机的默认值", "选择要在侧栏中显示的分类。", "按键与摇杆各敲哪一面，一次选好"};
 
 static const char* const LAYOUTS[2] = {"中央", "左右两侧"};
 static const char* const LINES[3] = {"自动", "源站", "中国大陆"};
@@ -41,7 +45,11 @@ static const char* const NEIROS[NEIRO_SETS + 1] = {
     "太鼓", "祭典", "猫狗", "豪华太鼓", "架子鼓", "铃鼓", "和田咚", "拍手", "康加鼓", "8 比特太鼓", "嘿哟",
     "机械咚", "船梨精", "说唱", "细贝先生", "朱美酱", "合成鼓", "手里剑", "气泡膜", "电吉他", "鱼", "静音"};
 static const char* const KEY_NAMES[KEYS] = {"左咚", "右咚", "左咔", "右咔", "暂停", "重新开始"};
-static const char* const BUTTONS[12] = {"←", "→", "↑", "↓", "○", "×", "□", "△", "L", "R", "START", "SELECT"};
+enum { ALL_BUTTONS = 20, FIRST_STICK = 12 };  // of OTPV_BTN_*
+static const char* const BUTTONS[ALL_BUTTONS] = {
+    "←", "→", "↑", "↓", "○", "×", "□", "△", "L", "R", "START", "SELECT",
+    "左摇杆 ←", "左摇杆 →", "左摇杆 ↑", "左摇杆 ↓", "右摇杆 ←", "右摇杆 →", "右摇杆 ↑", "右摇杆 ↓"};
+_Static_assert(1u << ALL_BUTTONS == OTPV_BTN_ALL + 1u && 1u << FIRST_STICK == OTPV_BTN_LS_LEFT, "a button without a name");
 
 const char* settings_neiro_name(int set) { return NEIROS[set < 0 || set > NEIRO_SETS ? NEIRO_SETS : set]; }
 
@@ -82,6 +90,7 @@ static int get(const OtpvSettings* s, const SettingRow* r) {
     return i;
   }
   if (r->id == ID_NEIRO) return s->neiro < 0 ? NEIRO_SETS : s->neiro;
+  if (r->kind == SETTING_SCHEME) return keyscheme_of(s->keys) == r->id - ID_SCHEME;
   if (r->id >= ID_SHOW) return !(s->hidden_pages >> (r->id - ID_SHOW) & 1);
   const int* at = place_of((OtpvSettings*)s, r->id);
   return at ? *at : 0;
@@ -128,6 +137,11 @@ static void add_number(SettingsOverlay* o, int kind, int id, const char* group, 
 }
 // Its description is the next row's own.
 #define SAY(...) (snprintf(o->texts[o->row_count], SETTINGS_TEXT, __VA_ARGS__), o->texts[o->row_count])
+
+// The schemes, and the keys that are none of them, for as long as they are there to go back to.
+static void build_schemes(SettingsOverlay* o) {
+  for (int i = 0; i < SCHEMES + o->has_own; ++i) add(o, SETTING_SCHEME, ID_SCHEME + i, NULL, keyscheme_name(i), keyscheme_text(i));
+}
 
 static void build_play(SettingsOverlay* o, const OtpvSettings* s) {
   static const char* const ORDER[3] = {"调到超过可时，可也会一起调大。", "保持在良与不可之间，会带动它们一起移动。",
@@ -188,17 +202,24 @@ static void build_sound(SettingsOverlay* o) {
 
 static int page_of(const SettingsOverlay* o) { return o->page < o->page_count ? o->pages[o->page] : -1; }
 
+static void list_pages(SettingsOverlay* o, const OtpvSettings* s) {
+  o->page_count = 0;
+  for (int i = 0; i < PAGES; ++i)
+    if (!(s->hidden_pages >> PAGE_ORDER[i] & 1)) o->pages[o->page_count++] = PAGE_ORDER[i];
+}
+
 // SettingsNavigator.Refresh: the pages and rows there are now, the focus on the row it was on.
 static void refresh(SettingsOverlay* o, const OtpvSettings* s) {
   const int page = page_of(o), was = o->row < o->row_count && o->built == page ? o->rows[o->row].id : 0;
   const int closing = o->page == o->page_count && o->page_count;
-  o->page_count = 0;
-  int at = -1;
-  for (int i = 0; i < PAGES; ++i) {
-    if (s->hidden_pages >> i & 1) continue;
-    if (i == page) at = o->page_count;
-    o->pages[o->page_count++] = i;
+  if (keyscheme_of(s->keys) == SCHEME_CUSTOM) {
+    memcpy(o->own, s->keys, sizeof o->own);
+    o->has_own = 1;
   }
+  list_pages(o, s);
+  int at = -1;
+  for (int i = 0; i < o->page_count; ++i)
+    if (o->pages[i] == page) at = i;
   o->page = closing ? o->page_count : at;
   if (at < 0 && !closing) {
     o->page = o->row = 0;
@@ -214,6 +235,7 @@ static void refresh(SettingsOverlay* o, const OtpvSettings* s) {
       for (int i = 0; i < KEYS; ++i)
         add(o, SETTING_KEYS, ID_KEY + i, i == 0 ? "1P 太鼓" : i == KEY_PAUSE ? "菜单" : NULL, KEY_NAMES[i], "已绑定到其他操作的按键会移到这里。");
       break;
+    case PAGE_SCHEME: build_schemes(o); break;
     case PAGE_PLAY: build_play(o, s); break;
     case PAGE_DISPLAY:
       add(o, SETTING_TOGGLE, ID_FPS_COUNTER, "渲染", "帧率显示", "在画面角落显示帧率。");
@@ -225,7 +247,10 @@ static void refresh(SettingsOverlay* o, const OtpvSettings* s) {
     case PAGE_ACCOUNTS: build_accounts(o); break;
     case PAGE_PERSONAL: build_personal(o); break;
     case PAGE_SIDEBAR:
-      for (int i = 0; i < PAGE_SIDEBAR; ++i) add(o, SETTING_TOGGLE, ID_SHOW + i, i ? NULL : "显示的分类", PAGE_TITLES[i], PAGE_SUBTITLES[i]);
+      for (int i = 0; i < PAGES; ++i) {
+        const int shown = PAGE_ORDER[i];
+        if (shown != PAGE_SIDEBAR) add(o, SETTING_TOGGLE, ID_SHOW + shown, i ? NULL : "显示的分类", PAGE_TITLES[shown], PAGE_SUBTITLES[shown]);
+      }
       break;
     default: break;
   }
@@ -279,6 +304,10 @@ static void refresh(SettingsOverlay* o, const OtpvSettings* s) {
 #define SECTION_H 48.0f
 #define DIAGRAM_H 300.0f
 #define TEXT_W 760.0f
+#define SCHEMES_W 330.0f  // 操作类型: its rows, and beside them the console
+#define SCHEMES_H 600.0f
+#define CONSOLE_X (LIST_X + SCHEMES_W + 24)
+#define CONSOLE_W (LIST_W - SCHEMES_W - 24)
 #define SHEET_W 810.0f
 #define SHEET_X (PANEL_R - SHEET_W)
 #define OPTION_H 108.0f
@@ -378,6 +407,7 @@ static float wrapped_height(const char* s, float size, float max_w) {
 
 static int row_focused(const SettingsOverlay* o, int i) { return (o->zone == ZONE_ROWS || o->zone == ZONE_ADJUST) && o->row == i; }
 static float row_goal(const SettingsOverlay* o, int i) {
+  if (o->rows[i].kind == SETTING_SCHEME) return (SCHEMES_H + ROW_GAP) / (float)o->row_count - ROW_GAP;
   return row_focused(o, i) ? fmaxf(ROW_H, 78 + wrapped_height(o->rows[i].text, 27, TEXT_W) + 24) : ROW_H;
 }
 static float banner_height(const SettingsOverlay* o) {
@@ -414,6 +444,7 @@ static Places layout(const SettingsOverlay* o, int goal) {
   p.height = y + 36;
   return p;
 }
+static float row_width(const SettingsOverlay* o, int i) { return o->rows[i].kind == SETTING_SCHEME ? SCHEMES_W : LIST_W; }
 static float shown_height(const SettingsOverlay* o, int i) { return o->height[i] < 0 ? row_goal(o, i) : o->height[i]; }
 static float row_y(const SettingsOverlay* o, const Places* p, int i) { return VIEW_TOP + p->top[i] - o->scroll; }
 
@@ -427,7 +458,7 @@ static int bound_count(int buttons) {
   return n;
 }
 static int bound_button(int buttons, int which) {
-  for (int i = 0; i < 12; ++i)
+  for (int i = 0; i < ALL_BUTTONS; ++i)
     if (buttons >> i & 1 && !which--) return i;
   return 0;
 }
@@ -507,8 +538,18 @@ static Result side(SettingsOverlay* o, OtpvSettings* s, int delta) {
   if (o->zone == ZONE_ADJUST) return move(o, s, delta, 0);
   if (o->zone != ZONE_ROWS) return RESULT_NONE;
   const SettingRow* r = &o->rows[o->row];
+  if (r->kind == SETTING_SCHEME) return step_index(&o->row, delta, o->row_count);
   if (adjustable(r)) return change(o, s, step(r, get(s, r), delta), RESULT_BUMPED);
   return r->kind == SETTING_TOGGLE ? change(o, s, delta > 0, RESULT_BUMPED) : RESULT_NONE;
+}
+
+// Their own keys come back whole: also what a scheme took from 暂停 and 重新开始.
+static Result use_scheme(SettingsOverlay* o, OtpvSettings* s) {
+  const int scheme = o->rows[o->row].id - ID_SCHEME;
+  if (keyscheme_of(s->keys) == scheme) return RESULT_BUMPED;
+  if (scheme == SCHEME_CUSTOM) memcpy(s->keys, o->own, sizeof o->own);
+  else keyscheme_apply(s, scheme);
+  return RESULT_CHANGED;
 }
 
 static Result edit_keys(SettingsOverlay* o, OtpvSettings* s) {
@@ -519,6 +560,7 @@ static Result edit_keys(SettingsOverlay* o, OtpvSettings* s) {
   }
   settings_set_key(s, key, o->sheet <= bound        ? buttons & ~(1 << bound_button(buttons, o->sheet - 1))
                            : o->sheet == bound + 1 ? settings_default_key(key) : 0);
+  o->has_own = 0;  // these are, if they are none of the schemes
   o->zone = ZONE_ROWS;
   return RESULT_CHANGED;
 }
@@ -530,11 +572,12 @@ static Result confirm(SettingsOverlay* o, OtpvSettings* s) {
       if (o->page == o->page_count) return RESULT_CLOSE;
       refresh(o, s);
       o->zone = ZONE_ROWS;
-      o->row = 0;
+      o->row = page_of(o) == PAGE_SCHEME ? keyscheme_of(s->keys) : 0;
       return RESULT_ENTERED;
     case ZONE_ROWS:
       if (r->kind == SETTING_TOGGLE) return change(o, s, !get(s, r), RESULT_BUMPED);
       if (r->kind == SETTING_ACTION) return RESULT_ACTION;
+      if (r->kind == SETTING_SCHEME) return use_scheme(o, s);
       if (adjustable(r)) {
         o->zone = ZONE_ADJUST;
         o->adjust = get(s, r);
@@ -647,8 +690,7 @@ void settings_overlay_open(SettingsOverlay* o, OtpvSettings* s) {
   o->following = o->rail_follows = 1;
   o->built = -1;
   o->last_focus = -1;
-  for (int i = 0; i < PAGES; ++i)
-    if (!(s->hidden_pages >> i & 1)) o->pages[o->page_count++] = i;
+  list_pages(o, s);
   ask_account(o);
   refresh(o, s);
 }
@@ -672,6 +714,7 @@ int settings_overlay_input(SettingsOverlay* o, OtpvSettings* s, uint32_t pressed
     if (!pressed) return 0;
     const int key = o->rows[o->row].id - ID_KEY;
     settings_set_key(s, key, s->keys[key] | (int)(pressed & -pressed));
+    o->has_own = 0;
     o->zone = ZONE_ROWS;
     return handle(o, s, RESULT_CHANGED, from);
   }
@@ -704,7 +747,7 @@ static int row_at(const SettingsOverlay* o, int x, int y, float* middle) {
   const Places p = layout(o, 0);
   for (int i = 0; i < o->row_count; ++i) {
     const float top = row_y(o, &p, i), h = shown_height(o, i);
-    if ((float)y < top || (float)y >= top + h) continue;
+    if ((float)y < top || (float)y >= top + h || (float)x >= LIST_X + row_width(o, i)) continue;
     *middle = top + h * 0.5f;
     return i;
   }
@@ -807,6 +850,7 @@ int settings_overlay_tap(SettingsOverlay* o, OtpvSettings* s, int x, int y) {
     }
   }
   if (r->kind == SETTING_LIST) opens = panel_hit(x, y, CONTROL_R - 300, middle - 42, 300, 84);
+  if (r->kind == SETTING_SCHEME) opens = !get(s, r);
   if (r->kind == SETTING_KEYS) opens = panel_hit(x, y, CONTROL_R - 84, middle - 42, 84, 84);
   if (r->kind == SETTING_ACTION) {
     const float w = sel_text_width(30, action_label(r)) + 72;
@@ -826,7 +870,7 @@ static int focus_rect(const SettingsOverlay* o, float out[4]) {
     memcpy(out, rect, sizeof rect);
   } else if (o->zone != ZONE_CAPTURE && o->row_count) {
     const Places p = layout(o, 0);
-    const float rect[4] = {LIST_X, row_y(o, &p, o->row), LIST_W, shown_height(o, o->row)};
+    const float rect[4] = {LIST_X, row_y(o, &p, o->row), row_width(o, o->row), shown_height(o, o->row)};
     memcpy(out, rect, sizeof rect);
   } else {
     return 0;
@@ -844,6 +888,7 @@ void settings_overlay_update(SettingsOverlay* o, OtpvSettings* s, float dt_sec) 
     return;
   }
   if (o->open) {
+    pad_diagram_prepare();
     ask_account(o);
     if (o->running) {
       OnlineTask task;
@@ -967,13 +1012,31 @@ static uint32_t mix(uint32_t a, uint32_t b, float t) {
   return out;
 }
 
-// A button's name, those with a sign on them by that: the font's own are hairlines at a keycap's size.
-static float key_width(int button, float size) { return button < 8 ? size : sel_text_width(size, BUTTONS[button]); }
+// A button's name, those with a sign on them by that: the font's own are hairlines at a keycap's size. A stick
+// is a ring with its hand's letter, then the arrow; all four sides of one are one cap, the ring amid arrowheads.
+enum { WHOLE_STICK = ALL_BUTTONS };  // and 1 for the right one
+static float key_width(int button, float size) {
+  return button < 8 ? size : button < FIRST_STICK ? sel_text_width(size, BUTTONS[button]) : button < WHOLE_STICK ? size * 7 / 3 : size * 31 / 15;
+}
 static void draw_key(float cx, float cy, float size, int button) {
   const float thick = size * 0.13f, r = size * 0.36f;
 #define STROKE(x, y, length, degrees) \
   panel_stroke(at_x(cx + (x)), at_y(cy + (y)), (length) * s_grown, thick * s_grown, degrees, faded(DARK))
-  if (button < 4) {  // an arrow: its shaft, then its head
+  if (button >= FIRST_STICK) {
+    const int whole = button >= WHOLE_STICK;
+    const float x = whole ? cx : cx - size * 8 / 15, ring = size * 1.4f;
+    ring_dot(x, cy, ring, DARK);
+    words(x, cy, size * 0.8f, ring, DARK, (whole ? button - WHOLE_STICK : button >= FIRST_STICK + 4) ? "R" : "L");
+    if (!whole) {
+      draw_key(cx + size * 11 / 15, cy, size * 0.85f, (button - FIRST_STICK) % 4);
+      return;
+    }
+    for (int i = 0; i < 4; ++i) {
+      const float a = 90.0f * (float)i, c = cosf(a * 0.01745329f), s = sinf(a * 0.01745329f), tip = size * 1.12f, side = size * 0.3f;
+      panel_stroke(at_x(x + c * tip), at_y(cy + s * tip), side * s_grown, thick * s_grown, a + 140, faded(DARK));
+      panel_stroke(at_x(x + c * tip), at_y(cy + s * tip), side * s_grown, thick * s_grown, a - 140, faded(DARK));
+    }
+  } else if (button < 4) {  // an arrow: its shaft, then its head
     static const float TURN[4] = {180, 0, 270, 90};
     const float a = TURN[button] * 0.01745329f, c = cosf(a), s = sinf(a);
     STROKE(-c * r, -s * r, 2 * r, TURN[button]);
@@ -998,6 +1061,44 @@ static void draw_key(float cx, float cy, float size, int button) {
     words(cx, cy, size, 400, DARK, BUTTONS[button]);
   }
 #undef STROKE
+}
+
+// What an action is bound to, from the right on up to its "+": as large as there is room beside the row's text,
+// and in two lines before they are too small to tell apart.
+#define CAPS_ROOM (LIST_W - 27 - 84 - 36 - 480)
+static void draw_caps(int buttons, float right, float cy) {
+  int caps[ALL_BUTTONS], count = 0;
+  for (int i = 0; i < ALL_BUTTONS; ++i) {
+    const int stick = i - FIRST_STICK;
+    if (stick >= 0 && stick % 4 == 0 && (buttons >> i & 0xF) == 0xF) {
+      caps[count++] = WHOLE_STICK + stick / 4;
+      i += 3;
+    } else if (buttons >> i & 1) {
+      caps[count++] = i;
+    }
+  }
+#define CAP_W(cap) fmaxf(78, key_width(cap, 30) + 36)
+  int lines = 1, first = count;  // where the second line begins
+  float width[2] = {0, 0}, scale;
+  for (int i = 0; i < count; ++i) width[0] += 18 + CAP_W(caps[i]);
+  scale = fminf(1, CAPS_ROOM / fmaxf(1, width[0]));
+  if (scale < 0.6f) {
+    lines = 2;
+    first = (count + 1) / 2;
+    width[0] = 0;
+    for (int i = 0; i < count; ++i) width[i >= first] += 18 + CAP_W(caps[i]);
+    scale = fminf(0.62f, CAPS_ROOM / fmaxf(width[0], width[1]));
+  }
+  float x = right;
+  for (int i = count - 1; i >= 0; --i) {
+    const int line = i >= first;
+    if (i == first - 1) x = right;
+    const float w = CAP_W(caps[i]) * scale, h = 78 * scale, y = lines == 1 ? cy : cy + (line ? 0.5f : -0.5f) * (h + 6);
+    x -= 18 * scale + w;
+    box(x, y - h * 0.5f, w, h, 15 * scale, INK);
+    draw_key(x + w * 0.5f, y, 30 * scale, caps[i]);
+  }
+#undef CAP_W
 }
 
 static void draw_header(const SettingsOverlay* o) {
@@ -1092,17 +1193,11 @@ static void draw_control(const SettingsOverlay* o, const OtpvSettings* s, int i,
       break;
     case SETTING_KEYS: {
       const int buttons = s->keys[r->id - ID_KEY];
-      float x = CONTROL_R - 84;
+      const float x = CONTROL_R - 84;
       box(x, cy - 42, 84, 84, 21, BUTTON);
       words(x + 42, cy, 42, 84, INK, "+");
-      if (!buttons) words_right(x - 18, cy, 30, 200, MUTED, "未绑定");
-      for (int k = bound_count(buttons) - 1; k >= 0; --k) {
-        const int button = bound_button(buttons, k);
-        const float w = fmaxf(78, key_width(button, 30) + 36);
-        x -= 18 + w;
-        box(x, cy - 39, w, 78, 15, INK);
-        draw_key(x + w * 0.5f, cy, 30, button);
-      }
+      if (buttons) draw_caps(buttons, x, cy);
+      else words_right(x - 18, cy, 30, 200, MUTED, "未绑定");
       break;
     }
     case SETTING_ACTION: {
@@ -1163,8 +1258,46 @@ static void draw_diagram(const SettingsOverlay* o, const OtpvSettings* s, float 
 #undef AXIS
 }
 
+// Beside the schemes' rows: the console, as the one the focus is on has it, or the keys there are.
+static void draw_scheme(const SettingsOverlay* o, const OtpvSettings* s, float top) {
+  static const struct { const char* name; uint32_t color; } FACES[2] = {{"咚", PAD_DIAGRAM_DON}, {"咔", PAD_DIAGRAM_KA}};
+  const int scheme = o->zone == ZONE_ROWS && o->row < o->row_count ? o->rows[o->row].id - ID_SCHEME : keyscheme_of(s->keys);
+  const float cx = CONSOLE_X + CONSOLE_W * 0.5f, x = 2 * roundf((cx - PAD_DIAGRAM_W * 0.5f) * 0.5f), y = 2 * roundf((top + 72) * 0.5f);
+  int keys[KEYS] = {0};
+  if (scheme == SCHEME_CUSTOM) memcpy(keys, o->own, sizeof keys);
+  else for (int face = KEY_LEFT_DON; face <= KEY_RIGHT_KA; ++face) keys[face] = keyscheme_buttons(scheme, face);
+  box(CONSOLE_X, top, CONSOLE_W, SCHEMES_H, 24, ROW_COLOR);
+  words(cx, top + 42, 30, CONSOLE_W - 72, INK, keyscheme_text(scheme));
+  pad_diagram_draw(at_x(x), at_y(y), s_grown, s_alpha, keys);
+  words(cx, y + PAD_DIAGRAM_SCREEN_Y, 63, PAD_DIAGRAM_SCREEN_W - 48, INK, keyscheme_name(scheme));
+  for (int i = 0; i < 2; ++i) {
+    const float left = cx + (i ? 15.0f : -195.0f), cy = top + SCHEMES_H - 48;
+    box(left - 4, cy - 34, 188, 68, 34, INK);
+    box(left, cy - 30, 180, 60, 30, FACES[i].color);
+    words(left + 90, cy, 36, 160, INK, FACES[i].name);
+  }
+}
+
+static void draw_scheme_row(const SettingsOverlay* o, const OtpvSettings* s, int i, float y) {
+  const SettingRow* r = &o->rows[i];
+  const float h = shown_height(o, i), cy = y + h * 0.5f, lit = o->expand[i] < 0 ? (float)row_focused(o, i) : o->expand[i];
+  const int used = get(s, r);
+  box(LIST_X, y, SCHEMES_W, h, 21, mix(ROW_COLOR, ROW_FOCUS, lit));
+  ring_dot(LIST_X + 42, cy, 39, used ? CYAN : SECTION_INK);
+  if (used) dot(LIST_X + 42, cy, 18, CYAN);
+  text_moving(o->scroll != o->scroll_to || s_grown != 1.0f);
+  words_left(LIST_X + 78, cy, 33, 150, INK, r->label);
+  if (r->id != ID_SCHEME + SCHEME_DEFAULT) return;
+  box(LIST_X + SCHEMES_W - 90, cy - 19.5f, 69, 39, 12, BUTTON);
+  words(LIST_X + SCHEMES_W - 55.5f, cy, 24, 63, OTPV_RGB(0xB7, 0xC4, 0xDA), "默认");
+}
+
 static void draw_row(const SettingsOverlay* o, const OtpvSettings* s, int i, float y) {
   const SettingRow* r = &o->rows[i];
+  if (r->kind == SETTING_SCHEME) {
+    draw_scheme_row(o, s, i, y);
+    return;
+  }
   const float h = shown_height(o, i), lit = o->expand[i] < 0 ? (float)row_focused(o, i) : o->expand[i], e = lit * lit * (3 - 2 * lit);
   box(LIST_X, y, LIST_W, h, 24, mix(ROW_COLOR, ROW_FOCUS, e));
   text_moving(o->scroll != o->scroll_to || (lit > 0 && lit < 1) || s_grown != 1.0f);
@@ -1211,6 +1344,10 @@ static void draw_page(const SettingsOverlay* o, const OtpvSettings* s) {
     text_moving(o->scroll != o->scroll_to || s_grown != 1.0f);
     draw_diagram(o, s, top + p.diagram);
   }
+  if (page == PAGE_SCHEME) {
+    text_moving(o->scroll != o->scroll_to || s_grown != 1.0f);
+    draw_scheme(o, s, top + p.top[0]);
+  }
   gfx_clip_off();
 }
 
@@ -1223,7 +1360,7 @@ static float draw_hint(float x, const char* label, int key, int other) {
   return x - 154 - w - 30;
 }
 
-static void draw_footer(const SettingsOverlay* o) {
+static void draw_footer(const SettingsOverlay* o, const OtpvSettings* s) {
   const float top = PANEL_B - FOOTER;
   const SettingRow* r = o->row < o->row_count ? &o->rows[o->row] : NULL;
   char hint[256] = "", usual[32];
@@ -1238,6 +1375,8 @@ static void draw_footer(const SettingsOverlay* o) {
     snprintf(hint, sizeof hint, "%s  ·  默认 %s  ·  步长 %d%s", r->label, usual, r->step, r->kind == SETTING_SLIDER ? "%" : " ms");
   } else if (r && r->kind == SETTING_KEYS) {
     snprintf(hint, sizeof hint, "%s  ·  %s", r->label, r->id == ID_KEY + KEY_PAUSE ? "未绑定时按 START 也会暂停" : "只在演奏时起作用，菜单的按键不变");
+  } else if (r && r->kind == SETTING_SCHEME) {
+    snprintf(hint, sizeof hint, "%s  ·  %s", r->label, get(s, r) ? "正在使用，可在「按键」中逐个更改" : "按 ○ 使用，会替换「按键」中的咚和咔");
   } else if (r) {
     snprintf(hint, sizeof hint, "%s", r->label);
   }
@@ -1249,7 +1388,8 @@ static void draw_footer(const SettingsOverlay* o) {
                     : o->zone == ZONE_SHEET || !r ? "选择"
                     : r->kind == SETTING_TOGGLE   ? "切换"
                     : adjustable(r)               ? "调整"
-                    : r->kind == SETTING_ACTION   ? "执行" : "选择";
+                    : r->kind == SETTING_ACTION   ? "执行"
+                    : r->kind == SETTING_SCHEME   ? "使用" : "选择";
   float x = PANEL_R - 36;
   x = draw_hint(x, "返回", 5, -1);
   x = draw_hint(x, don, 4, -1);
@@ -1307,7 +1447,7 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
   draw_rail(o);
   draw_page(o, s);
   text_moving(left > 0 ? 2 : 0);
-  draw_footer(o);
+  draw_footer(o, s);
   draw_sheet(o, s);
   text_moving(left > 0 ? 2 : 0);
   if (o->zone == ZONE_CAPTURE) {
@@ -1316,7 +1456,7 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
     box(450, 330, 1020, 420, 36, OTPV_RGB(0x16, 0x21, 0x3A));
     snprintf(text, sizeof text, "请按下 %s 的按键", o->rows[o->row].label);
     words_left(504, 378 + 45 * LINE_EM * 0.5f, 45, 912, INK, text);
-    paragraph(504, 468, 27, 912, MUTED, "任何按键都会被添加，包括 START 和 SELECT。点击卡片外部可取消。");
+    paragraph(504, 468, 27, 912, MUTED, "任何按键都会被添加，包括 START、SELECT 和摇杆的四个方向。点击卡片外部可取消。");
   } else {
     draw_ring(o);
   }

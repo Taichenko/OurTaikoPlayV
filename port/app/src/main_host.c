@@ -5,6 +5,7 @@
 
 #include "game.h"
 #include "gfx.h"
+#include "keyscheme.h"
 #include "pictures.h"
 #include "skin.h"
 #include "stage.h"
@@ -199,6 +200,7 @@ int main(int argc, char** argv) {
   EXPECT(game.overlay.open && game.overlay.zone == ZONE_RAIL);
   shot("settings_rail.png");
   press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_CIRCLE);  // 演奏
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);
   press(OTPV_BTN_DOWN);
@@ -245,7 +247,7 @@ int main(int argc, char** argv) {
     }
     press(OTPV_BTN_CROSS);
   }
-  for (int i = 0; i < 6; ++i) press(OTPV_BTN_UP);
+  for (int i = 0; i < 7; ++i) press(OTPV_BTN_UP);
   press(OTPV_BTN_CIRCLE);  // 按键
   run(30);
   shot("settings_keys.png");
@@ -256,6 +258,36 @@ int main(int argc, char** argv) {
   shot("settings_capture.png");
   press(OTPV_BTN_SELECT);
   EXPECT(game.settings.keys[KEY_LEFT_DON] & OTPV_BTN_SELECT);
+  press(OTPV_BTN_CROSS);
+  press(OTPV_BTN_DOWN);
+  run(30);
+  shot("settings_scheme_rail.png");
+  press(OTPV_BTN_CIRCLE);  // 操作类型, on these keys that are none of them
+  EXPECT(game.overlay.row == SCHEME_CUSTOM);
+  settings_set_key(&game.settings, KEY_LEFT_DON, OTPV_BTN_DOWN | OTPV_BTN_LS_DOWN | OTPV_BTN_SELECT);
+  settings_set_key(&game.settings, KEY_RIGHT_KA, OTPV_BTN_R | OTPV_BTN_TRI | OTPV_BTN_RS_UP | OTPV_BTN_START);
+  run(30);
+  shot("settings_scheme_custom.png");
+  while (game.overlay.row) press(OTPV_BTN_UP);
+  for (int i = 0; i < SCHEMES; ++i) {
+    static const char* const SCHEME_SHOTS[SCHEMES] = {
+        "settings_scheme_a.png", "settings_scheme_b.png", "settings_scheme_c.png", "settings_scheme_d.png",
+        "settings_scheme_e.png", "settings_scheme_f.png", "settings_scheme_g.png"};
+    run(30);
+    if (i == SCHEME_D) press(OTPV_BTN_CIRCLE);  // from here on it is the one in use
+    run(30);
+    shot(SCHEME_SHOTS[i]);
+    press(OTPV_BTN_DOWN);
+  }
+  EXPECT(keyscheme_of(game.settings.keys) == SCHEME_D);
+  // The keycaps: D's stick whole, one's own of many kinds, and more than there is room for in a line.
+  press(OTPV_BTN_CROSS);
+  press(OTPV_BTN_UP);
+  press(OTPV_BTN_CIRCLE);
+  settings_set_key(&game.settings, KEY_RIGHT_DON, OTPV_BTN_SQUARE | OTPV_BTN_LS_LEFT | OTPV_BTN_LS_UP | OTPV_BTN_RS_LEFT | OTPV_BTN_RS_DOWN);
+  settings_set_key(&game.settings, KEY_LEFT_KA, OTPV_BTN_ALL & ~(0xF | 0xFF << 12 | OTPV_BTN_SQUARE | OTPV_BTN_R) | OTPV_BTN_RS_UP | OTPV_BTN_RS_RIGHT | OTPV_BTN_LS_DOWN | OTPV_BTN_LS_RIGHT);
+  run(30);
+  shot("settings_keys_many.png");
   settings_defaults(&game.settings);
   press(OTPV_BTN_CROSS);
   press(OTPV_BTN_CROSS);

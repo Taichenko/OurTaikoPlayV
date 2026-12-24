@@ -23,8 +23,8 @@
 - **舞台与 HUD**：`.otanim`（`otanim.c`）子帧插值、Header / Scene / Clear / Footer / Crowd /
   Renda / Dancers 等阶段动画；演奏页各视图基本按上游 prefab / 动画曲线逐项复刻。
 - **在线曲库**：列出、试听、下载并演奏 net.ourtaiko.org 的谱面；下载过的可以离线玩。
-- **设置**：按键绑定、偏移与自定义判定、触屏鼓、分组音量、21 组音色、默认演奏选项等，结构与文字按上游的设置面板。
-- **输入 / 音频**：Vita 按键与触摸、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
+- **设置**：按键绑定、操作类型（官方 PS Vita 版的 A 至 F，加上默认的类型 G：按键同 B，摇杆同 D）、偏移与自定义判定、触屏鼓、分组音量、21 组音色、默认演奏选项等，结构与文字按上游的设置面板。
+- **输入 / 音频**：Vita 按键、摇杆（演奏时每推一次算一击）与触摸、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
 
 详细逐轮保真记录（含上游源码依据、对比截图、测试结果与 VPK 快照）见
 [`docs/pc28/README.md`](docs/pc28/README.md)，当前任务清单见
@@ -36,7 +36,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`make_livearea.py` / `check_livearea.py`（由上游图标画出应用图标、LiveArea 与启动画面，以及检查它们能否在真机安装）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`make_livearea.py` / `check_livearea.py`（由上游图标画出应用图标、LiveArea 与启动画面，以及检查它们能否在真机安装）、`pad_diagram.py`（操作类型页的主机示意图，结果随源码提交，改了再跑）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |

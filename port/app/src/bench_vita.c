@@ -2,7 +2,6 @@
 
 #ifdef OTPV_BENCH
 
-#include <psp2/ctrl.h>
 #include <psp2/gxm.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
@@ -68,9 +67,11 @@ void bench_start(const char* data_dir) {
 
 static uint32_t buttons(const char* names) {
   static const struct { const char* name; uint32_t bit; } ALL[] = {
-      {"left", SCE_CTRL_LEFT}, {"right", SCE_CTRL_RIGHT}, {"up", SCE_CTRL_UP}, {"down", SCE_CTRL_DOWN},
-      {"circle", SCE_CTRL_CIRCLE}, {"cross", SCE_CTRL_CROSS}, {"square", SCE_CTRL_SQUARE}, {"triangle", SCE_CTRL_TRIANGLE},
-      {"l", SCE_CTRL_LTRIGGER}, {"r", SCE_CTRL_RTRIGGER}, {"start", SCE_CTRL_START}, {"select", SCE_CTRL_SELECT}};
+      {"left", OTPV_BTN_LEFT}, {"right", OTPV_BTN_RIGHT}, {"up", OTPV_BTN_UP}, {"down", OTPV_BTN_DOWN},
+      {"circle", OTPV_BTN_CIRCLE}, {"cross", OTPV_BTN_CROSS}, {"square", OTPV_BTN_SQUARE}, {"triangle", OTPV_BTN_TRI},
+      {"l", OTPV_BTN_L}, {"r", OTPV_BTN_R}, {"start", OTPV_BTN_START}, {"select", OTPV_BTN_SELECT},
+      {"ls-left", OTPV_BTN_LS_LEFT}, {"ls-right", OTPV_BTN_LS_RIGHT}, {"ls-up", OTPV_BTN_LS_UP}, {"ls-down", OTPV_BTN_LS_DOWN},
+      {"rs-left", OTPV_BTN_RS_LEFT}, {"rs-right", OTPV_BTN_RS_RIGHT}, {"rs-up", OTPV_BTN_RS_UP}, {"rs-down", OTPV_BTN_RS_DOWN}};
   char copy[200];
   uint32_t out = 0;
   snprintf(copy, sizeof copy, "%s", names);

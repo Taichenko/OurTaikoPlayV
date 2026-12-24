@@ -1594,6 +1594,7 @@ static void arrive(OtpvGame* g) {
     const int from_entry = g->screen == OTPV_SCREEN_ENTRY;
     skin_evict("entry/");
     skin_evict("about/");
+    skin_evict("pad/");
     skin_evict("dan_result/");
     skin_evict("dan_loading/");
     skin_evict("game/");
@@ -1606,6 +1607,7 @@ static void arrive(OtpvGame* g) {
   } else if (g->screen == OTPV_SCREEN_ENTRY) {
     skin_evict("entry/");
     skin_evict("about/");
+    skin_evict("pad/");
     take_online_library(g);
     g->searching = 0;
     wheel_reset(&g->wheel, g->songs, g->folders, g->folder_count);
