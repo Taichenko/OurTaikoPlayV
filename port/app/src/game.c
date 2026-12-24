@@ -712,6 +712,7 @@ static void finish_song(OtpvGame* g) {
     emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, &g->songs[g->sel_song], g->sel_course,
          g->score, stored, g->res_rank);
   g->ending_active = 0;
+  g->pointer.down = 0;  // what rested on the drum is no tap here
   g->screen = OTPV_SCREEN_RESULT;
   g->end_timer = g->res_ms = 0;
   g->res_reveal_at = g->res_success_at = g->res_fuji_at = -1;
@@ -2380,12 +2381,18 @@ static int skip_result(OtpvGame* g) {
   return 1;
 }
 
+// The question comes up under the finger or the button that wanted to leave, and an answer goes to the server: one
+// that was on its way already is none.
+#define RATING_GUARD_MS 450.0
+static int rating_listens(const OtpvGame* g, double since) { return since - g->rating_at >= RATING_GUARD_MS; }
+
 static void leave_result(OtpvGame* g) {
   sfx(g, OTPV_ACT_SFX_OK);
   // ResultScene.Leave: a record on an online chart its player has not voted on is asked about, once.
   if (g->rating_due && online_my_vote() == 0) {
     g->rating_due = 0;
     rating_open(&g->rating, g->songs[g->sel_song].title);
+    g->rating_at = g->res_ms;
     return;
   }
   switch_scene(g, OTPV_SCREEN_SELECT);
@@ -2441,6 +2448,7 @@ static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
   play_result_cues(g, result_seq_update(&g->res_seq, now));
   if (g->rating.open) {
     int moved = 0;
+    if (!rating_listens(g, g->res_ms)) pressed &= ~(uint32_t)(OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START);
     const int vote = rating_input(&g->rating, pressed, &moved);
     if (moved) sfx(g, OTPV_ACT_SFX_MOVE);
     result_rated(g, vote);
@@ -3360,9 +3368,9 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (g->screen == OTPV_SCREEN_ENTRY) {
-    if (on_hints) return;
     // EntryScene.TapBackground, TapBoard: the open board is picked, another one moved to.
     if (!g->entry_joined) { entry_don(g); return; }
+    if (on_hints) return;
     if (!entry_ready(g) || g->entry_shown_at < 0) return;
     for (int i = ENTRY_BOARDS - 1; i >= 0; --i) {
       float at[2];
@@ -3377,7 +3385,7 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (g->screen == OTPV_SCREEN_RESULT && g->rating.open) {
-    result_rated(g, rating_tap(&g->rating, x, y));
+    if (rating_listens(g, g->pointer.since)) result_rated(g, rating_tap(&g->rating, x, y));
     return;
   }
   if (g->screen == OTPV_SCREEN_RESULT) {
@@ -3520,6 +3528,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   settings_overlay_release(&g->overlay);
   if (login && g->pointer.dragging) login_act(g, login_drag_end(&g->login));
   if (g->screen == OTPV_SCREEN_RESULT && !g->rating.open) {
+    if (g->pointer.spent) return;
     // ResultPointerControl.OnPointerUp, not only on the board (SwipeArea): sideways it turns the page. What is
     // neither that nor a tap does nothing.
     const int mx = x - g->pointer.start_x, my = y - g->pointer.start_y;
@@ -4240,9 +4249,11 @@ static void render_select(const OtpvGame* g) {
 
 // ---------------------------------------------------------------- Entry (EntryViews.cs)
 static void draw_entry_background(double ms) {
-  static const struct { float x, y; const OtpvLumen *sx, *a; } TWINKLES[4] = {
-      {1366, 38, &otpv_tw0_sx, &otpv_tw0_a}, {756, 196, &otpv_tw1_sx, &otpv_tw1_a},
-      {386, 72, &otpv_tw2_sx, &otpv_tw2_a},  {1108, 284, &otpv_tw3_sx, &otpv_tw3_a}};
+  // Upstream has the first at (1366, 38) and the third at (386, 72) and lets them grow to 1.5: the edge of the screen
+  // cuts them. Here they are in the sky beside the tower, no larger than the other two, and whole.
+  static const struct { float x, y, size; const OtpvLumen *sx, *a; } TWINKLES[4] = {
+      {1280, 156, 240, &otpv_tw0_sx, &otpv_tw0_a}, {756, 196, 360, &otpv_tw1_sx, &otpv_tw1_a},
+      {560, 156, 240, &otpv_tw2_sx, &otpv_tw2_a},  {1108, 284, 360, &otpv_tw3_sx, &otpv_tw3_a}};
   static const char* const STARS[4] = {
       "entry/background/twinkle/0.png", "entry/background/twinkle/0.png",
       "entry/background/twinkle/1.png", "entry/background/twinkle/1.png"};
@@ -4252,7 +4263,7 @@ static void draw_entry_background(double ms) {
   for (int i = 0; i < 4; ++i) {
     const float a = f < TWINKLES[i].a->first || f > TWINKLES[i].a->last ? 0 : lumen_sample(TWINKLES[i].a, f, 0);
     if (a <= 0.002f) continue;
-    const float side = 360.0f * lumen_sample(TWINKLES[i].sx, f, 1);
+    const float side = TWINKLES[i].size * lumen_sample(TWINKLES[i].sx, f, 1);
     sel_tex(STARS[i], TWINKLES[i].x - side * 0.5f, TWINKLES[i].y - side * 0.5f, side, side, white_a(a));
   }
   const uint32_t glow = white_a(lumen_sample(&otpv_lantern_a, f, 1));

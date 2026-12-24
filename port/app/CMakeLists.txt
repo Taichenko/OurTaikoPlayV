@@ -14,6 +14,7 @@ cmake_minimum_required(VERSION 3.16)
 #   python port/tools/don_bake.py
 #   python port/tools/select_bake.py --skin <skin/Graphics> --out build/assets
 #   python port/tools/hint_icons.py --out build/assets
+#   python port/tools/title_bake.py --font build/assets/fonts/ui.ttf --out build/assets
 #   python port/tools/nameplate_fetch.py --out build/assets/plate   (needs a network; may be left out)
 #   cmake -S port/app -B build/vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-inline-functions
 #   cmake --build build/vita
@@ -37,7 +38,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_TITLEID  "OTPV00002")
 set(VITA_APPNAME  "OurTaikoPlayV")
-set(VITA_VERSION  "00.40")
+set(VITA_VERSION  "00.50")
 
 get_filename_component(OTPV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(OTPV_SKIN_DIR  "${OTPV_ROOT}/build/assets/skin"  CACHE PATH "Staged OTPlayNijiiroSkin Graphics folder")
@@ -55,6 +56,9 @@ if(NOT EXISTS "${OTPV_SKIN_DIR}/hints/buttons.png")
 endif()
 if(NOT EXISTS "${OTPV_SKIN_DIR}/pad/pad.png")
   message(FATAL_ERROR "pad/pad.png not found in OTPV_SKIN_DIR=${OTPV_SKIN_DIR} (run optimize_assets.py)")
+endif()
+if(NOT EXISTS "${OTPV_SKIN_DIR}/title/poster.png" OR NOT EXISTS "${OTPV_SKIN_DIR}/title/people.png")
+  message(FATAL_ERROR "title/poster.png or title/people.png not found in OTPV_SKIN_DIR=${OTPV_SKIN_DIR} (run title_bake.py)")
 endif()
 if(NOT EXISTS "${OTPV_STAGE_DIR}/header/common_0.otanim")
   message(FATAL_ERROR "Staged .otanim not found at OTPV_STAGE_DIR=${OTPV_STAGE_DIR} (run optimize_assets.py)")

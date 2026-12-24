@@ -228,7 +228,7 @@ typedef struct {
 
   // The finger on the screen, in design px.
   struct {
-    int down, dragging, spent;  // spent: this touch stopped the wheel and is no tap
+    int down, dragging, spent;  // spent: this touch stopped the wheel, or another did before it, and is no tap
     int start_x, start_y, x, y;
     int pending;                  // of a swipe over Entry's boards
     int about;                    // the AboutPart it came down on
@@ -453,6 +453,7 @@ typedef struct {
   int res_page;       // 0 = 成绩, 1 = 判定详情
   float res_page_t;   // transition progress 0..1
   RatingPrompt rating;
+  double rating_at;  // when it opened, by res_ms
   int rating_due;     // the play was a record on an online chart, and nothing was asked yet
 
   // What the caller should be playing: the menus' music and song select's preview.

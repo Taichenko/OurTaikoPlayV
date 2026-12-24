@@ -196,6 +196,16 @@ int main(int argc, char** argv) {
   while (game.cover) run(1);
   run(20);
   shot("credit.png");
+  {
+    const double now = game.entry_ms;
+    static const char* const FIREWORKS[4] = {"entry_firework0.png", "entry_firework0_wide.png", "entry_firework2.png", "entry_firework2_wide.png"};
+    static const double AT[4] = {36, 62, 126, 152};  // of the backdrop's 360 frames
+    for (int i = 0; i < 4; ++i) {
+      game.entry_ms = AT[i] / 0.06;
+      shot(FIREWORKS[i]);
+    }
+    game.entry_ms = now;
+  }
   game.expired_at = game.entry_ms - 1000;
   shot("entry_expired.png");
   game.expired_at = -1;

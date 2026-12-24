@@ -8,7 +8,7 @@
 #include "game.h"
 
 #ifndef OTPV_VERSION
-#define OTPV_VERSION "0.40"
+#define OTPV_VERSION "0.50"
 #endif
 #define REPOSITORY "https://github.com/OurTaiko/OurTaikoPlay"
 
