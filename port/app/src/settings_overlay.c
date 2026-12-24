@@ -1281,7 +1281,7 @@ static void draw_diagram(const SettingsOverlay* o, const OtpvSettings* s, float 
 static void draw_scheme(const SettingsOverlay* o, const OtpvSettings* s, float top) {
   static const struct { const char* name; uint32_t color; } FACES[2] = {{N_("咚"), PAD_DIAGRAM_DON}, {N_("咔"), PAD_DIAGRAM_KA}};
   const int scheme = o->zone == ZONE_ROWS && o->row < o->row_count ? o->rows[o->row].id - ID_SCHEME : keyscheme_of(s->keys);
-  const float cx = CONSOLE_X + CONSOLE_W * 0.5f, x = 2 * roundf((cx - PAD_DIAGRAM_W * 0.5f) * 0.5f), y = 2 * roundf((top + 72) * 0.5f);
+  const float cx = CONSOLE_X + CONSOLE_W * 0.5f, x = 2 * roundf((cx - PAD_DIAGRAM_W * 0.5f) * 0.5f), y = 2 * roundf((top + 82) * 0.5f);
   int keys[KEYS] = {0};
   if (scheme == SCHEME_CUSTOM) memcpy(keys, s->own_keys, sizeof keys);
   else for (int face = KEY_LEFT_DON; face <= KEY_RIGHT_KA; ++face) keys[face] = keyscheme_buttons(scheme, face);

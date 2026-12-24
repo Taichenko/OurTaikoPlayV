@@ -10,7 +10,7 @@ _Static_assert(1u << PAD_PART_START == OTPV_BTN_START && 1u << PAD_PART_LEFT_STI
                    1u << PAD_PARTS == OTPV_BTN_ALL + 1u, "a part's number is its button's bit");
 
 #define SHEET "pad/pad.png"
-#define NOTHING OTPV_RGB(0xB4, 0xBC, 0xCB)
+#define NOTHING OTPV_RGB(0x8C, 0x93, 0xA2)
 
 static void piece(const GfxTexture* sheet, float x, float y, float scale, int sx, int sy, int w, int h, int at_x, int at_y, uint32_t tint) {
   gfx_texture_draw_uv(sheet, (float)sx, (float)sy, (float)w, (float)h, DSX(x) + (float)at_x * scale, DSY(y) + (float)at_y * scale,
@@ -33,7 +33,4 @@ void pad_diagram_draw(float x, float y, float scale, float alpha, const int keys
     piece(sheet, x, y, scale, PAD_PLACES[i].sx, PAD_PLACES[i].sy, PAD_PLACES[i].w, PAD_PLACES[i].h, PAD_PLACES[i].x, PAD_PLACES[i].y,
           with_alpha(color, alpha));
   }
-  const uint32_t ink = with_alpha(GLASS_INK, alpha);
-  sel_text_fit(x + 74 * scale, y + 26 * scale, 42 * scale, 60, ink, 1, "L");
-  sel_text_fit(x + (PAD_DIAGRAM_W - 74) * scale, y + 26 * scale, 42 * scale, 60, ink, 1, "R");
 }

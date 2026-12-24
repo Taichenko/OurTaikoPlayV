@@ -35,7 +35,7 @@ export PATH=$VITASDK/bin:$build/venv/bin:$PATH
 
 stale=0
 for f in skin/don/don3d.bin skin/global/rainbow_transition/stars.png skin/select/ura_to_ura.png \
-  skin/global/overlay/touch_drum.png skin/pad/pad.png fonts/faces.bin; do
+  skin/global/overlay/touch_drum.png fonts/faces.bin; do
   [[ -f $OTPV_ASSETS/$f ]] || stale=1
 done
 if [[ ${1:-} == --assets ]] || ((stale)); then
@@ -51,6 +51,7 @@ fi
 poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.json
 [[ -f ${poster%/*}/people.png && $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
   "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
+mkdir -p "$OTPV_ASSETS/skin/pad" && cp "$root/port/app/assets/pad/pad.png" "$OTPV_ASSETS/skin/pad/"
 # What an earlier build staged and nothing shows any more.
 rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/guide_{ka,don}.png
 

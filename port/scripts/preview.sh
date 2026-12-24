@@ -14,7 +14,8 @@ songs=${2:-}
 assets=${OTPV_ASSETS:-$root/build/assets}
 objects=$root/build/host
 
-mkdir -p "$out" "$objects"
+mkdir -p "$out" "$objects" "$assets/skin/pad"
+cp "$root/port/app/assets/pad/pad.png" "$assets/skin/pad/"  # kept with the sources; pad_parts.h goes with it
 # What is compiled is what preview.ps1 names, so that there is one list.
 names=$(sed -n "s/^\$objects=foreach(\$name in \(.*\)) {.*/\1/p" "$root/port/tools/preview.ps1" | tr -d "' " | tr ',' ' ')
 cxx=$(grep '^g++ ' "$root/port/tools/preview.ps1" | grep -o '"\$src/[a-z_0-9]*\.cpp"' | tr -d '"' | sed 's/.*\///')
