@@ -21,6 +21,7 @@
 #include "../src/json.h"
 #include "../src/net.h"
 #include "../src/online.h"
+#include "../src/version.h"
 
 static int checks, failures;
 #define CHECK(c)                                                     \
@@ -217,14 +218,17 @@ static std::string dan(const char* id, bool official) {
          ",\"songs\":[{\"chart\":{\"id\":\"" + FIRST + "\",\"course\":\"Oni\"}}],\"exams\":[{\"type\":\"gauge\",\"range\":\"more\",\"value\":[80,100]}],\"rewards\":{\"dan\":12}}";
 }
 
+static std::string catalog_text;  // pages[CATALOG], as it is before gzip
+
 static void build_site() {
   std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two", "audio/mpeg") + "," +
                        chart(THIRD, "Three", "pop", "audio three", "audio/flac");
   const std::string lists = "\"categories\":[{\"id\":\"pop\",\"title\":\"Pop\",\"titleTranslations\":{\"zh\":\"流行\"},\"genre\":\"J-POP\"},"
       "{\"id\":\"vocaloid\",\"title\":\"Vocaloid\",\"titleTranslations\":{},\"genre\":\"VOCALOID\"},{\"id\":\"empty\",\"title\":\"Empty\",\"titleTranslations\":{},\"genre\":\"GAME\"}]";
-  pages[CATALOG] = gzip("{\"sources\":[{\"id\":\"fanmade\",\"name\":\"Fanmade\",\"catalog\":{" + lists + ",\"charts\":[" + charts +
+  catalog_text = "{\"sources\":[{\"id\":\"fanmade\",\"name\":\"Fanmade\",\"catalog\":{" + lists + ",\"charts\":[" + charts +
                         "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
-                        FIRST + "\"]}],\"genreFrame\":10,\"danVersion\":1,\"future\":{\"a\":[1,2.5e3,null,true]}},\"dans\":{\"dans\":[" + dan("course1", true) + "],\"danVersion\":1}}]}");
+                        FIRST + "\"]}],\"genreFrame\":10,\"danVersion\":1,\"future\":{\"a\":[1,2.5e3,null,true]}},\"dans\":{\"dans\":[" + dan("course1", true) + "],\"danVersion\":1}}]}";
+  pages[CATALOG] = gzip(catalog_text);
   pages[SITE + "/api/v2/sources/fanmade/game/dans/AB12CD"] = dan("course2", false);
   const std::string score = "{\"id\":\"s\",\"songId\":\"" + FIRST + "\",\"course\":\"Oni\",\"side\":\"p1\",\"good\":2,\"ok\":1,\"bad\":1,\"drumroll\":5,\"max_combo\":2,";
   pages[SITE + "/api/v2/game/sources?parts=scores,playlists"] = gzip("{\"sources\":[{\"scores\":{\"scores\":[" + score + "\"score\":900000,\"ClearStatus\":3,\"scoreRank\":6,\"isLatest\":false}," +
@@ -728,6 +732,33 @@ int main(int argc, char** argv) {
   put_page("https://api.github.com/repos/OurTaiko/OurTaikoPlay", "{\"id\":1,\"stargazers_count\":1234}");
   online_ask_stars();
   CHECK(online_stars() == -1);  // Entry asked already, and there was no answer
+
+  // a replay says what it was played on to a server that knows the field, and to no other: that would drop the replay
+  {
+    play.inputs = inputs;
+    play.mines = 0;
+    const std::string version = OTPV_VERSION, recorded = "{\"difficultyId\":1,\"good\":3,\"ok\":1,\"bad\":0,\"drumroll\":0,\"max_combo\":4,\"ClearStatus\":2,\"adlib\":[0,1],\"replay_data\":"
+        "{\"version\":2,\"audio_offset_ms\":15,\"visual_offset_ms\":-5,\"inputs\":[[-12.25,1],[250.125,2],[500,0],[1000,3]],"
+        "\"options\":{\"speed\":12,\"inverse\":false,\"display\":true,\"random\":2,\"flipped\":[1,3]}";
+    const std::string plain = recorded + "}}", named = recorded + ",\"client\":{\"platform\":\"PS Vita\",\"version\":\"" + version + "\"}}}";
+    const OtpvSongEntry* played[1] = {&one};
+    auto relist = [&](const std::string& says) {
+      std::string text = catalog_text;
+      const std::string at = "\"genreFrame\":10,";
+      text.replace(text.find(at), at.size(), at + says);
+      put_page(CATALOG, gzip(text));
+      return wait_until([] { return online_begin_task(ONLINE_TASK_LIST) != 0; }) && wait_until([&] { online_task(&task); return !task.running; });
+    };
+    auto sent = [&](const std::string& body, int times) {
+      return online_submit(&one, &play) && wait_until([&] { return files_in(dir + "/online/scores", ".json") == 0; }) && times_asked(POST + body) == times;
+    };
+    const int plain_before = times_asked(POST + plain);
+    CHECK(relist("\"scoreReplayClientVersion\":1,") && sent(named, 1) && times_asked(POST + plain) == plain_before);
+    CHECK(online_submit_dan(1, "course2", 0, 1, played, &play) && wait_until([&] { return files_in(dir + "/online/scores", ".json") == 0; }));
+    CHECK(times_asked("POST https://net.ourtaiko.org/api/v2/sources/fanmade/game/dan-results b {\"courseId\":\"course2\",\"verdict\":0,\"scores\":[" + named.substr(0, named.size() - 1) + ",\"chartHash\"") == 1);
+    CHECK(relist("\"scoreReplayClientVersion\":2,") && sent(plain, plain_before + 1));  // another format, which this one does not know
+    CHECK(relist("") && sent(plain, plain_before + 2) && times_asked(POST + named) == 1);
+  }
 
   // the account centre refuses the account while it plays
   CHECK(online_current(&who) && !online_take_expired());

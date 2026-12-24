@@ -6,10 +6,8 @@
 
 #include "draw.h"
 #include "game.h"
+#include "version.h"
 
-#ifndef OTPV_VERSION
-#define OTPV_VERSION "0.50"
-#endif
 #define REPOSITORY "https://github.com/OurTaiko/OurTaikoPlay"
 
 #define RIGHT 1884.0f

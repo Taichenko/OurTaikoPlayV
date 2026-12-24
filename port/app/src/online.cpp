@@ -37,6 +37,7 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include "json.h"
 #include "net.h"
 #include "plate_set.h"
+#include "version.h"
 
 namespace {
 
@@ -132,6 +133,7 @@ struct State {
   bool relist_wanted = false;          // they changed
   std::string dans[3];                 // by server: its 段位 courses as it lists them
   int dans_version = 0;
+  bool names_client[3] = {};           // by server: a replay may say what it was played on
   bool dan_wanted = false;             // the course of a code
   int dan_server = 0, dan_state = 0;   // online_found_dan's
   std::string dan_code, dan_found;
@@ -261,7 +263,7 @@ struct Catalog {
   int genre = 0;
   std::vector<Listing> categories, playlists;
   std::vector<Chart> charts;
-  int dan_version = 0;
+  int dan_version = 0, replay_client_version = 0;
   Json dans;
 };
 
@@ -405,10 +407,11 @@ bool read_catalogs(const std::string& path, std::vector<Catalog>* out) {
           if (part == "charts") return in.array([&] { return read_chart(in, c); });
           if (part == "categories") return read_listings(in, &c->categories);
           if (part == "playlists") return read_listings(in, &c->playlists);
-          if (part != "genreFrame" && part != "danVersion") return in.value(nullptr);
+          if (part != "genreFrame" && part != "danVersion" && part != "scoreReplayClientVersion") return in.value(nullptr);
           Json frame;
           if (!in.value(&frame)) return false;
           if (part == "danVersion") c->dan_version = (int)frame.number;
+          else if (part == "scoreReplayClientVersion") c->replay_client_version = (int)frame.number;
           else if (frame.number >= 0 && frame.number <= 12) c->genre = (int)frame.number;
           return true;
         });
@@ -521,8 +524,10 @@ bool publish_catalog(const std::string& path) {
   {
     Lock lock(g.mutex);
     g.relist_wanted = false;
+    g.names_client[1] = g.names_client[2] = false;
     for (Catalog& c : catalogs) {
       const int server = server_number(c.id);
+      if (server) g.names_client[server] = c.replay_client_version == 1;
       if (server) g.dans[server] = c.dan_version == 1 ? json_text(c.dans) : "";
       const auto own = g.own_lists.find(c.id);
       if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
@@ -1930,7 +1935,10 @@ void* work_main(void*) {
 }
 
 // OnlineClient.ScoreBody, without its closing brace. No score: the servers work it out from the counts.
-std::string score_body(const Record& r, const OnlinePlay* play) {
+// `client`: the replay says what it was played on, which upstream's does not. A server that does not know the field
+// drops the whole replay for it, so only one whose catalog has "scoreReplayClientVersion" 1 is sent it. This is
+// settled as the play is queued: a body that changed between two tries would be another score to the server.
+std::string score_body(const Record& r, const OnlinePlay* play, bool client) {
   std::string body = "{\"difficultyId\":" + std::to_string(r.blocks[play->course].id);
   auto number = [&](const char* name, int value) { body += std::string(",\"") + name + "\":" + std::to_string(value); };
   number("good", play->good);
@@ -1959,7 +1967,9 @@ std::string score_body(const Record& r, const OnlinePlay* play) {
     body += "],\"options\":{\"speed\":" + std::to_string(play->speed) + ",\"inverse\":" + (play->inverse ? "true" : "false") +
             ",\"display\":" + (play->display ? "true" : "false") + ",\"random\":" + std::to_string(play->random) + ",\"flipped\":[";
     for (int i = 0; i < play->flipped_count; ++i) body += (i ? "," : "") + std::to_string(play->flipped[i]);
-    body += "]}}";
+    body += "]}";
+    if (client) body += ",\"client\":{\"platform\":\"PS Vita\",\"version\":\"" OTPV_VERSION "\"}";
+    body += "}";
   } else {
     body += "null";
   }
@@ -2252,14 +2262,17 @@ void online_vote(const OtpvSongEntry* song, int value) {
 
 int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   if (!g.started || !song || !song->server || play->course < 0 || play->course >= OTPV_MAX_COURSES) return 0;
+  const int server = song->server == 1 ? 1 : 2;
   std::string player;
+  bool client;
   {
     Lock lock(g.mutex);
     player = g.current.id;
+    client = g.names_client[server];
   }
   Record r;
   if (player.empty() || !read_record(*song, &r) || r.blocks[play->course].id <= 0) return 0;
-  const std::string body = score_body(r, play) + "}";
+  const std::string body = score_body(r, play, client) + "}";
   Upload u;
   // The key is the play's for good, so a play sent twice is still one score.
   u.key = hex(sha256(net_random(32)));
@@ -2267,16 +2280,18 @@ int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   u.song = song->online_id;
   u.chart = r.blocks[play->course].hash;
   u.audio = r.audio.hash;
-  u.server = song->server == 1 ? 1 : 2;
+  u.server = server;
   return keep_upload(&u, body);
 }
 
 int online_submit_dan(int server, const char* course, int verdict, int count, const OtpvSongEntry* const* songs, const OnlinePlay* plays) {
   std::string player;
+  bool client;
   {
     Lock lock(g.mutex);
     if (!g.started || !g.connected) return 0;
     player = g.current.id;
+    client = g.names_client[server == 1 ? 1 : 2];
   }
   if (player.empty() || !is_id(course)) return 0;
   std::string body = "{\"courseId\":" + json_quote(course) + ",\"verdict\":" + std::to_string(verdict) + ",\"scores\":[";
@@ -2286,7 +2301,7 @@ int online_submit_dan(int server, const char* course, int verdict, int count, co
     const OnlinePlay& play = plays[i];
     const bool known = songs[i]->server == server && play.course >= 0 && play.course < OTPV_MAX_COURSES && read_record(*songs[i], &r) && r.blocks[play.course].id > 0;
     body += i ? "," : "";
-    body += known ? score_body(r, &play) + ",\"chartHash\":" + json_quote(r.blocks[play.course].hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
+    body += known ? score_body(r, &play, client) + ",\"chartHash\":" + json_quote(r.blocks[play.course].hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
   }
   Upload u;
   u.key = hex(sha256(net_random(32)));
