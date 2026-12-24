@@ -1,6 +1,7 @@
 #ifndef OTPV_GAME_H
 #define OTPV_GAME_H
 
+#include "lang.h"
 #include "songlib.h"
 #include "branch.h"
 #include "result_seq.h"
@@ -14,6 +15,7 @@
 #include "prompts.h"
 #include "pause_menu.h"
 #include "practice.h"
+#include "title.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT, OTPV_MUSIC_DAN_SELECT, OTPV_MUSIC_DAN_RESULT } OtpvMusic;
 
@@ -30,6 +32,7 @@ typedef enum {
   OTPV_SCREEN_DAN_SELECT = 5,
   OTPV_SCREEN_DAN_LOADING = 6,
   OTPV_SCREEN_DAN_RESULT = 7,
+  OTPV_SCREEN_TITLE = 8,  // PresentedScene, the first one
 } OtpvScreen;
 
 // Edge-triggered button mask for the current frame.
@@ -46,6 +49,18 @@ enum {
   OTPV_BTN_R      = 1u << 9,
   OTPV_BTN_START  = 1u << 10,
   OTPV_BTN_SELECT = 1u << 11,
+  // The sticks, each pushed over to one side. The caller makes presses of them; only the play screen's
+  // keys (settings.h) take them.
+  OTPV_BTN_LS_LEFT  = 1u << 12,
+  OTPV_BTN_LS_RIGHT = 1u << 13,
+  OTPV_BTN_LS_UP    = 1u << 14,
+  OTPV_BTN_LS_DOWN  = 1u << 15,
+  OTPV_BTN_RS_LEFT  = 1u << 16,
+  OTPV_BTN_RS_RIGHT = 1u << 17,
+  OTPV_BTN_RS_UP    = 1u << 18,
+  OTPV_BTN_RS_DOWN  = 1u << 19,
+  OTPV_BTN_ALL      = (1u << 20) - 1,
+  OTPV_BTN_STICKS   = 0xFFu << 12,
 };
 
 typedef enum {
@@ -133,6 +148,7 @@ typedef enum {
   OTPV_ACT_SFX_DAN_ADVANCE_SHOGO,
   OTPV_ACT_SFX_VOICE_DAN_GLAD,
   OTPV_ACT_SFX_DAN_POPUP,
+  OTPV_ACT_SFX_VOICE_PRESENTED,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
@@ -190,6 +206,7 @@ typedef struct {
   struct { int stage; double fired_at; } select_repeat[2];  // KeyRepeat of a held left / right
   int strip, strip_from, strip_late;  // the backdrop, the one it fades in over; it had to be waited for
   int panel_ahead;                 // which of the course panel's pictures is looked after next
+  Lang lang;                       // the songs' and folders' titles are in
   int titled, titled_in;           // the focus and the wheel's state the titles about were last made for
   double strip_at, strip_genre_at; // since when; the wheel's genre_at it came with
   int jacket_song, jacket_shown;  // the song whose picture is wanted, and the one drawn (-1: none)
@@ -213,10 +230,11 @@ typedef struct {
 
   // The finger on the screen, in design px.
   struct {
-    int down, dragging, spent;  // spent: this touch stopped the wheel and is no tap
+    int down, dragging, spent;  // spent: this touch stopped the wheel, or another did before it, and is no tap
     int start_x, start_y, x, y;
     int pending;                  // of a swipe over Entry's boards
     int about;                    // the AboutPart it came down on
+    double since;                 // when, by res_ms
   } pointer;
 
   // Entry menu
@@ -295,8 +313,8 @@ typedef struct {
   // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
   int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
   int diff_ura;          // the shared column shows Ura
-  int diff_ura_presses;  // right presses on Oni/Ura column (10 flips)
   double diff_ura_at;    // sel_ms of the last flip, -1 when it is over
+  int diff_ura_frame;    // of the flip, -1 before its first picture is there
   int last_course;       // SceneSwitcher.LastDifficulty: the course last decided on, -1 for none
   int option_open;       // until it has slid out
   int option_closing;
@@ -437,6 +455,7 @@ typedef struct {
   int res_page;       // 0 = 成绩, 1 = 判定详情
   float res_page_t;   // transition progress 0..1
   RatingPrompt rating;
+  double rating_at;  // when it opened, by res_ms
   int rating_due;     // the play was a record on an online chart, and nothing was asked yet
 
   // What the caller should be playing: the menus' music and song select's preview.
@@ -450,11 +469,12 @@ typedef struct {
   // Set by the caller before each game_update: the buttons held down, and whether the voice of
   // Entry's join or of a decided song still plays.
   uint32_t held;
+  uint32_t menu_held, spent;  // of those, what a menu hears of (menu_buttons); and what was down before it listened
   // InputManager: the drum's presses that wait out the input delay, as bits of KEY_LEFT_DON to KEY_RIGHT_KA,
   // and the touch drum's (DrumPad) since the last frame.
   struct { double due_ms; int faces; } presses[32];
   int press_count;
-  int pad_faces;
+  int pad_faces;  // and above the bits which of them was first
   double pad_at_ms[2];  // real_ms at which each side was struck: it squeezes
   // FpsCounter
   int fps_frames, fps;  // -1 before the first count
@@ -463,6 +483,8 @@ typedef struct {
   int music_over;  // the song has played to its end, or there is none; the caller's to say
   int voice_playing;
 
+  TitleScreen title;
+
   // Callbacks
   OtpvCallbacks cb;
 } OtpvGame;
@@ -470,6 +492,9 @@ typedef struct {
 // NULL paths keep the scores and settings in memory.
 void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
                OtpvCallbacks cb);
+// The same, but it begins with the title page: a thread runs `also` (or NULL) and reads the songs behind it.
+void game_init_title(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
+                     OtpvCallbacks cb, void (*also)(void));
 void game_fini(OtpvGame* g);
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed_mask);
@@ -478,8 +503,8 @@ void game_prepare(const OtpvGame* g);
 void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.
 void game_count_frame(OtpvGame* g, float sec);
-// The front touch panel's first finger, in design px.
-// Every finger that comes down goes here first: 1 when the touch drum took it, and it is no pointer.
+// The front touch panel, in design px (touch_panel.h). Every finger that comes down goes to the drum first:
+// 1 when that took it, and it is no pointer.
 int game_touch_drum(OtpvGame* g, int design_x, int design_y);
 typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);

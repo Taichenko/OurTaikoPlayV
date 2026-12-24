@@ -1,0 +1,24 @@
+# Song select's previews of songs of the servers, which it needs: passing by, staying, and going back.
+1 until 0 3000
+500ms press circle
+700ms press left
+700ms press circle
+2000ms press circle
+1 until 1 3000
+2000ms press down
+800ms press circle
+2000ms shot preview_folder
+1 press down
+300ms press down
+800ms press circle
+1500ms press down
+500ms press down
+1800ms press down
+1800ms press down
+1800ms press down
+1800ms press down
+1800ms press down
+4000ms shot preview_song
+1 press up
+3000ms shot preview_back
+1 quit

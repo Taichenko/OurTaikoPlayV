@@ -2,7 +2,6 @@
 
 #ifdef OTPV_BENCH
 
-#include <psp2/ctrl.h>
 #include <psp2/gxm.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
@@ -17,6 +16,8 @@ static FILE* g_script;
 static char g_dir[128], g_shot[64];
 static char g_act[16], g_args[200];
 static int g_wait, g_have, g_still;
+static int g_in_ms;  // g_wait counts us of the game's time, not frames
+static uint64_t g_frame_at;
 static struct { int left, frames; float x, y, dx, dy; } g_drag;
 
 // How long the Cortex-A9 takes for the same loops is known from its cycle counts, so what they take
@@ -48,8 +49,12 @@ static void next_line(void) {
   char line[256];
   g_have = 0;
   while (g_script && fgets(line, sizeof line, g_script)) {
+    int at = 0;
     g_args[0] = 0;
-    if (sscanf(line, "%d %15s %199[^\r\n]", &g_wait, g_act, g_args) < 2) continue;
+    if (sscanf(line, "%d%n", &g_wait, &at) < 1) continue;
+    g_in_ms = !strncmp(line + at, "ms ", 3);
+    if (g_in_ms) { g_wait *= 1000; at += 2; }
+    if (sscanf(line + at, "%15s %199[^\r\n]", g_act, g_args) < 1) continue;
     g_have = 1;
     return;
   }
@@ -68,9 +73,11 @@ void bench_start(const char* data_dir) {
 
 static uint32_t buttons(const char* names) {
   static const struct { const char* name; uint32_t bit; } ALL[] = {
-      {"left", SCE_CTRL_LEFT}, {"right", SCE_CTRL_RIGHT}, {"up", SCE_CTRL_UP}, {"down", SCE_CTRL_DOWN},
-      {"circle", SCE_CTRL_CIRCLE}, {"cross", SCE_CTRL_CROSS}, {"square", SCE_CTRL_SQUARE}, {"triangle", SCE_CTRL_TRIANGLE},
-      {"l", SCE_CTRL_LTRIGGER}, {"r", SCE_CTRL_RTRIGGER}, {"start", SCE_CTRL_START}, {"select", SCE_CTRL_SELECT}};
+      {"left", OTPV_BTN_LEFT}, {"right", OTPV_BTN_RIGHT}, {"up", OTPV_BTN_UP}, {"down", OTPV_BTN_DOWN},
+      {"circle", OTPV_BTN_CIRCLE}, {"cross", OTPV_BTN_CROSS}, {"square", OTPV_BTN_SQUARE}, {"triangle", OTPV_BTN_TRI},
+      {"l", OTPV_BTN_L}, {"r", OTPV_BTN_R}, {"start", OTPV_BTN_START}, {"select", OTPV_BTN_SELECT},
+      {"ls-left", OTPV_BTN_LS_LEFT}, {"ls-right", OTPV_BTN_LS_RIGHT}, {"ls-up", OTPV_BTN_LS_UP}, {"ls-down", OTPV_BTN_LS_DOWN},
+      {"rs-left", OTPV_BTN_RS_LEFT}, {"rs-right", OTPV_BTN_RS_RIGHT}, {"rs-up", OTPV_BTN_RS_UP}, {"rs-down", OTPV_BTN_RS_DOWN}};
   char copy[200];
   uint32_t out = 0;
   snprintf(copy, sizeof copy, "%s", names);
@@ -83,6 +90,9 @@ static uint32_t buttons(const char* names) {
 int bench_still(void) { return g_still > 0 && g_still--; }
 
 uint32_t bench_input(OtpvGame* g, uint32_t* held) {
+  const uint64_t now = sceKernelGetProcessTimeWide();
+  const int passed = g_frame_at && now - g_frame_at < 50000 ? (int)(now - g_frame_at) : 50000;  // as main_vita.c's dt
+  g_frame_at = now;
   if (g_drag.left) {
     g_drag.x += g_drag.dx;
     g_drag.y += g_drag.dy;
@@ -102,7 +112,14 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     next_line();
     return 0;
   }
-  if (--g_wait > 0) return 0;
+  if (!strcmp(g_act, "song")) {
+    int ms = 0;
+    sscanf(g_args, "%d", &ms);
+    if (g->screen == OTPV_SCREEN_PLAY && (!g->song_running || g->song_ms < ms)) return 0;
+    next_line();
+    return 0;
+  }
+  if ((g_wait -= g_in_ms ? passed : 1) > 0) return 0;
   uint32_t down = 0;
   if (!strcmp(g_act, "press")) {
     down = buttons(g_args);
@@ -111,7 +128,7 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     float x = 0, y = 0, x2 = 0, y2 = 0;
     int frames = 1;
     if (sscanf(g_args, "%f %f %f %f %d", &x, &y, &x2, &y2, &frames) < 5) { x2 = x; y2 = y; frames = 1; }
-    game_pointer(g, OTPV_POINTER_DOWN, (int)x, (int)y);
+    if (!game_touch_drum(g, (int)x, (int)y)) game_pointer(g, OTPV_POINTER_DOWN, (int)x, (int)y);
     g_drag.left = frames;
     g_drag.x = x;
     g_drag.y = y;

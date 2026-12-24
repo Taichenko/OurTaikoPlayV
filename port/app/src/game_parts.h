@@ -4,6 +4,7 @@
 
 #include "dan.h"
 #include "game.h"
+#include "lang.h"
 
 // ---- game.c ----
 void emit(OtpvGame* g, OtpvActionType act, const char* ogg, double off, OtpvSongEntry* song, int slot, int score,
@@ -11,6 +12,9 @@ void emit(OtpvGame* g, OtpvActionType act, const char* ogg, double off, OtpvSong
 void sfx(OtpvGame* g, OtpvActionType act);
 void expect_screen(OtpvScreen to);
 void switch_scene(OtpvGame* g, OtpvScreen to);  // under the cover
+void read_library(OtpvGame* g);                   // the device's songs, on any thread while nothing uses them
+void open_library(OtpvGame* g);                   // afterwards, on the game's own
+void draw_entry_ahead(const OtpvGame* g);         // asks for the characters Entry will show, under what is drawn next
 void start_song(OtpvGame* g);
 void set_rules(OtpvGame* g);                      // of g->chart
 int score_rank_from_kiwami(int score, int kiwami);
@@ -31,6 +35,13 @@ void draw_option_panel(const OtpvGame* g);
 OnlinePlay make_play(const OtpvGame* g, int crown);
 void free_play(OnlinePlay* play);
 
+// ---- title.c ----
+void title_begin(OtpvGame* g, void (*also)(void));
+int title_opened(const OtpvGame* g);              // the thread it began is through, or there was none
+void title_end(OtpvGame* g);                      // waits for that
+void title_update(OtpvGame* g, float dt_sec);
+void title_draw(const OtpvGame* g);
+
 // ---- the scenes ----
 typedef struct {
   int score, crown, rank;  // PlayResult's, for the song's own best
@@ -45,6 +56,7 @@ struct DanScenes {
 
   // CourseSelect.Dan, on g->sel_ms
   int page, lists_version, left;
+  Lang lang;               // its courses' titles and what is wrong with them are in
   int rank_max;            // the highest rank its pages listed
   DanSelect flow;
   double slid_from, slid_to, slid_at;  // the first course shown, before and after the ribbon's last slide

@@ -1,4 +1,3 @@
-#include <psp2/touch.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
@@ -17,13 +16,17 @@
 #include "game_parts.h"
 #include "gfx.h"
 #include "keyboard_vita.h"
+#include "lang.h"
 #include "log_vita.h"
 #include "online.h"
 #include "skin.h"
 #include "song_clock.h"
 #include "stage.h"
+#include "stick.h"
 #include "text.h"
 #include "threads_vita.h"
+#include "touch_panel.h"
+#include "touch_vita.h"
 #include "ui_font.h"
 #include "don3d.h"
 
@@ -94,36 +97,39 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_TYPE_KEYWORD:
       if (g_game.login.open) {
         const int secret = g_game.login.typing == LOGIN_FIELD_PASSWORD;
-        if (!keyboard_open(secret ? "密码" : "用户名", ogg_path, secret ? KEYBOARD_PASSWORD : KEYBOARD_NAME)) game_typed(&g_game, NULL);
+        if (!keyboard_open(secret ? tr("密码") : tr("用户名"), ogg_path, secret ? KEYBOARD_PASSWORD : KEYBOARD_NAME)) game_typed(&g_game, NULL);
         break;
       }
-      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? "输入段位代码" : "歌曲搜索", ogg_path, KEYBOARD_TEXT)) game_typed(&g_game, NULL);
+      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? tr("输入段位代码") : tr("歌曲搜索"), ogg_path, KEYBOARD_TEXT)) game_typed(&g_game, NULL);
       break;
     case OTPV_ACT_STOP_COUNT_LOOP:
       audio_stop_sfx(SFX_COUNT_LOOP);
       break;
     default:
-      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_DAN_POPUP)
+      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_VOICE_PRESENTED)
         audio_play_sfx((OtSfxKind)(SFX_SKIP + (act - OTPV_ACT_SFX_SKIP)));
       break;
   }
   return 0;
 }
 
-static uint32_t map_buttons(uint32_t edge) {
-  uint32_t out = 0;
-  if (edge & SCE_CTRL_LEFT)     out |= OTPV_BTN_LEFT;
-  if (edge & SCE_CTRL_RIGHT)    out |= OTPV_BTN_RIGHT;
-  if (edge & SCE_CTRL_UP)       out |= OTPV_BTN_UP;
-  if (edge & SCE_CTRL_DOWN)     out |= OTPV_BTN_DOWN;
-  if (edge & SCE_CTRL_CIRCLE)   out |= OTPV_BTN_CIRCLE;
-  if (edge & SCE_CTRL_CROSS)    out |= OTPV_BTN_CROSS;
-  if (edge & SCE_CTRL_SQUARE)   out |= OTPV_BTN_SQUARE;
-  if (edge & SCE_CTRL_TRIANGLE) out |= OTPV_BTN_TRI;
-  if (edge & SCE_CTRL_LTRIGGER) out |= OTPV_BTN_L;
-  if (edge & SCE_CTRL_RTRIGGER) out |= OTPV_BTN_R;
-  if (edge & SCE_CTRL_START)    out |= OTPV_BTN_START;
-  if (edge & SCE_CTRL_SELECT)   out |= OTPV_BTN_SELECT;
+// The OTPV_BTN_* held, the sticks' among them.
+static uint32_t held_buttons(const SceCtrlData* pad) {
+  static Stick left, right;
+  const uint32_t down = pad->buttons;
+  uint32_t out = stick_held(&left, 0, pad->lx, pad->ly) | stick_held(&right, 1, pad->rx, pad->ry);
+  if (down & SCE_CTRL_LEFT)     out |= OTPV_BTN_LEFT;
+  if (down & SCE_CTRL_RIGHT)    out |= OTPV_BTN_RIGHT;
+  if (down & SCE_CTRL_UP)       out |= OTPV_BTN_UP;
+  if (down & SCE_CTRL_DOWN)     out |= OTPV_BTN_DOWN;
+  if (down & SCE_CTRL_CIRCLE)   out |= OTPV_BTN_CIRCLE;
+  if (down & SCE_CTRL_CROSS)    out |= OTPV_BTN_CROSS;
+  if (down & SCE_CTRL_SQUARE)   out |= OTPV_BTN_SQUARE;
+  if (down & SCE_CTRL_TRIANGLE) out |= OTPV_BTN_TRI;
+  if (down & SCE_CTRL_LTRIGGER) out |= OTPV_BTN_L;
+  if (down & SCE_CTRL_RTRIGGER) out |= OTPV_BTN_R;
+  if (down & SCE_CTRL_START)    out |= OTPV_BTN_START;
+  if (down & SCE_CTRL_SELECT)   out |= OTPV_BTN_SELECT;
   return out;
 }
 
@@ -150,42 +156,18 @@ static void play_menu_music(void) {
 static void start_online(void) {
   SceKernelOpenPsId id;
   char secret[2 * sizeof id.id + 1];
+  online_set_line(g_game.settings.server_line);
   memset(&id, 0, sizeof id);
   sceKernelGetOpenPsId(&id);
   for (int i = 0; i < (int)sizeof id.id; ++i) sceClibSnprintf(secret + 2 * i, 3, "%02x", (unsigned char)id.id[i]);
   if (!online_start(DATA_ROOT, "app0:/data/plate", "app0:/data/cacert.pem", secret)) log_line("online: the network library did not start");
 }
 
-// The front panel's first finger. It reports 1920x1080; the design canvas sits 2 screen px lower.
-static void read_touch(void) {
-  static int down, id, x, y;
-  static uint32_t held;  // the fingers on the panel, each a bit of its number, whether or not it is followed
-  static uint32_t drums; // those of them the touch drum took
-  SceTouchData touch;
-  if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) <= 0) return;
-  uint32_t now = 0;
-  for (int i = 0; i < (int)touch.reportNum; ++i) {
-    const uint32_t bit = 1u << (touch.report[i].id & 31);
-    now |= bit;
-    if (!(held & bit) && game_touch_drum(&g_game, touch.report[i].x, touch.report[i].y - 4)) drums |= bit;
-  }
-  held = now;
-  drums &= now;
-  const SceTouchReport* finger = NULL;
-  for (int i = 0; i < (int)touch.reportNum && !finger; ++i)
-    if (down ? touch.report[i].id == id : !(drums & 1u << (touch.report[i].id & 31))) finger = &touch.report[i];
-  if (!finger) {
-    if (down) game_pointer(&g_game, OTPV_POINTER_UP, x, y);
-    down = 0;
-    return;
-  }
-  const int moved = down && (finger->x != x || finger->y - 4 != y);
-  id = finger->id;
-  x = finger->x;
-  y = finger->y - 4;
-  if (!down) game_pointer(&g_game, OTPV_POINTER_DOWN, x, y);
-  else if (moved) game_pointer(&g_game, OTPV_POINTER_MOVE, x, y);
-  down = 1;
+// The front panel's fingers since the last frame. While the keyboard is up, or as it goes, they are not the game's.
+static void read_touch(int ours) {
+  static TouchPanel panel;
+  TouchSample samples[TOUCH_TAKEN];
+  touch_panel_read(&panel, &g_game, samples, touch_take(samples), ours);
 }
 
 int main(void) {
@@ -202,10 +184,11 @@ int main(void) {
   log_line("OurTaikoPlayV " OTPV_VERSION ", clocks %d/%d/%d/%d", scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
            scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 
+  lang_set_system(lang_of_console(keyboard_init()));
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-  sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+  touch_start();
   skin_set_root("app0:/data/skin");
-  expect_screen(OTPV_SCREEN_ENTRY);
+  expect_screen(OTPV_SCREEN_TITLE);
   gfx_vita_init();
   log_line("graphics are up");
   audio_init();
@@ -219,11 +202,9 @@ int main(void) {
   don3d_set_root("app0:/data/skin");
 
   OtpvCallbacks cb = {on_game_action, NULL};
-  game_init(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb);
-  log_line("the game is up: %d songs", g_game.song_count);
-  online_set_line(g_game.settings.server_line);
   text_start_thread();
-  start_online();
+  // The first frame comes now; the network, the songs and Entry behind the title page.
+  game_init_title(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb, start_online);
 
   bench_start(DATA_ROOT);
   uint32_t prev_btn = 0;
@@ -238,8 +219,9 @@ int main(void) {
     SceCtrlData pad;
     uint32_t edge = 0;
     if (sceCtrlPeekBufferPositive(0, &pad, 1) > 0) {
-      edge = pad.buttons & ~prev_btn;
-      prev_btn = pad.buttons;
+      const uint32_t now = held_buttons(&pad);
+      edge = now & ~prev_btn;
+      prev_btn = now;
     }
 
     const uint64_t now_us = sceKernelGetProcessTimeWide();
@@ -276,16 +258,17 @@ int main(void) {
 
     // While the keyboard is up its buttons and touches are not the game's.
     const char* typed;
+    const int typing = keyboard_up();
     if (keyboard_poll(&typed)) {
       game_typed(&g_game, typed);
       keyboard_forget();
     }
-    else if (!keyboard_up()) read_touch();
+    read_touch(!typing && !keyboard_up());
     if (keyboard_up()) edge = 0;
     edge |= bench_input(&g_game, &prev_btn);
 
     const int use_audio_clk = (g_game.screen == OTPV_SCREEN_PLAY && !g_game.paused && g_game.song_running);
-    g_game.held = map_buttons(prev_btn);
+    g_game.held = prev_btn;
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     const uint64_t frame_us = sceKernelGetProcessTimeWide();
     // SongClock.cs; it is told where the music was when the frame's time was taken.
@@ -302,7 +285,7 @@ int main(void) {
     g_game.music_over = audio_song_over();
     audio_set_volumes(g_game.settings.volume);
     audio_use_hit_sounds(g_game.opt_neiro);
-    game_update(&g_game, dt, song_ms, clock_runs, map_buttons(edge));
+    game_update(&g_game, dt, song_ms, clock_runs, edge);
     if (g_game.screen == OTPV_SCREEN_PLAY && g_game.song_running && !g_game.paused && !clock_runs) {
       // Until the music has begun half of the silence before it is there to meet it.
       const double pace = 1000.0 * g_game.song_rate;

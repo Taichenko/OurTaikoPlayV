@@ -7,6 +7,8 @@
 #include "don3d.h"
 #include "draw.h"
 #include "game.h"
+#include "hints.h"
+#include "lang.h"
 #include "pictures.h"
 #include "ui_font.h"
 
@@ -130,7 +132,7 @@ LoginAct login_typed(LoginPanel* p, const char* text) {
   p->message[0] = 0;
   wipe(to, LOGIN_TEXT_BYTES);
   if (strlen(text) >= LOGIN_TEXT_BYTES) {
-    snprintf(p->message, sizeof p->message, "输入的内容过长。");
+    snprintf(p->message, sizeof p->message, "%s", tr("输入的内容过长。"));
     return LOGIN_NOTHING;
   }
   strcpy(to, text);
@@ -329,8 +331,8 @@ static void draw_ring(const LoginPanel* p, float a) {
   }
   const int shown = front(p);
   char note[80] = "";
-  const char* name = shown == LOGIN_GUEST ? "游客游玩" : "登录其他账号";
-  if (shown == LOGIN_GUEST) snprintf(note, sizeof note, "仅本次");
+  const char* name = shown == LOGIN_GUEST ? tr("游客游玩") : tr("登录其他账号");
+  if (shown == LOGIN_GUEST) snprintf(note, sizeof note, "%s", tr("仅本次"));
   if (shown >= LOGIN_ACCOUNTS) {
     name = p->accounts[shown - LOGIN_ACCOUNTS].nickname;
     snprintf(note, sizeof note, "@%s", p->accounts[shown - LOGIN_ACCOUNTS].username);
@@ -348,17 +350,17 @@ static void draw_ring(const LoginPanel* p, float a) {
 // Username, password and the button. The password shows as one dot a character.
 static void draw_form(const LoginPanel* p, float a) {
   const uint32_t ink = with_alpha(GLASS_INK, a), muted = with_alpha(GLASS_MUTED, a);
-  static const char* const NAMES[] = {"用户名", "密码"};
+  static const char* const NAMES[] = {N_("用户名"), N_("密码")};
   for (int i = 0; i < LOGIN_FIELDS; ++i) {
     const float top = LIST_TOP + FIELD_TOP[i];
     choice(RIGHT_X, top, RIGHT_W, FIELD_H[i], field(p) == i, a);
     if (i == LOGIN_FIELD_SUBMIT) {
-      sel_text_fit(RIGHT_X + RIGHT_W * 0.5f, top + 23 + 34 * 0.8f, 34, 560, p->name[0] && p->password[0] ? ink : muted, 0, "登录");
+      sel_text_fit(RIGHT_X + RIGHT_W * 0.5f, top + 23 + 34 * 0.8f, 34, 560, p->name[0] && p->password[0] ? ink : muted, 0, tr("登录"));
       continue;
     }
     const char* text = i == LOGIN_FIELD_NAME ? p->name : p->password;
-    label(RIGHT_X + 30, top + 12, 24, 560, muted, NAMES[i]);
-    if (!text[0]) label(RIGHT_X + 30, top + 50, 32, 560, muted, "按 咚 输入");
+    label(RIGHT_X + 30, top + 12, 24, 560, muted, tr(NAMES[i]));
+    if (!text[0]) label(RIGHT_X + 30, top + 50, 32, 560, muted, tr("按 ○ 输入"));
     else if (i == LOGIN_FIELD_NAME) label(RIGHT_X + 30, top + 48, 34, 560, ink, text);
     else {
       int n = 0;
@@ -372,8 +374,8 @@ void login_draw(const LoginPanel* p) {
   const float a = fminf(1.0f, p->shown_sec / PANEL_FADE_SEC);
   const uint32_t ink = with_alpha(GLASS_INK, a), muted = with_alpha(GLASS_MUTED, a);
   panel_glass(290, 150, 1340, 780, a);
-  label(LEFT_X, 198, 48, 1100, ink, "1P：选择游玩账号");
-  label(LEFT_X, 282, 26, 540, muted, "本机账号");
+  label(LEFT_X, 198, 48, 1100, ink, tr("1P：选择游玩账号"));
+  label(LEFT_X, 282, 26, 540, muted, tr("本机账号"));
   gfx_rect(DSX(917), DSY(290), DSW(2), DSH(530), with_alpha(GLASS_LINE, a));
   if (p->stage == LOGIN_CHOOSE) panel_box(1514, 192, 60, 60, 18, with_alpha(GLASS_FAINT, a));
   for (int i = -1; i <= 1 && p->stage == LOGIN_CHOOSE; i += 2) {
@@ -383,7 +385,7 @@ void login_draw(const LoginPanel* p) {
   draw_ring(p, a);
 
   if (p->stage == LOGIN_WORKING) {
-    centred(478, 36, ink, "正在登录…");
+    centred(478, 36, ink, tr("正在登录…"));
     return;
   }
   if (p->stage == LOGIN_ASK_SAVE) {
@@ -392,23 +394,26 @@ void login_draw(const LoginPanel* p) {
     if (face) gfx_texture_draw(face, DSX(RIGHT_X + RIGHT_W * 0.5f - 48), DSY(290), DSW(96), DSH(96), white_a(a));
     else emblem(RIGHT_X + RIGHT_W * 0.5f, 338, 96, name, a);
     centred(446, 40, ink, name);
-    centred(528, 32, ink, "要把这个账号保存在本机吗？");
+    centred(528, 32, ink, tr("要把这个账号保存在本机吗？"));
     for (int i = 0; i < 2; ++i) {
       choice(RIGHT_X + 324 * (float)i, 600, 300, 92, p->save == !i, a);
-      sel_text_fit(RIGHT_X + 324 * (float)i + 150, 618 + 34 * 0.8f, 34, 270, ink, 0, i ? "仅本次使用" : "保存");
+      sel_text_fit(RIGHT_X + 324 * (float)i + 150, 618 + 34 * 0.8f, 34, 270, ink, 0, i ? tr("仅本次使用") : tr("保存"));
     }
-    centred(716, 24, muted, "保存后下次可直接选择，无需重新登录。");
+    const char* const note = tr("保存后下次可直接选择，无需重新登录。");
+    if (sel_text_width(24, note) <= RIGHT_W) centred(716, 24, muted, note);
+    else panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, 716, 24, RIGHT_W, muted, 0, note);
   } else if (p->stage == LOGIN_WAITING) {
-    label(RIGHT_X, 282, 26, RIGHT_W, muted, "账号密码登录");
-    centred(478, 30, ink, "正在向账号中心发起请求…");
+    label(RIGHT_X, 282, 26, RIGHT_W, muted, tr("账号密码登录"));
+    centred(478, 30, ink, tr("正在向账号中心发起请求…"));
     choice(RIGHT_X, 836, RIGHT_W, 64, 0, a);
-    centred(846, 28, ink, "咔：取消");
+    hint_text(HINT_CROSS, RIGHT_X + RIGHT_W * 0.5f, 868, 28, ink, 0, tr("取消"));
     return;
   } else {
-    label(RIGHT_X, 282, 26, RIGHT_W, muted, "登录其他账号");
+    label(RIGHT_X, 282, 26, RIGHT_W, muted, tr("登录其他账号"));
     draw_form(p, a);
     if (p->message[0])
       panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, LIST_TOP + 356, 26, RIGHT_W, with_alpha(GLASS_WARN, a), 0, p->message);
   }
-  sel_text_fit(960, 856 + 26 * 0.8f, 26, 1228, muted, 0, "咔：切换      咚：确认");
+  const Hint KEYS[] = {{HINT_DPAD, HINT_NONE, TRC("login", "切换"), 0}, {HINT_CIRCLE, HINT_NONE, tr("确认"), 0}, {HINT_CROSS, HINT_NONE, tr("关闭"), 0}};
+  hints_line(KEYS, p->stage == LOGIN_ASK_SAVE ? 2 : 3, 960, 876, ink, 1);
 }

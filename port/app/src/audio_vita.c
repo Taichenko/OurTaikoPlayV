@@ -2,6 +2,7 @@
 // needs is ever held for long; another decodes the music ahead of it; a third opens the menus' files.
 #include "audio.h"
 
+#include <arm_neon.h>
 #include <malloc.h>
 #include <math.h>
 #include <psp2/audiodec.h>
@@ -373,6 +374,35 @@ static Stream* stream_open(const char* path) {
   return s;
 }
 
+// What ov_read makes of the decoder's floats, floor(x * 32768 + 0.5) held to 16 bits, which takes it a quarter of
+// all of its time: here the sum is made positive, so that cutting it off is rounding it down.
+static void pcm_of(int16_t* out, float* const* in, int channels, int n) {
+  const float32x4_t scale = vdupq_n_f32(32768.0f), up = vdupq_n_f32(32768.5f);
+  const uint16x4_t down = vdup_n_u16(0x8000);
+#define WHOLE(at) vreinterpret_s16_u16(veor_u16(vqmovn_u32(vcvtq_u32_f32(vmlaq_f32(up, at, scale))), down))
+  float rest[2][4] = {{0}};
+  int16_t last[8];
+  for (int i = 0; i < n; i += 4) {
+    const float* from[2] = {in[0] + i, in[channels - 1] + i};
+    int16_t* to = out + i * channels;
+    if (n - i < 4) {
+      for (int c = 0; c < channels; ++c) {
+        memcpy(rest[c], from[c], (size_t)(n - i) * sizeof(float));
+        from[c] = rest[c];
+      }
+      to = last;
+    }
+    if (channels == 1) {
+      vst1_s16(to, WHOLE(vld1q_f32(from[0])));
+    } else {
+      const int16x4x2_t both = {{WHOLE(vld1q_f32(from[0])), WHOLE(vld1q_f32(from[1]))}};
+      vst2_s16(to, both);
+    }
+    if (to == last) memcpy(out + i * channels, last, (size_t)((n - i) * channels) * sizeof *out);
+  }
+#undef WHOLE
+}
+
 // The next piece of the file, decoded; 0 at its end.
 static int stream_fill(Stream* s) {
   s->pos = s->frames = 0;
@@ -393,11 +423,13 @@ static int stream_fill(Stream* s) {
     return 0;
   }
   int section = 0;
-  long bytes;
-  do bytes = ov_read(&s->vf, (char*)s->buf, BUF_BYTES, 0, 2, 1, &section);
-  while (bytes == OV_HOLE);
-  if (bytes <= 0) return 0;
-  s->frames = (int)(bytes / (2 * s->channels));
+  long n;
+  float** pcm = NULL;
+  do n = ov_read_float(&s->vf, &pcm, BUF_BYTES / (2 * s->channels), &section);
+  while (n == OV_HOLE);
+  if (n <= 0) return 0;
+  pcm_of(s->buf, pcm, s->channels, (int)n);
+  s->frames = (int)n;
   return 1;
 }
 
@@ -488,8 +520,39 @@ static float preview_volume(Stream* s, double start) {
 
 // The next piece of a stream; fewer than PIECE at its end.
 static int decode(Stream* s, double rate, int16_t (*out)[2]) {
+  const double step = rate * s->rate / AUDIO_SR;
   int n = 0;
-  while (n < PIECE && stream_next(s, rate, &out[n][0], &out[n][1])) ++n;
+  while (n < PIECE) {
+    // stream_next within the decoded piece at hand, for what is not faster than what is heard
+    if (s->held == 2 && step <= 1.0) {
+      const int16_t* in = s->buf + s->pos * s->channels;
+      const int16_t* const end = s->buf + s->frames * s->channels;
+      const int other = s->channels - 1;
+      int l = s->at[0], r = s->at[1], l2 = s->next[0], r2 = s->next[1];
+      double frac = s->frac;
+      for (; n < PIECE && in < end; ++n) {
+        const float t = (float)frac;
+        out[n][0] = (int16_t)((float)l + (float)(l2 - l) * t);
+        out[n][1] = (int16_t)((float)r + (float)(r2 - r) * t);
+        if ((frac += step) < 1.0) continue;
+        frac -= 1.0;
+        l = l2;
+        r = r2;
+        l2 = in[0];
+        r2 = in[other];
+        in += s->channels;
+      }
+      s->at[0] = (int16_t)l;
+      s->at[1] = (int16_t)r;
+      s->next[0] = (int16_t)l2;
+      s->next[1] = (int16_t)r2;
+      s->frac = frac;
+      s->pos = (int)(in - s->buf) / s->channels;
+      if (n == PIECE) break;
+    }
+    if (!stream_next(s, rate, &out[n][0], &out[n][1])) break;
+    ++n;
+  }
   return n;
 }
 
@@ -501,6 +564,21 @@ static void ring_put(Ring* r, const int16_t (*in)[2], int n) {
 }
 
 static uint32_t ring_room(const Ring* r) { return r->ended ? 0 : RING - (r->wrote - r->read); }
+
+#ifdef OTPV_BENCH
+// What a second of a stream costs to decode, every 4 s of it: the least of them, as other threads run in between.
+static void bench_decoded(int which, uint64_t since) {
+  static struct { int pieces, us, least, seconds; } spent[MENU_STREAMS + 1];
+  spent[which].us += (int)(sceKernelGetProcessTimeWide() - since);
+  if (++spent[which].pieces < AUDIO_SR / PIECE) return;
+  if (!spent[which].seconds || spent[which].us < spent[which].least) spent[which].least = spent[which].us;
+  spent[which].pieces = spent[which].us = 0;
+  if (++spent[which].seconds < 4) return;
+  sceClibPrintf("OTPV_BENCH decoded %s: 1 s in %d us\n", which == MENU_MUSIC ? "music" : which == MENU_PREVIEW ? "preview" : "song",
+                spent[which].least);
+  spent[which].seconds = 0;
+}
+#endif
 
 // Decodes one piece of whichever ring has least in it. 0: all are full.
 static int decode_some(void) {
@@ -524,6 +602,9 @@ static int decode_some(void) {
   if (which >= 0) {
     Stream* s = which == MENU_STREAMS ? g_song : g_menu[which].stream;
     int n;
+#ifdef OTPV_BENCH
+    const uint64_t since = sceKernelGetProcessTimeWide();
+#endif
     if (which == MENU_PREVIEW) {
       const float to = preview_volume(s, g_menu[which].start), from = g_preview_gain;
       n = decode(s, 1.0, piece);
@@ -542,6 +623,9 @@ static int decode_some(void) {
       n = decode(s, which == MENU_STREAMS ? rate : 1.0, piece);
       if (n < PIECE && which == MENU_MUSIC) stream_seek(s, 0.0);
     }
+#ifdef OTPV_BENCH
+    bench_decoded(which, since);
+#endif
     ring_lock();
     if (which == MENU_STREAMS) {
       // Nobody moves the song without g_mtx.
@@ -1090,9 +1174,11 @@ static int16_t* decode_ogg_mono(const char* path, int* out_len) {
 }
 
 // The hit and menu sounds come first: they are decoded before the game starts, the rest while it runs.
-#define SOUNDS_AT_START 9
+#define SOUNDS_AT_ONCE 1    // the title page's
+#define SOUNDS_AT_START 10  // with the drum's, which its own thread reads first
 enum { LOOPS = 1, IS_VOICE = 2 };
 static const struct { const char* file; int kind, flags; } SKIN_SOUNDS[] = {
+    {"presented/ourtaiko.ogg", SFX_VOICE_PRESENTED, IS_VOICE},
     {"don.ogg", SFX_DON, 0},
     {"don.ogg", SFX_BIG_DON, 0},
     {"don.ogg", SFX_MENU_OK, 0},
@@ -1197,6 +1283,8 @@ static void load_skin_sounds(int from, int to) {
 
 static int hits_thread(SceSize args, void* argp) {
   (void)args; (void)argp;
+  load_skin_sounds(SOUNDS_AT_ONCE, SOUNDS_AT_START);
+  if (!g_sfx[SFX_DON].data || !g_sfx[SFX_KA].data || !g_sfx[SFX_BALLOON].data) synth_hits();
   while (sceKernelWaitSema(g_hits_sema, 1, NULL) >= 0 && g_running) {
     while (g_running && g_hits_wanted != g_hits_there) {
       static const char* const FILES[2] = {"don.ogg", "ka.ogg"};
@@ -1235,8 +1323,7 @@ void audio_load_skin_sounds(const char* sounds_dir) {
                                                                                                                       : VOLUME_EFFECTS;
   }
   g_sfx[SFX_TICK].group = g_sfx[SFX_TICK_BAR].group = VOLUME_EFFECTS;
-  load_skin_sounds(0, SOUNDS_AT_START);
-  if (!g_sfx[SFX_DON].data || !g_sfx[SFX_KA].data || !g_sfx[SFX_BALLOON].data) synth_hits();
+  load_skin_sounds(0, SOUNDS_AT_ONCE);
   g_load_thread = sceKernelCreateThread("otpv_sounds", load_thread, PRIORITY_COVERS + 5, 0x20000, 0, CORE_HELPERS, NULL);
   if (g_load_thread >= 0) sceKernelStartThread(g_load_thread, 0, NULL);
   g_hits_sema = sceKernelCreateSema("otpv_hits", 0, 0, 1000000, NULL);

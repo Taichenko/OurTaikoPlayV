@@ -44,6 +44,9 @@ void gfx_set_blend(int mode);
 // Shapes, texts and pictures show between these two rows only, until gfx_clip_off.
 void gfx_clip(float top, float bottom);
 void gfx_clip_off(void);
+// The layout is 540 rows of the 544, and its edges are repeated above and below it. Not in this frame, which has
+// something of its own there.
+void gfx_whole_screen(void);
 
 // Font faces: the UI face (ResourceHanRoundedCN), the song-title face (大江户勘亭流) and 方正胖娃.
 enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };

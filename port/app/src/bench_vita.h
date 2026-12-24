@@ -2,13 +2,16 @@
 // frames, and the speed of the CPU it runs on is measured against the console's. Only in builds with
 // -DOTPV_BENCH=ON; otherwise nothing of it is there.
 //
-// Each line of bench.txt is a wait and an act:
-//   <frames> press <button>...      left right up down circle cross square triangle l r start select
+// Each line of bench.txt is a wait and an act. The wait is in frames or, as in "500ms", in the game's time,
+// which no frame takes further than 50 ms: that comes to the same where frames are slow.
+//   <frames> press <button>...      left right up down circle cross square triangle l r start select,
+//                                   ls-left ls-right ls-up ls-down, rs-... for the sticks
 //   <frames> touch <x> <y> [<x2> <y2> <frames>]   a tap, or a drag, in design px
 //   <frames> shot <name>            writes bench/<name>.bmp
 //   <frames> still <n>              the game's time stands still for n frames
 //   <frames> until <screen> <max>   waits on for OtpvScreen number <screen>
-//   <frames> note <words>           to the log
+//   <frames> song <ms>              waits on for the song to be there, or the play screen left
+//   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H
 #define OTPV_BENCH_VITA_H
@@ -19,7 +22,7 @@
 
 #ifdef OTPV_BENCH
 void bench_start(const char* data_dir);
-uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the buttons that go down in this frame
+uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the OTPV_BTN_* that go down in this frame
 int bench_still(void);  // whether this frame takes no time
 void bench_frame_done(void);
 // What a slow frame's time went to: from bench_us() to now was spent on one more of `what`.

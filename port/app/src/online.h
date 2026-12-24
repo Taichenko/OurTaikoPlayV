@@ -28,11 +28,16 @@ typedef struct {
   char* text;
 } OnlineLibrary;
 
-// The newest lists that were not taken yet, or NULL.
+// The newest lists that were not taken yet, or NULL. Their titles are in the language of when they were made:
+// songlib_name_songs and songlib_name_folders are for what is taken.
 OnlineLibrary* online_take_library(void);
 void online_free_library(OnlineLibrary* library);
 // The lists came from the servers in this run, not only from the copy kept before.
 int online_connected(void);
+
+// OnlineManager.StartUpAsync: whether the first lists and the nameplate are still on their way, and in `text`
+// what is done for them. 0 where nothing was started; safe while online_start runs on another thread.
+int online_starting(char* text, int size);
 
 // ---- the site's addresses (SiteLines) ----
 enum { ONLINE_LINE_AUTOMATIC, ONLINE_LINE_ORIGIN, ONLINE_LINE_MAINLAND };
@@ -70,9 +75,9 @@ typedef struct {
 } OnlinePrepare;
 void online_prepare_state(OnlinePrepare* out);
 
-// The excerpt song select plays; NULL when none is wanted any more.
+// The excerpt song select plays; NULL when none is wanted any more. The last ones stay, and are there at once.
 void online_preview(const OtpvSongEntry* song);
-int online_preview_ready(const OtpvSongEntry* song, char* path, int size);
+int online_preview_ready(const OtpvSongEntry* song, char* path, int size, double* start);  // seconds into that file
 
 // The song's cover: whether it is here, and its file. Asking fetches it; ask again every frame it is wanted.
 int online_cover(const OtpvSongEntry* song, char* path, int size);
@@ -205,6 +210,8 @@ typedef struct {
   int cut_band, cut_effect;
 } OnlinePlate;
 
+// The interface has another language: the plate's title is worn in it, and asked for again.
+void online_language_changed(void);
 // What the player's plate is made of, when that is something else than `*version` says; it says so then.
 int online_plate(OnlinePlate* out, int* version);
 

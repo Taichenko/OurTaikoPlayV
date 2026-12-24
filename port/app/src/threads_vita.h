@@ -12,8 +12,12 @@
 #define CORE_SOUND SCE_KERNEL_CPU_MASK_USER_1
 #define CORE_HELPERS (SCE_KERNEL_CPU_MASK_USER_1 | SCE_KERNEL_CPU_MASK_USER_2)
 
+// A pthread_cond_t is for one waiting thread alone: where three waited for the same one, 2 or 3 of 100 broadcasts woke
+// nobody who had to (measured in Vita3K, with VitaSDK's pthreads); with one waiting none was lost.
+
 #define PRIORITY_SOUND 64       // mixes and hands out what is heard
 #define PRIORITY_MUSIC 80       // decodes ahead of it
+#define PRIORITY_TOUCH 96       // looks at the touch panel, for a moment every few ms
 #define PRIORITY_PICTURES 162   // a screen waits for them
 #define PRIORITY_GLYPHS 164
 #define PRIORITY_COVERS 175     // songs' covers and what is not waited for

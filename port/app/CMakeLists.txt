@@ -5,12 +5,17 @@ cmake_minimum_required(VERSION 3.16)
 #  - Resources/Stage .otanim animations (rendered by src/otanim.c)
 #  - Fonts: ResourceHanRoundedCN-Heavy (UI) and 澶ф睙鎴峰嫎浜祦 (titles, converted OTF鈫扵TF)
 #
-# macOS: port/scripts/build-mac.sh runs everything below. By hand, from the repo root
+# macOS: port/scripts/build.sh runs everything below. By hand, from the repo root
 # (textures are also downsized 1:1 with the Vita's 0.5 scale):
 #   python port/tools/make_fonts.py --out build/fonts
 #   python port/tools/optimize_assets.py --skin <skin/Graphics> \
 #        --stage <OurTaikoPlay/Assets/OurTaiko/Resources/Stage> --fonts build/fonts --out build/assets
+#   python port/tools/curtain_bake.py --skin <skin/Graphics> --out build/assets
 #   python port/tools/don_bake.py
+#   python port/tools/select_bake.py --skin <skin/Graphics> --out build/assets
+#   python port/tools/hint_icons.py --out build/assets
+#   python port/tools/title_bake.py --font build/assets/fonts/ui.ttf --out build/assets
+#   python port/tools/nameplate_fetch.py --out build/assets/plate   (needs a network; may be left out)
 #   cmake -S port/app -B build/vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-inline-functions
 #   cmake --build build/vita
 #
@@ -33,7 +38,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_TITLEID  "OTPV00002")
 set(VITA_APPNAME  "OurTaikoPlayV")
-set(VITA_VERSION  "00.40")
+set(VITA_VERSION  "00.53")
 
 get_filename_component(OTPV_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(OTPV_SKIN_DIR  "${OTPV_ROOT}/build/assets/skin"  CACHE PATH "Staged OTPlayNijiiroSkin Graphics folder")
@@ -41,9 +46,19 @@ set(OTPV_STAGE_DIR "${OTPV_ROOT}/build/assets/stage" CACHE PATH "Staged .otanim 
 set(OTPV_FONT_DIR  "${OTPV_ROOT}/build/assets/fonts" CACHE PATH "ui.ttf and title.ttf")
 set(OTPV_PLATE_DIR "${OTPV_ROOT}/build/assets/plate" CACHE PATH "What nameplate_fetch.py wrote")
 set(OTPV_SOUND_DIR "${OTPV_ROOT}/ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Sounds" CACHE PATH "OTPlayNijiiroSkin Sounds folder")
+set(OTPV_GAME_SOUND_DIR "${OTPV_SOUND_DIR}/../../Sounds" CACHE PATH "OurTaikoPlay's own Sounds folder")
 
 if(NOT EXISTS "${OTPV_SKIN_DIR}/game/lane/drum.png")
   message(FATAL_ERROR "Staged skin not found at OTPV_SKIN_DIR=${OTPV_SKIN_DIR}")
+endif()
+if(NOT EXISTS "${OTPV_SKIN_DIR}/hints/buttons.png")
+  message(FATAL_ERROR "hints/buttons.png not found in OTPV_SKIN_DIR=${OTPV_SKIN_DIR} (run hint_icons.py)")
+endif()
+if(NOT EXISTS "${OTPV_SKIN_DIR}/pad/pad.png")
+  message(FATAL_ERROR "pad/pad.png not found in OTPV_SKIN_DIR=${OTPV_SKIN_DIR} (run optimize_assets.py)")
+endif()
+if(NOT EXISTS "${OTPV_SKIN_DIR}/title/poster.png" OR NOT EXISTS "${OTPV_SKIN_DIR}/title/people.png")
+  message(FATAL_ERROR "title/poster.png or title/people.png not found in OTPV_SKIN_DIR=${OTPV_SKIN_DIR} (run title_bake.py)")
 endif()
 if(NOT EXISTS "${OTPV_STAGE_DIR}/header/common_0.otanim")
   message(FATAL_ERROR "Staged .otanim not found at OTPV_STAGE_DIR=${OTPV_STAGE_DIR} (run optimize_assets.py)")
@@ -67,6 +82,8 @@ add_executable(${PROJECT_NAME}
   src/practice.c
   src/pause_menu.c
   src/about.c
+  src/hints.c
+  src/title.c
   src/skin.c
   src/pack.c
   src/gpu_heap.c
@@ -85,11 +102,17 @@ add_executable(${PROJECT_NAME}
   src/text.c
   src/search.c
   src/settings.c
+  src/keyscheme.c
+  src/lang.c
+  src/stick.c
   src/settings_overlay.c
+  src/pad_diagram.c
   src/prompts.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c
+  src/touch_panel.c
+  src/touch_vita.c
   src/bench_vita.c
   src/songlib.cpp
   src/charset.cpp
@@ -114,7 +137,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
-# For runs nobody plays (port/scripts/run-vita3k-mac.sh): presses, touches and pictures by a script.
+# For runs nobody plays (port/scripts/run-vita3k.sh): presses, touches and pictures by a script.
 option(OTPV_BENCH "Follow ux0:data/ourtaiko/bench.txt" OFF)
 if(OTPV_BENCH)
   target_compile_definitions(${PROJECT_NAME} PRIVATE OTPV_BENCH)
@@ -182,6 +205,7 @@ endif()
 # Packed OurTaikoPlay select-screen sheets (same layout as the reference OurTaikoPlayV port).
 # They live under data/skin/select_nijiiro because the select renderer resolves them through skin_get().
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/select_nijiiro" DESTINATION "${STAGE_DIR}/data/skin")
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/pad" DESTINATION "${STAGE_DIR}/data/skin")  # pad_diagram.py's
 # The pictures go into the package as one file (src/pack.h). Needs Pillow, as the asset scripts do.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(OTPV_PACK "${CMAKE_CURRENT_BINARY_DIR}/pictures.pak")
@@ -227,6 +251,9 @@ foreach(s ${HIT_SOUNDS}
     list(APPEND SOUND_ARGS FILE "${OTPV_SOUND_DIR}/${s}" "data/sound/${s}")
   endif()
 endforeach()
+if(EXISTS "${OTPV_GAME_SOUND_DIR}/presented/ourtaiko.ogg")  # the title page's voice
+  list(APPEND SOUND_ARGS FILE "${OTPV_GAME_SOUND_DIR}/presented/ourtaiko.ogg" "data/sound/presented/ourtaiko.ogg")
+endif()
 
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
 
@@ -234,6 +261,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME ${VITA_APPNAME}
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/icon0.png sce_sys/icon0.png
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/pic0.png sce_sys/pic0.png
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml

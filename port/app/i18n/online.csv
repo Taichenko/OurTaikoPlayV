@@ -1,0 +1,32 @@
+context,zh,en,ja,upstream,comment
+,正在选择服务器线路…,Choosing the server line…,サーバー回線を選択中…,Online/activity.choosingLine,
+,正在加载歌曲列表 (1 / 1)：%s…,Loading song list (1 / 1): %s…,曲リストを読み込み中 (1 / 1): %s…,,Online/activity.loadingSongList
+,正在检查 1P 的 OurTaiko 账号…,Checking 1P's OurTaiko account…,1P の OurTaiko アカウントを確認中…,,Online/activity.checkingAccount
+,正在检查服务器…,Checking the server…,サーバーを確認中…,Menu/loading.checking,
+,下载失败,Download failed,ダウンロードに失敗しました,Menu/loading.downloadFailed,
+,%s：%s,%s: %s,%s: %s,,Online/summary.item
+,%s 首歌曲,%s songs,%s 曲,,Online/summary.songs
+,失败（%s）,failed (%s),失敗しました (%s),,Online/error.failed
+,校验中,verifying,確認中,Menu/loading.verifying,
+,已缓存,cached,キャッシュ済み,Menu/loading.cached,
+file,完成,done,完了,Menu/loading.complete,
+,无法解码音频,Could not decode the audio,音源をデコードできませんでした,Menu/loading.audioDecodeFailed,
+,等待中,waiting,待機中,Menu/loading.waiting,
+,谱面 %s　音频 %s,Chart %s　Audio %s,譜面 %s　音源 %s,,Menu/loading.chartFile and audioFile
+,正在准备谱面…,Preparing the chart…,譜面を準備中…,Menu/loading.preparing,
+,正在加载音频…,Loading audio…,音源を読み込み中…,Menu/loading.audio,
+,%s 的登录已过期，请重新登录。,%s's sign-in has expired. Sign in again.,%s のログインが切れました。もう一度ログインしてください。,,Menu/login.expired
+,用户名或密码错误,wrong username or password,ユーザー名またはパスワードが違います,Online/error.wrongPassword,
+,登录尝试次数过多，请稍后再试,"too many sign-in attempts, try again later",ログインの試行回数が多すぎます。しばらくしてからお試しください,Online/error.tooManyAttempts,
+,游客（未登录）,guest (not signed in),ゲスト (ログインしていません),Online/summary.guest,
+,登录已过期,sign-in expired,ログインの有効期限が切れました,Online/summary.signInExpired,
+,离线（%s）,offline (%s),オフライン (%s),,Online/summary.offline
+,已取消,cancelled,キャンセルしました,Online/summary.cancelled,
+,正在将 1P 登录到 %s…,Signing 1P in to %s…,1P を %s にログイン中…,,Online/activity.signingIn
+,已登录为 %s,signed in as %s,%s でログインしました,,Online/summary.signedInAs
+,网络错误,network error,ネットワークエラー,,
+,正在准备名牌…,Getting the nameplates…,ネームプレートを準備中…,Online/activity.nameplateArt,
+,失败（没有网络）,failed (no network),失敗しました (ネットワークなし),,Online/error.failed
+,1P 未登录。,1P is not signed in.,1P はログインしていません。,,Settings/status.seatNotSignedIn
+,1P 已退出登录。,1P signed out.,1P がログアウトしました。,,Settings/status.signedOut
+,本地谱面,Local,ローカル,Menu/select.local,

@@ -1,0 +1,99 @@
+# The settings' control types, song select's skip, and the play screen by hand: the console's own touch panel,
+# stick and R by way of run-vita3k.sh's xdotool (Linux), and what the game makes of them.
+1 until 0 3000
+500ms press circle
+700ms press left
+700ms press circle
+2000ms press up
+300ms press up
+300ms press up
+300ms press up
+300ms press down
+300ms press down
+300ms press down
+300ms press down
+700ms shot entry_settings
+1 press circle
+700ms press down
+500ms shot settings_rail
+1 press circle
+500ms shot settings_type_g
+1 press up
+500ms shot settings_type_f
+1 press up
+1 press up
+500ms shot settings_type_d
+1 press up
+1 press up
+500ms shot settings_type_b
+1 press cross
+300ms press up
+1 press circle
+500ms shot settings_keys
+1 press cross
+300ms press cross
+500ms press up
+300ms press up
+300ms press up
+300ms press up
+700ms press circle
+1 until 1 3000
+700ms press circle
+1000ms press right
+300ms press right
+300ms press right
+1000ms shot skip_before
+1 note xdotool keydown e
+100ms note xdotool keyup e
+700ms shot skip_r
+1 press l
+700ms shot skip_l
+1 note xdotool keydown e
+2000ms shot skip_held
+1 note xdotool keyup e
+500ms press l
+700ms note xdotool keydown s
+100ms note xdotool keyup s
+700ms shot stick_select
+1 note xdotool keydown w
+100ms note xdotool keyup w
+700ms shot stick_back
+1 press circle
+1000ms press right
+200ms press right
+200ms press right
+200ms press right
+200ms press right
+500ms press circle
+1 until 2 3000
+1 song 1000
+1 note xdotool mousemove 430 492 mousedown 1
+1 shot touch_don1
+1 shot touch_don2
+1 shot touch_don3
+1 shot touch_don4
+1 note xdotool mouseup 1
+500ms note xdotool mousemove 900 300 mousedown 1
+1 shot touch_ka1
+1 shot touch_ka2
+1 shot touch_ka3
+1 shot touch_ka4
+1 note xdotool mouseup 1
+500ms note xdotool keydown w
+1 shot stick_left1
+1 shot stick_left2
+1 shot stick_left3
+1 shot stick_left4
+1 note xdotool keyup w
+500ms note xdotool keydown l
+1 shot stick_right1
+1 shot stick_right2
+1 shot stick_right3
+1 shot stick_right4
+1 note xdotool keyup l
+500ms press rs-up
+1 shot stick_bench
+500ms note xdotool mousemove 30 20 mousedown 1
+500ms note xdotool mouseup 1
+700ms shot touch_pause
+1 quit

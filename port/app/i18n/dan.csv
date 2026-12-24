@@ -1,0 +1,51 @@
+context,zh,en,ja,upstream,comment
+,魔王（里）,Extreme (Ura),おに（裏）,,Common/difficulty.ura; the Chinese is the port's
+,找不到歌曲：%s,Song not found: %s,曲が見つかりません: %s,,Dan/resolve.songNotFound
+,歌曲已变更：%s,Song has changed: %s,曲が変更されました: %s,,Dan/resolve.songChanged
+,没有%s谱面：%s,No %s chart: %s,%sの譜面がありません: %s,,Dan/resolve.noChart
+,本地,Local,ローカル,Dan/select.pageLocal,
+,初级,初級,初級,Dan/rank.shokyu,"lang: keep, the badges are Japanese art"
+,十级,十級,十級,Dan/rank.kyu10,"lang: keep, the badges are Japanese art"
+,九级,九級,九級,Dan/rank.kyu9,"lang: keep, the badges are Japanese art"
+,八级,八級,八級,Dan/rank.kyu8,"lang: keep, the badges are Japanese art"
+,七级,七級,七級,Dan/rank.kyu7,"lang: keep, the badges are Japanese art"
+,六级,六級,六級,Dan/rank.kyu6,"lang: keep, the badges are Japanese art"
+,五级,五級,五級,Dan/rank.kyu5,"lang: keep, the badges are Japanese art"
+,四级,四級,四級,Dan/rank.kyu4,"lang: keep, the badges are Japanese art"
+,三级,三級,三級,Dan/rank.kyu3,"lang: keep, the badges are Japanese art"
+,二级,二級,二級,Dan/rank.kyu2,"lang: keep, the badges are Japanese art"
+,一级,一級,一級,Dan/rank.kyu1,"lang: keep, the badges are Japanese art"
+,初段,初段,初段,Dan/rank.shodan,"lang: keep, the badges are Japanese art"
+,二段,二段,二段,Dan/rank.dan2,"lang: keep, the badges are Japanese art"
+,三段,三段,三段,Dan/rank.dan3,"lang: keep, the badges are Japanese art"
+,四段,四段,四段,Dan/rank.dan4,"lang: keep, the badges are Japanese art"
+,五段,五段,五段,Dan/rank.dan5,"lang: keep, the badges are Japanese art"
+,六段,六段,六段,Dan/rank.dan6,"lang: keep, the badges are Japanese art"
+,七段,七段,七段,Dan/rank.dan7,"lang: keep, the badges are Japanese art"
+,八段,八段,八段,Dan/rank.dan8,"lang: keep, the badges are Japanese art"
+,九段,九段,九段,Dan/rank.dan9,"lang: keep, the badges are Japanese art"
+,十段,十段,十段,Dan/rank.dan10,"lang: keep, the badges are Japanese art"
+,玄人,玄人,玄人,Dan/rank.kuroto,"lang: keep, the badges are Japanese art"
+,名人,名人,名人,Dan/rank.meijin,"lang: keep, the badges are Japanese art"
+,超人,超人,超人,Dan/rank.chojin,"lang: keep, the badges are Japanese art"
+,达人,達人,達人,Dan/rank.tatsujin,"lang: keep, the badges are Japanese art"
+,外传,Gaiden,外伝,Dan/select.gaiden,
+,少于 %d ％,under %d%%,%d ％未満,,Dan/exam.gaugeLess
+,%d ％以上,%d%% or more,%d ％以上,,Dan/exam.gaugeMore
+,少于 %d,under %d,%d 未満,,Dan/exam.less
+,%d 以上,%d or more,%d 以上,,Dan/exam.more
+,无法加载谱面,Could not load the chart,譜面を読み込めませんでした,Menu/loading.chartLoadFailed,
+,魂槽,Soul Gauge,魂ゲージ,Dan/play.soulGauge,
+,本次挑战不会被记录,This attempt is not recorded,今回の挑戦は記録されません,Dan/result.notRecorded,
+,请输入 6 位字母或数字的代码,Enter a 6-character code of letters and digits.,英数字 6 文字のコードを入力してください,Dan/code.invalid,
+,未连接到服务器,Not connected to the server.,サーバーに接続していません,Dan/code.notConnected,
+,搜索中…,Searching…,検索中…,Dan/code.searching,
+,没有代码为 %s 的段位,No dan course has the code %s.,コード %s の段位はありません,,Dan/code.notFound
+,获取失败：%.160s,Could not get the course: %.160s,取得できませんでした: %.160s,,Dan/code.failed
+dan,个人最佳,Best,自己ベスト,Dan/select.best,
+,输入段位代码，可以挑战列表中没有的段位。,Enter a dan code to take on a course that is not listed.,段位コードを入力して、一覧にない段位に挑戦できます。,,"Dan/select.gaidenHint, its first line"
+,输入代码,Enter a code,コードを入力,,"Dan/select.gaidenHint, its second line without the drum"
+,输入%s的段位代码,Enter %s Dan Code,%s の段位コードを入力,,Dan/code.titleFor
+,○ 输入代码　× 返回,○ Enter a code　× Back,○ コードを入力　× もどる,,"Dan/code.hint, of the Vita's buttons"
+,没有段位,No dan courses,段位がありません,,"Dan/select.empty, its first line"
+,请把 .otdan.json 放进歌曲文件夹的 Dan/ 中,Put .otdan.json files in Dan/ in a song folder,曲フォルダの Dan/ に .otdan.json を置いてください,,"Dan/select.empty, its second line"

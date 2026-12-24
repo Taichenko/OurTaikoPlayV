@@ -129,14 +129,55 @@ Windows: curl 推到 ux0: ◀─────────────────
 
 - 依赖：`vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2 curl openssl-1.1.1 zstd`。
   少了 curl 或 openssl 就链接不过。Windows 的主机预览用 `net_none.cpp` 代替联网部分。
-- `port/scripts/build-mac.sh` 产出 `build/vita/OurTaikoPlayV.vpk`；`OTPV_BENCH=1` 时产出 `build/bench-vita/OurTaikoPlayV.vpk`，带自动操作和计时。
+- `port/scripts/build.sh` 产出 `build/vita/OurTaikoPlayV.vpk`；`OTPV_BENCH=1` 时产出 `build/bench-vita/OurTaikoPlayV.vpk`，带自动操作和计时。
 - HTTPS 根证书在 `port/app/assets/cacert.pem`，用 `port/tools/make_cacert.py` 从 certifi 重做。
 - Vita3K：官方 `macos-arm64-latest.dmg` 里的 `Vita3K.app` 放到 `build/vita3k/`（不进 git），先单独启动一次。
 
 ```bash
-port/scripts/run-vita3k-mac.sh                      # 正常玩
-port/scripts/run-vita3k-mac.sh --bench <脚本> 280   # 自动操作；日志和窗口照片在 build/bench
+port/scripts/run-vita3k.sh                      # 正常玩
+port/scripts/run-vita3k.sh --bench <脚本> 280   # 自动操作；日志和窗口照片在 build/bench
 ```
 
-- 脚本格式见 `port/app/src/bench_vita.h`。拍窗口需要给终端“屏幕录制”权限。
+- 脚本格式见 `port/app/src/bench_vita.h`，例子是 `port/tools/bench_play.txt`（Entry → 选曲 → 难度 → 演奏 → 结算）。拍窗口需要给终端“屏幕录制”权限。
 - `--slow` 只用能效核，CPU 速度接近 Vita；这时只看 CPU 时间，不看帧率。
+
+### Linux（没有显示器和 GPU 也行）
+
+同一个脚本。`--bench` 在 Xvfb 里用 Mesa 的 lavapipe（Vulkan 软件渲染）跑，用来检查主机预览覆盖不到的代码
+（`gfx_vita2d.c`、`main_vita.c`、`audio_vita.c`）。不需要索尼的固件：游戏只用到 Vita3K 自己实现的模块。
+
+```bash
+apt-get install xvfb xdotool mesa-vulkan-drivers
+OTPV_BENCH=1 port/scripts/build.sh
+port/scripts/run-vita3k.sh --bench port/tools/bench_play.txt
+port/scripts/run-vita3k.sh --vpk <别处的 bench 包> --out <目录> --bench <脚本> 600
+```
+
+- 官方 AppImage 第一次运行时自动下载并解开到 `~/.local/share/otpv-vita3k`。
+- 输出目录里有截图（游戏自己存的画面）、`log.txt`（游戏的日志）、`vita3k.log`、`emulator.txt`、`sound.wav`（游戏放出的全部声音）；
+  超时的话还有 `last.png`。脚本没有走到 `quit`、游戏崩溃或 `until` 等不到时返回非 0。
+- 每次运行用一张临时的“存储卡”，互不影响，可以同时跑几个；`--songs`、`--data` 放进歌曲和 `settings.txt` 等。
+- `note xdotool …` 在模拟器窗口上动鼠标和键盘，由 `main_vita.c` 当成真的触摸、摇杆、按键读进来。
+- 帧率（空闲的 4 核机器上约 10～50，机器忙时个位数）与主机无关。脚本里的等待因此最好写成 `500ms` 这样的游戏时间，而不是帧数。
+- `emulator.txt` 里成片的 `Unhandled SIGSEGV` 是 Vita3K 跟踪内存写入的方式，不是崩溃。
+
+## 8. 应用图标、LiveArea 与启动画面
+
+`port/vita/sce_sys` 里的图由 `port/tools/make_livearea.py` 用上游的图标（`Assets/OurTaiko/Branding/AppIcon.png`）画出，
+已提交在仓库里，构建时不需要重画。LiveArea 按瑞士国际主义风格排版：米白、橙、黑三色，三栏网格（启动门占中栏），圆弧以启动门为圆心逐圈加倍变粗，
+文字左对齐，用 `port/tools/fonts` 里的 Inter（SIL OFL，许可证在旁边）。图标不按边框居中，而按 `BALANCE` 作视觉居中。改了样式才运行：
+
+```bash
+build/venv/bin/python port/tools/make_livearea.py --preview build/livearea.png   # 顺带拼一张主机上的样子
+build/venv/bin/python port/tools/check_livearea.py                               # 只检查
+```
+
+| 文件 | 尺寸 | 用处 |
+|---|---|---|
+| `icon0.png` | 128×128 | 主屏幕的泡泡，主机把它切成圆形 |
+| `pic0.png` | 960×544 | 启动时的全屏海报，到程序画出第一帧为止；程序的第一帧也画它，再淡出到黑底的标题页 |
+| `livearea/contents/bg.png` | 840×500 | LiveArea 背景；启动门盖住 (280,139)–(560,297) |
+| `livearea/contents/startup.png` | 280×158 | 启动门；“开始”按钮盖住底部约 40 像素。打开后它会放大，快铺满屏幕时瞬间切换成 `pic0.png` |
+
+真机的安装程序只收 8 位索引色、非隔行的 PNG，尺寸必须准确，除 `startup.png` 外不能带透明，否则在 99% 左右报 `0x8010113D`；
+Vita3K 不检查。`template.xml` 的根元素要写 `format-ver="01.00" content-rev="1"`，否则报 `0x80104004`。

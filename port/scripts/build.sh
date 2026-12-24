@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build OurTaikoPlayV.vpk on macOS. Everything is written under build/ (git-ignored).
+# Build OurTaikoPlayV.vpk on macOS or Linux. Everything is written under build/ (git-ignored).
 #
-#   port/scripts/build-mac.sh            prepare assets if they are missing, then build
-#   port/scripts/build-mac.sh --assets   prepare the assets again first
+#   port/scripts/build.sh            prepare assets if they are missing, then build
+#   port/scripts/build.sh --assets   prepare the assets again first
 #
 # Needs VitaSDK ($VITASDK, default ~/vitasdk) with:
 #   vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2 curl openssl-1.1.1 zstd
@@ -18,7 +18,7 @@ export OTPV_ASSETS=$build/assets
 game=$OTPV_UPSTREAM/Assets/OurTaiko
 skin=$game/DefaultSkin
 
-die() { printf 'build-mac: %s\n' "$*" >&2; exit 1; }
+die() { printf 'build: %s\n' "$*" >&2; exit 1; }
 
 [[ -x $VITASDK/bin/arm-vita-eabi-gcc ]] || die "no VitaSDK at $VITASDK"
 [[ -f $VITASDK/arm-vita-eabi/lib/libvita2d.a ]] || die "libvita2d is missing; see the vdpm line in this script"
@@ -33,20 +33,33 @@ python=$build/venv/bin/python
   "$python" -m pip install -q cmake ninja pillow numpy fonttools
 export PATH=$VITASDK/bin:$build/venv/bin:$PATH
 
-if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/skin/don/don3d.bin || ! -f $OTPV_ASSETS/skin/global/rainbow_transition/stars.png || ! -f $OTPV_ASSETS/skin/select/guide_ka.png || ! -f $OTPV_ASSETS/skin/global/overlay/touch_drum.png || ! -f $OTPV_ASSETS/fonts/faces.bin ]]; then
+stale=0
+for f in skin/don/don3d.bin skin/global/rainbow_transition/stars.png \
+  skin/global/overlay/touch_drum.png fonts/faces.bin; do
+  [[ -f $OTPV_ASSETS/$f ]] || stale=1
+done
+if [[ ${1:-} == --assets ]] || ((stale)); then
   "$python" "$root/port/tools/make_fonts.py" --out "$build/fonts"
   "$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" \
     --stage "$game/Resources/Stage" --fonts "$build/fonts" --out "$OTPV_ASSETS"
   "$python" "$root/port/tools/curtain_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
   "$python" "$root/port/tools/don_bake.py"
-  "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" \
-    --clips "$game/Generated/Clips" --out "$OTPV_ASSETS"
 fi
+[[ $OTPV_ASSETS/skin/select/ura_to_oni/0.png -nt $root/port/tools/select_bake.py ]] ||
+  "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
+[[ $OTPV_ASSETS/skin/hints/buttons.png -nt $root/port/tools/hint_icons.py ]] ||
+  "$python" "$root/port/tools/hint_icons.py" --out "$OTPV_ASSETS"
+poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.json
+[[ -f ${poster%/*}/people.png && $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
+  "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
+mkdir -p "$OTPV_ASSETS/skin/pad" && cp "$root/port/app/assets/pad/pad.png" "$OTPV_ASSETS/skin/pad/"
+# What an earlier build staged and nothing shows any more.
+rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/{guide_ka,guide_don,ura_to_ura,ura_to_oni}.png
 
 # The nameplates are the site's, not the game's: without a network the build goes on with what it has, or without.
 if [[ ${1:-} == --assets || ! -f $OTPV_ASSETS/plate/nameplate-set.json ]]; then
   "$python" "$root/port/tools/nameplate_fetch.py" --out "$OTPV_ASSETS/plate" ||
-    printf 'build-mac: no new nameplates; continuing\n' >&2
+    printf 'build: no new nameplates; continuing\n' >&2
 fi
 
 # VitaSDK's vita_create_vpk splits its file list on spaces, so a checkout such as

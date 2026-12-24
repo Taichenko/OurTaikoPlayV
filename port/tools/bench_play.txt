@@ -1,0 +1,44 @@
+# Entry, song select, the courses, a song played by AUTO and its result.
+1 until 0 3000
+500ms shot entry
+1 press circle
+700ms shot login
+1 press left
+700ms shot login_guest
+1 press circle
+2000ms shot modes
+1 press circle
+1 until 1 3000
+700ms shot select_root
+1 press circle
+1000ms press right
+300ms press right
+300ms press right
+1500ms shot select
+1 press circle
+1000ms press right
+200ms press right
+200ms press right
+200ms press right
+200ms press right
+300ms press select
+400ms shot course
+1 press circle
+1 until 2 3000
+1 song 3000
+1 shot play_start
+1 song 20500
+1 shot play
+1 until 3 9000
+14000ms shot result
+# A swipe turns the page, a tap anywhere leaves.
+1 note xdotool mousemove 700 250 mousedown 1
+100ms note xdotool mousemove 600 250
+100ms note xdotool mousemove 500 255
+100ms note xdotool mouseup 1
+500ms shot result_swipe
+1 note xdotool mousemove 750 250 mousedown 1
+150ms note xdotool mouseup 1
+1 until 1 3000
+700ms shot result_left
+1 quit

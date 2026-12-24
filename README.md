@@ -1,4 +1,7 @@
-# OurTaikoPlayV
+<div align="center">
+  <img src="docs/icon.png" width="128" alt="OurTaikoPlayV">
+  <h1>OurTaikoPlayV</h1>
+</div>
 
 把 PC 版 [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（Unity / C#）移植到 **PS Vita 1000**
 的原生重写工程：用 C / C++ 重写平台层与渲染器，直接复用原版的 TJA 谱面解析、素材（皮肤图片、
@@ -10,7 +13,7 @@
 ## 已实现
 
 - **完整流程**：Entry（含账号密码登录、游戏设置）→ 歌曲选择（搜索、触摸滑动）→ 演奏（Loading 幕布、暂停菜单）→ 结算（评级、真打/达人、
-  ScoreRank 入场、结算演出）。
+  ScoreRank 入场、结算演出；单击屏幕任意处继续，左右滑动翻页）。
 - **演奏**：TJA 解析（`port/src/tja`，C++17 无平台依赖）、音符 / 连打 / 气球 / 大玉 / 分支谱面、
   灵魂槽与 Shinuchi 计分、判定、连击、分数、早/晚显示、Modifier 徽章、Drumroll 计数、
   SoulGauge 的 CellFade / Rainbow / GaugeHitEffect / GOGO 火等效果。
@@ -19,9 +22,10 @@
   气球 / 大玉 反应；入口、选曲、结算也用它。CPU 蒙皮，画进带深度测试和 4 倍采样的离屏目标。
 - **舞台与 HUD**：`.otanim`（`otanim.c`）子帧插值、Header / Scene / Clear / Footer / Crowd /
   Renda / Dancers 等阶段动画；演奏页各视图基本按上游 prefab / 动画曲线逐项复刻。
-- **在线曲库**：列出、试听、下载并演奏 net.ourtaiko.org 的谱面；下载过的可以离线玩。
-- **设置**：按键绑定、偏移与自定义判定、触屏鼓、分组音量、21 组音色、默认演奏选项等，结构与文字按上游的设置面板。
-- **输入 / 音频**：Vita 按键与触摸、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
+- **在线曲库**：列出、试听、下载并演奏 net.ourtaiko.org 的谱面；下载过的可以离线试听和演奏。
+- **设置**：按键绑定、操作类型（官方 PS Vita 版的 A 至 F，加上默认的类型 G：按键同 B，摇杆同 D）、偏移与自定义判定、触屏鼓、分组音量、21 组音色、默认演奏选项等，结构与文字按上游的设置面板。
+- **输入 / 音频**：Vita 按键、摇杆（演奏时每推一次算一击，菜单里两个摇杆都同方向键）与触摸（演奏界面默认显示触屏鼓：鼓面内为咚、其余各处为咔，左右以屏幕中线分；
+  可在设置里关闭、移到左右两角或调整大小）、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
 
 详细逐轮保真记录（含上游源码依据、对比截图、测试结果与 VPK 快照）见
 [`docs/pc28/README.md`](docs/pc28/README.md)，当前任务清单见
@@ -33,7 +37,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`hint_icons.py`（自绘 PSV 按键图标）、`pad_diagram.py`（自绘操作类型示意图）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`title_bake.py`（标题页的启动画面、贡献者头像与名单）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`make_livearea.py` / `check_livearea.py`（由上游图标画出应用图标、LiveArea 与启动画面，以及检查它们能否在真机安装）、`pad_diagram.py`（操作类型页的主机示意图，结果随源码提交，改了再跑）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
@@ -53,14 +57,14 @@ vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2
 素材和构建产物都写到 `build/`（已被 git 忽略）。上游或素材放在别处时，设置环境变量
 `OTPV_UPSTREAM` / `OTPV_ASSETS`，并给 CMake 传 `-DOTPV_SKIN_DIR` 等参数。
 
-### macOS
+### macOS / Linux
 
 ```bash
-port/scripts/build-mac.sh            # 首次会自动准备素材；加 --assets 可强制重做
+port/scripts/build.sh            # 首次会自动准备素材；加 --assets 可强制重做
 ```
 
 产物是 `build/vita/OurTaikoPlayV.vpk`。VitaSDK 默认取 `~/vitasdk`，Python 依赖与 CMake 装在 `build/venv`。
-在 Vita3K 里运行和计时用 `port/scripts/run-vita3k-mac.sh`，见 [`docs/BUILD_ENV.md`](docs/BUILD_ENV.md) 第 7 节。
+在 Vita3K 里运行和计时用 `port/scripts/run-vita3k.sh`，见 [`docs/BUILD_ENV.md`](docs/BUILD_ENV.md) 第 7 节。
 
 ### Windows
 
@@ -73,6 +77,13 @@ python port/tools/optimize_assets.py --skin ref/OurTaikoPlay/Assets/OurTaiko/Def
 # 2. 加载过场的图、3D Don（重跑 optimize_assets 后仍需再跑一次）
 python port/tools/curtain_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics --out build/assets
 python port/tools/don_bake.py
+python port/tools/select_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics --out build/assets
+
+#    按键提示的图标（本项目自绘）
+python port/tools/hint_icons.py --out build/assets
+
+#    标题页的启动画面（取自 port/vita/sce_sys/pic0.png）、贡献者头像和名单（取自上游的 Contributors.json），两者更新后重跑即可
+python port/tools/title_bake.py --font build/assets/fonts/ui.ttf --out build/assets
 
 #    命名牌素材（需要联网；没有它也能构建，主机联网后才会显示命名牌）
 python port/tools/nameplate_fetch.py --out build/assets/plate
@@ -85,7 +96,7 @@ cmake --build build/vita
 # 配置时会用 Python 打包图片；默认的 Python 没有 Pillow 时加 -DPython3_EXECUTABLE=<python.exe>
 ```
 
-主机回归（不依赖 Vita）：`powershell -ExecutionPolicy Bypass -File port/tools/preview.ps1 -Out <输出目录> -Songs <Songs 目录>`，
+主机回归（不依赖 Vita）：Linux / macOS 用 `port/scripts/preview.sh [输出目录] [Songs 目录]`，单元测试用 `port/scripts/test.sh [测试名…]`；Windows 用 `powershell -ExecutionPolicy Bypass -File port/tools/preview.ps1 -Out <输出目录> -Songs <Songs 目录>`，
 会把 Entry / Select / Play / Ending / Result 截成 960×544 PNG，并跑 AUTO 全曲校验
 （当前基准：`good=456 ok=0 bad=0 rolls=87 max_combo=456 score=1002780`，`Result -> wheel OK`）。
 
@@ -95,12 +106,13 @@ cmake --build build/vita
 - 段位道场：本地段位放在 `songs/Dan/*.otdan.json`；段位成绩上传还没有用真实账号验证过。
 - 不播放背景影片（已决定不做）。成绩上传和投票还没有用真实账号验证过。
 - 登录用账号密码，还没有用真实账号验证过。密码只发给账号中心，不保存在主机上。
-- 设置里没有：界面语言、皮肤包、轨道不透明度、自动偏移、响度均衡、输出设备。
+- 界面支持简体中文、English、日本語，跟随主机语言，可在「画面」页更改；译文见 `port/app/i18n`。演奏和结算里的日文美术字与原版一样不翻译。
+- 设置里没有：皮肤包、轨道不透明度、自动偏移、响度均衡、输出设备。
 - 反馈问题时请附上真机的 `ux0:data/ourtaiko/log.txt`（上一次运行的是 `log_old.txt`）。
 
 ## 致谢
 
-- [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（GPL-3.0）：原始游戏、解析器、素材与设计。
+- [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（GPL-3.0）：原始游戏、解析器、素材与设计；本移植的应用图标、LiveArea 与启动画面也用它的图标绘制。
 - [TJAParser](https://github.com/MajdataPlay/TJAParser) / MajdataPlay、YataiDON 等原项目作者。
 - VitaSDK、vita2d、stb、vorbis 等开源依赖。
 

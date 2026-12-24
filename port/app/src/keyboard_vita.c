@@ -50,22 +50,23 @@ static void to_utf8(const uint16_t* s, char* out) {
   *out = 0;
 }
 
+int keyboard_init(void) {
+  SceAppUtilInitParam init;
+  SceAppUtilBootParam boot;
+  SceCommonDialogConfigParam config;
+  int language = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+  memset(&init, 0, sizeof init);
+  memset(&boot, 0, sizeof boot);
+  sceAppUtilInit(&init, &boot);
+  sceCommonDialogConfigParamInit(&config);
+  sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &language);
+  config.language = (SceSystemParamLang)language;
+  sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, (int*)&config.enterButtonAssign);
+  sceCommonDialogSetConfigParam(&config);
+  return language;
+}
+
 int keyboard_open(const char* title, const char* text, KeyboardKind kind) {
-  static int configured;
-  if (!configured) {
-    // The dialogs take the console's language and its enter button.
-    SceAppUtilInitParam init;
-    SceAppUtilBootParam boot;
-    SceCommonDialogConfigParam config;
-    memset(&init, 0, sizeof init);
-    memset(&boot, 0, sizeof boot);
-    sceAppUtilInit(&init, &boot);
-    sceCommonDialogConfigParamInit(&config);
-    sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, (int*)&config.language);
-    sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, (int*)&config.enterButtonAssign);
-    sceCommonDialogSetConfigParam(&config);
-    configured = 1;
-  }
   SceImeDialogParam param;
   sceImeDialogParamInit(&param);
   to_utf16(title, g_title, SCE_IME_DIALOG_MAX_TITLE_LENGTH);

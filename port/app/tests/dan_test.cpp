@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../src/dan.h"
+#include "../src/lang.h"
 #include "../src/net.h"
 
 static int checks, failures;
@@ -415,6 +416,45 @@ static void menus() {
   CHECK(y == 0 && alpha == 1);
 }
 
+// DanCourse.Title(language), DanCourseResolver: a course is called, and what is wrong with it said, in the language it is
+// read in; its songs are found by what their charts call them.
+static void languages() {
+  const char* const TITLES[LANGUAGES] = {"10th Dan", "十段", "10th Dan"};  // none in Chinese: English comes next
+  const char* const MISSING[LANGUAGES] = {"Song not found: Nowhere", "曲が見つかりません: Nowhere", "找不到歌曲：Nowhere"};
+  const char* const NO_CHART[LANGUAGES] = {"No Hard chart: Named", "むずかしいの譜面がありません: Named", "没有困难谱面：Named"};
+  const char* const GAUGE[LANGUAGES] = {"90% or more", "90 ％以上", "90 ％以上"}, *const LESS[LANGUAGES] = {"under 5", "5 未満", "少于 5"};
+  const char* const BOARDS[LANGUAGES] = {"Local", "ローカル", "本地"};
+  mkdir((root + "/named").c_str(), 0755);
+  const std::string chart = "TITLE:Named\nTITLEEN:An English name\nTITLEJA:日本語の名前\nBPM:120\nCOURSE:Oni\nLEVEL:10\n#START\n1111,\n#END\n";
+  write(root + "/named/a.tja", chart);
+  static OtpvFolder folders[OTPV_MAX_FOLDERS];
+  int folder_count;
+  std::vector<OtpvSongEntry> before = songs;
+  songs.assign(100, OtpvSongEntry());
+  songs.resize((size_t)songlib_scan((root + "/named").c_str(), songs.data(), 100, folders, &folder_count));
+  for (int lang = 0; lang < LANGUAGES; ++lang) {
+    lang_set((Lang)lang);
+    songlib_name_songs(songs.data(), (int)songs.size());
+    const DanCourse found = one(course(some(1, "{\"course\":\"Oni\"}", ",\"title\":\"Named\"")));
+    CHECK(!found.error[0] && !strcmp(found.title, TITLES[lang]));
+    CHECK(!strcmp(one(course(some(1, "{\"course\":\"Oni\"}", ",\"title\":\"Nowhere\""))).error, MISSING[lang]));
+    CHECK(!strcmp(one(course(some(1, "{\"sha256\":\"" + sha256(chart) + "\",\"course\":\"Hard\"}", ",\"title\":\"Named\""))).error, NO_CHART[lang]));
+    char text[64];
+    DanExam e = exam(DAN_GAUGE, 0);
+    e.course.red = 90;
+    dan_caption(&e, 90, text, sizeof text);
+    CHECK(!strcmp(text, GAUGE[lang]));
+    e = exam(DAN_BAD, 1);
+    dan_caption(&e, 5, text, sizeof text);
+    CHECK(!strcmp(text, LESS[lang]));
+    CHECK(!strcmp(dan_page_title(0), BOARDS[lang]) && !strcmp(dan_page_title(1), "Fanmade"));
+    CHECK(!strcmp(dan_rank_name(11), "初段"));
+  }
+  lang_set(LANG_ZH);
+  songlib_free_search(songs.data(), (int)songs.size());
+  songs = before;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   root = argv[1];
@@ -442,6 +482,8 @@ int main(int argc, char** argv) {
   runs();
   records();
   menus();
+  languages();
+  songlib_free_search(songs.data(), (int)songs.size());
   printf("%d checks, %d failed\n", checks, failures);
   return failures != 0;
 }
