@@ -68,6 +68,7 @@ add_executable(${PROJECT_NAME}
   src/practice.c
   src/pause_menu.c
   src/about.c
+  src/hints.c
   src/title.c
   src/skin.c
   src/pack.c
@@ -87,11 +88,16 @@ add_executable(${PROJECT_NAME}
   src/text.c
   src/search.c
   src/settings.c
+  src/keyscheme.c
+  src/stick.c
   src/settings_overlay.c
+  src/pad_diagram.c
   src/prompts.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c
+  src/touch_panel.c
+  src/touch_vita.c
   src/bench_vita.c
   src/songlib.cpp
   src/charset.cpp
@@ -184,6 +190,7 @@ endif()
 # Packed OurTaikoPlay select-screen sheets (same layout as the reference OurTaikoPlayV port).
 # They live under data/skin/select_nijiiro because the select renderer resolves them through skin_get().
 file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/select_nijiiro" DESTINATION "${STAGE_DIR}/data/skin")
+file(COPY "${CMAKE_CURRENT_SOURCE_DIR}/assets/pad" DESTINATION "${STAGE_DIR}/data/skin")  # pad_diagram.py's
 # The pictures go into the package as one file (src/pack.h). Needs Pillow, as the asset scripts do.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(OTPV_PACK "${CMAKE_CURRENT_BINARY_DIR}/pictures.pak")
@@ -239,6 +246,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME ${VITA_APPNAME}
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/icon0.png sce_sys/icon0.png
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/pic0.png sce_sys/pic0.png
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/../vita/sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml

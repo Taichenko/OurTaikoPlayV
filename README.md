@@ -1,4 +1,7 @@
-# OurTaikoPlayV
+<div align="center">
+  <img src="docs/icon.png" width="128" alt="OurTaikoPlayV">
+  <h1>OurTaikoPlayV</h1>
+</div>
 
 把 PC 版 [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（Unity / C#）移植到 **PS Vita 1000**
 的原生重写工程：用 C / C++ 重写平台层与渲染器，直接复用原版的 TJA 谱面解析、素材（皮肤图片、
@@ -20,8 +23,9 @@
 - **舞台与 HUD**：`.otanim`（`otanim.c`）子帧插值、Header / Scene / Clear / Footer / Crowd /
   Renda / Dancers 等阶段动画；演奏页各视图基本按上游 prefab / 动画曲线逐项复刻。
 - **在线曲库**：列出、试听、下载并演奏 net.ourtaiko.org 的谱面；下载过的可以离线玩。
-- **设置**：按键绑定、偏移与自定义判定、触屏鼓、分组音量、21 组音色、默认演奏选项等，结构与文字按上游的设置面板。
-- **输入 / 音频**：Vita 按键与触摸、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
+- **设置**：按键绑定、操作类型（官方 PS Vita 版的 A 至 F，加上默认的类型 G：按键同 B，摇杆同 D）、偏移与自定义判定、触屏鼓、分组音量、21 组音色、默认演奏选项等，结构与文字按上游的设置面板。
+- **输入 / 音频**：Vita 按键、摇杆（演奏时每推一次算一击）与触摸（演奏界面默认显示触屏鼓：鼓面内为咚、其余各处为咔，左右以屏幕中线分；
+  可在设置里关闭、移到左右两角或调整大小）、OGG（vorbisfile）播放与时钟同步、`don`/`ka` 等音效。
 
 详细逐轮保真记录（含上游源码依据、对比截图、测试结果与 VPK 快照）见
 [`docs/pc28/README.md`](docs/pc28/README.md)，当前任务清单见
@@ -33,7 +37,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`title_bake.py`（标题页的贡献者头像与名单）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`hint_icons.py`（自绘 PSV 按键图标）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`title_bake.py`（标题页的贡献者头像与名单）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`make_livearea.py` / `check_livearea.py`（由上游图标画出应用图标、LiveArea 与启动画面，以及检查它们能否在真机安装）、`pad_diagram.py`（操作类型页的主机示意图，结果随源码提交，改了再跑）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
@@ -73,6 +77,10 @@ python port/tools/optimize_assets.py --skin ref/OurTaikoPlay/Assets/OurTaiko/Def
 # 2. 加载过场的图、3D Don（重跑 optimize_assets 后仍需再跑一次）
 python port/tools/curtain_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics --out build/assets
 python port/tools/don_bake.py
+python port/tools/select_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics --out build/assets
+
+#    按键提示的图标（本项目自绘）
+python port/tools/hint_icons.py --out build/assets
 
 #    标题页的贡献者头像和名单（读上游的 Contributors.json，名单更新后重跑即可）
 python port/tools/title_bake.py --font build/assets/fonts/ui.ttf --out build/assets
@@ -103,7 +111,7 @@ cmake --build build/vita
 
 ## 致谢
 
-- [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（GPL-3.0）：原始游戏、解析器、素材与设计。
+- [OurTaikoPlay](https://github.com/OurTaiko/OurTaikoPlay)（GPL-3.0）：原始游戏、解析器、素材与设计；本移植的应用图标、LiveArea 与启动画面也用它的图标绘制。
 - [TJAParser](https://github.com/MajdataPlay/TJAParser) / MajdataPlay、YataiDON 等原项目作者。
 - VitaSDK、vita2d、stb、vorbis 等开源依赖。
 

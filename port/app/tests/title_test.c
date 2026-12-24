@@ -110,10 +110,10 @@ static void go(double ms) {
 
 static pthread_t s_first;
 static int s_elsewhere;
-static volatile int s_hold;
+static int s_hold;
 static void also(void) {
   s_elsewhere = !pthread_equal(s_first, pthread_self());
-  while (s_hold) usleep(1000);
+  while (__atomic_load_n(&s_hold, __ATOMIC_ACQUIRE)) usleep(1000);
 }
 
 static void open_page(void) {
@@ -192,12 +192,12 @@ static void whole(void) {
   want("once they have answered it goes on", g.cover == 1 && g.title.ms < 10040, 1);
 
   // Songs that take their time.
-  s_hold = 1;
+  __atomic_store_n(&s_hold, 1, __ATOMIC_RELEASE);
   open_page();
   go(20000);
   want("the songs are waited for", g.screen == OTPV_SCREEN_TITLE && !g.cover && title_page_alpha(2, g.title.ms) == 1, 1);
   want("and that is told", !strncmp(g.title.progress, "正在读取本地谱面…", strlen("正在读取本地谱面…")), 1);
-  s_hold = 0;
+  __atomic_store_n(&s_hold, 0, __ATOMIC_RELEASE);
   go(1e6);
   want("then it goes on", g.cover == 1 && g.song_count == songs, 1);
 

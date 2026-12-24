@@ -7,6 +7,7 @@
 #include "don3d.h"
 #include "draw.h"
 #include "game.h"
+#include "hints.h"
 #include "pictures.h"
 #include "ui_font.h"
 
@@ -358,7 +359,7 @@ static void draw_form(const LoginPanel* p, float a) {
     }
     const char* text = i == LOGIN_FIELD_NAME ? p->name : p->password;
     label(RIGHT_X + 30, top + 12, 24, 560, muted, NAMES[i]);
-    if (!text[0]) label(RIGHT_X + 30, top + 50, 32, 560, muted, "按 咚 输入");
+    if (!text[0]) label(RIGHT_X + 30, top + 50, 32, 560, muted, "按 ○ 输入");
     else if (i == LOGIN_FIELD_NAME) label(RIGHT_X + 30, top + 48, 34, 560, ink, text);
     else {
       int n = 0;
@@ -402,7 +403,7 @@ void login_draw(const LoginPanel* p) {
     label(RIGHT_X, 282, 26, RIGHT_W, muted, "账号密码登录");
     centred(478, 30, ink, "正在向账号中心发起请求…");
     choice(RIGHT_X, 836, RIGHT_W, 64, 0, a);
-    centred(846, 28, ink, "咔：取消");
+    hint_text(HINT_CROSS, RIGHT_X + RIGHT_W * 0.5f, 868, 28, ink, 0, "取消");
     return;
   } else {
     label(RIGHT_X, 282, 26, RIGHT_W, muted, "登录其他账号");
@@ -410,5 +411,6 @@ void login_draw(const LoginPanel* p) {
     if (p->message[0])
       panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, LIST_TOP + 356, 26, RIGHT_W, with_alpha(GLASS_WARN, a), 0, p->message);
   }
-  sel_text_fit(960, 856 + 26 * 0.8f, 26, 1228, muted, 0, "咔：切换      咚：确认");
+  static const Hint KEYS[] = {{HINT_DPAD, HINT_NONE, "切换"}, {HINT_CIRCLE, HINT_NONE, "确认"}, {HINT_CROSS, HINT_NONE, "关闭"}};
+  hints_line(KEYS, p->stage == LOGIN_ASK_SAVE ? 2 : 3, 960, 876, ink, 1);
 }

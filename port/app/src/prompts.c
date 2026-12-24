@@ -5,7 +5,7 @@
 #include <string.h>
 
 #include "draw.h"
-#include "game.h"
+#include "hints.h"
 #include "text.h"
 
 // ---------------------------------------------------------------- ChartRatingPrompt
@@ -52,4 +52,7 @@ void rating_draw(const RatingPrompt* p) {
     sel_text_fit(x, 727, 44, 260, OTPV_RGB(26, 20, 41), 0, LABELS[i]);
     if (i == p->focus) sel_nineslice("multi/focus.png", x - 167, 438, 334, 364, 44, 120, 120, WHITE);
   }
+  static const Hint KEYS[] = {{HINT_LEFT_RIGHT, HINT_NONE, "选择"}, {HINT_CIRCLE, HINT_NONE, "确定"}, {HINT_CROSS, HINT_NONE, "取消"}};
+  sel_nineslice("multi/plate.png", 670, 864, 580, 72, 32, 96, 96, OTPV_RGB(255, 250, 232));
+  hints_line(KEYS, 3, 960, 900, OTPV_RGB(44, 37, 31), 1);
 }
