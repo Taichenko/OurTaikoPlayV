@@ -298,6 +298,7 @@ int main(int argc, char** argv) {
   EXPECT(game.overlay.row == SCHEME_CUSTOM);
   settings_set_key(&game.settings, KEY_LEFT_DON, OTPV_BTN_DOWN | OTPV_BTN_LS_DOWN | OTPV_BTN_SELECT);
   settings_set_key(&game.settings, KEY_RIGHT_KA, OTPV_BTN_R | OTPV_BTN_TRI | OTPV_BTN_RS_UP | OTPV_BTN_START);
+  settings_set_key(&game.settings, KEY_RESTART, OTPV_BTN_RS_LEFT);  // which D to G need
   run(30);
   shot("settings_scheme_custom.png");
   while (game.overlay.row) press(OTPV_BTN_UP);
@@ -311,7 +312,9 @@ int main(int argc, char** argv) {
     shot(SCHEME_SHOTS[i]);
     press(OTPV_BTN_DOWN);
   }
-  EXPECT(keyscheme_of(game.settings.keys) == SCHEME_D);
+  EXPECT(keyscheme_of(game.settings.keys) == SCHEME_D && !game.settings.keys[KEY_RESTART]);
+  run(30);
+  shot("settings_scheme_own.png");  // on one's own again
   // The keycaps: D's stick whole, one's own of many kinds, and more than there is room for in a line.
   press(OTPV_BTN_CROSS);
   press(OTPV_BTN_UP);

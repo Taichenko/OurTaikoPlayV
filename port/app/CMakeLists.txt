@@ -122,7 +122,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
-# For runs nobody plays (port/scripts/run-vita3k-mac.sh): presses, touches and pictures by a script.
+# For runs nobody plays (port/scripts/run-vita3k.sh): presses, touches and pictures by a script.
 option(OTPV_BENCH "Follow ux0:data/ourtaiko/bench.txt" OFF)
 if(OTPV_BENCH)
   target_compile_definitions(${PROJECT_NAME} PRIVATE OTPV_BENCH)
