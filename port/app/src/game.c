@@ -966,7 +966,7 @@ static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
 
 static void drum_feedback(OtpvGame* g, int is_ka, int is_right) {
   // DrumFlash.anim: the overlay is enabled for 0.12 s from its own hit, then off. The lane drum
-  // itself never scales (it is the bottom touch DrumPad that squeezes, and that is not drawn here).
+  // itself never scales (it is the bottom touch DrumPad that squeezes, and only for a finger).
   if (is_ka) {
     if (is_right) g->flash_r_ka = 0.12f; else g->flash_l_ka = 0.12f;
     if (g->opt_neiro >= 0) emit(g, OTPV_ACT_SFX_KA, NULL, 0, NULL, 0, 0, 0, 0);
@@ -2973,9 +2973,12 @@ static void pause_play(OtpvGame* g) {
   show_pause_values(g);
 }
 
+// Faces are bits of KEY_LEFT_DON to KEY_RIGHT_KA; where it is known which was struck first, that one stands above them.
+#define STRUCK_FIRST(face) (((face) + 1) << 4)
+
 // InputManager.DrumDelay: the faces struck now, or as long ago as the settings have them wait.
 static int drum_presses(OtpvGame* g, uint32_t pressed) {
-  int faces = g->pad_faces;
+  int faces = g->pad_faces;  // with the finger that came first, STRUCK_FIRST
   g->pad_faces = 0;
   for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i)
     if (pressed & (uint32_t)g->settings.keys[i]) faces |= 1 << i;
@@ -2990,13 +2993,20 @@ static int drum_presses(OtpvGame* g, uint32_t pressed) {
   return faces;
 }
 
+// DrumPad.enabled: not once the play is paused, over or being left (PlayScene.DisableDrumPads).
+static int drum_pad_enabled(const OtpvGame* g) {
+  return g->screen == OTPV_SCREEN_PLAY && g->settings.drum_pad && !g->paused && !g->ending_active && g->cover != 1;
+}
+
 // DrumPad.TryHit: wherever a finger comes down on the play screen, but on its button.
 int game_touch_drum(OtpvGame* g, int x, int y) {
-  if (g->screen != OTPV_SCREEN_PLAY || !g->settings.drum_pad || g->paused || !g->song_running || g->ending_active || g->cover) return 0;
+  if (!drum_pad_enabled(g)) return 0;
   if ((x - 60) * (x - 60) + (y - 36) * (y - 36) < 36 * 36) return 0;
   const int face = settings_drum_pad_zone(g->settings.drum_pad_sides, g->settings.drum_pad_size, x, y);
-  g->pad_faces |= 1 << face;
   g->pad_at_ms[g->settings.drum_pad_sides && (face == KEY_RIGHT_DON || face == KEY_RIGHT_KA)] = g->real_ms;
+  if (!g->song_running) return 1;  // behind the curtain, and between a course's songs, it only squeezes
+  if (!g->pad_faces) g->pad_faces = STRUCK_FIRST(face);
+  g->pad_faces |= 1 << face;
   return 1;
 }
 
@@ -3191,15 +3201,14 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   // PlayerLane.HitFirstDrumPress: a frame judges one press, later ones in it are dropped.
   const int faces = drum_presses(g, pressed);
   if (faces && !g->auto_play && !(g->dan_mode && !dan_accepts_hits(g))) {
-    // The exception is the other colour when the first left a Kadon waiting for it.
-    const int don_l = 1 << KEY_LEFT_DON, ka_l = 1 << KEY_LEFT_KA, dons = don_l | 1 << KEY_RIGHT_DON;
-    if (faces & ~dons) {
-      handle_drum_hit(g, 1, !(faces & ka_l));
-      if ((faces & dons) && kadon_waits(g, g->kadon_waiting) && g->kadon_first_ka)
-        handle_drum_hit(g, 0, !(faces & don_l));
-    } else {
-      handle_drum_hit(g, 0, !(faces & don_l));
-    }
+    // The exception is the other colour when the first left a Kadon waiting for it. Buttons of one frame
+    // come in no order: ka before don, left before right.
+    const int left[2] = {1 << KEY_LEFT_DON, 1 << KEY_LEFT_KA}, right[2] = {1 << KEY_RIGHT_DON, 1 << KEY_RIGHT_KA};
+    const int first = (faces >> 4) - 1;
+    const int ka = first >= 0 ? first >= KEY_LEFT_KA : (faces & (left[1] | right[1])) != 0;
+    handle_drum_hit(g, ka, first >= 0 ? first == KEY_RIGHT_DON || first == KEY_RIGHT_KA : !(faces & left[ka]));
+    if ((faces & (left[!ka] | right[!ka])) && kadon_waits(g, g->kadon_waiting) && g->kadon_first_ka == ka)
+      handle_drum_hit(g, !ka, !(faces & left[!ka]));
   }
   show_play_visuals(g);
   if (g->dan_mode) {
@@ -5525,8 +5534,8 @@ void render_play(const OtpvGame* g) {
   }
   {
     // NoteLane.prefab "Drum": a static 276x304 picture at (262, LaneTop-18), pivot top-left. It
-    // never scales -- DrumSqueeze belongs to the bottom touch DrumPad, which this screen has none
-    // of. The don/ka overlays are LaneViews.drumFlashes: each plays DrumFlash.anim (enabled for
+    // never scales -- DrumSqueeze belongs to the bottom touch DrumPad, which is drawn
+    // over it. The don/ka overlays are LaneViews.drumFlashes: each plays DrumFlash.anim (enabled for
     // 0.12 s) from its own hit; the right pair is the left's mirrored.
     const float dx = 262.0f, dy = LANE_TOP_D - 18.0f, dw = 276.0f, dh = 304.0f;
     dtex_r("game/lane/drum.png", dx, dy, dw, dh);
@@ -5772,19 +5781,20 @@ void render_play(const OtpvGame* g) {
   lyrics_draw(g->lyrics, (g->song_ms + g->played.audio_offset_ms * g->song_rate - g->chart.offset_ms) / 1000.0);
   draw_kusudama(g);
 
-  // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
-  if (g->intro_curtain) curtain_draw(g->intro_curtain_t, 1);
+  if (g->ending_active) draw_ending(g);  // in the lane, under the HUD
+  if (g->dan_mode) dan_draw_ending_text(g);
 
-  if (g->settings.drum_pad) {  // TouchDrum, over the HUD
+  if (g->settings.drum_pad) {  // TouchDrum, over the HUD; one that is disabled stays in sight, at rest
     float scale[2];
     for (int i = 0; i < 2; ++i) {  // DrumSqueeze.anim
-      const float t = (float)((g->real_ms - g->pad_at_ms[i]) / 70.0);
+      const float t = drum_pad_enabled(g) ? (float)((g->real_ms - g->pad_at_ms[i]) / 70.0) : 2;
       scale[i] = t < 0 || t >= 2 ? 1.0f : 0.95f + 0.05f * fabsf(1.0f - t);
     }
     settings_draw_drum_pad(g->settings.drum_pad_sides, g->settings.drum_pad_size, scale[0], scale[1]);
   }
-  if (g->ending_active) draw_ending(g);
-  if (g->dan_mode) dan_draw_ending_text(g);
+
+  // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
+  if (g->intro_curtain) curtain_draw(g->intro_curtain_t, 1);
 
   draw_fps(g);
 

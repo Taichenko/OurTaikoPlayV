@@ -1,4 +1,3 @@
-#include <psp2/touch.h>
 #include <psp2/ctrl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
@@ -24,6 +23,8 @@
 #include "stage.h"
 #include "text.h"
 #include "threads_vita.h"
+#include "touch_panel.h"
+#include "touch_vita.h"
 #include "ui_font.h"
 #include "don3d.h"
 
@@ -156,36 +157,11 @@ static void start_online(void) {
   if (!online_start(DATA_ROOT, "app0:/data/plate", "app0:/data/cacert.pem", secret)) log_line("online: the network library did not start");
 }
 
-// The front panel's first finger. It reports 1920x1080; the design canvas sits 2 screen px lower.
-static void read_touch(void) {
-  static int down, id, x, y;
-  static uint32_t held;  // the fingers on the panel, each a bit of its number, whether or not it is followed
-  static uint32_t drums; // those of them the touch drum took
-  SceTouchData touch;
-  if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &touch, 1) <= 0) return;
-  uint32_t now = 0;
-  for (int i = 0; i < (int)touch.reportNum; ++i) {
-    const uint32_t bit = 1u << (touch.report[i].id & 31);
-    now |= bit;
-    if (!(held & bit) && game_touch_drum(&g_game, touch.report[i].x, touch.report[i].y - 4)) drums |= bit;
-  }
-  held = now;
-  drums &= now;
-  const SceTouchReport* finger = NULL;
-  for (int i = 0; i < (int)touch.reportNum && !finger; ++i)
-    if (down ? touch.report[i].id == id : !(drums & 1u << (touch.report[i].id & 31))) finger = &touch.report[i];
-  if (!finger) {
-    if (down) game_pointer(&g_game, OTPV_POINTER_UP, x, y);
-    down = 0;
-    return;
-  }
-  const int moved = down && (finger->x != x || finger->y - 4 != y);
-  id = finger->id;
-  x = finger->x;
-  y = finger->y - 4;
-  if (!down) game_pointer(&g_game, OTPV_POINTER_DOWN, x, y);
-  else if (moved) game_pointer(&g_game, OTPV_POINTER_MOVE, x, y);
-  down = 1;
+// The front panel's fingers since the last frame. While the keyboard is up, or as it goes, they are not the game's.
+static void read_touch(int ours) {
+  static TouchPanel panel;
+  TouchSample samples[TOUCH_TAKEN];
+  touch_panel_read(&panel, &g_game, samples, touch_take(samples), ours);
 }
 
 int main(void) {
@@ -203,7 +179,7 @@ int main(void) {
            scePowerGetGpuClockFrequency(), scePowerGetGpuXbarClockFrequency());
 
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-  sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
+  touch_start();
   skin_set_root("app0:/data/skin");
   expect_screen(OTPV_SCREEN_ENTRY);
   gfx_vita_init();
@@ -276,11 +252,12 @@ int main(void) {
 
     // While the keyboard is up its buttons and touches are not the game's.
     const char* typed;
+    const int typing = keyboard_up();
     if (keyboard_poll(&typed)) {
       game_typed(&g_game, typed);
       keyboard_forget();
     }
-    else if (!keyboard_up()) read_touch();
+    read_touch(!typing && !keyboard_up());
     if (keyboard_up()) edge = 0;
     edge |= bench_input(&g_game, &prev_btn);
 

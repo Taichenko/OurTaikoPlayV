@@ -21,7 +21,7 @@ static const struct {
     NAMED("judge_ok_ms", judge_ms[1], 1, 300, 75),
     NAMED("judge_bad_ms", judge_ms[2], 1, 300, 108),
     FIELD(input_delay_ms, 0, 100, 0),
-    FIELD(drum_pad, 0, 1, 0),
+    FIELD(drum_pad, 0, 1, 1),
     FIELD(drum_pad_sides, 0, 1, 0),
     FIELD(drum_pad_size, 50, 150, 100),
     FIELD(fps_counter, 0, 1, 1),

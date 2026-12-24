@@ -124,6 +124,21 @@ static int practise(void) {
   press(OTPV_BTN_CIRCLE);
   run(45);
   if (!until(OTPV_SCREEN_PLAY) || !game.practice_mode || !game.paused || game.song_ms > left || game.song_ms < left - 5000) return 0;
+  // By hand, on the touch drum: both thumbs, the right one after the left, in either layout.
+  game.auto_play = 0;
+  press(OTPV_BTN_START);
+  run(60 * 4);
+  if (game.paused) return 0;
+  if (!game_touch_drum(&game, 860, 980)) return 0;
+  run(4);
+  if (!(game.flash_l_don > 0)) return 0;
+  shot("play_drum_hit.png");
+  game.settings.drum_pad_sides = 1;
+  if (!game_touch_drum(&game, 1300, 700)) return 0;
+  run(4);
+  if (!(game.flash_r_ka > 0)) return 0;
+  shot("play_drum_sides_hit.png");
+  game.settings.drum_pad_sides = 0;
   return 1;
 }
 
@@ -467,6 +482,8 @@ int main(int argc, char** argv) {
     for (int f=0; f<120 && game.screen == OTPV_SCREEN_LOADING; ++f)
       game_update(&game, 1.f/60, 0, 0, 0);
   }
+  for (int i = 0; i < 60 && game.intro_curtain && game.intro_curtain_t < 0.25f; ++i) press(0);
+  shot("curtain_open.png");
   for (int i = 0; i < 1400; ++i) {
     game_update(&game, 1.0f / 60.0f, 0.0, 0, 0);
     if (game.song_ms >= 20500.0 && game.gogo_active) break;
@@ -485,6 +502,16 @@ int main(int argc, char** argv) {
   }
   snprintf(path, sizeof path, "%s/play.png", out_dir);
   save_frame(&game, path);
+  static const struct { int sides, size; const char* name; } DRUMS[] = {
+      {0, 50, "play_drum_50.png"}, {0, 150, "play_drum_150.png"}, {1, 50, "play_drum_sides_50.png"},
+      {1, 100, "play_drum_sides.png"}, {1, 150, "play_drum_sides_150.png"}};
+  for (int i = 0; i < (int)(sizeof DRUMS / sizeof *DRUMS); ++i) {
+    game.settings.drum_pad_sides = DRUMS[i].sides;
+    game.settings.drum_pad_size = DRUMS[i].size;
+    shot(DRUMS[i].name);
+  }
+  game.settings.drum_pad_sides = 0;
+  game.settings.drum_pad_size = 100;
 
   // 4) Result screen (run to song end), grabbing Ending clip frames on the way
   {
