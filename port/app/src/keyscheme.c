@@ -1,5 +1,7 @@
 #include "keyscheme.h"
 
+#include <string.h>
+
 #include "game.h"
 
 // The left hand has the pad, its stick and L, the right hand ○×△□, its stick and R; so a scheme is the ones that
@@ -32,7 +34,7 @@ static const struct {
 
 const char* keyscheme_name(int scheme) { return scheme >= 0 && scheme < SCHEMES ? ALL[scheme].name : "自定义"; }
 const char* keyscheme_text(int scheme) {
-  return scheme >= 0 && scheme < SCHEMES ? ALL[scheme].text : "在「按键」中自行绑定的按键。";
+  return scheme >= 0 && scheme < SCHEMES ? ALL[scheme].text : "在「按键」中自行绑定的按键，连同暂停和重新开始。";
 }
 
 int keyscheme_buttons(int scheme, int face) {
@@ -55,7 +57,46 @@ int keyscheme_of(const int keys[KEYS]) {
   return SCHEME_CUSTOM;
 }
 
+static int faces_of(const int keys[KEYS]) { return keys[KEY_LEFT_DON] | keys[KEY_RIGHT_DON] | keys[KEY_LEFT_KA] | keys[KEY_RIGHT_KA]; }
+
+int keyscheme_has_own(const OtpvSettings* s) { return keyscheme_of(s->keys) == SCHEME_CUSTOM || faces_of(s->own_keys); }
+
+void keyscheme_keep(OtpvSettings* s) {
+  if (keyscheme_of(s->keys) == SCHEME_CUSTOM) memcpy(s->own_keys, s->keys, sizeof s->own_keys);
+  else if (keyscheme_of(s->own_keys) != SCHEME_CUSTOM) memset(s->own_keys, 0, 4 * sizeof s->own_keys[0]);  // a scheme's are nobody's own
+}
+
+void keyscheme_bind(OtpvSettings* s, int key, int buttons) {
+  int* const own = s->own_keys;
+  settings_set_key(s, key, buttons);
+  if (key <= KEY_RIGHT_KA) {
+    memset(own, 0, 4 * sizeof own[0]);  // also when it makes a scheme of them: then there are none of one's own
+  } else {
+    own[KEY_PAUSE] &= ~buttons;
+    own[KEY_RESTART] &= ~buttons;
+    own[key] = buttons & ~faces_of(own);
+  }
+  keyscheme_keep(s);
+}
+
+int keyscheme_takes(const OtpvSettings* s, int scheme, int key) {
+  if (scheme < 0 || scheme >= SCHEMES) return 0;
+  int faces = 0;
+  for (int face = KEY_LEFT_DON; face <= KEY_RIGHT_KA; ++face) faces |= keyscheme_buttons(scheme, face);
+  return (s->keys[key] | s->own_keys[key]) & faces;
+}
+
 void keyscheme_apply(OtpvSettings* s, int scheme) {
-  if (scheme < 0 || scheme >= SCHEMES) return;
-  for (int face = KEY_LEFT_DON; face <= KEY_RIGHT_KA; ++face) settings_set_key(s, face, keyscheme_buttons(scheme, face));
+  if (scheme < 0 || scheme > SCHEMES || (scheme == SCHEME_CUSTOM && !faces_of(s->own_keys))) return;
+  keyscheme_keep(s);
+  if (scheme == SCHEME_CUSTOM) {
+    memcpy(s->keys, s->own_keys, sizeof s->keys);
+    return;
+  }
+  // What a scheme before took from these two comes back, unless the other one has got it since.
+  const int pause = s->keys[KEY_PAUSE] | (s->own_keys[KEY_PAUSE] & ~s->keys[KEY_RESTART]);
+  const int restart = s->keys[KEY_RESTART] | (s->own_keys[KEY_RESTART] & ~s->keys[KEY_PAUSE]);
+  for (int face = KEY_LEFT_DON; face <= KEY_RIGHT_KA; ++face) s->keys[face] = keyscheme_buttons(scheme, face);
+  s->keys[KEY_PAUSE] = pause & ~faces_of(s->keys);
+  s->keys[KEY_RESTART] = restart & ~faces_of(s->keys);
 }
