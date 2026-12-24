@@ -19,8 +19,17 @@ const char* keyscheme_text(int scheme);
 int keyscheme_buttons(int scheme, int face);
 // The scheme these keys are; SCHEME_CUSTOM when they are none of them. 暂停 and 重新开始 have no say in it.
 int keyscheme_of(const int keys[KEYS]);
-// Binds the four faces, by settings_set_key: 暂停 and 重新开始 keep what the scheme does not need.
+// Binds the four faces. 暂停 and 重新开始 are what the player last chose for them, but for what the scheme needs.
+// SCHEME_CUSTOM: the player's own six again, if there are any.
 void keyscheme_apply(OtpvSettings* s, int scheme);
+// What of the buttons chosen for KEY_PAUSE or KEY_RESTART this scheme has for the drum.
+int keyscheme_takes(const OtpvSettings* s, int scheme, int key);
+// Whether there are keys of the player's own to use, or in use.
+int keyscheme_has_own(const OtpvSettings* s);
+// OtpvSettings.own_keys as `keys` have them now, to be called when these may have changed.
+void keyscheme_keep(OtpvSettings* s);
+// settings_set_key for a player who changes one key, whose own keys follow.
+void keyscheme_bind(OtpvSettings* s, int key, int buttons);
 
 #ifdef __cplusplus
 }

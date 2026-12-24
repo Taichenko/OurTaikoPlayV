@@ -55,6 +55,13 @@ static const struct {
     PRESSED("key_right_ka", KEY_RIGHT_KA, 0),
     PRESSED("key_pause", KEY_PAUSE, OTPV_BTN_START),
     PRESSED("key_restart", KEY_RESTART, 0),
+#define OWN(name, key, usual) NAMED(name, own_keys[key], 0, OTPV_BTN_ALL, usual)
+    OWN("own_left_don", KEY_LEFT_DON, 0),
+    OWN("own_right_don", KEY_RIGHT_DON, 0),
+    OWN("own_left_ka", KEY_LEFT_KA, 0),
+    OWN("own_right_ka", KEY_RIGHT_KA, 0),
+    OWN("own_pause", KEY_PAUSE, OTPV_BTN_START),
+    OWN("own_restart", KEY_RESTART, 0),
 };
 enum { FIELD_COUNT = sizeof FIELDS / sizeof FIELDS[0] };
 _Static_assert(FIELD_COUNT == sizeof(OtpvSettings) / sizeof(int), "a setting that is not kept");
@@ -63,7 +70,7 @@ static int* field(OtpvSettings* s, int i) { return (int*)((char*)s + FIELDS[i].a
 
 void settings_defaults(OtpvSettings* s) {
   for (int i = 0; i < FIELD_COUNT; ++i) *field(s, i) = FIELDS[i].usual;
-  keyscheme_apply(s, SCHEME_DEFAULT);
+  for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i) s->keys[i] = keyscheme_buttons(SCHEME_DEFAULT, i);
 }
 
 int settings_default_key(int key) {
@@ -105,12 +112,18 @@ static void bring_up_to_date(OtpvSettings* s) {
   s->version = SETTINGS_VERSION;
 }
 
+// A button does one thing: the first that has it.
+static void share_out(int keys[KEYS]) {
+  for (int i = 0, used = 0; i < KEYS; used |= keys[i++]) keys[i] &= ~used;
+}
+
 void settings_load(OtpvSettings* s, const char* path) {
   settings_defaults(s);
   FILE* f = path ? fopen(path, "r") : NULL;
   if (!f) return;
   s->version = 0;
   for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i) s->keys[i] = -1;
+  for (int i = 0; i < KEYS; ++i) s->own_keys[i] = -1;
   char line[128], key[64];
   int value;
   while (fgets(line, sizeof line, f)) {
@@ -123,7 +136,12 @@ void settings_load(OtpvSettings* s, const char* path) {
   bring_up_to_date(s);
   s->hidden_pages &= ~(1 << PAGE_SIDEBAR);  // the way back to the others
   settings_set_judge(s, 1, s->judge_ms[1]);
-  for (int i = 0, used = 0; i < KEYS; used |= s->keys[i++]) s->keys[i] &= ~used;  // a button does one thing
+  share_out(s->keys);
+  int whole = 1;
+  for (int i = 0; i < KEYS; ++i) whole = whole && s->own_keys[i] >= 0;
+  if (!whole) memcpy(s->own_keys, s->keys, sizeof s->own_keys);  // from before they were kept
+  share_out(s->own_keys);
+  keyscheme_keep(s);
 }
 
 int settings_save(const OtpvSettings* s, const char* path) {
