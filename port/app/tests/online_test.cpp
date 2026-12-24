@@ -635,7 +635,7 @@ int main(int argc, char** argv) {
   // four presses the record has, and the play goes up from the result
   CHECK(files_in(dir + "/online/scores", ".json") == 0);
   for (int i = 0; i < 60 * 60 && game.screen == OTPV_SCREEN_PLAY; ++i)
-    press(i == 60 ? OTPV_BTN_L : i == 70 ? OTPV_BTN_LEFT : i == 80 ? OTPV_BTN_CIRCLE : i == 90 ? OTPV_BTN_R : 0);
+    press(i == 60 ? OTPV_BTN_L : i == 70 ? OTPV_BTN_DOWN : i == 80 ? OTPV_BTN_CROSS : i == 90 ? OTPV_BTN_R : 0);
   CHECK(game.screen == OTPV_SCREEN_RESULT && game.input_count == 4 && !game.auto_used);
   CHECK(game.inputs[0].type == 0 && game.inputs[1].type == 1 && game.inputs[2].type == 2 && game.inputs[3].type == 3);
   CHECK(fabs(game.inputs[3].ms - game.inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
