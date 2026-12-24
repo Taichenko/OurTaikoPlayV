@@ -31,4 +31,14 @@
 1 shot play
 1 until 3 9000
 14000ms shot result
+# A swipe turns the page, a tap anywhere leaves.
+1 note xdotool mousemove 700 250 mousedown 1
+100ms note xdotool mousemove 600 250
+100ms note xdotool mousemove 500 255
+100ms note xdotool mouseup 1
+500ms shot result_swipe
+1 note xdotool mousemove 750 250 mousedown 1
+150ms note xdotool mouseup 1
+1 until 1 3000
+700ms shot result_left
 1 quit
