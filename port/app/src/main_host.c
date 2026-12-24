@@ -5,6 +5,7 @@
 
 #include "game.h"
 #include "gfx.h"
+#include "keyscheme.h"
 #include "pictures.h"
 #include "skin.h"
 #include "stage.h"
@@ -124,6 +125,21 @@ static int practise(void) {
   press(OTPV_BTN_CIRCLE);
   run(45);
   if (!until(OTPV_SCREEN_PLAY) || !game.practice_mode || !game.paused || game.song_ms > left || game.song_ms < left - 5000) return 0;
+  // By hand, on the touch drum: both thumbs, the right one after the left, in either layout.
+  game.auto_play = 0;
+  press(OTPV_BTN_START);
+  run(60 * 4);
+  if (game.paused) return 0;
+  if (!game_touch_drum(&game, 860, 980)) return 0;
+  run(4);
+  if (!(game.flash_l_don > 0)) return 0;
+  shot("play_drum_hit.png");
+  game.settings.drum_pad_sides = 1;
+  if (!game_touch_drum(&game, 1300, 700)) return 0;
+  run(4);
+  if (!(game.flash_r_ka > 0)) return 0;
+  shot("play_drum_sides_hit.png");
+  game.settings.drum_pad_sides = 0;
   return 1;
 }
 
@@ -216,6 +232,7 @@ int main(int argc, char** argv) {
   EXPECT(game.overlay.open && game.overlay.zone == ZONE_RAIL);
   shot("settings_rail.png");
   press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_CIRCLE);  // 演奏
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);
   press(OTPV_BTN_DOWN);
@@ -262,7 +279,7 @@ int main(int argc, char** argv) {
     }
     press(OTPV_BTN_CROSS);
   }
-  for (int i = 0; i < 6; ++i) press(OTPV_BTN_UP);
+  for (int i = 0; i < 7; ++i) press(OTPV_BTN_UP);
   press(OTPV_BTN_CIRCLE);  // 按键
   run(30);
   shot("settings_keys.png");
@@ -273,6 +290,36 @@ int main(int argc, char** argv) {
   shot("settings_capture.png");
   press(OTPV_BTN_SELECT);
   EXPECT(game.settings.keys[KEY_LEFT_DON] & OTPV_BTN_SELECT);
+  press(OTPV_BTN_CROSS);
+  press(OTPV_BTN_DOWN);
+  run(30);
+  shot("settings_scheme_rail.png");
+  press(OTPV_BTN_CIRCLE);  // 操作类型, on these keys that are none of them
+  EXPECT(game.overlay.row == SCHEME_CUSTOM);
+  settings_set_key(&game.settings, KEY_LEFT_DON, OTPV_BTN_DOWN | OTPV_BTN_LS_DOWN | OTPV_BTN_SELECT);
+  settings_set_key(&game.settings, KEY_RIGHT_KA, OTPV_BTN_R | OTPV_BTN_TRI | OTPV_BTN_RS_UP | OTPV_BTN_START);
+  run(30);
+  shot("settings_scheme_custom.png");
+  while (game.overlay.row) press(OTPV_BTN_UP);
+  for (int i = 0; i < SCHEMES; ++i) {
+    static const char* const SCHEME_SHOTS[SCHEMES] = {
+        "settings_scheme_a.png", "settings_scheme_b.png", "settings_scheme_c.png", "settings_scheme_d.png",
+        "settings_scheme_e.png", "settings_scheme_f.png", "settings_scheme_g.png"};
+    run(30);
+    if (i == SCHEME_D) press(OTPV_BTN_CIRCLE);  // from here on it is the one in use
+    run(30);
+    shot(SCHEME_SHOTS[i]);
+    press(OTPV_BTN_DOWN);
+  }
+  EXPECT(keyscheme_of(game.settings.keys) == SCHEME_D);
+  // The keycaps: D's stick whole, one's own of many kinds, and more than there is room for in a line.
+  press(OTPV_BTN_CROSS);
+  press(OTPV_BTN_UP);
+  press(OTPV_BTN_CIRCLE);
+  settings_set_key(&game.settings, KEY_RIGHT_DON, OTPV_BTN_SQUARE | OTPV_BTN_LS_LEFT | OTPV_BTN_LS_UP | OTPV_BTN_RS_LEFT | OTPV_BTN_RS_DOWN);
+  settings_set_key(&game.settings, KEY_LEFT_KA, OTPV_BTN_ALL & ~(0xF | 0xFF << 12 | OTPV_BTN_SQUARE | OTPV_BTN_R) | OTPV_BTN_RS_UP | OTPV_BTN_RS_RIGHT | OTPV_BTN_LS_DOWN | OTPV_BTN_LS_RIGHT);
+  run(30);
+  shot("settings_keys_many.png");
   settings_defaults(&game.settings);
   press(OTPV_BTN_CROSS);
   press(OTPV_BTN_CROSS);
@@ -365,6 +412,14 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_LEFT);
   if (game.wheel.focused != first) return 5;
   run(60);
+  press(OTPV_BTN_R);  // it skips from rest
+  run(2);
+  shot("wheel_skip.png");
+  run(20);
+  if (game.wheel.focused == first) return 5;
+  press(OTPV_BTN_L);
+  if (game.wheel.focused != first) return 5;
+  run(60);
   shot("select.png");
 
   // A search from this folder: the dialog, a keyword, its results, and back.
@@ -391,6 +446,11 @@ int main(int argc, char** argv) {
     if (game.search.open || !game.searching || !game.found_count) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 17;
     run(60);
     shot("search_results.png");
+    press(OTPV_BTN_CROSS);  // closes the source; the next one leaves the search
+    run(40);
+    shot("search_sources.png");
+    press(OTPV_BTN_CIRCLE);
+    run(40);
     // A finger drags the wheel a few rows, throws it, and stops it.
     const int from = game.wheel.focused;
     game_pointer(&game, OTPV_POINTER_DOWN, 960, 800);
@@ -440,6 +500,10 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_RIGHT);
   run(4);
   shot("option.png");
+  for (int i = 0; i < 5; ++i) press(OTPV_BTN_DOWN);
+  run(4);
+  shot("option_last.png");
+  for (int i = 0; i < 5; ++i) press(OTPV_BTN_UP);
   press(OTPV_BTN_LEFT);  // back to x1.0
   press(OTPV_BTN_CROSS);
   run(10);
@@ -484,6 +548,8 @@ int main(int argc, char** argv) {
     for (int f=0; f<120 && game.screen == OTPV_SCREEN_LOADING; ++f)
       game_update(&game, 1.f/60, 0, 0, 0);
   }
+  for (int i = 0; i < 60 && game.intro_curtain && game.intro_curtain_t < 0.25f; ++i) press(0);
+  shot("curtain_open.png");
   for (int i = 0; i < 1400; ++i) {
     game_update(&game, 1.0f / 60.0f, 0.0, 0, 0);
     if (game.song_ms >= 20500.0 && game.gogo_active) break;
@@ -502,6 +568,16 @@ int main(int argc, char** argv) {
   }
   snprintf(path, sizeof path, "%s/play.png", out_dir);
   save_frame(&game, path);
+  static const struct { int sides, size; const char* name; } DRUMS[] = {
+      {0, 50, "play_drum_50.png"}, {0, 150, "play_drum_150.png"}, {1, 50, "play_drum_sides_50.png"},
+      {1, 100, "play_drum_sides.png"}, {1, 150, "play_drum_sides_150.png"}};
+  for (int i = 0; i < (int)(sizeof DRUMS / sizeof *DRUMS); ++i) {
+    game.settings.drum_pad_sides = DRUMS[i].sides;
+    game.settings.drum_pad_size = DRUMS[i].size;
+    shot(DRUMS[i].name);
+  }
+  game.settings.drum_pad_sides = 0;
+  game.settings.drum_pad_size = 100;
 
   // 4) Result screen (run to song end), grabbing Ending clip frames on the way
   {

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "game.h"
+#include "keyscheme.h"
 
 static const struct {
   const char* name;
@@ -14,6 +15,7 @@ static const struct {
 } FIELDS[] = {
 #define FIELD(name, least, most, usual) {#name, offsetof(OtpvSettings, name), least, most, usual}
 #define NAMED(name, member, least, most, usual) {name, offsetof(OtpvSettings, member), least, most, usual}
+    FIELD(version, 0, SETTINGS_VERSION, SETTINGS_VERSION),
     FIELD(audio_offset_ms, -9999, 9999, 0),
     FIELD(judge_offset_ms, -9999, 9999, 0),
     FIELD(judge_custom, 0, 1, 0),
@@ -21,7 +23,7 @@ static const struct {
     NAMED("judge_ok_ms", judge_ms[1], 1, 300, 75),
     NAMED("judge_bad_ms", judge_ms[2], 1, 300, 108),
     FIELD(input_delay_ms, 0, 100, 0),
-    FIELD(drum_pad, 0, 1, 0),
+    FIELD(drum_pad, 0, 1, 1),
     FIELD(drum_pad_sides, 0, 1, 0),
     FIELD(drum_pad_size, 50, 150, 100),
     FIELD(fps_counter, 0, 1, 1),
@@ -45,12 +47,12 @@ static const struct {
     FIELD(timing_display, TIMING_GOOD_AND_OK, TIMING_OFF, TIMING_GOOD_AND_OK),
     FIELD(judge_counter, 0, 1, 1),
     FIELD(practice_review, 0, 1, 1),
-    FIELD(hidden_pages, 0, (1 << PAGE_SIDEBAR) - 1, 0),
-#define PRESSED(name, key, usual) NAMED(name, keys[key], 0, OTPV_BTN_SELECT * 2 - 1, usual)
-    PRESSED("key_left_don", KEY_LEFT_DON, OTPV_BTN_LEFT | OTPV_BTN_DOWN | OTPV_BTN_RIGHT),
-    PRESSED("key_right_don", KEY_RIGHT_DON, OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_CIRCLE),
-    PRESSED("key_left_ka", KEY_LEFT_KA, OTPV_BTN_L | OTPV_BTN_UP),
-    PRESSED("key_right_ka", KEY_RIGHT_KA, OTPV_BTN_R | OTPV_BTN_TRI),
+    FIELD(hidden_pages, 0, (1 << PAGES) - 1, 0),
+#define PRESSED(name, key, usual) NAMED(name, keys[key], 0, OTPV_BTN_ALL, usual)
+    PRESSED("key_left_don", KEY_LEFT_DON, 0),  // these four: SCHEME_DEFAULT's
+    PRESSED("key_right_don", KEY_RIGHT_DON, 0),
+    PRESSED("key_left_ka", KEY_LEFT_KA, 0),
+    PRESSED("key_right_ka", KEY_RIGHT_KA, 0),
     PRESSED("key_pause", KEY_PAUSE, OTPV_BTN_START),
     PRESSED("key_restart", KEY_RESTART, 0),
 };
@@ -61,6 +63,7 @@ static int* field(OtpvSettings* s, int i) { return (int*)((char*)s + FIELDS[i].a
 
 void settings_defaults(OtpvSettings* s) {
   for (int i = 0; i < FIELD_COUNT; ++i) *field(s, i) = FIELDS[i].usual;
+  keyscheme_apply(s, SCHEME_DEFAULT);
 }
 
 int settings_default_key(int key) {
@@ -81,10 +84,33 @@ void settings_set_key(OtpvSettings* s, int key, int buttons) {
   s->keys[key] = buttons;
 }
 
+// Before the sticks were read: 左咚, 右咚, 左咔, 右咔.
+static const int FIRST_KEYS[4] = {
+    OTPV_BTN_LEFT | OTPV_BTN_DOWN | OTPV_BTN_RIGHT, OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_CIRCLE,
+    OTPV_BTN_L | OTPV_BTN_UP, OTPV_BTN_R | OTPV_BTN_TRI};
+
+// The faces' keys a file lacks are -1 here, and were the usual ones of its time.
+static void bring_up_to_date(OtpvSettings* s) {
+  OtpvSettings usual;
+  settings_defaults(&usual);
+  int as_first = 1;
+  for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i) {
+    if (s->keys[i] < 0) s->keys[i] = s->version ? usual.keys[i] : FIRST_KEYS[i];
+    as_first = as_first && s->keys[i] == FIRST_KEYS[i];
+  }
+  if (s->version < 1) {
+    if (as_first) memcpy(s->keys, usual.keys, sizeof FIRST_KEYS);  // nobody chose these: the new usual ones
+    s->drum_pad = usual.drum_pad;                                  // written there whether or not it was chosen
+  }
+  s->version = SETTINGS_VERSION;
+}
+
 void settings_load(OtpvSettings* s, const char* path) {
   settings_defaults(s);
   FILE* f = path ? fopen(path, "r") : NULL;
   if (!f) return;
+  s->version = 0;
+  for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i) s->keys[i] = -1;
   char line[128], key[64];
   int value;
   while (fgets(line, sizeof line, f)) {
@@ -94,6 +120,8 @@ void settings_load(OtpvSettings* s, const char* path) {
         *field(s, i) = value < FIELDS[i].least ? FIELDS[i].least : value > FIELDS[i].most ? FIELDS[i].most : value;
   }
   fclose(f);
+  bring_up_to_date(s);
+  s->hidden_pages &= ~(1 << PAGE_SIDEBAR);  // the way back to the others
   settings_set_judge(s, 1, s->judge_ms[1]);
   for (int i = 0, used = 0; i < KEYS; used |= s->keys[i++]) s->keys[i] &= ~used;  // a button does one thing
 }

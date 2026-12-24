@@ -8,6 +8,7 @@
 #include "don3d.h"
 #include "draw.h"
 #include "game_parts.h"
+#include "log_vita.h"
 #include "online.h"
 #include "pictures.h"
 #include "skin.h"
@@ -106,6 +107,7 @@ static void prepare(OtpvGame* g) {
     if (!title_opened(g)) return;
     title_end(g);
     open_library(g);
+    log_line("%d songs, %d ms into the title page", g->song_count, (int)t->ms);
     ++t->step;
   } else if (t->step == TITLE_AHEAD) {  // title_draw has asked for Entry's
     ++t->step;
@@ -140,6 +142,7 @@ void title_update(OtpvGame* g, float dt_sec) {
   const int ready = t->step == TITLE_READY;
   int online = online_starting(activity, sizeof activity);
   if (title_over(t->ms, ready, online)) {
+    log_line("the title page closes after %d ms%s", (int)t->ms, online ? ", without the servers" : "");
     online = 0;
     t->left = 1;
     switch_scene(g, OTPV_SCREEN_ENTRY);
