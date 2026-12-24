@@ -471,8 +471,12 @@ void gfx_vita_fini(void) {
   vita2d_fini();
 }
 
+static int g_whole;  // gfx_whole_screen, for this frame
+void gfx_whole_screen(void) { g_whole = 1; }
+
 void gfx_vita_begin(void) {
   ++g_frame;
+  g_whole = 0;
   ring_turn();
   free_older_than(FREE_AFTER);
   g_drawing = 1;
@@ -507,7 +511,7 @@ static void show_screen(void) {
   if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0) sceGxmSetUniformDataF(buf, _vita2d_textureWvpParam, 0, 16, wvp);
   sceGxmSetFragmentTexture(ctx, 0, &g_screen->gxm_tex);
   sceGxmSetVertexStream(ctx, 0, v);
-  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, vita2d_get_linear_indices(), 18);
+  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, vita2d_get_linear_indices(), g_whole ? 6 : 18);
 }
 
 void gfx_vita_end(void) {

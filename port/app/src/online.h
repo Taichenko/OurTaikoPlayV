@@ -34,6 +34,10 @@ void online_free_library(OnlineLibrary* library);
 // The lists came from the servers in this run, not only from the copy kept before.
 int online_connected(void);
 
+// OnlineManager.StartUpAsync: whether the first lists and the nameplate are still on their way, and in `text`
+// what is done for them. 0 where nothing was started; safe while online_start runs on another thread.
+int online_starting(char* text, int size);
+
 // ---- the site's addresses (SiteLines) ----
 enum { ONLINE_LINE_AUTOMATIC, ONLINE_LINE_ORIGIN, ONLINE_LINE_MAINLAND };
 void online_set_line(int line);  // before online_start too

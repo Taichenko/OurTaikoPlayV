@@ -1205,8 +1205,9 @@ static void drive_branch_lane(OtpvGame* g) {
 static void enter_entry(OtpvGame* g);
 static void clear_review(OtpvGame* g);
 
-void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
-               OtpvCallbacks cb) {
+// What there is before the songs are known.
+static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
+                       OtpvCallbacks cb) {
   memset(g, 0, sizeof *g);
   g->cb = cb;
   if (songs_dir) snprintf(g->songs_dir, sizeof g->songs_dir, "%s", songs_dir);
@@ -1225,33 +1226,55 @@ void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, cons
   g->fps = -1;
   g->search_home = g->search_scope = -1;
   g->loading_error = -1;
-  enter_entry(g);
-  g->cover = 2;  // the first scene comes out from under the cover too
-  g->cover_t = -COVER_WAIT_SEC;
-  expect_screen(OTPV_SCREEN_ENTRY);
-  preload_scene(g);
-  g->songs = (OtpvSongEntry*)malloc(sizeof(OtpvSongEntry) * OTPV_MAX_LOCAL_SONGS);
-  if (!g->songs) return;
-  g->song_count = songlib_scan(songs_dir, g->songs, OTPV_MAX_LOCAL_SONGS, g->folders, &g->folder_count);
-  OtpvSongEntry* fitted = (OtpvSongEntry*)realloc(g->songs, sizeof(OtpvSongEntry) * (size_t)(g->song_count + 1));
-  if (fitted) g->songs = fitted;
-  g->local_songs = g->song_count;
-  g->local_folders = g->folder_count;
-  g->local_lists = songlib_link_folders(g->songs, g->song_count, g->folders, g->folder_count);
-  wheel_reset(&g->wheel, g->songs, g->folders, g->folder_count);
-  songlib_load_scores(scores_path, g->songs, g->song_count);
   reset_options(g);
   g->song_rate = 1.0;
   g->diff_focus = 3;
   g->last_course = -1;
   g->sel_song = 0;
+}
+
+void read_library(OtpvGame* g) {
+  g->songs = (OtpvSongEntry*)malloc(sizeof(OtpvSongEntry) * OTPV_MAX_LOCAL_SONGS);
+  if (!g->songs) return;
+  g->song_count = songlib_scan(g->songs_dir[0] ? g->songs_dir : NULL, g->songs, OTPV_MAX_LOCAL_SONGS, g->folders, &g->folder_count);
+  OtpvSongEntry* fitted = (OtpvSongEntry*)realloc(g->songs, sizeof(OtpvSongEntry) * (size_t)(g->song_count + 1));
+  if (fitted) g->songs = fitted;
+  g->local_songs = g->song_count;
+  g->local_folders = g->folder_count;
+  g->local_lists = songlib_link_folders(g->songs, g->song_count, g->folders, g->folder_count);
+  songlib_load_scores(g->scores_path[0] ? g->scores_path : NULL, g->songs, g->song_count);
+}
+
+void open_library(OtpvGame* g) {
+  if (!g->songs) return;
+  wheel_reset(&g->wheel, g->songs, g->folders, g->folder_count);
   // Prefer Oni when available so the Song Select preview looks iconic
   if (g->song_count > 0) {
     g->sel_course = (g->songs[0].num_courses >= 4) ? 3 : (g->songs[0].num_courses - 1);
   }
 }
 
+void game_init(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
+               OtpvCallbacks cb) {
+  begin_game(g, songs_dir, scores_path, settings_path, cb);
+  enter_entry(g);
+  g->cover = 2;  // the first scene comes out from under the cover too
+  g->cover_t = -COVER_WAIT_SEC;
+  expect_screen(OTPV_SCREEN_ENTRY);
+  preload_scene(g);
+  read_library(g);
+  open_library(g);
+}
+
+void game_init_title(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
+                     OtpvCallbacks cb, void (*also)(void)) {
+  begin_game(g, songs_dir, scores_path, settings_path, cb);
+  enter_entry(g);  // as it will be, for draw_entry_ahead
+  title_begin(g, also);
+}
+
 void game_fini(OtpvGame* g) {
+  title_end(g);
   dan_free(g);
   pictures_stop();
   plate_free();
@@ -1533,7 +1556,7 @@ static void leave_select(OtpvGame* g) {
 
 // What the screen begins with is decoded while the one before it still fades (skin.h).
 void expect_screen(OtpvScreen to) {
-  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result"};
+  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result", "title"};
   skin_expect(NAMES[to]);
 }
 
@@ -1581,7 +1604,12 @@ static void arrive(OtpvGame* g) {
     start_song(g);
   } else if (g->cover_to == OTPV_SCREEN_ENTRY) {
     if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_leave_select(g);
-    leave_select(g);
+    if (g->screen == OTPV_SCREEN_TITLE) {  // what it has read ahead for Entry stays
+      skin_evict("title/");
+      enter_entry(g);
+    } else {
+      leave_select(g);
+    }
   } else if (g->cover_to == OTPV_SCREEN_DAN_RESULT) {
     dan_enter_result(g);
   } else if (g->cover_to == OTPV_SCREEN_DAN_SELECT) {
@@ -3040,6 +3068,11 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     }
   }
 
+  if (g->screen == OTPV_SCREEN_TITLE) {
+    title_update(g, dt_sec);
+    return;
+  }
+
   // ---------------------------------------------------------------- Entry
   if (g->screen == OTPV_SCREEN_ENTRY) {
     update_entry(g, dt_sec, pressed);
@@ -3299,8 +3332,11 @@ static void read_preferences(OtpvGame* g) {
 
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed) {
-  read_preferences(g);
-  plate_update(dt_sec, g->screen);
+  if (title_opened(g)) {  // until then another thread is at online_start
+    read_preferences(g);
+    // Beginning with a plate takes a while, which a page that fades does not have.
+    if (g->screen != OTPV_SCREEN_TITLE || title_still(g->title.ms)) plate_update(dt_sec, g->screen);
+  }
   if (dt_sec > 0.05f) dt_sec = 0.05f;
   update_screen(g, dt_sec, external_song_ms, use_external_clock, pressed);
   drive_menu_don(g, dt_sec);
@@ -3347,13 +3383,13 @@ static void tap(OtpvGame* g, int x, int y) {
   if (g->screen == OTPV_SCREEN_RESULT) {
     if (g->res_page && abs(y - 904) < 34 && abs(x - 272) < 192) { apply_calibration(g, CALIBRATE_AUDIO); return; }
     if (g->res_page && abs(y - 904) < 34 && abs(x - 692) < 192) { apply_calibration(g, CALIBRATE_JUDGE); return; }
-    // ResultPointerControl: the button and the page switch's four parts
-    if (abs(x - 960) < 192 && abs(y - 1028) < 33) result_don(g);
-    else if (abs(y - 1027) >= 24) return;
-    else if (abs(x - 396) < 20) result_page(g, !g->res_page, -1);
-    else if (abs(x - 728) < 20) result_page(g, !g->res_page, 1);
-    else if (abs(x - 489) < 73) result_page(g, 0, -1);
-    else if (abs(x - 635) < 73) result_page(g, 1, 1);
+    if (g->res_page && abs(y - 904) < 50 && abs(x - 482) < 418) return;  // just beside these two
+    // ResultPointerControl: the page switch's four parts, with room around them for a finger. For upstream's button
+    // there is the rest of the screen.
+    if (abs(y - 1027) >= 48 || abs(x - 562) >= 210) result_don(g);
+    else if (x < 416) result_page(g, !g->res_page, -1);
+    else if (x >= 708) result_page(g, !g->res_page, 1);
+    else result_page(g, x >= 562, x >= 562 ? 1 : -1);
     return;
   }
   if (g->screen == OTPV_SCREEN_PLAY) {
@@ -3418,6 +3454,9 @@ static int menu_takes(const OtpvGame* g) { return g->screen == OTPV_SCREEN_PLAY 
 
 // A finger that moves this far drags; up to there it taps where it comes off.
 #define DRAG_PX 20
+// On Result a tap anywhere leaves, so that there one that rests longer is none.
+#define RESULT_TAP_MS 500.0
+#define RESULT_SWIPE_PX 60
 
 void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   const int dx = x - g->pointer.x, dy = y - g->pointer.y;
@@ -3426,6 +3465,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
     g->pointer.down = 1;
     g->pointer.start_x = g->pointer.x = x;
     g->pointer.start_y = g->pointer.y = y;
+    g->pointer.since = g->res_ms;
     if (swipes_wheel(g)) g->pointer.spent = wheel_press(&g->wheel);
     if (menu_takes(g)) pause_act(g, pause_menu_press(&g->pause, x, y));
     if (overlay_takes(g)) settings_act(g, settings_overlay_press(&g->overlay, &g->settings, x, y));
@@ -3480,10 +3520,11 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   settings_overlay_release(&g->overlay);
   if (login && g->pointer.dragging) login_act(g, login_drag_end(&g->login));
   if (g->screen == OTPV_SCREEN_RESULT && !g->rating.open) {
-    // ResultPointerControl.OnPointerUp, on the board (SwipeArea)
-    const int from_x = g->pointer.start_x, from_y = g->pointer.start_y, mx = x - from_x, my = y - from_y;
-    if (from_x >= 40 && from_x < 924 && from_y >= 180 && from_y < 978 && abs(mx) >= 60 && abs(mx) > abs(my) * 1.25f)
-      result_page(g, !g->res_page, mx < 0 ? 1 : -1);
+    // ResultPointerControl.OnPointerUp, not only on the board (SwipeArea): sideways it turns the page. What is
+    // neither that nor a tap does nothing.
+    const int mx = x - g->pointer.start_x, my = y - g->pointer.start_y;
+    if (abs(mx) >= RESULT_SWIPE_PX && abs(mx) > abs(my) * 1.25f) result_page(g, !g->res_page, mx < 0 ? 1 : -1);
+    if (mx * mx + my * my >= DRAG_PX * DRAG_PX || g->res_ms - g->pointer.since > RESULT_TAP_MS) return;
   }
   if (!g->pointer.dragging && !g->pointer.spent) tap(g, x, y);
 }
@@ -5689,14 +5730,14 @@ static float st_poly(float f, const float* keys, int count) {
   return keys[(count - 1) * 2 + 1];
 }
 
-static void draw_ahead_of_time(const OtpvGame* g);
+static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen);
 static void render_loading(const OtpvGame* g) {
   // The closing half runs over song select; frame 55 stays while the song loads.
   if (!curtain_covers(g->loading_timer, 0)) {
     if (g->loading_over_play) render_play(g);
     else render_select(g);
   } else if (g->loading_timer < CURTAIN_SEC + 0.25f) {
-    draw_ahead_of_time(g);
+    draw_ahead_of_time(g, g->screen);
   }
   curtain_draw(g->loading_timer, 0);
 }
@@ -6189,7 +6230,7 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
   draw_calibration(g, ox, alpha);
 }
 
-// ResultNavigation: the page switch and the button.
+// ResultNavigation: the page switch, and in words what its button did, which a tap anywhere does here (tap).
 static void draw_result_navigation(const OtpvGame* g, float ease) {
   const uint32_t ink = OTPV_RGB(44, 37, 31);
   const float marker = 489 + 146 * (g->res_page ? ease : 1 - ease);
@@ -6201,8 +6242,7 @@ static void draw_result_navigation(const OtpvGame* g, float ease) {
   hint_icon(HINT_RIGHT_SMALL, 726, 1027, 1);
   sel_text_c(489, 1027, 24, g->res_page ? ink : WHITE, 0, "成绩");
   sel_text_c(635, 1027, 24, g->res_page ? WHITE : ink, 0, "判定详情");
-  sel_vslice("song_select/box/bar_genre_back.png", 768, 995.2f, 384, 65.6f, 22.4f, 140.8f, WHITE);
-  hint_text(HINT_CIRCLE, 960, 1028, 34, WHITE, 1, g->res_seq.message_done ? "返回选曲" : "跳过演出");
+  hint_text(HINT_CIRCLE, 984, 1028, 30, WHITE, 1, g->res_seq.message_done ? "/ 点击屏幕  返回选曲" : "/ 点击屏幕  跳过演出");
 }
 
 static void render_result(const OtpvGame* g) {
@@ -6230,9 +6270,9 @@ static void render_result(const OtpvGame* g) {
 
 // The characters of what comes up at the press of a button. Under the shut cover or curtain, where nobody
 // sees them made: a panel's take tens of milliseconds, which its fade would lose.
-static void draw_ahead_of_time(const OtpvGame* g) {
+static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen) {
   text_only_asked(1);
-  if (g->screen == OTPV_SCREEN_ENTRY) {
+  if (screen == OTPV_SCREEN_ENTRY) {
     static LoginPanel login;
     static SettingsOverlay settings;
     OtpvSettings now = g->settings;
@@ -6251,6 +6291,7 @@ static void draw_ahead_of_time(const OtpvGame* g) {
       card.fade_sec = 1;
       page_card_draw(&card);
     }
+    draw_entry_credit(1, 5, 0);  // it fades in
     for (int focus = 0; focus < ENTRY_BOARDS; ++focus)
       for (int i = 0; i < ENTRY_BOARDS; ++i)
         for (int moving = 1; moving >= 0; --moving) {
@@ -6259,7 +6300,7 @@ static void draw_ahead_of_time(const OtpvGame* g) {
           text_moving(moving);
           entry_board_text(i, at, i == focus, i == focus, 1);
         }
-  } else if (g->screen == OTPV_SCREEN_SELECT && g->song_count) {
+  } else if (screen == OTPV_SCREEN_SELECT && g->song_count) {
     static SearchPanel search;
     search_panel_open(&search, &g->query);
     search.shown_sec = 1;
@@ -6277,7 +6318,7 @@ static void draw_ahead_of_time(const OtpvGame* g) {
       if (b->kind == WHEEL_FOLDER) sel_text_fit(960, 540, 42, 860, WHITE, 1, g->wheel.folders[b->folder].title);
     }
     text_moving(0);
-  } else if (g->screen == OTPV_SCREEN_LOADING) {
+  } else if (screen == OTPV_SCREEN_LOADING) {
     static PauseMenu menu;
     menu = g->pause;
     menu.practice = g->practice_mode;
@@ -6289,6 +6330,13 @@ static void draw_ahead_of_time(const OtpvGame* g) {
       pause_menu_draw(&menu);
     }
   }
+  text_only_asked(0);
+}
+
+void draw_entry_ahead(const OtpvGame* g) {
+  draw_ahead_of_time(g, OTPV_SCREEN_ENTRY);
+  text_only_asked(1);
+  render_entry(g);
   text_only_asked(0);
 }
 
@@ -6319,7 +6367,7 @@ void game_prepare(const OtpvGame* g) {
 
 void game_render(const OtpvGame* g) {
   if (!g->login.open && !g->search.open) gfx_glass_release();
-  if (g->cover == 2 && g->cover_t < 0) draw_ahead_of_time(g);
+  if (g->cover == 2 && g->cover_t < 0) draw_ahead_of_time(g, g->screen);
   // Where nothing is seen yet a frame may take longer.
   text_hurry((g->cover == 2 && g->cover_t < 0) || (g->intro_curtain && g->intro_curtain_t < 0) ? 0 : 4000);
   switch (g->screen) {
@@ -6331,6 +6379,7 @@ void game_render(const OtpvGame* g) {
     case OTPV_SCREEN_DAN_SELECT:  dan_draw_select(g);  break;
     case OTPV_SCREEN_DAN_LOADING: dan_draw_loading(g); break;
     case OTPV_SCREEN_DAN_RESULT:  dan_draw_result(g);  break;
+    case OTPV_SCREEN_TITLE:   title_draw(g);     break;
   }
   if (g->screen == OTPV_SCREEN_DAN_SELECT || g->screen == OTPV_SCREEN_DAN_RESULT) draw_fps(g);
   if (g->cover) {

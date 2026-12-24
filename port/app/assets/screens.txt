@@ -1,3 +1,5 @@
+title title/poster.png
+title title/people.png
 entry entry/background/street_lit.png
 entry hints/buttons.png
 entry entry/mode_select/box/8.png

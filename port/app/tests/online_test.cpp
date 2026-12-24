@@ -285,9 +285,12 @@ int main(int argc, char** argv) {
   build_site();
   build_plates();
   CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret") && online_enabled());
+  char doing[256] = "";
+  CHECK(online_starting(doing, sizeof doing) && doing[0]);
 
   // the lists
   CHECK(wait_until([] { return online_connected() != 0; }));
+  CHECK(wait_until([&] { return !online_starting(doing, sizeof doing); }));  // the nameplate too
   OnlineLibrary* lib = online_take_library();
   CHECK(lib != nullptr && online_take_library() == nullptr);
   if (!lib) return 1;
@@ -551,6 +554,7 @@ int main(int argc, char** argv) {
   CHECK(online_begin_task(ONLINE_TASK_LIST) && !online_begin_task(ONLINE_TASK_LOGIN));
   hold_ms = 0;
   CHECK(wait_until([&] { online_task(&task); return !task.running; }) && strstr(task.text, "OurTaikoNET：失败") && !online_connected());
+  CHECK(wait_until([&] { return !online_starting(doing, sizeof doing); }));  // a list that failed is no longer waited for
   CHECK(online_accounts(&who, 1) == 1 && !online_current(&who) && !online_last_was_guest());
   plate_version = 0;
   CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !plate.title[0] && plate.files[ONLINE_PLATE_PLATES][0]);
