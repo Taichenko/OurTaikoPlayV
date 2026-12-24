@@ -53,10 +53,10 @@ vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2
 素材和构建产物都写到 `build/`（已被 git 忽略）。上游或素材放在别处时，设置环境变量
 `OTPV_UPSTREAM` / `OTPV_ASSETS`，并给 CMake 传 `-DOTPV_SKIN_DIR` 等参数。
 
-### macOS
+### macOS / Linux
 
 ```bash
-port/scripts/build-mac.sh            # 首次会自动准备素材；加 --assets 可强制重做
+port/scripts/build.sh            # 首次会自动准备素材；加 --assets 可强制重做
 ```
 
 产物是 `build/vita/OurTaikoPlayV.vpk`。VitaSDK 默认取 `~/vitasdk`，Python 依赖与 CMake 装在 `build/venv`。
@@ -85,7 +85,7 @@ cmake --build build/vita
 # 配置时会用 Python 打包图片；默认的 Python 没有 Pillow 时加 -DPython3_EXECUTABLE=<python.exe>
 ```
 
-主机回归（不依赖 Vita）：`powershell -ExecutionPolicy Bypass -File port/tools/preview.ps1 -Out <输出目录> -Songs <Songs 目录>`，
+主机回归（不依赖 Vita）：Linux / macOS 用 `port/scripts/preview.sh [输出目录] [Songs 目录]`，单元测试用 `port/scripts/test.sh [测试名…]`；Windows 用 `powershell -ExecutionPolicy Bypass -File port/tools/preview.ps1 -Out <输出目录> -Songs <Songs 目录>`，
 会把 Entry / Select / Play / Ending / Result 截成 960×544 PNG，并跑 AUTO 全曲校验
 （当前基准：`good=456 ok=0 bad=0 rolls=87 max_combo=456 score=1002780`，`Result -> wheel OK`）。
 

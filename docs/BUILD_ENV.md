@@ -129,7 +129,7 @@ Windows: curl 推到 ux0: ◀─────────────────
 
 - 依赖：`vdpm install libvita2d libvorbis libogg freetype libpng libjpeg-turbo zlib bzip2 curl openssl-1.1.1 zstd`。
   少了 curl 或 openssl 就链接不过。Windows 的主机预览用 `net_none.cpp` 代替联网部分。
-- `port/scripts/build-mac.sh` 产出 `build/vita/OurTaikoPlayV.vpk`；`OTPV_BENCH=1` 时产出 `build/bench-vita/OurTaikoPlayV.vpk`，带自动操作和计时。
+- `port/scripts/build.sh` 产出 `build/vita/OurTaikoPlayV.vpk`；`OTPV_BENCH=1` 时产出 `build/bench-vita/OurTaikoPlayV.vpk`，带自动操作和计时。
 - HTTPS 根证书在 `port/app/assets/cacert.pem`，用 `port/tools/make_cacert.py` 从 certifi 重做。
 - Vita3K：官方 `macos-arm64-latest.dmg` 里的 `Vita3K.app` 放到 `build/vita3k/`（不进 git），先单独启动一次。
 

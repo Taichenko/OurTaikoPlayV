@@ -30,6 +30,7 @@ typedef enum {
   OTPV_SCREEN_DAN_SELECT = 5,
   OTPV_SCREEN_DAN_LOADING = 6,
   OTPV_SCREEN_DAN_RESULT = 7,
+  OTPV_SCREEN_TITLE = 8,  // PresentedScene, the first one
 } OtpvScreen;
 
 // Edge-triggered button mask for the current frame.
@@ -46,6 +47,17 @@ enum {
   OTPV_BTN_R      = 1u << 9,
   OTPV_BTN_START  = 1u << 10,
   OTPV_BTN_SELECT = 1u << 11,
+  // The sticks, each pushed over to one side. The caller makes presses of them; only the play screen's
+  // keys (settings.h) take them.
+  OTPV_BTN_LS_LEFT  = 1u << 12,
+  OTPV_BTN_LS_RIGHT = 1u << 13,
+  OTPV_BTN_LS_UP    = 1u << 14,
+  OTPV_BTN_LS_DOWN  = 1u << 15,
+  OTPV_BTN_RS_LEFT  = 1u << 16,
+  OTPV_BTN_RS_RIGHT = 1u << 17,
+  OTPV_BTN_RS_UP    = 1u << 18,
+  OTPV_BTN_RS_DOWN  = 1u << 19,
+  OTPV_BTN_ALL      = (1u << 20) - 1,
 };
 
 typedef enum {

@@ -4,7 +4,7 @@
 #   port/scripts/run-vita3k-mac.sh                    the build in build/vita, to be played
 #   port/scripts/run-vita3k-mac.sh --slow             the same on the Mac's efficiency cores alone
 #   port/scripts/run-vita3k-mac.sh [--slow] --bench <script> [seconds]
-#       the build of OTPV_BENCH=1 port/scripts/build-mac.sh, following a script (src/bench_vita.h);
+#       the build of OTPV_BENCH=1 port/scripts/build.sh, following a script (src/bench_vita.h);
 #       its log and pictures (of the window; the terminal needs the
 #       right to record the screen) go to build/bench
 #
