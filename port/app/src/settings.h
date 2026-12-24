@@ -41,6 +41,9 @@ typedef struct {
   int timing_display, judge_counter, practice_review;
   int hidden_pages;
   int keys[KEYS];       // OTPV_BTN_* each
+  // The player's own, for when a scheme is in use (keyscheme.h): the last faces that were none of the schemes, all
+  // 0 when there have been none, and 暂停 and 重新开始 as last chosen, whether or not the scheme leaves them.
+  int own_keys[KEYS];
 } OtpvSettings;
 
 void settings_defaults(OtpvSettings* s);

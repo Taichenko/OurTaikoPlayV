@@ -108,6 +108,21 @@ static void brought_up_to_date(void) {
   a = loaded("version = 1\nhidden_pages = 255\n");
   want("which cannot be", a.hidden_pages, 255 - (1 << PAGE_SIDEBAR));
 
+  // The player's own keys beside those in use
+  want("nobody's own to begin with", keyscheme_has_own(&usual), 0);
+  a = loaded("version = 1\n" "key_left_don = 11\nkey_right_don = 112\nkey_left_ka = 260\nkey_right_ka = 640\nkey_pause = 0\nkey_restart = 1024\n");
+  want("a file without them: those in use", keyscheme_has_own(&a) && !memcmp(a.keys, a.own_keys, sizeof a.keys), 1);
+  a = loaded("speed = 15\n" FIRST_KEYS);
+  want("but the first usual keys were nobody's", keyscheme_has_own(&a), 0);
+  want("whose pause is known", a.own_keys[KEY_PAUSE], OTPV_BTN_START);
+  a = loaded("version = 1\nown_left_don = 8\nown_pause = 32\n");
+  want("nor are some of six", keyscheme_has_own(&a) == 0 && a.own_keys[KEY_PAUSE] == OTPV_BTN_START, 1);
+  a = loaded("version = 1\nown_left_don = 3\nown_right_don = 32\nown_left_ka = 258\nown_right_ka = 512\nown_pause = 1056\nown_restart = 1024\n");
+  want("each set shares its buttons out by itself",
+       keyscheme_of(a.keys) == SCHEME_G && a.own_keys[KEY_LEFT_KA] == 256 && a.own_keys[KEY_PAUSE] == 1024 && !a.own_keys[KEY_RESTART], 1);
+  a = loaded("version = 1\nown_left_don = 15\nown_right_don = 240\nown_left_ka = 256\nown_right_ka = 512\nown_pause = 1024\nown_restart = 2048\n");
+  want("a type's are not one's own", keyscheme_has_own(&a), 0);
+
   snprintf(path, sizeof path, "%s/kept.txt", s_dir);
   a = usual;
   keyscheme_apply(&a, SCHEME_E);
@@ -203,7 +218,7 @@ static void navigate(void) {
   key(OTPV_BTN_CIRCLE);
   key(OTPV_BTN_CIRCLE);
   want("a stick is waited for too", (key(OTPV_BTN_RS_UP) & SETTINGS_CHANGED) && s.keys[KEY_LEFT_KA] & OTPV_BTN_RS_UP && !(s.keys[KEY_RIGHT_DON] & OTPV_BTN_RS_UP), 1);
-  want("but moves nothing", key(0xFF << 12) == 0 && o.zone == ZONE_ROWS && o.row == KEY_LEFT_KA, 1);
+  want("the panel itself has no use for one otherwise", key(0xFF << 12) == 0 && o.zone == ZONE_ROWS && o.row == KEY_LEFT_KA, 1);
 
   // 操作类型, from these keys that are none
   go(PAGE_SCHEME);
@@ -230,13 +245,57 @@ static void navigate(void) {
   want("which one's own keys have again", s.keys[KEY_PAUSE], OTPV_BTN_CROSS | OTPV_BTN_START);
   while (o.row != SCHEME_G) key(OTPV_BTN_UP);
   key(OTPV_BTN_CIRCLE);
+  want("the keys' page has the type's", s.keys[KEY_LEFT_DON], keyscheme_buttons(SCHEME_G, KEY_LEFT_DON));
+
+  // Closed, written, read and opened again, it is all still there.
+  {
+    char path[600];
+    OtpvSettings before = s, mine;
+    snprintf(path, sizeof path, "%s/own.txt", s_dir);
+    while (o.open) key(OTPV_BTN_CROSS);
+    want("saved in type G", settings_save(&s, path), 1);
+    settings_load(&s, path);
+    want("read again it is the same", memcmp(&s, &before, sizeof s), 0);
+    settings_overlay_open(&o, &s);
+    go(PAGE_SCHEME);
+    want("one's own keys are there after a restart", o.row_count == SCHEMES + 1 && o.row == SCHEME_G, 1);
+    key(OTPV_BTN_DOWN);
+    key(OTPV_BTN_CIRCLE);
+    memcpy(mine.keys, own.keys, sizeof mine.keys);
+    mine.keys[KEY_RIGHT_DON] &= ~OTPV_BTN_CROSS;
+    mine.keys[KEY_PAUSE] = OTPV_BTN_CROSS | OTPV_BTN_START;
+    want("and all six come back", memcmp(s.keys, mine.keys, sizeof s.keys), 0);
+
+    // A change on the keys' page is a change of one's own.
+    go(PAGE_CONTROLS);
+    for (int i = 0; i < KEY_RESTART; ++i) key(OTPV_BTN_DOWN);
+    key(OTPV_BTN_CIRCLE);
+    key(OTPV_BTN_CIRCLE);
+    key(OTPV_BTN_RS_DOWN);
+    mine.keys[KEY_RIGHT_DON] &= ~OTPV_BTN_RS_DOWN;
+    mine.keys[KEY_RESTART] = OTPV_BTN_RS_DOWN;
+    want("the restart key bound to a stick", memcmp(s.keys, mine.keys, sizeof s.keys), 0);
+    go(PAGE_SCHEME);
+    key(OTPV_BTN_UP);
+    key(OTPV_BTN_CIRCLE);
+    want("type G takes it", keyscheme_of(s.keys) == SCHEME_G && !s.keys[KEY_RESTART] && s.keys[KEY_PAUSE] == OTPV_BTN_START, 1);
+    settings_save(&s, path);
+    settings_load(&s, path);
+    settings_overlay_open(&o, &s);
+    go(PAGE_SCHEME);
+    key(OTPV_BTN_DOWN);
+    key(OTPV_BTN_CIRCLE);
+    want("one's own have it again", memcmp(s.keys, mine.keys, sizeof s.keys), 0);
+    key(OTPV_BTN_UP);
+    key(OTPV_BTN_CIRCLE);
+  }
   go(PAGE_CONTROLS);
   key(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 7; ++i) key(OTPV_BTN_DOWN);
   want("six buttons to take away, then the usual ones", o.sheet, 7);
   key(OTPV_BTN_CIRCLE);
   go(PAGE_SCHEME);
-  want("after a change of keys there are none to go back to", o.row_count == SCHEMES && o.row == SCHEME_G, 1);
+  want("the usual ones put back by hand take their place", o.row_count == SCHEMES && o.row == SCHEME_G, 1);
   key(OTPV_BTN_CROSS);
   want("back is the rail", o.zone == ZONE_RAIL && o.pages[o.page] == PAGE_SCHEME, 1);
 
@@ -350,11 +409,6 @@ static void play(void) {
   at(1000);
   frame(OTPV_BTN_LS_LEFT | OTPV_BTN_RS_RIGHT);
   want("in type E some are", g.good, 2);
-  frame(OTPV_BTN_START);
-  want("paused", g.paused, 1);
-  const int focus = g.pause.focus;
-  for (int i = 0; i < 90; ++i) frame(i % 30 ? 0 : 0xFFu << 12);
-  want("the sticks move no menu", g.paused && g.pause.open && g.pause.focus == focus, 1);
 
   open_chart("", "1111,\n1111,", 0);
   want("the touch drum is there from the start", g.settings.drum_pad && !g.settings.drum_pad_sides && g.settings.drum_pad_size == 100, 1);

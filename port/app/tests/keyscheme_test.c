@@ -55,7 +55,44 @@ int main(void) {
   settings_set_key(&s, KEY_RIGHT_DON, s.keys[KEY_RIGHT_DON] | OTPV_BTN_L);
   want("so is a hand's button in the other", keyscheme_of(s.keys), SCHEME_CUSTOM);
   keyscheme_apply(&s, SCHEME_CUSTOM);
-  want("which is nothing to apply", s.keys[KEY_RIGHT_DON], OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_L);
+  want("which are not lost by applying nothing", s.keys[KEY_RIGHT_DON], OTPV_BTN_SQUARE | OTPV_BTN_CROSS | OTPV_BTN_L);
+
+  // 暂停 and 重新开始 under a type
+  settings_defaults(&s);
+  keyscheme_apply(&s, SCHEME_CUSTOM);
+  want("there is nothing of one's own yet", keyscheme_of(s.keys) == SCHEME_G && !keyscheme_has_own(&s), 1);
+  keyscheme_apply(&s, SCHEME_B);
+  keyscheme_bind(&s, KEY_RESTART, OTPV_BTN_RS_UP | OTPV_BTN_SELECT);
+  want("a restart key leaves B a B", keyscheme_of(s.keys) == SCHEME_B && !keyscheme_has_own(&s), 1);
+  want("G would take one side of it", keyscheme_takes(&s, SCHEME_G, KEY_RESTART), OTPV_BTN_RS_UP);
+  want("B none", keyscheme_takes(&s, SCHEME_B, KEY_RESTART) | keyscheme_takes(&s, SCHEME_G, KEY_PAUSE), 0);
+  keyscheme_apply(&s, SCHEME_G);
+  want("and does", s.keys[KEY_RESTART], OTPV_BTN_SELECT);
+  want("which is known as long as it is in use", keyscheme_takes(&s, SCHEME_G, KEY_RESTART), OTPV_BTN_RS_UP);
+  keyscheme_apply(&s, SCHEME_E);
+  keyscheme_apply(&s, SCHEME_C);
+  want("without the sticks it is back", s.keys[KEY_RESTART], OTPV_BTN_RS_UP | OTPV_BTN_SELECT);
+  keyscheme_apply(&s, SCHEME_G);
+  keyscheme_bind(&s, KEY_RESTART, 0);
+  keyscheme_apply(&s, SCHEME_C);
+  want("cleared meanwhile it stays so", s.keys[KEY_RESTART], 0);
+
+  // One's own, and a change of 重新开始 under a type
+  keyscheme_bind(&s, KEY_LEFT_DON, OTPV_BTN_DOWN);
+  keyscheme_bind(&s, KEY_PAUSE, OTPV_BTN_LS_LEFT);
+  want("one's own", keyscheme_has_own(&s) && s.own_keys[KEY_LEFT_DON] == OTPV_BTN_DOWN && s.own_keys[KEY_PAUSE] == OTPV_BTN_LS_LEFT, 1);
+  keyscheme_apply(&s, SCHEME_D);
+  want("no pause key is left", s.keys[KEY_PAUSE], 0);
+  keyscheme_bind(&s, KEY_RESTART, OTPV_BTN_SELECT);
+  want("another restart key leaves them there", keyscheme_of(s.keys) == SCHEME_D && s.own_keys[KEY_LEFT_DON] == OTPV_BTN_DOWN && s.own_keys[KEY_PAUSE] == OTPV_BTN_LS_LEFT, 1);
+  keyscheme_apply(&s, SCHEME_CUSTOM);
+  want("and belongs to them", s.keys[KEY_LEFT_DON] == OTPV_BTN_DOWN && s.keys[KEY_PAUSE] == OTPV_BTN_LS_LEFT && s.keys[KEY_RESTART] == OTPV_BTN_SELECT, 1);
+  keyscheme_bind(&s, KEY_RIGHT_KA, s.keys[KEY_RIGHT_KA] | OTPV_BTN_SELECT);
+  keyscheme_apply(&s, SCHEME_A);
+  keyscheme_bind(&s, KEY_PAUSE, OTPV_BTN_SELECT);
+  want("a button of theirs is free under a type", s.keys[KEY_PAUSE] == OTPV_BTN_SELECT && s.own_keys[KEY_RIGHT_KA] & OTPV_BTN_SELECT && !(s.own_keys[KEY_PAUSE] & OTPV_BTN_SELECT), 1);
+  keyscheme_apply(&s, SCHEME_B);
+  want("and stays from type to type", s.keys[KEY_PAUSE], OTPV_BTN_SELECT);
   printf(s_fail ? "keyscheme: FAILED\n" : "keyscheme: all as wanted\n");
   return s_fail;
 }
