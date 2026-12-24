@@ -690,6 +690,9 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 60 * 30 && !game.res_seq.message_done; ++i) press(0);
   press(OTPV_BTN_CIRCLE);
   CHECK(game.rating.open && !game.cover);
+  press(OTPV_BTN_CIRCLE);  // one that was on its way answers nothing
+  CHECK(game.rating.open);
+  press(0, 30);
   press(OTPV_BTN_CIRCLE);  // the first answer: good
   CHECK(!game.rating.open && wait_until([] { return times_asked("PUT https://net.ourtaiko.org/api/v2/sources/fanmade/game/charts/" + FIRST + "/vote b {\"value\":1}") == 1; }));
   settle();
