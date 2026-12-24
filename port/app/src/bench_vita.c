@@ -17,6 +17,8 @@ static FILE* g_script;
 static char g_dir[128], g_shot[64];
 static char g_act[16], g_args[200];
 static int g_wait, g_have, g_still;
+static int g_in_ms;  // g_wait counts us of the game's time, not frames
+static uint64_t g_frame_at;
 static struct { int left, frames; float x, y, dx, dy; } g_drag;
 
 // How long the Cortex-A9 takes for the same loops is known from its cycle counts, so what they take
@@ -48,8 +50,12 @@ static void next_line(void) {
   char line[256];
   g_have = 0;
   while (g_script && fgets(line, sizeof line, g_script)) {
+    int at = 0;
     g_args[0] = 0;
-    if (sscanf(line, "%d %15s %199[^\r\n]", &g_wait, g_act, g_args) < 2) continue;
+    if (sscanf(line, "%d%n", &g_wait, &at) < 1) continue;
+    g_in_ms = !strncmp(line + at, "ms ", 3);
+    if (g_in_ms) { g_wait *= 1000; at += 2; }
+    if (sscanf(line + at, "%15s %199[^\r\n]", g_act, g_args) < 1) continue;
     g_have = 1;
     return;
   }
@@ -83,6 +89,9 @@ static uint32_t buttons(const char* names) {
 int bench_still(void) { return g_still > 0 && g_still--; }
 
 uint32_t bench_input(OtpvGame* g, uint32_t* held) {
+  const uint64_t now = sceKernelGetProcessTimeWide();
+  const int passed = g_frame_at && now - g_frame_at < 50000 ? (int)(now - g_frame_at) : 50000;  // as main_vita.c's dt
+  g_frame_at = now;
   if (g_drag.left) {
     g_drag.x += g_drag.dx;
     g_drag.y += g_drag.dy;
@@ -102,7 +111,14 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     next_line();
     return 0;
   }
-  if (--g_wait > 0) return 0;
+  if (!strcmp(g_act, "song")) {
+    int ms = 0;
+    sscanf(g_args, "%d", &ms);
+    if (g->screen == OTPV_SCREEN_PLAY && (!g->song_running || g->song_ms < ms)) return 0;
+    next_line();
+    return 0;
+  }
+  if ((g_wait -= g_in_ms ? passed : 1) > 0) return 0;
   uint32_t down = 0;
   if (!strcmp(g_act, "press")) {
     down = buttons(g_args);
