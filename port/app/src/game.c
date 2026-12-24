@@ -3346,13 +3346,13 @@ static void tap(OtpvGame* g, int x, int y) {
   if (g->screen == OTPV_SCREEN_RESULT) {
     if (g->res_page && abs(y - 904) < 34 && abs(x - 272) < 192) { apply_calibration(g, CALIBRATE_AUDIO); return; }
     if (g->res_page && abs(y - 904) < 34 && abs(x - 692) < 192) { apply_calibration(g, CALIBRATE_JUDGE); return; }
-    // ResultPointerControl: the button and the page switch's four parts
-    if (abs(x - 960) < 192 && abs(y - 1028) < 33) result_don(g);
-    else if (abs(y - 1027) >= 24) return;
-    else if (abs(x - 396) < 20) result_page(g, !g->res_page, -1);
-    else if (abs(x - 728) < 20) result_page(g, !g->res_page, 1);
-    else if (abs(x - 489) < 73) result_page(g, 0, -1);
-    else if (abs(x - 635) < 73) result_page(g, 1, 1);
+    if (g->res_page && abs(y - 904) < 50 && abs(x - 482) < 418) return;  // just beside these two
+    // ResultPointerControl: the page switch's four parts, with room around them for a finger. For upstream's button
+    // there is the rest of the screen.
+    if (abs(y - 1027) >= 48 || abs(x - 562) >= 210) result_don(g);
+    else if (x < 416) result_page(g, !g->res_page, -1);
+    else if (x >= 708) result_page(g, !g->res_page, 1);
+    else result_page(g, x >= 562, x >= 562 ? 1 : -1);
     return;
   }
   if (g->screen == OTPV_SCREEN_PLAY) {
@@ -3417,6 +3417,9 @@ static int menu_takes(const OtpvGame* g) { return g->screen == OTPV_SCREEN_PLAY 
 
 // A finger that moves this far drags; up to there it taps where it comes off.
 #define DRAG_PX 20
+// On Result a tap anywhere leaves, so that there one that rests longer is none.
+#define RESULT_TAP_MS 500.0
+#define RESULT_SWIPE_PX 60
 
 void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   const int dx = x - g->pointer.x, dy = y - g->pointer.y;
@@ -3425,6 +3428,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
     g->pointer.down = 1;
     g->pointer.start_x = g->pointer.x = x;
     g->pointer.start_y = g->pointer.y = y;
+    g->pointer.since = g->res_ms;
     if (swipes_wheel(g)) g->pointer.spent = wheel_press(&g->wheel);
     if (menu_takes(g)) pause_act(g, pause_menu_press(&g->pause, x, y));
     if (overlay_takes(g)) settings_act(g, settings_overlay_press(&g->overlay, &g->settings, x, y));
@@ -3479,10 +3483,11 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   settings_overlay_release(&g->overlay);
   if (login && g->pointer.dragging) login_act(g, login_drag_end(&g->login));
   if (g->screen == OTPV_SCREEN_RESULT && !g->rating.open) {
-    // ResultPointerControl.OnPointerUp, on the board (SwipeArea)
-    const int from_x = g->pointer.start_x, from_y = g->pointer.start_y, mx = x - from_x, my = y - from_y;
-    if (from_x >= 40 && from_x < 924 && from_y >= 180 && from_y < 978 && abs(mx) >= 60 && abs(mx) > abs(my) * 1.25f)
-      result_page(g, !g->res_page, mx < 0 ? 1 : -1);
+    // ResultPointerControl.OnPointerUp, not only on the board (SwipeArea): sideways it turns the page. What is
+    // neither that nor a tap does nothing.
+    const int mx = x - g->pointer.start_x, my = y - g->pointer.start_y;
+    if (abs(mx) >= RESULT_SWIPE_PX && abs(mx) > abs(my) * 1.25f) result_page(g, !g->res_page, mx < 0 ? 1 : -1);
+    if (mx * mx + my * my >= DRAG_PX * DRAG_PX || g->res_ms - g->pointer.since > RESULT_TAP_MS) return;
   }
   if (!g->pointer.dragging && !g->pointer.spent) tap(g, x, y);
 }
@@ -6188,7 +6193,7 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
   draw_calibration(g, ox, alpha);
 }
 
-// ResultNavigation: the page switch and the button.
+// ResultNavigation: the page switch, and in words what its button did, which a tap anywhere does here (tap).
 static void draw_result_navigation(const OtpvGame* g, float ease) {
   const uint32_t ink = OTPV_RGB(44, 37, 31);
   const float marker = 489 + 146 * (g->res_page ? ease : 1 - ease);
@@ -6200,8 +6205,7 @@ static void draw_result_navigation(const OtpvGame* g, float ease) {
   hint_icon(HINT_RIGHT_SMALL, 726, 1027, 1);
   sel_text_c(489, 1027, 24, g->res_page ? ink : WHITE, 0, "成绩");
   sel_text_c(635, 1027, 24, g->res_page ? WHITE : ink, 0, "判定详情");
-  sel_vslice("song_select/box/bar_genre_back.png", 768, 995.2f, 384, 65.6f, 22.4f, 140.8f, WHITE);
-  hint_text(HINT_CIRCLE, 960, 1028, 34, WHITE, 1, g->res_seq.message_done ? "返回选曲" : "跳过演出");
+  hint_text(HINT_CIRCLE, 984, 1028, 30, WHITE, 1, g->res_seq.message_done ? "/ 点击屏幕  返回选曲" : "/ 点击屏幕  跳过演出");
 }
 
 static void render_result(const OtpvGame* g) {
