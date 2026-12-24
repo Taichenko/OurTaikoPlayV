@@ -97,7 +97,7 @@ typedef std::map<std::string, std::vector<Listing>> Playlists;  // by source
 struct State {
   std::mutex mutex;
   std::condition_variable wake;
-  bool started = false;
+  std::atomic<bool> started{false};
   std::atomic<bool> stop{false};
   pthread_t catalog_thread, work_thread;
   std::string dir, secret;
@@ -110,6 +110,7 @@ struct State {
 
   OnlineLibrary* library = nullptr;
   bool connected = false, list_wanted = false;
+  enum { UP, LINE, LISTS } starting = UP;  // the first lists: the line is chosen, they are fetched
   int listed[3] = {};                  // songs, by server
   OnlineTask task = {};
 
@@ -146,6 +147,7 @@ struct State {
   std::map<std::string, std::string> covers;  // by song, "" for one that has none
   OnlinePlate plate;
   int plate_version = 0;
+  bool plate_busy = false;             // the worker is at it
   bool plate_fresh = false;            // the set is the site's of today
 
   std::vector<Account> accounts;       // those kept
@@ -808,6 +810,7 @@ void* catalog_main(void*) {
     choose_line();
     {
       Lock lock(g.mutex);
+      if (g.starting != State::UP) g.starting = State::LISTS;
       show_task(ONLINE_TASK_LIST, std::string("正在加载歌曲列表 (1 / 1)：") + SITE_NAME + "…", true);
     }
     const std::string error = fetch_catalog(net, path, had);
@@ -817,6 +820,7 @@ void* catalog_main(void*) {
       g.connected = true;
       if (!g.plate_fresh) g.plate_wanted = true;
     }
+    g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
               error.empty() ? item(server_name(1), std::to_string(g.listed[1]) + " 首歌曲") + "   •   " + item(server_name(2), std::to_string(g.listed[2]) + " 首歌曲")
                             : item(SITE_NAME, "失败（" + error + "）"),
@@ -1861,9 +1865,11 @@ void* work_main(void*) {
     } else if (g.plate_wanted) {
       g.plate_wanted = false;
       g.plate_cancel = false;
+      g.plate_busy = true;
       lock.unlock();
       nameplate(net);
       lock.lock();
+      g.plate_busy = false;
       if (g.plate_cancel) g.plate_wanted = true;  // something more pressing came: again after it
     } else if (g.settings_wanted) {
       g.settings_wanted = false;
@@ -2015,6 +2021,8 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = false;
   g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
   g.plate_wanted = true;
+  g.plate_busy = false;
+  g.starting = State::LINE;
   if (!start_thread(&g.work_thread, work_main)) return 0;
   if (!start_thread(&g.catalog_thread, catalog_main)) {
     g.stop = true;
@@ -2058,6 +2066,20 @@ void online_free_library(OnlineLibrary* library) {
   free(library->lists);
   free(library->text);
   free(library);
+}
+
+int online_starting(char* text, int size) {
+  if (!g.started) return 0;
+  Lock lock(g.mutex);
+  if (g.starting == State::LINE)
+    snprintf(text, (size_t)size, "正在选择服务器线路…");
+  else if (g.starting == State::LISTS)
+    snprintf(text, (size_t)size, "正在加载歌曲列表 (1 / 1)：%s…", SITE_NAME);
+  else if (g.plate_wanted || g.plate_busy)
+    snprintf(text, (size_t)size, "正在准备名牌…");
+  else
+    return 0;
+  return 1;
 }
 
 int online_connected(void) {

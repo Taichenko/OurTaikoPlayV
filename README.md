@@ -33,7 +33,7 @@
 |---|---|
 | `port/app` | Vita 应用：`src/`（game、gfx_vita2d / gfx_soft、stage、otanim、don3d、audio、skin 等）、`assets/`（选择画面图集）、`CMakeLists.txt`、`../vita` 的 `sce_sys` |
 | `port/src/tja` | TJA 谱面解析核心（C++17） |
-| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
+| `port/tools` | 构建期预处理：`optimize_assets.py`（皮肤 / 动画 staging）、`don_bake.py`（3D Don 烘焙）、`curtain_bake.py` / `curtain_check.py`（加载过场的图，以及与上游逐帧对比）、`title_bake.py`（标题页的贡献者头像与名单）、`make_fonts.py`（字体转换）、`nameplate_fetch.py`（从 net.ourtaiko.org 取空白命名牌的素材）、`pack_pictures.py`（打包时把皮肤图片合成 `pictures.pak`，由 CMake 调用）、`preview.ps1`（主机 960×544 截图回归） |
 | `port/tests`、`port/vita`、`port/rust`、`port/spike` | 解析测试、早期 VitaSDK 实验、spike 代码 |
 | `docs` | 各轮移植记录、可行性报告、对比截图（`screens/`、`pc22` … `pc28`） |
 | `tools` | 一次性分析 / 复现脚本（谱面、素材、二进制分析） |
@@ -73,6 +73,9 @@ python port/tools/optimize_assets.py --skin ref/OurTaikoPlay/Assets/OurTaiko/Def
 # 2. 加载过场的图、3D Don（重跑 optimize_assets 后仍需再跑一次）
 python port/tools/curtain_bake.py --skin ref/OurTaikoPlay/Assets/OurTaiko/DefaultSkin/Graphics --out build/assets
 python port/tools/don_bake.py
+
+#    标题页的贡献者头像和名单（读上游的 Contributors.json，名单更新后重跑即可）
+python port/tools/title_bake.py --font build/assets/fonts/ui.ttf --out build/assets
 
 #    命名牌素材（需要联网；没有它也能构建，主机联网后才会显示命名牌）
 python port/tools/nameplate_fetch.py --out build/assets/plate

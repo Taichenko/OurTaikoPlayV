@@ -508,6 +508,10 @@ void text_draw_in(int face, float x, float cy, float px, uint32_t color, int out
   draw_line(face, x, cy + px * MIDDLE[face], px, 0, color, outline, utf8);
 }
 
+void text_draw_spaced_in(int face, float x, float cy, float px, float spacing, uint32_t color, int outline, const char* utf8) {
+  draw_line(face, x, cy + px * MIDDLE[face], px, spacing, color, outline, utf8);
+}
+
 float text_spaced_width(float px, float spacing, const char* utf8) {
   int n = 0;
   for (const char* p = utf8; *p; ++p) n += (*p & 0xC0) != 0x80;
@@ -524,10 +528,12 @@ void text_draw(float x, float cy, float px, uint32_t color, int outline, const c
   if (utf8 && *utf8) text_draw_in(ui_font_pick(utf8), x, cy, px, color, outline, utf8);
 }
 
-int text_ahead(float px, int outline, const char* utf8) {
+int text_ahead_in(int face, float px, int outline, const char* utf8) {
   if (!g_threaded || !utf8 || !*utf8 || px < 1 || px > 2047) return 1;
-  return all_there(ui_font_pick(utf8), (int)(px * 16 + 0.5f), 0, 0, px, 0, !!outline, 1, 1, utf8);
+  return all_there(face, (int)(px * 16 + 0.5f), 0, 0, px, 0, !!outline, 1, 1, utf8);
 }
+
+int text_ahead(float px, int outline, const char* utf8) { return !utf8 || !*utf8 || text_ahead_in(ui_font_pick(utf8), px, outline, utf8); }
 
 // ---------------------------------------------------------------- character by character
 void text_looks_forget(void) {

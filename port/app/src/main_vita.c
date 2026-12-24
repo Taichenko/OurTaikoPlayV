@@ -103,7 +103,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_stop_sfx(SFX_COUNT_LOOP);
       break;
     default:
-      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_DAN_POPUP)
+      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_VOICE_PRESENTED)
         audio_play_sfx((OtSfxKind)(SFX_SKIP + (act - OTPV_ACT_SFX_SKIP)));
       break;
   }
@@ -150,6 +150,7 @@ static void play_menu_music(void) {
 static void start_online(void) {
   SceKernelOpenPsId id;
   char secret[2 * sizeof id.id + 1];
+  online_set_line(g_game.settings.server_line);
   memset(&id, 0, sizeof id);
   sceKernelGetOpenPsId(&id);
   for (int i = 0; i < (int)sizeof id.id; ++i) sceClibSnprintf(secret + 2 * i, 3, "%02x", (unsigned char)id.id[i]);
@@ -205,7 +206,11 @@ int main(void) {
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
   sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
   skin_set_root("app0:/data/skin");
+#ifdef OTPV_BENCH  // its scripts begin on Entry
   expect_screen(OTPV_SCREEN_ENTRY);
+#else
+  expect_screen(OTPV_SCREEN_TITLE);
+#endif
   gfx_vita_init();
   log_line("graphics are up");
   audio_init();
@@ -219,11 +224,15 @@ int main(void) {
   don3d_set_root("app0:/data/skin");
 
   OtpvCallbacks cb = {on_game_action, NULL};
+  text_start_thread();
+#ifdef OTPV_BENCH
   game_init(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb);
   log_line("the game is up: %d songs", g_game.song_count);
-  online_set_line(g_game.settings.server_line);
-  text_start_thread();
   start_online();
+#else
+  // The first frame comes now; the network, the songs and Entry behind the title page.
+  game_init_title(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb, start_online);
+#endif
 
   bench_start(DATA_ROOT);
   uint32_t prev_btn = 0;

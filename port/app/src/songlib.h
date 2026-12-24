@@ -215,6 +215,8 @@ typedef struct {
 void songlib_keep_scan(const char* path);
 int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvFolder* folders,
                  int* folder_count);
+// How many songs that scan has found so far, for any thread to ask.
+int songlib_scanned(void);
 // Lists each folder's songs from their `folder`. The lists live in the array returned, for free().
 int* songlib_link_folders(const OtpvSongEntry* songs, int count, OtpvFolder* folders, int folder_count);
 // OnlineManager.GenreFrame.
