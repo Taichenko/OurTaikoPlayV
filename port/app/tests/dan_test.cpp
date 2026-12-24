@@ -442,6 +442,7 @@ int main(int argc, char** argv) {
   runs();
   records();
   menus();
+  songlib_free_search(songs.data(), (int)songs.size());
   printf("%d checks, %d failed\n", checks, failures);
   return failures != 0;
 }

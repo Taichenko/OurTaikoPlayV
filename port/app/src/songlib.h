@@ -215,6 +215,8 @@ typedef struct {
 void songlib_keep_scan(const char* path);
 int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvFolder* folders,
                  int* folder_count);
+// Frees what a scan made for the search of its songs, which leaves them without it.
+void songlib_free_search(OtpvSongEntry* songs, int count);
 // How many songs that scan has found so far, for any thread to ask.
 int songlib_scanned(void);
 // Lists each folder's songs from their `folder`. The lists live in the array returned, for free().

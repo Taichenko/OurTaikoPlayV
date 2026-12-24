@@ -957,6 +957,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
   const std::atomic<bool>& cancel = g.prepare_cancel;
   auto show = [](int state, const std::string& text) {
     Lock lock(g.mutex);
+    if (g.prepare_wanted) return;  // another song is asked for by now, and g.prepare is about that one
     g.prepare.state = state;
     put(g.prepare.status, text);
   };
@@ -1030,6 +1031,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
   if (ready && !r.lyrics.hash.empty() && file_is(object_path(r.lyrics, r.lyrics.type), r.lyrics)) lyrics = object_path(r.lyrics, r.lyrics.type);
   if (ready && !r.background.hash.empty() && file_is(object_path(r.background, ".webp"), r.background)) background = object_path(r.background, ".webp");
   Lock lock(g.mutex);
+  if (g.prepare_wanted) return;
   if (ready && !cancel) {
     put(g.prepare.tja_path, object_path(r.tja, ".tja"));
     put(g.prepare.ogg_path, audio_path(r.audio));

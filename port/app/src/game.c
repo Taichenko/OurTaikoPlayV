@@ -1287,6 +1287,7 @@ void game_fini(OtpvGame* g) {
     songlib_free_chart(&g->chart);
     g->has_chart = 0;
   }
+  songlib_free_search(g->songs, g->local_songs);  // the servers' songs have theirs from g->online
   free(g->songs);
   free(g->local_lists);
   free(g->found_folders);
@@ -1296,7 +1297,7 @@ void game_fini(OtpvGame* g) {
   g->inputs = NULL;
   g->input_count = g->input_room = 0;
   g->songs = NULL;
-  g->song_count = 0;
+  g->song_count = g->local_songs = 0;
 }
 
 // SongScores.Get: the servers' songs show the account's bests, or the device's own without them.

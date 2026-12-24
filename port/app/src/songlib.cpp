@@ -201,8 +201,8 @@ bool file_exists(const char* path) {
   return true;
 }
 
-// SongSearchQuery.MatchesLocal: the values of the TITLE*, SUBTITLE* and MAKER headers. Local songs
-// stay for the program's life, and so do these.
+// SongSearchQuery.MatchesLocal: the values of the TITLE*, SUBTITLE* and MAKER headers. For
+// songlib_free_search.
 const char* search_text(const std::string& text) {
   std::string found;
   for (size_t at = 0; at < text.size();) {
@@ -796,6 +796,13 @@ void songlib_assign_moji(OtpvLoadedChart* c) {
   }
   ot::tja::assign_moji(notes, (std::size_t)c->branch_count);
   for (std::size_t i = 0; i < notes.size(); ++i) c->notes[i].moji = notes[i].moji;
+}
+
+void songlib_free_search(OtpvSongEntry* songs, int count) {
+  for (int i = 0; i < count; ++i) {
+    std::free(const_cast<char*>(songs[i].search));
+    songs[i].search = nullptr;
+  }
 }
 
 void songlib_free_chart(OtpvLoadedChart* c) {

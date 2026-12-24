@@ -17,16 +17,22 @@ namespace fs = std::filesystem;
 static int g_bad;
 #define CHECK(x) (void)((x) || (++g_bad, printf("line %d: %s\n", __LINE__, #x)))
 
-static std::vector<OtpvSongEntry> scan(const std::string& dir, const char* kept) {
+struct Songs : std::vector<OtpvSongEntry> {
+  using std::vector<OtpvSongEntry>::vector;
+  Songs(Songs&&) = default;
+  ~Songs() { songlib_free_search(data(), (int)size()); }
+};
+
+static Songs scan(const std::string& dir, const char* kept) {
   static OtpvFolder folders[OTPV_MAX_FOLDERS];
-  std::vector<OtpvSongEntry> songs(OTPV_MAX_LOCAL_SONGS);
+  Songs songs(OTPV_MAX_LOCAL_SONGS);
   int n = 0;
   songlib_keep_scan(kept);
   songs.resize((size_t)songlib_scan(dir.c_str(), songs.data(), (int)songs.size(), folders, &n));
   return songs;
 }
 
-static bool same(const std::vector<OtpvSongEntry>& a, const std::vector<OtpvSongEntry>& b) {
+static bool same(const Songs& a, const Songs& b) {
   if (a.size() != b.size()) return false;
   for (size_t i = 0; i < a.size(); ++i) {
     OtpvSongEntry x = a[i], y = b[i];
