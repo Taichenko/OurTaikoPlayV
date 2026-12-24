@@ -91,6 +91,7 @@ static int practise(void) {
   run(20);
   if (game.practice.at.measure != 12 || game.song_ms <= first) return 0;
   shot("practice_measure.png");
+  if (!game.pause.adjusting) return 0;  // its hints are other ones
   press(OTPV_BTN_CIRCLE);
   press(OTPV_BTN_DOWN);
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);  // 0.7x

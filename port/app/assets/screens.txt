@@ -106,6 +106,7 @@ select song_select/box/folder_graphic/1.png
 select song_select/box/folder_graphic/2.png
 select song_select/box/box_chara/1.png
 select song_select/box/box_chara/2.png
+play hints/buttons.png
 play game/gogo_time/fire.png
 play game/notes/notes_atlas.png
 play game/balloon/pop.png
@@ -356,6 +357,7 @@ dan_select dan_select/yellow_box/yellow_box_right.png
 dan_select dan_select/yellow_box/yellow_box_bottom.png
 dan_select dan_select/yellow_box/yellow_box_center.png
 dan_select hints/buttons.png
+dan_play hints/buttons.png
 dan_play game/gogo_time/fire.png
 dan_play game/notes/notes_atlas.png
 dan_play game/hit_effect/firework.png

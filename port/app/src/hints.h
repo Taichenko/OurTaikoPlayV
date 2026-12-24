@@ -22,6 +22,7 @@ void hints_bar(const Hint* hints, int n, float bar, float alpha);  // `alpha`: w
 int hints_bar_covers(int y);  // of the design's 1080
 // The same in a line about (cx, cy), without the plate.
 void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, float alpha);
+float hint_icon_width(HintIcon icon);
 void hint_icon(HintIcon icon, float cx, float cy, float alpha);
 // One line about (cx, cy) that begins with a button.
 void hint_text(HintIcon icon, float cx, float cy, float size, uint32_t color, int outline, const char* s);

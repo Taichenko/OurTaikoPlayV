@@ -6,6 +6,7 @@
 
 #include "draw.h"
 #include "game.h"
+#include "hints.h"
 #include "text.h"
 
 // PauseMenuView, SettingsOverlayView: design px and colours
@@ -34,7 +35,6 @@
 #define DARK OTPV_RGB(0x0E, 0x16, 0x26)
 #define CYAN OTPV_RGB(0x4F, 0xD8, 0xEB)
 #define AMBER OTPV_RGB(0xFF, 0xC4, 0x6B)
-#define DON OTPV_RGB(0xF2, 0x48, 0x2E)
 #define BUTTON OTPV_RGB(0x26, 0x32, 0x4D)
 #define GROOVE OTPV_RGB(0x1D, 0x28, 0x40)
 
@@ -346,24 +346,24 @@ static void draw_row(const PauseMenu* m, PauseRow row, float y, float h) {
   }
 }
 
-// ShowHints: what ka, don and the pause key do on the focused row.
+// ShowHints: what the buttons do on the focused row.
 static void draw_hints(const PauseMenu* m) {
-  const char* const text[3] = {m->adjusting ? "改值" : "移动",
-                               m->adjusting ? "确定" : has_arrows((PauseRow)m->focus) ? "调整" : "决定",
-                               m->adjusting ? "还原" : m->practice ? "开始" : "继续"};
-  const float cy = 1080 - FOOTER * 0.5f, cap = fmaxf(48, sel_text_width(19, "START") + 22);
-  float x = 36;
+  const Hint hints[3] = {
+      {m->adjusting ? HINT_LEFT_RIGHT : HINT_UP_DOWN, HINT_STICK, m->adjusting ? "改值" : "移动"},
+      {HINT_CIRCLE, HINT_NONE, m->adjusting ? "确定" : has_arrows((PauseRow)m->focus) ? "调整" : "决定"},
+      {HINT_START, HINT_NONE, m->adjusting ? "还原" : m->practice ? "开始" : "继续"}};
+  const float cy = 1080 - FOOTER * 0.5f;
+  float x = 30;
   for (int i = 0; i < 3; ++i) {
-    const float w = i == 2 ? cap : 28;
-    if (i == 0) panel_ring(s_x + x + 14, cy, 28, 28, with_alpha(CYAN, s_a));
-    else if (i == 1) panel_dot(s_x + x + 14, cy, 28, 28, with_alpha(DON, s_a));
-    else {
-      box(x, cy - 19, cap, 38, 10, INK);
-      middle_text(x + cap * 0.5f, cy, 19, cap, DARK, 0, "START");
+    const HintIcon icons[2] = {hints[i].icon, hints[i].also};
+    for (int k = 0; k < 2 && icons[k]; ++k) {
+      const float w = hint_icon_width(icons[k]);
+      hint_icon(icons[k], s_x + x + w * 0.5f, cy, s_a);
+      x += w + 4;
     }
-    x += w + 10;
-    left_text(x, cy, 22, WIDTH, INK, text[i]);
-    x += sel_text_width(22, text[i]) + 24;
+    x += 4;
+    left_text(x, cy, 22, WIDTH, INK, hints[i].text);
+    x += sel_text_width(22, hints[i].text) + 22;
   }
 }
 
