@@ -354,6 +354,7 @@ dan_select dan_select/yellow_box/yellow_box_left.png
 dan_select dan_select/yellow_box/yellow_box_right.png
 dan_select dan_select/yellow_box/yellow_box_bottom.png
 dan_select dan_select/yellow_box/yellow_box_center.png
+dan_select hints/buttons.png
 dan_play game/gogo_time/fire.png
 dan_play game/notes/notes_atlas.png
 dan_play game/hit_effect/firework.png
@@ -560,6 +561,7 @@ dan_play game/dan_info/exam_sub_gold.png
 dan_play game/dan_info/exam_sub_down80.png
 dan_play game/dan_info/exam_sub_max.png
 dan_play dan_select/yellow_box/yellow_box_center.png
+dan_play global/overlay/touch_drum.png
 dan_result dan_result/background/dan_result_p1_bg.png
 dan_result dan_result/shoudan/bg_g.png
 dan_result dan_result/background/result_2_bg.png
