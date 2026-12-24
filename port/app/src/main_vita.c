@@ -186,11 +186,7 @@ int main(void) {
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
   touch_start();
   skin_set_root("app0:/data/skin");
-#ifdef OTPV_BENCH  // its scripts begin on Entry
-  expect_screen(OTPV_SCREEN_ENTRY);
-#else
   expect_screen(OTPV_SCREEN_TITLE);
-#endif
   gfx_vita_init();
   log_line("graphics are up");
   audio_init();
@@ -205,14 +201,8 @@ int main(void) {
 
   OtpvCallbacks cb = {on_game_action, NULL};
   text_start_thread();
-#ifdef OTPV_BENCH
-  game_init(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb);
-  log_line("the game is up: %d songs", g_game.song_count);
-  start_online();
-#else
   // The first frame comes now; the network, the songs and Entry behind the title page.
   game_init_title(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb, start_online);
-#endif
 
   bench_start(DATA_ROOT);
   uint32_t prev_btn = 0;
