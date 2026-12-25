@@ -864,21 +864,24 @@ int songlib_note_times(const OtpvSongEntry* entry, double** out) {
   return count;
 }
 
-int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out) {
+// `side` -1: the block that is played alone.
+static int load_chart(const OtpvSongEntry* entry, int course_slot, int side, OtpvLoadedChart* out) {
   const struct Work { int was = work_on(WORK_CHART); ~Work() { work_on(was); } } work;
   if (!entry || !out || course_slot < 0 || course_slot >= entry->num_courses) return 0;
   const std::string text = chart_text(entry);
   if (text.empty()) return 0;
 
-  ot::tja::ParseResult r = ot::tja::parse(text);
+  ot::tja::ParseOptions options;
+  options.sides = side >= 0;
+  const ot::tja::ParseResult r = ot::tja::parse(text, options);
   if (!r.ok) return 0;
 
   const int want_course = entry->courses[course_slot].course_id;
   const ot::tja::CourseChart* found = nullptr;
   for (const auto& c : r.song.courses) {
-    if ((int)c.course == want_course) { found = &c; break; }
+    if ((int)c.course == want_course && (side < 0 || c.side == side)) { found = &c; break; }
   }
-  if (!found && entry->server) return 0;  // TJA_BLOCK_MISMATCH
+  if (!found && (entry->server || side >= 0)) return 0;  // TJA_BLOCK_MISMATCH
   if (!found) found = &r.song.courses[0];
 
   std::memset(out, 0, sizeof *out);
@@ -1002,6 +1005,14 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
   });
   copy_all(events, &out->events, &out->event_count, [](const OtpvChartEvent& s, OtpvChartEvent& d) { d = s; });
   return 1;
+}
+
+int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out) {
+  return load_chart(entry, course_slot, -1, out);
+}
+
+int songlib_load_side(const OtpvSongEntry* entry, int course_slot, int side, OtpvLoadedChart* out) {
+  return side >= 0 && load_chart(entry, course_slot, side, out);
 }
 
 void songlib_assign_moji(OtpvLoadedChart* c) {

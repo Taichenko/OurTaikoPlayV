@@ -241,7 +241,10 @@ int* songlib_link_folders(const OtpvSongEntry* songs, int count, OtpvFolder* fol
 int songlib_genre_frame(const char* genre);
 // One of a song's courses, its score kept under `key`.
 void songlib_set_course(OtpvCourseInfo* c, int course_id, double level, const char* key);
+// The block one player plays alone: the course's single one, else its 1P one, else its 2P one.
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out);
+// SongDefinition.ParseBlock: that side's block (0 single, 1 P1, 2 P2) and no other in its place; 0 when there is none.
+int songlib_load_side(const OtpvSongEntry* entry, int course_slot, int side, OtpvLoadedChart* out);
 void songlib_free_chart(OtpvLoadedChart* c);
 // The seconds of its music at which a note of any of its courses is struck, on every route, in no order. For free().
 int songlib_note_times(const OtpvSongEntry* entry, double** out);

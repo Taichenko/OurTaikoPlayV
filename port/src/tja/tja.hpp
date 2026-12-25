@@ -208,6 +208,8 @@ void assign_moji(std::vector<Note>& notes, std::size_t branch_count);
 // `text` need not be NUL-terminated; pass the byte length. Encoding is treated as UTF-8/ASCII
 // for structural parsing (all structural characters are ASCII), so Shift-JIS files parse too.
 struct ParseOptions {
+  // A course is left with the block it is played on alone, unless this is set: then with the first of each side.
+  bool sides = false;
   // For chart_digest.cpp: every block is kept in the file's order, with its Exact, and all times are from the music's
   // start, OFFSET taken off before they are put on the grid, as upstream has them.
   bool exact = false;
@@ -216,6 +218,10 @@ struct ParseOptions {
 ParseResult parse(const char* text, std::size_t len, const ParseOptions& options = {});
 
 inline ParseResult parse(const std::string& s, const ParseOptions& options = {}) { return parse(s.data(), s.size(), options); }
+
+// SeatBlocks.Reads: the CourseChart.side a seat (0: 1P, 1: 2P) plays, alone or as one of two, of those a course has
+// (bit 1 << side of `sides`); -1 when there is none for it.
+int seat_side(unsigned sides, int seat, bool together);
 
 }  // namespace tja
 }  // namespace ot

@@ -12,11 +12,13 @@ struct ChartDigestAsk {
   int course = 3;            // 0 Easy, 1 Normal, 2 Hard, 3 Oni, 4 Edit
   int seat = 0;              // 0: 1P, 1: 2P
   bool together = false;     // two play, so that a seat's own block goes first (SeatBlocks.cs)
+  int side = -1;             // instead of the seat's choice, that block: 0 single, 1 P1, 2 P2, as a remote seat's setup names it
   // PlayOptions, as ChartModifiers.Apply takes them.
   int speed = 10;            // in tenths
   bool inverse = false, display = false;  // あべこべ, ドロン
   std::vector<int> flipped;  // the notes ランダム turned over, by Note.number
   const double* offset_sec = nullptr;     // an online chart's, which the server lists and the file does not decide
+  const int* level = nullptr;             // likewise
 };
 
 struct ChartDigest {
