@@ -1,0 +1,197 @@
+// Two players in one play, by the game's own code: each has a chart, options and a drum of their own, and nothing the
+// one does shows in the other.
+//   seats_test <empty folder>
+// Upstream's word for it: PlayScene.cs gives every seat its PlayerLane, with a PlaySession, a chart and options of its
+// own. A seat of two is held against the same play alone, field by field.
+#include "play_test.h"
+
+static OtpvSeat* const p2 = &g.seats[1];
+#define FRAME_MS (1000.0 / 60.0)
+#define PLAY_MS 40000.0  // for every one: what runs down in a seat goes on after its last note
+
+// How one plays: every `every`th note, so late; a hit on a roll each frame that is a multiple of `roll`.
+typedef struct { int course, inverse, speed; int every, roll; double late_ms; } Player;
+
+static const char CHART[] =
+    "TITLE:Two\nBPM:120\nOFFSET:0\nCOURSE:Oni\nLEVEL:9\nBALLOON:6\n#START\n"
+    "1212112211221122,\n3000400030004000,\n60000000,\n00000008,\n70000000,\n00800000,\n#GOGOSTART\n1212112211221122,\n#GOGOEND\n"
+    "#SECTION\n1111,\n#BRANCHSTART p,60,90\n#N\n1010,\n1010,\n#E\n11101110,\n11101110,\n#M\n1122112211221122,\n1122112211221122,\n"
+    "#BRANCHEND\n1212112211221122,\n,\n#END\n"
+    "COURSE:Easy\nLEVEL:3\nBALLOON:4\n#START\n"
+    "1010,\n2020,\n50000000,\n00000008,\n70000000,\n00800000,\n1110,\n1020,\n#SECTION\n1111,\n#BRANCHSTART p,60,90\n#N\n1010,\n1010,\n"
+    "#E\n1110,\n1110,\n#M\n1111,\n1111,\n#BRANCHEND\n1212,\n,\n#END\n";
+static const Player CAREFUL = {3, 0, 10, 1, 4, 0}, HASTY = {0, 1, 20, 2, 9, 60};
+
+static int s_saved[2][3], s_saves;  // course, score, crown of the records kept
+static int keep(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc, int cr, int r) {
+  (void)u; (void)o; (void)f; (void)s; (void)r;
+  if (a == OTPV_ACT_SAVE_SCORE && s_saves < 2) {
+    s_saved[s_saves][0] = c;
+    s_saved[s_saves][1] = sc;
+    s_saved[s_saves++][2] = cr;
+  }
+  return 0;
+}
+
+static void sit(OtpvSeat* seat, const Player* who) {
+  seat->sel_course = course_index(&g.songs[0], who->course);
+  seat->opt_inverse = who->inverse;
+  seat->opt_speed = who->speed;
+}
+
+// The press of this frame, through the touch drum's way in: the bits of its keys, and above them which came first.
+static void strike(OtpvSeat* seat, const Player* who, int frame) {
+  const double from = g.song_ms, to = from + FRAME_MS;
+  for (int i = 0; i < seat->chart.note_count; ++i) {
+    const OtpvNote* n = &seat->chart.notes[i];
+    if (!branch_active(&seat->chart, n->branch, n->route)) continue;
+    int key = -1;
+    if (note_is_long(n)) {
+      if (from >= n->time_ms && from < n->end_ms && frame % who->roll == 0) key = KEY_LEFT_DON;
+    } else if (i % who->every == 0 && n->time_ms + who->late_ms >= from && n->time_ms + who->late_ms < to)
+      key = n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA ? KEY_LEFT_KA : KEY_LEFT_DON;
+    if (key < 0) continue;
+    seat->pad_faces = 1 << key | (key + 1) << 4;
+    seat->pad_age_ms = 0;
+    return;
+  }
+}
+
+static void play(const Player* one, const Player* two) {
+  char path[600];
+  snprintf(path, sizeof path, "%s/two.tja", s_dir);
+  FILE* f = fopen(path, "wb");
+  if (!f) { printf("cannot write %s\n", path); exit(2); }
+  fputs(CHART, f);
+  fclose(f);
+  game_fini(&g);
+  game_init(&g, s_dir, NULL, NULL, (OtpvCallbacks){keep, NULL});
+  g.sel_song = 0;
+  sit(p1, one);
+  if (two) {
+    sit(p2, two);
+    p2->has_chart = songlib_load_chart(&g.songs[0], p2->sel_course, &p2->chart);
+    want("the second chart is read", p2->has_chart, 1);
+  }
+  begin();
+  if (two) {
+    prepare_notes(&g, p2);
+    begin_seat(&g, p2, 0);
+  }
+  const Player* const who[OTPV_SEATS] = {one, two};
+  want("the play has its end in it", p1->chart.duration_ms < PLAY_MS - 1000 && (!two || p2->chart.duration_ms < PLAY_MS - 1000), 1);
+  for (int frame = 0; g.song_ms < PLAY_MS; ++frame) {
+    for (int i = 0; i < OTPV_SEATS; ++i)
+      if (who[i]) strike(&g.seats[i], who[i], frame);
+    g.real_ms += FRAME_MS;
+    g.song_ms += FRAME_MS;
+    for (int i = 0; i < OTPV_SEATS; ++i) {
+      OtpvSeat* const seat = &g.seats[i];
+      if (!who[i]) continue;
+      run_lane_effects(seat, (float)(FRAME_MS / 1000), (float)(FRAME_MS / 1000));
+      seat->gogo_active = branch_gogo_at(&seat->chart, g.song_ms, NULL);
+      seat->cur_bpm = branch_bpm_at(&seat->chart, g.song_ms);
+      advance_seat(&g, seat, 0);
+      show_play_visuals(&g, seat);
+    }
+  }
+}
+
+// What a play left, without what tells one copy in memory from another.
+typedef struct { OtpvSeat seat; OtpvNote notes[256]; OnlineInput inputs[256]; } Left;
+static void take(const OtpvSeat* seat, Left* out) {
+  memset(out, 0, sizeof *out);
+  memcpy(&out->seat, seat, sizeof *seat);
+  if (seat->chart.note_count > 256 || seat->input_count > 256) { printf("too long a play\n"); exit(2); }
+  memcpy(out->notes, seat->chart.notes, sizeof *out->notes * (size_t)seat->chart.note_count);
+  if (seat->input_count) memcpy(out->inputs, seat->inputs, sizeof *out->inputs * (size_t)seat->input_count);
+  memset(&out->seat.chart, 0, sizeof out->seat.chart);
+  out->seat.inputs = NULL;
+}
+static int same(const void* a, const void* b, size_t size, const char* of) {
+  for (size_t i = 0; i < size; ++i)
+    if (((const char*)a)[i] != ((const char*)b)[i]) {
+      printf("     %s differs at byte %zu\n", of, i);
+      return 0;
+    }
+  return 1;
+}
+
+int main(int argc, char** argv) {
+  static Left careful, hasty, left, right;
+  if (argc < 2) return 2;
+  s_dir = argv[1];
+
+  play(&CAREFUL, NULL);
+  take(p1, &careful);
+  play(&HASTY, NULL);
+  take(p1, &hasty);
+  play(&CAREFUL, &HASTY);
+  take(p1, &left);
+  take(p2, &right);
+  printf("1P: score %d good %d ok %d bad %d rolls %d combo %d gauge %.2f route %d\n", p1->score, p1->good, p1->ok, p1->bad,
+         p1->rolls, p1->max_combo, p1->gauge, p1->branch.current);
+  printf("2P: score %d good %d ok %d bad %d rolls %d combo %d gauge %.2f route %d\n", p2->score, p2->good, p2->ok, p2->bad,
+         p2->rolls, p2->max_combo, p2->gauge, p2->branch.current);
+
+  printf("each as if alone\n");
+  want("1P's seat", same(&left.seat, &careful.seat, sizeof left.seat, "the seat"), 1);
+  want("1P's notes", same(left.notes, careful.notes, sizeof left.notes, "a note"), 1);
+  want("1P's presses", same(left.inputs, careful.inputs, sizeof left.inputs, "a press"), 1);
+  want("2P's seat", same(&right.seat, &hasty.seat, sizeof right.seat, "the seat"), 1);
+  want("2P's notes", same(right.notes, hasty.notes, sizeof right.notes, "a note"), 1);
+  want("2P's presses", same(right.inputs, hasty.inputs, sizeof right.inputs, "a press"), 1);
+
+  printf("and not each other's\n");
+  want("1P misses nothing", p1->bad == 0 && p1->ok == 0 && p1->good > 60, 1);
+  want("whose combo is all of it", p1->combo == p1->good && p1->max_combo == p1->good, 1);
+  want("the gauge is full", p1->gauge, 10000);
+  want("2P hits every second one, late", p2->good == 0 && p2->ok > 0 && p2->bad > 0, 1);
+  want("whose combo does not grow", p2->max_combo, 2);  // where a branch leaves out the note between
+  want("nor the gauge", p2->gauge < 3000, 1);
+  want("the scores", p1->score > p2->score && p2->score > 0, 1);
+  want("the rolls", p1->rolls != p2->rolls && p2->rolls > 0, 1);
+  want("the routes", p1->branch.current == OTPV_ROUTE_MASTER && p2->branch.current == OTPV_ROUTE_NORMAL, 1);
+  want("the colours of one chart alone are swapped", p2->chart.notes[0].kind == OTPV_NOTE_KA && p1->chart.notes[0].kind == OTPV_NOTE_DON, 1);
+
+  printf("the results\n");
+  s_saves = 0;
+  const int first = p1->score, second = p2->score;
+  finish_seat(&g, p1);
+  finish_seat(&g, p2);
+  want("1P's crown", p1->res_crown, 3);
+  want("2P's", p2->res_crown, 0);
+  want("a record each", s_saves == 2 && s_saved[0][0] == p1->sel_course && s_saved[0][1] == first && s_saved[0][2] == 3 &&
+                            s_saved[1][0] == p2->sel_course && s_saved[1][1] == second && s_saved[1][2] == 0, 1);
+  want("the words on them", result_message(p1) == 3 && result_message(p2) == 0, 1);
+  want("the boards turn by themselves", (p2->res_page = 1, p1->res_page), 0);
+
+  printf("choosing\n");
+  static OtpvSeat before;
+  g.select_phase = 2;
+  memcpy(&before, p1, sizeof before);
+  p2->last_course = 0;
+  new_course_cursor(&g, p2);
+  want("2P's cursor", p2->diff_focus, 0);
+  course_right(&g, p2);
+  want("moves", p2->diff_focus, 3);
+  want("with its course", p2->sel_course, course_index(&g.songs[0], 3));
+  open_options(&g, p2);
+  for (p2->option_row = 0; p2->option_row < 5; ++p2->option_row) change_option_value(&g, p2, 1);
+  want("2P's options", p2->auto_play && p2->opt_speed == HASTY.speed + 10 && p2->opt_display && !p2->opt_inverse && p2->opt_random, 1);
+  const OtpvPlayOptions chosen = play_options(&g, p2);
+  put_options(&g, p2, &chosen);
+  want("their badge", option_badge_path(p2, 0) != NULL && !option_badge_path(p1, 0), 1);
+  g.entry_auto_mode = 1;
+  reset_options(&g, p2);
+  g.entry_auto_mode = 0;
+  want("leave 1P's seat alone", same(&before, p1, sizeof before, "the seat"), 1);
+  memcpy(&before, p2, sizeof before);
+  reset_options(&g, p1);
+  course_left(&g, p1);
+  want("and 1P's leave 2P's", same(&before, p2, sizeof before, "the seat"), 1);
+
+  game_fini(&g);
+  printf(s_fail ? "FAILED\n" : "all ok\n");
+  return s_fail;
+}

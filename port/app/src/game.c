@@ -602,8 +602,15 @@ static void place_branch_lane(OtpvSeat* seat, double ms) {
   seat->lane_changed_ms = 0.0;
 }
 
+// The notes of a chart that was just read, as the seat's options have them.
+static void prepare_notes(OtpvGame* g, OtpvSeat* seat) {
+  for (int i = 0; i < seat->chart.note_count; ++i) seat->chart.notes[i].plain_kind = seat->chart.notes[i].kind;
+  if (seat->opt_inverse || seat->opt_random) apply_modifiers(g, seat);
+}
+
 // PlayerLane.Prepare: a chart that was just put on a seat, from its start. `next`: the lane is as a song of 段位道場 left it.
 static void begin_seat(OtpvGame* g, OtpvSeat* seat, int next) {
+  seat->ending_crown = 0;
   seat->gogo_active = 0;
   seat->cur_bpm = seat->chart.bpm > 0 ? seat->chart.bpm : 120.0;
   set_rules(seat);
@@ -666,9 +673,8 @@ void start_song(OtpvGame* g) {
   stage_show_picture(g->picture_on);
   preload_for_chart(g, seat);
 
-  for (int i = 0; i < seat->chart.note_count; ++i) seat->chart.notes[i].plain_kind = seat->chart.notes[i].kind;
   g->practice.roll = 0;
-  if (seat->opt_inverse || seat->opt_random) apply_modifiers(g, seat);
+  prepare_notes(g, seat);
   work_on(was);
 
   g->screen = OTPV_SCREEN_PLAY;
@@ -684,7 +690,6 @@ void start_song(OtpvGame* g) {
   g->ending_active = 0;
   g->ending_t = 0.0f;
   g->ending_duration = 0.0f;
-  seat->ending_crown = 0;
   g->played = g->settings;
   g->measured_offset_ms = 0;
   if (g->settings.auto_offset) song_measure_offset(s->ogg_path, &g->measured_offset_ms);
@@ -955,7 +960,7 @@ static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms,
   const double prev_points = seat->gauge;
   if (kind == 1) {
     if (note_kind == OTPV_NOTE_ADLIB) seat->adlib_good++; else seat->good++;
-    seat->combo++;
+    g->seats[0].combo++;
     add_score = seat->base_good_score;
     seat->gauge = gauge_apply(seat->gauge, gauge_inc[0]);
     seat->offset_sum += offset_ms;
@@ -963,7 +968,7 @@ static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms,
     note_expression_capture(seat, &seat->chart.notes[note_idx]);
   } else if (kind == 2) {
     if (note_kind == OTPV_NOTE_ADLIB) seat->adlib_ok++; else seat->ok++;
-    seat->combo++;
+    g->seats[0].combo++;
     add_score = seat->base_ok_score;
     seat->gauge = gauge_apply(seat->gauge, gauge_inc[1]);
     seat->offset_sum += offset_ms;
@@ -1398,7 +1403,6 @@ static int scene_whole(OtpvGame* g, float dt_sec) {
 // What there is before the songs are known.
 static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
                        OtpvCallbacks cb) {
-  OtpvSeat* const seat = &g->seats[0];
   memset(g, 0, sizeof *g);
   sync_make(&s_save.lock, NULL);  // before the network starts
   songlib_prepare();
@@ -1421,10 +1425,12 @@ static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_pa
   g->fps = -1;
   g->search_home = g->search_scope = -1;
   g->loading_error = -1;
-  reset_options(g, seat);
   g->song_rate = 1.0;
-  seat->diff_focus = 3;
-  seat->last_course = -1;
+  for (int i = 0; i < OTPV_SEATS; ++i) {
+    reset_options(g, &g->seats[i]);
+    g->seats[i].diff_focus = 3;
+    g->seats[i].last_course = -1;
+  }
   g->sel_song = 0;
 }
 
@@ -1470,7 +1476,6 @@ void game_init_title(OtpvGame* g, const char* songs_dir, const char* scores_path
 }
 
 void game_fini(OtpvGame* g) {
-  OtpvSeat* const seat = &g->seats[0];
   title_end(g);
   dan_free(g);
   pictures_stop();
@@ -1483,19 +1488,20 @@ void game_fini(OtpvGame* g) {
   song_ahead_drop();
   lyrics_free(g->lyrics);
   g->lyrics = NULL;
-  if (seat->has_chart) {
-    songlib_free_chart(&seat->chart);
-    seat->has_chart = 0;
-  }
   songlib_free_search(g->songs, g->local_songs);  // the servers' songs have theirs from g->online
   if (!g->online) free(g->songs);  // else they are in its block
   free(g->local_lists);
   free(g->found_folders);
   free(g->found_songs);
   online_free_library(g->online);
-  free(seat->inputs);
-  seat->inputs = NULL;
-  seat->input_count = seat->input_room = 0;
+  for (int i = 0; i < OTPV_SEATS; ++i) {
+    OtpvSeat* const seat = &g->seats[i];
+    if (seat->has_chart) songlib_free_chart(&seat->chart);
+    seat->has_chart = 0;
+    free(seat->inputs);
+    seat->inputs = NULL;
+    seat->input_count = seat->input_room = 0;
+  }
   g->songs = NULL;
   g->song_count = g->local_songs = 0;
 }
@@ -1933,7 +1939,7 @@ static void arrive(OtpvGame* g) {
 
 // PlayerDefaults.ResetOptions: what was changed for a song left unplayed does not come along.
 void reset_options(OtpvGame* g, OtpvSeat* seat) {
-  g->seats[0].auto_play = g->entry_auto_mode;
+  seat->auto_play = g->entry_auto_mode;
   seat->opt_speed = g->own.speed;
   seat->opt_display = g->own.vanish;
   seat->opt_inverse = g->own.inverse;
@@ -2666,8 +2672,8 @@ static float result_clear(const OtpvGame* g, const OtpvSeat* seat) {
 }
 
 // PlayResult.Message: 0 miss, 1 near, 2 success, 3 perfect
-static int result_message(const OtpvGame* g, const OtpvSeat* seat) {
-  return seat->res_seq.full ? 3 : seat->res_clear ? 2 : g->seats[0].gauge > 3000.0 ? 1 : 0;
+static int result_message(const OtpvSeat* seat) {
+  return seat->res_seq.full ? 3 : seat->res_clear ? 2 : seat->gauge > 3000.0 ? 1 : 0;
 }
 
 // ResultScene.PlayCue
@@ -2686,7 +2692,7 @@ static void play_result_cues(OtpvGame* g, OtpvSeat* seat, unsigned cues) {
     if (seat->res_crown >= 2) sfx(g, OTPV_ACT_SFX_VOICE_FULL_COMBO);
   }
   if (cues & RESULT_CUE_MESSAGE)
-    sfx(g, (OtpvActionType)(OTPV_ACT_SFX_VOICE_RESULT_MISS + result_message(g, seat)));
+    sfx(g, (OtpvActionType)(OTPV_ACT_SFX_VOICE_RESULT_MISS + result_message(seat)));
   if (cues & RESULT_CUE_SUCCESS) {
     seat->res_success_at = g->res_ms;
     sfx(g, OTPV_ACT_SFX_ATMOS_CLEAR);
@@ -3115,11 +3121,11 @@ static void pause_practice(OtpvGame* g, int first) {
 }
 
 static OtpvPlayOptions play_options(const OtpvGame* g, const OtpvSeat* seat) {
-  return (OtpvPlayOptions){g->seats[0].auto_play,  seat->opt_speed,  seat->opt_display,    seat->opt_inverse,
+  return (OtpvPlayOptions){seat->auto_play, seat->opt_speed, seat->opt_display, seat->opt_inverse,
                            seat->opt_random, seat->opt_neiro, g->practice.roll};
 }
 static void put_options(OtpvGame* g, OtpvSeat* seat, const OtpvPlayOptions* o) {
-  g->seats[0].auto_play = o->auto_play;
+  seat->auto_play = o->auto_play;
   seat->opt_speed = o->speed;
   seat->opt_display = o->display;
   seat->opt_inverse = o->inverse;
@@ -4363,9 +4369,9 @@ static void option_text_left(float x, float cy, float size, float max_w, uint32_
   text_draw(DSX(x), DSY(cy), (w > max_w ? size * max_w / w : size) * 0.5f, col, 1, s);
 }
 
-static const char* option_badge_path(const OtpvGame* g, const OtpvSeat* seat, int row) {
+static const char* option_badge_path(const OtpvSeat* seat, int row) {
   // PlayOptions.Badges / OptionPanel.Icon: only modified options carry a badge.
-  if (row == 0) return g->seats[0].auto_play ? "song_select/modifier/mod_auto.png" : NULL;
+  if (row == 0) return seat->auto_play ? "song_select/modifier/mod_auto.png" : NULL;
   if (row == 1 && seat->opt_speed > 10) {
     switch (seat->opt_speed) {
       case 11: return "song_select/modifier/mod_speed_x1_1.png";
@@ -4421,7 +4427,7 @@ void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat) {
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f,
               OTPV_RGBA(255, 255, 255, (uint32_t)(opt_pulse * 255.0f)));
     }
-    const char* badge = option_badge_path(g, seat, row);
+    const char* badge = option_badge_path(seat, row);
     if (badge) dtex_r(badge, 165.0f, cy - 20.0f, 40.0f, 40.0f);
     option_text_left(44.0f, cy, 26.0f, row < 5 ? 118.0f : 158.0f, WHITE, tr(names[row]));  // up to the badge, the box
     // Draw mod_box first (yellow tint when off-default), then arrows on current row (OptionPanel.cs).
@@ -6435,10 +6441,10 @@ static void result_sprite(const char* rel, int cell, int cells, float cx, float 
 }
 
 // ResultBoard.DrawGauge, on the play lane's empty cells at 0.7.
-static void draw_result_soul_gauge(const OtpvGame* g, const OtpvSeat* seat, float ox, float alpha) {
+static void draw_result_soul_gauge(const OtpvSeat* seat, float ox, float alpha) {
   const ResultSeq* q = &seat->res_seq;
   // By the difficulty alone (ResultBoard's `art`), also where the play's gauge went by the level.
-  const int id = g->seats[0].chart.course_id, art = id == 0 ? 0 : id >= 3 ? 2 : 1, clear_cell = 30 + 5 * art;
+  const int id = seat->chart.course_id, art = id == 0 ? 0 : id >= 3 ? 2 : 1, clear_cell = 30 + 5 * art;
   const float scale = 0.7f, unit = 21.0f * scale, shift = (float)(clear_cell - 30) * 21.0f;
   const float gx = 74.0f + ox, gy = 209.0f, bar_x = 87.0f + ox;
   const uint32_t tint = white_a(alpha);
@@ -6581,7 +6587,7 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
   const char* badges[4];
   int shown = 0;
   for (int row = 1; row <= 4; ++row) {
-    const char* badge = option_badge_path(g, seat, row);
+    const char* badge = option_badge_path(seat, row);
     if (badge) badges[shown++] = badge;
   }
   if (shown)
@@ -6620,7 +6626,7 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
   draw_result_crown(seat, ox, alpha);
   if (q->message_done) {  // result_msg: half size to an overshoot, settled at 150 ms
     static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
-    const int message = result_message(g, seat);
+    const int message = result_message(seat);
     const float f = OTPV_MSG_START + (float)((q->now - q->message_ms) * 0.06);
     const float s = lumen_sample(&otpv_msg_sx, f, 1), a = lumen_sample(&otpv_msg_a, f, 1) * alpha;
     char path[64];
@@ -6630,7 +6636,7 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
     for (int i = 0; i < 2 && TEXTS[message][i]; ++i)
       sel_text_c(670 + ox, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(TEXTS[message][i]));
   }
-  draw_result_soul_gauge(g, seat, ox, alpha);
+  draw_result_soul_gauge(seat, ox, alpha);
   player_tag(g, 2 + ox, 922, alpha);
   don3d_draw_at(ox, alpha);
 }
