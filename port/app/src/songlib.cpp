@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "lines.hpp"
 #include "tja.hpp"
 #include "asset_io.h"
 #include "charset.h"
@@ -233,18 +234,13 @@ const char* kept_text(const std::string& text) {
 // songlib_free_search. SongInfo.Read has the song's names from the same headers.
 void read_names(const std::string& text, const std::string& title, const std::string& subtitle, OtpvSongEntry* e) {
   std::string found, names[2][LANGUAGES];
-  for (size_t at = 0; at < text.size();) {
-    size_t end = text.find('\n', at);
-    if (end == std::string::npos) end = text.size();
-    std::string line = trimmed(text.substr(at, end - at));
-    at = end + 1;
-    if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
+  ot::tja::Lines lines(text.data(), text.size());
+  for (std::string line; lines.next(&line);) {
     const size_t colon = line.find(':');
     if (colon == std::string::npos || line[0] == '#') continue;
     const std::string key = lower(trimmed(line.substr(0, colon)));
     if (key.compare(0, 5, "title") != 0 && key.compare(0, 8, "subtitle") != 0 && key != "maker") continue;
-    std::string value = line.substr(colon + 1);
-    value = trimmed(value.substr(0, value.find("//")));
+    const std::string value = trimmed(line.substr(colon + 1));
     songlib_search_line(&found, value);
     const int which = key[0] == 's', lang = key == "maker" ? -1 : title_language(key.substr(which ? 8 : 5));
     if (lang >= 0) names[which][lang] = value;
@@ -252,6 +248,28 @@ void read_names(const std::string& text, const std::string& title, const std::st
   songlib_set_names(e, &found, 0, title, names[0]);
   songlib_set_names(e, &found, 1, subtitle, names[1]);
   e->search = kept_text(found);
+}
+
+// The title the records of a chart have always been kept under: TITLE as it was read before the charts were read as
+// upstream reads them (lines.hpp), whose comments were part of it.
+std::string title_of_records(const std::string& text) {
+  std::string title;
+  bool in_block = false;
+  for (size_t at = text.compare(0, 3, "\xEF\xBB\xBF") ? 0 : 3; at < text.size();) {
+    const size_t end = std::min(text.find('\n', at), text.size());
+    std::string line = text.substr(at, end - at);
+    at = end + 1;
+    line = ot::tja::trim(line.substr(0, line.find("//")));
+    if (!line.empty() && line[0] == '#') {
+      const std::string command = ot::tja::upper(line.substr(0, line.find_first_of(" \t")));
+      if (command == "#START") in_block = true;
+      if (command == "#END") in_block = false;
+      continue;
+    }
+    const size_t colon = line.find(':');
+    if (!in_block && colon != std::string::npos && ot::tja::upper(ot::tja::trim(line.substr(0, colon))) == "TITLE") title = ot::tja::trim(line.substr(colon + 1));
+  }
+  return title.empty() ? "Untitled" : title.substr(0, sizeof OtpvSongEntry().title - 1);
 }
 
 bool fill_entry_from_text(const std::string& text, const char* tja_path, int builtin_idx,
@@ -305,10 +323,11 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
   });
 
   int nc = 0;
+  const std::string records = title_of_records(text);
   for (const auto* c : sorted) {
     if (nc >= OTPV_MAX_COURSES) break;
     OtpvCourseInfo& ci = e->courses[nc++];
-    const std::string key = std::string(e->title) + "|" + ot::tja::course_name(c->course);
+    const std::string key = records + "|" + ot::tja::course_name(c->course);
     songlib_set_course(&ci, (int)c->course, c->level, key.c_str());
     ci.total_hittable = c->don + c->ka + c->big_don + c->big_ka + c->kadon;
     ci.has_branch = c->has_branch ? 1 : 0;
@@ -397,7 +416,7 @@ struct Remembered {
 std::string g_memory_path;
 std::unordered_map<std::string, Remembered> g_memory;
 bool g_memory_changed;
-constexpr uint32_t MEMORY_MAGIC = 0x3253544Fu;  // "OTS2"; to be raised when fill_entry_from_text makes other entries
+constexpr uint32_t MEMORY_MAGIC = 0x3353544Fu;  // "OTS3"; to be raised when fill_entry_from_text makes other entries
 
 bool stamp_of(const std::string& path, uint64_t* size, uint64_t* time) {
 #ifdef __vita__

@@ -1,6 +1,7 @@
 #include <cmath>
 #include "tja.hpp"
 #include "fraction.hpp"
+#include "lines.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -105,19 +106,6 @@ void number_as_listed(std::vector<T>& notes) {
   for (std::size_t i = 0; i < notes.size(); ++i) list.v.push_back({notes[i].time_ms, (int)i});
   list.sort();
   for (std::size_t i = 0; i < list.v.size(); ++i) notes[(std::size_t)list.v[i].index].number = (int)i;
-}
-
-std::string trim(const std::string& s) {
-  std::size_t a = 0, b = s.size();
-  while (a < b && (unsigned char)s[a] <= 0x20) ++a;
-  while (b > a && (unsigned char)s[b - 1] <= 0x20) --b;
-  return s.substr(a, b - a);
-}
-
-std::string upper(std::string s) {
-  for (char& c : s)
-    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-  return s;
 }
 
 // Leading '#COMMAND' of a line, uppercased, without the argument.
@@ -1088,11 +1076,8 @@ struct Parser {
     if (key == "DEMOSTART") { song->demo_start_sec = to_double(val, 0.0); return; }
   }
 
-  // ---- the single entry point for one raw line ---------------------------
-  void line(std::string l) {
-    const std::size_t slash = l.find("//");
-    if (slash != std::string::npos) l.erase(slash);
-    l = trim(l);
+  // ---- the single entry point for one line --------------------------------
+  void line(const std::string& l) {
     if (l.empty()) return;
 
     if (l[0] == '#') {
@@ -1182,11 +1167,6 @@ ParseResult parse(const char* text, std::size_t len, const ParseOptions& options
     return r;
   }
 
-  std::size_t start = 0;
-  if (len >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB &&
-      (unsigned char)text[2] == 0xBF)
-    start = 3;
-
   Parser p;
   p.song = &r.song;
   p.warnings = &r.warnings;
@@ -1195,18 +1175,8 @@ ParseResult parse(const char* text, std::size_t len, const ParseOptions& options
     p.exact->given_offset = options.offset_sec;
   }
 
-  std::string cur;
-  cur.reserve(256);
-  for (std::size_t i = start; i <= len; ++i) {
-    const bool eol = (i == len) || text[i] == '\n';
-    if (!eol) {
-      cur.push_back(text[i]);
-      continue;
-    }
-    if (!cur.empty() && cur.back() == '\r') cur.pop_back();
-    p.line(cur);
-    cur.clear();
-  }
+  Lines lines(text, len);
+  for (std::string line; lines.next(&line);) p.line(line);
   p.finish();
 
   r.ok = !r.song.courses.empty();
