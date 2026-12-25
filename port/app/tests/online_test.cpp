@@ -210,12 +210,13 @@ static void build_plates() {
   pages["https://net.ourtaiko.org/api/v2/users/0123456789abcdef0123456789abcdef/nameplate"] =
       "{\"title\":{\"name\":\"Title\",\"nameTranslations\":{\"zh-Hans\":\"称号\",\"en\":\"An Honour\"},\"style\":\"gold\"},\"dan\":{\"index\":11,\"verdict\":5,\"gold\":false}}";
   files["https://mirror.example/sso/avatars/t.webp"] = "a picture";
+  files["https://mirror.example/covers/mine.webp"] = "mine's cover";
 }
 
 static const std::string FIRST(32, '1'), SECOND(32, '2'), THIRD(32, '3');
 
 // What the account keeps on Fanmade: one with a chart twice and one nobody has, and one with nothing here.
-static const std::string OWN = "{\"id\":\"mine\",\"title\":\"Mine\",\"titleTranslations\":{\"en\":\"My Own\"},\"genre\":\"VOCALOID\",\"kind\":\"owned\",\"chartIds\":[\"" +
+static const std::string OWN = "{\"id\":\"mine\",\"title\":\"Mine\",\"titleTranslations\":{\"en\":\"My Own\"},\"genre\":\"VOCALOID\",\"kind\":\"owned\",\"songListCoverPath\":\"covers/mine.webp\",\"songListCoverSize\":12,\"songListCoverSha256\":\"" + sha("mine's cover") + "\",\"chartIds\":[\"" +
     std::string(SECOND) + "\",\"gone\",\"" + SECOND + "\",\"" + FIRST + "\"]},{\"id\":\"bare\",\"title\":\"Bare\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"gone\"]}";
 
 static std::vector<std::string> keys_of_dans() {
@@ -236,7 +237,7 @@ static void build_site() {
   const std::string lists = "\"categories\":[{\"id\":\"pop\",\"title\":\"Pop\",\"titleTranslations\":{\"zh\":\"流行\",\"ja\":\"ポップ\",\"en\":\" \"},\"genre\":\"J-POP\",\"scenePreset\":\"MIKU\"},"
       "{\"id\":\"vocaloid\",\"title\":\"Vocaloid\",\"titleTranslations\":{},\"genre\":\"VOCALOID\"},{\"id\":\"empty\",\"title\":\"Empty\",\"titleTranslations\":{},\"genre\":\"GAME\"}]";
   catalog_text = "{\"sources\":[{\"id\":\"fanmade\",\"name\":\"Fanmade\",\"catalog\":{" + lists + ",\"charts\":[" + charts +
-                        "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"scenePreset\":\"TOHO\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
+                        "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"scenePreset\":\"TOHO\",\"titleTranslations\":{},\"genre\":\"GAME\",\"songListCoverPath\":\"../hot.webp\",\"songListCoverSize\":3,\"songListCoverSha256\":\"" + sha("hot") + "\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
                         FIRST + "\"]}],\"genreFrame\":10,\"danVersion\":1,\"future\":{\"a\":[1,2.5e3,null,true]}},\"dans\":{\"dans\":[" + dan("course1", true) + "],\"danVersion\":1}}]}";
   pages[CATALOG] = gzip(catalog_text);
   pages[SITE + "/api/v2/sources/fanmade/game/dans/AB12CD"] = dan("course2", false);
@@ -523,6 +524,12 @@ int main(int argc, char** argv) {
     CHECK(!strcmp(own->folders[3].title, "Mine") && own->folders[3].playlist && own->folders[3].parent == 0 && own->folders[3].genre == songlib_genre_frame("VOCALOID"));
     CHECK(own->folders[3].song_count == 2 && own->folders[3].songs[0] == 1 && own->folders[3].songs[1] == 0);
     CHECK(!strcmp(own->folders[4].title, "Hot") && own->folders[4].song_count == 2);
+    // OnlineManager.LoadCover: a playlist's picture is fetched once, from the player's root, and only one that can be
+    const std::string from = "GET https://mirror.example/covers/mine.webp";
+    CHECK(!online_folder_cover(&own->folders[3], path, sizeof path) && wait_until([&] { return online_folder_cover(&own->folders[3], path, sizeof path) == 1; }));
+    CHECK(strstr(path, (sha("mine's cover") + ".webp").c_str()) && times_asked(from) == 1);
+    CHECK(!own->folders[4].cover[0] && online_folder_cover(&own->folders[4], path, sizeof path) == -1);
+    CHECK(!own->folders[0].cover[0] && !own->folders[1].cover[0]);
     lang_set(LANG_EN);
     songlib_name_folders(own->folders, own->folder_count);
     CHECK(!strcmp(own->folders[3].title, "My Own") && !strcmp(own->folders[4].title, "Hot"));
