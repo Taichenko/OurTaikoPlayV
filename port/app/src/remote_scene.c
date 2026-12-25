@@ -411,7 +411,10 @@ static int listens(const OtpvGame* g) { return !g->cover && !g->remote.leaving &
 void remote_result_update(OtpvGame* g, uint32_t pressed) {
   RemoteScene* const r = &g->remote;
   remote_result_place(&r->result, remote_outcome(), now_of(g), r->screen.draining);
-  if (r->details == 1 && !skin_settle()) r->details = 2;
+  if (r->details == 1 && !skin_settle()) {
+    r->details = 2;
+    skin_expect(NULL);  // or remote_result_back could not let them go
+  }
   if (listens(g)) act_on(g, plates_input(&r->result, pressed));
 }
 
