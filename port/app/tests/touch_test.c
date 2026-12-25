@@ -1,5 +1,6 @@
 // The front touch panel: its fingers from sample to sample (touch_panel.c), and the touch drum they strike
 // (DrumPad, InputManager; after DrumPadLayoutTests.cs and PauseMenuFlowTests.cs). Arguments: a folder to write to.
+#include "pictures.h"
 #include "play_test.h"
 #include "../src/touch_panel.h"
 
@@ -331,6 +332,7 @@ static void pointer(void) {
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
+  pictures_at_once();  // its frames wait for no thread
   zones();
   strikes();
   order();
