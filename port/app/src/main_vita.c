@@ -44,6 +44,22 @@
 static OtpvGame g_game;
 static char g_song_path[256];  // what is played
 
+#ifdef OTPV_ROOMS
+static volatile int g_resumed;
+static int on_power(int id, int count, int what, void* user) {
+  (void)id, (void)count, (void)user;
+  if (what & (SCE_POWER_CB_APP_RESUME | SCE_POWER_CB_SYSTEM_RESUME)) g_resumed = 1;
+  return 0;
+}
+// Whether the console slept, or the game was put aside, since the last time.
+static int was_away(void) {
+  sceKernelCheckCallback();
+  const int resumed = g_resumed;
+  g_resumed = 0;
+  return resumed;
+}
+#endif
+
 static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, double offset_ms,
                           OtpvSongEntry* song, int slot, int score, int crown, int rank) {
   (void)user;
@@ -88,7 +104,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       break;
     case OTPV_ACT_START_SONG:
       strncpy(g_song_path, ogg_path ? ogg_path : "", sizeof g_song_path - 1);
-      audio_song_load(ogg_path, offset_ms, score);
+      g_game.music_missing = !audio_song_load(ogg_path, offset_ms, score) && ogg_path && ogg_path[0];
       g_game.music_sec = audio_song_length();
       break;
     case OTPV_ACT_STOP_SONG:
@@ -258,6 +274,9 @@ int main(void) {
   // The first frame comes now; the network, the songs and Entry behind the title page.
   game_init_title(&g_game, SONGS_DIR, SCORES_PATH, SETTINGS_PATH, cb, start_online);
 
+#ifdef OTPV_ROOMS
+  scePowerRegisterCallback(sceKernelCreateCallback("power", 0, on_power, NULL));
+#endif
   bench_start(DATA_ROOT);
   uint32_t prev_btn = 0;
   uint64_t prev_us = sceKernelGetProcessTimeWide();
@@ -286,6 +305,10 @@ int main(void) {
     told_us = frames_begin(now_us);
     float dt = (float)(told_us - told_before) / 1000000.0f;
     g_game.late_ms = (double)(int64_t)(now_us - told_us) / 1000.0;
+    g_game.told_sec = (double)told_us / 1e6;
+#ifdef OTPV_ROOMS
+    g_game.suspended = was_away();
+#endif
 
     // Frame budget probe, into log.txt (and an emulator's own) every 2 s. The heap is a block of 128 MB from the
     // start (VitaSDK's usual), so "free KB" does not show how full it is.

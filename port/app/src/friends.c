@@ -72,7 +72,7 @@ static void of_dan(const OtpvGame* g, PresenceActivity* out) {
 
 static void of_song(const OtpvGame* g, PresenceActivity* out) {
   static const char* const COURSES[] = {"Easy", "Normal", "Hard", "Oni", "Edit"};
-  if (!in_round(g) && (g->sel_song < 0 || g->sel_song >= g->song_count)) return;
+  if (!has_own_song(g) && (g->sel_song < 0 || g->sel_song >= g->song_count)) return;
   const OtpvSongEntry* song = song_played(g);
   if (song->server) {
     snprintf(out->source, sizeof out->source, "%s", source_of(song->server));
@@ -81,7 +81,7 @@ static void of_song(const OtpvGame* g, PresenceActivity* out) {
   const OtpvSeat* const lead = &g->seats[0];  // whose account it is
   const int course = lead->chart.course_id;
   if (lead->has_chart && course >= 0 && course < 5) snprintf(out->course, sizeof out->course, "%s", COURSES[course]);
-  snprintf(out->mode, sizeof out->mode, "%s", in_round(g) ? "multi" : g->practice_mode ? "practice" : "single");
+  snprintf(out->mode, sizeof out->mode, "%s", in_round(g) ? "multi" : has_own_song(g) ? "remote" : g->practice_mode ? "practice" : "single");
 }
 
 void friends_activity(const OtpvGame* g, PresenceActivity* out) {

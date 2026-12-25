@@ -509,6 +509,9 @@ typedef struct {
   float ending_t;
   float ending_duration;
   double song_ms;
+  double told_sec;       // the frame's time by grpc_now, the caller's to set; 0: nobody says it
+  int suspended;         // likewise: the console slept, or had another program up, since the frame before
+  int music_missing;     // the caller could not open the song's music, though it has some
   double late_ms;        // of the console's time: how far a press now is behind the time the frame is told (pace.h)
   double real_ms;        // GameTimeline.FrameTime: goes on under the pause menu
   float frame_sec;       // the last frame's length
