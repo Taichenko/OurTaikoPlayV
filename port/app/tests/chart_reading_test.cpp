@@ -87,6 +87,27 @@ static void courses() {
   as("Oni_2", "Oni");
 }
 
+static void numbers() {
+  same("BPM:90,5", song("1,", "BPM:90,5\nCOURSE:Oni\n"), song("1,", "BPM:90.5\nCOURSE:Oni\n"));
+  same("BPM:180,", song("1,", "BPM:180, ,\nCOURSE:Oni\n"), song("1,", "BPM:180\nCOURSE:Oni\n"));
+  same("OFFSET:-1,5", song("1,", "OFFSET:-1,5\nCOURSE:Oni\n"), song("1,", "OFFSET:-1.5\nCOURSE:Oni\n"));
+  same("DEMOSTART:12,25", song("1,", "DEMOSTART:12,25\nCOURSE:Oni\n"), song("1,", "DEMOSTART:12.25\nCOURSE:Oni\n"));
+  same("LEVEL:8,", song("1,", "COURSE:Oni\nLEVEL:8,\n"), song("1,", "COURSE:Oni\nLEVEL:8\n"));
+  body("1,\n#BPMCHANGE 90,5\n1,\n1,", "1,\n#BPMCHANGE 90.5\n1,\n1,");
+  body("1,\n#DELAY 0,5\n1,", "1,\n#DELAY 0.5\n1,");
+  body("1,\n#DELAY 0.5,\n1,", "1,\n#DELAY 0.5\n1,");
+  body("#MEASURE 3,/4\n1,\n1,", "#MEASURE 3/4\n1,\n1,");
+  body("#MEASURE 3,5/4,\n1,\n1,", "#MEASURE 3.5/4\n1,\n1,");
+  body("#SUDDEN 2, 1,\n1,", "#SUDDEN 2 1\n1,");
+  body("#SUDDEN 2,5 1,5\n1,", "#SUDDEN 2.5 1.5\n1,");
+  body("#LANE_ALPHA 50, 200,\n1,", "#LANE_ALPHA 50 200\n1,");
+  body("#LANE_ALPHA 12,5%\n1,", "#LANE_ALPHA 12.5%\n1,");
+  body("#DELAY 0x10\n1,", "1,");  // no number
+  // Upstream has no chart of these; they are played by what does read.
+  same("BPM:90bpm", song("1,", "BPM:90bpm\nCOURSE:Oni\n"), song("1,", "BPM:90\nCOURSE:Oni\n"));
+  body("#BPMCHANGE 90bpm\n1,\n1,", "#BPMCHANGE 90\n1,\n1,");
+}
+
 static std::string crs(std::string text, const char* with) {
   for (std::size_t at = 0; (at = text.find('\n', at)) != std::string::npos; at += strlen(with)) text.replace(at, 1, with);
   return text;
@@ -174,6 +195,7 @@ int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : ".";
   comments();
   courses();
+  numbers();
   blocks();
   names(dir + "/names");
   damaged();

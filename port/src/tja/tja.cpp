@@ -116,13 +116,51 @@ std::string command_name(const std::string& line) {
   return upper(line.substr(1, sp - 1));
 }
 
+// double.TryParse: a decimal number, infinity or nan, and nothing else.
+bool plain_double(const std::string& s, double* out) {
+  std::size_t i = 0, digits = 0;
+  const auto run = [&] {
+    const std::size_t from = i;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    return i - from;
+  };
+  if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+  const std::string word = upper(s.substr(i, 9));
+  if (word == "INFINITY" || word == "NAN") {
+    *out = word == "NAN" ? NAN : s[0] == '-' ? -INFINITY : INFINITY;
+    return true;
+  }
+  digits = run();
+  if (i < s.size() && s[i] == '.') ++i, digits += run();
+  if (!digits) return false;
+  if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+    ++i;
+    if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+    if (!run()) return false;
+  }
+  if (i != s.size()) return false;
+  *out = std::strtod(s.c_str(), nullptr);
+  return true;
+}
+
+// TjaNumber.Normalize: a comma within is a decimal point, those at the end are nothing.
+std::string plain_number(const std::string& s) {
+  std::string t = trim(s);
+  while (!t.empty() && (t.back() == ',' || t.back() == ' ')) t.pop_back();
+  for (char& c : t) if (c == ',') c = '.';
+  return t;
+}
+
+// TjaNumber.TryParse.
+bool read_double(const std::string& s, double* out) { return plain_double(trim(plain_number(s)), out); }
+
+// For what upstream gives no chart without: where it does not read, the number it begins with, else `fallback`.
 double to_double(const std::string& s, double fallback) {
-  if (s.empty()) return fallback;
-  const char* c = s.c_str();
+  double v = 0.0;
+  if (read_double(s, &v)) return v;
   char* end = nullptr;
-  double v = std::strtod(c, &end);
-  if (end == c) return fallback;
-  return v;
+  v = std::strtod(s.c_str(), &end);
+  return end == s.c_str() ? fallback : v;
 }
 
 int to_int(const std::string& s, int fallback) {
@@ -142,17 +180,6 @@ bool whole_int(const std::string& s, int* out) {
   const long v = std::strtol(t.c_str(), &end, 10);
   if (end == t.c_str() || *end != 0) return false;
   *out = (int)v;
-  return true;
-}
-
-// A number and nothing else (TjaNumber.TryParse).
-bool whole_double(const std::string& s, double* out) {
-  const std::string t = trim(s);
-  if (t.empty()) return false;
-  char* end = nullptr;
-  const double v = std::strtod(t.c_str(), &end);
-  if (end == t.c_str() || *end != 0) return false;
-  *out = v;
   return true;
 }
 
@@ -364,14 +391,6 @@ static void moji_stream(const std::vector<Note*>& n, int start, int end, bool de
 }
 
 // ---------------------------------------------------------------- ParseOptions.exact
-
-// TjaNumber.Normalize: a comma within is a decimal point, those at the end are nothing.
-std::string plain_number(const std::string& s) {
-  std::string t = trim(s);
-  while (!t.empty() && (t.back() == ',' || t.back() == ' ')) t.pop_back();
-  for (char& c : t) if (c == ',') c = '.';
-  return t;
-}
 
 // The clock long notes score by (TimingState.ScoreTime and what it runs on), in fractions.
 struct ScoreClock {
@@ -600,8 +619,8 @@ struct Parser {
       from = to + 1;
     }
     double expert = 0.0, master = 0.0;
-    if (parts.size() < 3 || parts[0].empty() || !whole_double(parts[1], &expert) ||
-        !whole_double(parts[2], &master)) {
+    if (parts.size() < 3 || parts[0].empty() || !read_double(parts[1], &expert) ||
+        !read_double(parts[2], &master)) {
       warn("unreadable #BRANCHSTART condition: " + arg);
       return;
     }
@@ -890,8 +909,8 @@ struct Parser {
     if (name == "MEASURE") {
       const std::size_t slash = arg.find('/');
       double a = 0.0, b = 0.0;
-      if (slash != std::string::npos && whole_double(arg.substr(0, slash), &a) &&
-          whole_double(arg.substr(slash + 1), &b)) {
+      if (slash != std::string::npos && read_double(arg.substr(0, slash), &a) &&
+          read_double(arg.substr(slash + 1), &b)) {
         const double length = (double)((float)a / (float)b);  // divided as floats, as OpenTaiko does
         if (length > 0.0 && !std::isinf(length)) {
           t.measure = length;
@@ -914,7 +933,7 @@ struct Parser {
     }
     if (name == "DELAY") {
       double v = 0.0;
-      if (!whole_double(arg, &v) || std::isnan(v) || std::isinf(v)) { warn("unreadable #DELAY"); return; }
+      if (!read_double(arg, &v) || std::isnan(v) || std::isinf(v)) { warn("unreadable #DELAY"); return; }
       const double start = t.now();
       if (exact) exact_delay(arg);
       // The beat stands still, the scroll clock keeps running (OpenTaiko dbNowBMScollTime).
@@ -937,7 +956,7 @@ struct Parser {
       std::vector<std::string> a;
       split_blanks(arg, a);
       double show = 0.0, move = 0.0;
-      if (a.size() >= 2 && whole_double(a[0], &show) && whole_double(a[1], &move)) {
+      if (a.size() >= 2 && read_double(a[0], &show) && read_double(a[1], &move)) {
         t.sudden_show = std::fabs(show * 1000.0) >= 1.0 ? show : 1e30;
         t.sudden_move = std::fabs(move * 1000.0) >= 1.0 ? std::trunc(move * 1000.0) / 1000.0 : 1e30;
       }
@@ -967,9 +986,9 @@ struct Parser {
       split_blanks(arg, a);
       double percent = 0.0, ms = 0.0;
       if (!a.empty() && a[0].size() > 1 && a[0].back() == '%') a[0].pop_back();
-      if (a.empty() || a.size() > 2 || !whole_double(a[0], &percent) ||
+      if (a.empty() || a.size() > 2 || !read_double(a[0], &percent) ||
           !(percent >= 0.0 && percent <= 100.0) ||
-          (a.size() == 2 && (!whole_double(a[1], &ms) || std::isnan(ms) || std::isinf(ms)))) {
+          (a.size() == 2 && (!read_double(a[1], &ms) || std::isnan(ms) || std::isinf(ms)))) {
         warn("unreadable #LANE_ALPHA");
         return;
       }
@@ -1083,7 +1102,10 @@ struct Parser {
       if (exact) exact->offset = val, exact->has_offset = true;
       return;
     }
-    if (key == "DEMOSTART") { song->demo_start_sec = to_double(val, 0.0); return; }
+    if (key == "DEMOSTART") {
+      if (!read_double(val, &song->demo_start_sec)) song->demo_start_sec = 0.0;
+      return;
+    }
   }
 
   // ---- the single entry point for one line --------------------------------
