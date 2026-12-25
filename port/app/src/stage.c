@@ -32,9 +32,10 @@ static int g_made;           // and of these the game's thread has the texture
 static pthread_t g_readers[2];  // as many as there are cores for them: unpacking the clips is what the loading takes longest over
 static int g_reading = 0;    // so many threads are
 static int g_leave;
-// The textures one backdrop may take. The play screen has some 73 MB without it, of 111, and 5 are kept free
-// (gfx_vita2d.c); the greatest of the published ones, GUMI's, would take 36.
-#define TEXTURES_MOST (33u << 20)
+// The textures one backdrop may take. The play screen has some 73 MB without it and 5 more as a song ends, of 111; a
+// chart's own picture, its lyrics and the Don's outfit want some of the rest. What is refused is not seen at all, so
+// the few sets that take more (GUMI's 36, IA's, MIKU's) are drawn a little softer instead.
+#define TEXTURES_MOST (28u << 20)
 
 // What a clip is for, by its name (StageBandView.AddLayers, StageRendaView.UseCharacters).
 enum { FOR_NOTHING, FOR_NORMAL, FOR_CLEAR, FOR_TOP, FOR_FULL, FOR_RELEASE, FOR_GOOD, FOR_BAD };
