@@ -72,6 +72,8 @@ void don3d_reset(void);
 // Chara3D's default pose (27.5 degrees) and tempo (100).
 void don3d_place(float x, float y, float scale, int anim_id);
 void don3d_move(float x, float y);
+// Chara3D.Mirrored, until it is placed anew: it is shown turned about its feet, from the right side's place looking in.
+void don3d_mirror(void);
 void don3d_scale(float scale);
 void don3d_set_anim(int anim_id);
 // DonLaneDriver.React: a reaction that does not interrupt a balloon or kusudama motion.

@@ -20,6 +20,8 @@ int take_online_library(OtpvGame* g);             // the servers' lists, when ne
 // Asks for the pictures and characters Entry will show, a part (from 0) at a time, under what is drawn next.
 #define ENTRY_AHEAD_PARTS 5
 void draw_entry_ahead(const OtpvGame* g, int part);
+// The song of a play: the one chosen on the wheel, the one of 段位道場's course at hand, or the second seat's own.
+OtpvSongEntry* song_played(const OtpvGame* g);
 void start_song(OtpvGame* g);
 // The room's round that is loaded, played or over with its result up (room_play.h), and its song; none in a build
 // without the rooms.
@@ -39,6 +41,8 @@ void player_tag(const OtpvGame* g, float x, float y, float alpha);
 const char* visible_subtitle(const char* s);
 // PlayOptions' panel.
 void reset_options(OtpvGame* g, OtpvSeat* seat);
+// Out of the ghost screen into the play of g->second: the curtain closes over it.
+void loading_from_ghost(OtpvGame* g);
 void open_options(OtpvGame* g, OtpvSeat* seat);
 void close_options(OtpvSeat* seat);
 void run_options(OtpvSeat* seat, float dt_sec);

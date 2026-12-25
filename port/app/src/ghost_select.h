@@ -1,6 +1,5 @@
 // ゴーストバトル's own screen (Scenes/GhostSelectScene.cs): the servers, their categories, the plays others have
-// recorded, and the two scores after a battle. Entry has no board for it while there is no battle: tests and the
-// bench's script open it, with switch_scene(g, OTPV_SCREEN_GHOST_SELECT).
+// recorded, and the two scores after a battle (ghost_battle.h).
 #ifndef OTPV_GHOST_SELECT_H
 #define OTPV_GHOST_SELECT_H
 
@@ -20,10 +19,10 @@ typedef struct {
 } GhostMatch;
 void ghost_match_free(GhostMatch* match);
 
-// The battle's end of it: called once a play was picked and all of the match is here. It takes the match over, for
-// ghost_match_free, begins and returns 1; or it returns 0 and leaves it. While there is none the screen says that it
-// could not start the battle. The screen is still there to be drawn under a closing curtain: call ghost_select_leave
-// once nothing shows of it.
+// The battle's end of it: ghost_battle, but for a test's own. Called once a play was picked and all of the match is
+// here. It takes the match over, for ghost_match_free, begins and returns 1; or it returns 0 and leaves it, and the
+// screen says that it could not start the battle. The screen is still there to be drawn under a closing curtain:
+// ghost_select_leave once nothing shows of it.
 extern int (*ghost_battle_begin)(OtpvGame* g, GhostMatch* match);
 
 typedef struct {

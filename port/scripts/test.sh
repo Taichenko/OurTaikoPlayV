@@ -55,7 +55,7 @@ arguments() {
   local dir=$out/$1.dir
   case $1 in
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
-    dan_play_test | friends_test | ghost_select_test | room_parts_test | room_round_test | room_screen_test | room_select_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
+    dan_play_test | friends_test | ghost_flow_test | ghost_select_test | room_parts_test | room_round_test | room_screen_test | room_select_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
     seats_test | second_seat_test) echo "$dir $assets/skin $assets/stage $assets/fonts" ;;
     don_ahead_test) echo "$assets/skin" ;;
@@ -64,14 +64,14 @@ arguments() {
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     modes_test | title_test) echo "$dir $assets/skin $assets/fonts" ;;
-    chart_reading_test | chart_sides_test | dan_test | note_kinds_test | online_replays_test | online_test | practice_test | presence_test | press_time_test | remote_playout_test | replay_test | result_test | scan_test | scores_test | select_test | site_rooms_test | song_measure_test | touch_test) echo "$dir" ;;
+    chart_reading_test | chart_sides_test | dan_test | ghost_battle_test | note_kinds_test | online_replays_test | online_test | practice_test | presence_test | press_time_test | remote_playout_test | replay_test | result_test | scan_test | scores_test | select_test | site_rooms_test | song_measure_test | touch_test) echo "$dir" ;;
     settings_test) echo "$dir $assets/fonts" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;
   esac
 }
 
-has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == ghost_select_test || $1 == site_rooms_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
+has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == ghost_select_test || $1 == ghost_flow_test || $1 == site_rooms_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s

@@ -16,6 +16,8 @@ entry entry/mode_select/box/7.png
 entry entry/mode_select/box/9.png
 entry entry/mode_select/box/10.png
 entry entry/mode_select/box_highlight_center.png
+entry ghost/ghost_board_closed.png
+entry ghost/ghost_board_open.png
 entry entry/background/twinkle/0.png
 entry entry/background/twinkle/1.png
 entry entry/side_select/credit_pill.png

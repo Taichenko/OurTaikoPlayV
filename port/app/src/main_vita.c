@@ -123,7 +123,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_stop_sfx(SFX_COUNT_LOOP);
       break;
     default:
-      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_ROOM_JOINED)
+      if (act >= OTPV_ACT_SFX_SKIP && act < OTPV_ACT_STOP_COUNT_LOOP)
         audio_play_sfx((OtSfxKind)(SFX_SKIP + (act - OTPV_ACT_SFX_SKIP)));
       break;
   }

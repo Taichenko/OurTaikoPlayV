@@ -160,6 +160,8 @@ int online_submit_dan(int server, const char* course, int verdict, int count, co
 // are none to go by: a guest, or they have not come yet.
 int online_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
 int online_has_bests(void);
+// The account's best score on one side of a song's course, whether or not a list shows that side (or the song). 0 for none.
+int online_best_score(const OtpvSongEntry* song, int course, int side);
 int online_bests_version(void);  // another one once they changed
 
 // ---- accounts (AccountStore, AccountCenter) ----

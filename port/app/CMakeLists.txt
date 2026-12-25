@@ -140,6 +140,7 @@ add_executable(${PROJECT_NAME}
   src/room_select.c
   src/room_play.c
   src/room_result.c
+  src/ghost_battle.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c
@@ -309,7 +310,9 @@ foreach(s ${HIT_SOUNDS} ${ROOM_SOUNDS}
   result/scorerank_c.ogg result/crown_silver_c.ogg result/crown_gold_c.ogg
   result/crown_rainbow_c.ogg result/high_score_voice_1p.ogg result/full_combo_voice_1p.ogg
   result/max_fail_voice_1p.ogg result/fail_voice_1p.ogg result/clear_voice_1p.ogg
-  result/max_clear_voice_1p.ogg entry/bgm.ogg song_select/bgm.ogg result/bgm.ogg
+  result/max_clear_voice_1p.ogg result/high_score_voice_2p.ogg result/full_combo_voice_2p.ogg
+  result/max_fail_voice_2p.ogg result/fail_voice_2p.ogg result/clear_voice_2p.ogg
+  result/max_clear_voice_2p.ogg entry/bgm.ogg song_select/bgm.ogg result/bgm.ogg
   dan_select/bgm.ogg dan_result/bgm.ogg
   dan_select/dan_select.ogg dan_select/confirm_box.ogg dan_select/dan_confirm.ogg
   song_select/dan_intro.ogg game/dan_failed.ogg game/fusuma_close.ogg
