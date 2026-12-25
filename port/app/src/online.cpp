@@ -257,7 +257,7 @@ struct State {
   std::map<std::string, Resource> folder_covers;  // the playlists' pictures, by hash
   std::string cover_folder;                       // the one asked for, instead of cover_song's
   std::map<std::string, std::string> covers;  // by song or by a playlist's hash, "" for one that has none
-  OnlinePlate plate;
+  OnlinePlate plates[2], plain_plates[2];  // by the side they stand on
   int plate_version = 0;
   bool plate_busy = false;             // the worker is at it
   bool plate_fresh = false;            // the set is the site's of today
@@ -1416,23 +1416,30 @@ struct {
 
 // Puts a plate on: with `fetch`, what of it is not here is downloaded first; else it is left out.
 void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::string& player, bool fetch) {
-  OnlinePlate plate;
-  plate_compose(set, profile, &plate);
-  for (auto& file : plate.files) {
-    if (!file[0]) continue;
-    Resource r;
-    r.hash = file;
-    r.path = "nameplate/items/" + r.hash + ".otanim";
-    const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
-    std::string& here = plates.whole[r.hash];
-    if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
-    if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const Line&) {}) == 0 : file_is(kept, r))) here = kept;
-    if (!here.empty()) put(file, here);
-    else file[0] = 0;
+  OnlinePlate own[2], plain[2];
+  const auto compose = [&](const Json& of, int side, OnlinePlate* plate) {
+    plate_compose(set, of, side, plate);
+    for (auto& file : plate->files) {
+      if (!file[0]) continue;
+      Resource r;
+      r.hash = file;
+      r.path = "nameplate/items/" + r.hash + ".otanim";
+      const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
+      std::string& here = plates.whole[r.hash];
+      if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
+      if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const Line&) {}) == 0 : file_is(kept, r))) here = kept;
+      if (!here.empty()) put(file, here);
+      else file[0] = 0;
+    }
+  };
+  for (int side = 0; side < 2; ++side) {
+    compose(profile, side, &own[side]);
+    compose(Json(), side, &plain[side]);
   }
   Lock lock(g.mutex);
-  if (g.current.id != player || g.plate_cancel || (g.plate_version && !memcmp(&plate, &g.plate, sizeof plate))) return;
-  g.plate = plate;
+  if (g.current.id != player || g.plate_cancel || (g.plate_version && !memcmp(own, g.plates, sizeof own))) return;
+  memcpy(g.plates, own, sizeof own);
+  memcpy(g.plain_plates, plain, sizeof plain);
   ++g.plate_version;
 }
 
@@ -3088,11 +3095,18 @@ int online_last_don(const char* account, DonDress* out) {
   return last.type == Json::OBJECT && don_look_dress(last, don_file, out);
 }
 
-int online_plate(OnlinePlate* out, int* version) {
+int online_plate(int side, OnlinePlate* out, int* version) {
   Lock lock(g.mutex);
   if (*version == g.plate_version) return 0;
-  *out = g.plate;
+  *out = g.plates[side];
   *version = g.plate_version;
+  return 1;
+}
+
+int online_plain_plate(int side, OnlinePlate* out) {
+  Lock lock(g.mutex);
+  if (!g.plate_version) return 0;
+  *out = g.plain_plates[side];
   return 1;
 }
 
