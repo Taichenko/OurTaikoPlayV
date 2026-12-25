@@ -727,9 +727,31 @@ static void hold(SettingsOverlay* o) {
   o->repeat_at = 0.35f;
 }
 
+// SettingsOverlay.EnterCode. ○ and × are where a pad has the A and B of upstream's keyboard.
+static int enter_code(SettingsOverlay* o, OtpvSettings* s, uint32_t pressed, int* out) {
+  static const uint32_t PRESSES[] = {OTPV_BTN_UP, OTPV_BTN_DOWN, OTPV_BTN_LEFT, OTPV_BTN_RIGHT, OTPV_BTN_CIRCLE, OTPV_BTN_CROSS};  // CODE_*
+  if (o->zone != ZONE_RAIL) {
+    mode_codes_reset(&o->codes);
+    return 0;
+  }
+  int press = 0;
+  while (press <= CODE_B && !(pressed & PRESSES[press])) ++press;
+  if (press > CODE_B) return 0;
+  const char* said;
+  const int taken = mode_codes_enter(&o->codes, s, press, &said);
+  *out = 0;
+  if (said) {
+    snprintf(o->status, sizeof o->status, "%s", said);
+    *out = SETTINGS_CHANGED | SETTINGS_DON;
+  }
+  return taken;
+}
+
 int settings_overlay_input(SettingsOverlay* o, OtpvSettings* s, uint32_t pressed, uint32_t held, float dt_sec) {
   const SettingsZone from = o->zone;
+  int done;
   if (!o->open) return 0;
+  if (enter_code(o, s, pressed, &done)) return done;
   if (o->zone == ZONE_CAPTURE) {
     if (!pressed) return 0;
     const int key = o->rows[o->row].id - ID_KEY;

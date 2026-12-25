@@ -1635,6 +1635,10 @@ void login_failed(const Line& message) {
 
 // LoginPanel.SignIn, OnlineManager.SeatAsync: only an account the centre refuses does not play.
 void sign_in(NetClient& net, Account account, bool save) {
+  {
+    Lock lock(g.mutex);
+    if (!g.login_cancel) g.login_said = say(CHECKING_ACCOUNT);
+  }
   std::string session;
   const Answer answer = trade(net, account.token, g.login_cancel, &session);
   if (answer.status == 401) {
@@ -2761,9 +2765,19 @@ int online_bests_version(void) {
   return g.bests_version;
 }
 
+// With the mutex held: whether who plays is not among the accounts kept here.
+static bool plays_once() {
+  return !g.current.token.empty() &&
+         std::none_of(g.accounts.begin(), g.accounts.end(), [](const Account& a) { return a.id == g.current.id; });
+}
+
 int online_accounts(OnlineAccount* out, int max) {
   Lock lock(g.mutex);
   int n = 0;
+  if (n < max && plays_once()) {  // LoginPanel.Begin
+    out[n] = shown(g.current);
+    out[n++].once = 1;
+  }
   std::vector<Account> sorted = g.accounts;
   std::sort(sorted.begin(), sorted.end(), [](const Account& a, const Account& b) { return a.used > b.used; });
   for (const Account& a : sorted)
@@ -2794,6 +2808,12 @@ void online_use_guest(void) {
 
 void online_use_account(const char* id) {
   Lock lock(g.mutex);
+  if (g.current.id == id && plays_once()) {
+    g.login_account = g.current;
+    g.login_save = false;
+    begin_login(State::USE_ACCOUNT, ONLINE_LOGIN_WORKING);
+    return;
+  }
   for (const Account& a : g.accounts)
     if (a.id == id) {
       g.login_account = a;

@@ -194,6 +194,19 @@ def stage_touch_drum(skin_root: str, out_root: str) -> None:
         f.write(downscale_png(buf.getvalue()))
 
 
+def stage_mode_boards(skin_root: str, stage_root: str, out_root: str) -> None:
+    """Entry's boards of the modes that are not announced (modes.h), beside its others. World mode has its own art."""
+    dst = os.path.join(out_root, "skin", "entry", "mode_select")
+    os.makedirs(dst, exist_ok=True)
+    for src in (os.path.join(skin_root, "remote"), os.path.join(stage_root, "..", "..", "World", "Art")):
+        for name in sorted(os.listdir(src)):
+            if name.endswith(("_board_closed.png", "_board_open.png")):
+                with open(os.path.join(src, name), "rb") as f:
+                    small = downscale_png(f.read())
+                with open(os.path.join(dst, name), "wb") as f:
+                    f.write(small)
+
+
 def repack_otanim(src_path: str, dst_path: str) -> None:
     data = open(src_path, "rb").read()
     out = bytearray()
@@ -247,6 +260,7 @@ def main() -> int:
     stage_skin(a.skin, a.out)
     stage_ending(a.skin, a.out)
     stage_touch_drum(a.skin, a.out)
+    stage_mode_boards(a.skin, a.stage, a.out)
     # EntryAbout's icons (Resources/About), each as large as it is shown.
     about = os.path.join(a.out, "skin", "about")
     os.makedirs(about, exist_ok=True)

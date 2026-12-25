@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include "modes.h"
 #include "settings.h"
 
 #ifdef __cplusplus
@@ -44,6 +45,7 @@ typedef struct {
   int running;     // the ONLINE_TASK_* it waits for
   int done;        // bits of those that are over
   char status[256];  // instead of the footer's hint
+  ModeCodes codes;
 
   // SettingsOverlayView
   float clock, bump_sec;
