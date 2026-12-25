@@ -433,7 +433,9 @@ void skin_expect(const char* screen) {
 }
 
 void skin_expect_too(const char* rel) {
-  if (entry_of(rel) || !ahead_start()) return;
+  SkinEntry* const e = entry_of(rel);
+  if (e) e->screen = g_screen;
+  if (e || !ahead_start()) return;
   pthread_mutex_lock(&g_lock);
   if (ahead_of(rel) < 0) ask(rel, 0, 1);
   pthread_mutex_unlock(&g_lock);

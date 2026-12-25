@@ -5209,11 +5209,19 @@ static void ending_ahead(const OtpvGame* g) {
     t = (float)((g->song_ms - ending_at_ms(g)) / 1000.0);
     crown = crown_of(g);
   }
-  if ((t += ENDING_AHEAD_SEC) < 0) return;
-  for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
-    const char* sprite = ending_sprite(g, crown, li, t, &alpha);
-    if (sprite) skin_expect_too(sprite);
+  // A picture may be shown for a frame only: after a long one, look at those left out too.
+  static float seen;
+  const float to = t + ENDING_AHEAD_SEC, frame = 1.0f / 60.0f;
+  if (to < 0) return;
+  for (t = to > seen && to - seen < 8 * frame ? seen + frame : to; ; t += frame) {
+    if (t > to - 0.5f * frame) t = to;
+    for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
+      const char* sprite = ending_sprite(g, crown, li, t, &alpha);
+      if (sprite) skin_expect_too(sprite);
+    }
+    if (t >= to) break;
   }
+  seen = to;
 }
 
 static void draw_ending(const OtpvGame* g) {
