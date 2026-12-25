@@ -3739,10 +3739,6 @@ static void tap(OtpvGame* g, int x, int y) {
     }
     return;
   }
-  if (g->screen == OTPV_SCREEN_RESULT && g->rating.open) {
-    if (rating_listens(g, g->pointer.since)) result_rated(g, rating_tap(&g->rating, x, y));
-    return;
-  }
   if (g->screen == OTPV_SCREEN_RESULT) {
     if (g->res_page && abs(y - 904) < 34 && abs(x - 272) < 192) { apply_calibration(g, CALIBRATE_AUDIO); return; }
     if (g->res_page && abs(y - 904) < 34 && abs(x - 692) < 192) { apply_calibration(g, CALIBRATE_JUDGE); return; }
@@ -3882,7 +3878,14 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   pause_menu_release(&g->pause);
   settings_overlay_release(&g->overlay);
   if (login && g->pointer.dragging) login_act(g, login_drag_end(&g->login));
-  if (g->screen == OTPV_SCREEN_RESULT && !g->rating.open) {
+  if (g->screen == OTPV_SCREEN_RESULT && g->rating.open) {
+    // PointerRelay.OnPointerClick: the plate it came down on, however far it went on it.
+    const int answer = rating_tap(&g->rating, x, y);
+    if (!g->cover && answer == rating_tap(&g->rating, g->pointer.start_x, g->pointer.start_y) && rating_listens(g, g->pointer.since))
+      result_rated(g, answer);
+    return;
+  }
+  if (g->screen == OTPV_SCREEN_RESULT) {
     if (g->pointer.spent) return;
     // ResultPointerControl.OnPointerUp, not only on the board (SwipeArea): sideways it turns the page. What is
     // neither that nor a tap does nothing.
@@ -4058,16 +4061,19 @@ uint32_t with_alpha(uint32_t c, float a) {
 
 void sel_nineslice(const char* rel, float x, float y, float w, float h, float border,
                    float tw, float th, uint32_t tint) {
+  sel_sliced(rel, x, y, w, h, (SliceBorder){border, border, border, border}, tw, th, tint);
+}
+
+void sel_sliced(const char* rel, float x, float y, float w, float h, SliceBorder b, float tw, float th, uint32_t tint) {
   GfxTexture* t = skin_get(rel);
   if (!t) return;
   const float W = (float)gfx_texture_width(t), H = (float)gfx_texture_height(t);
-  const float sx = border / tw, sy = border / th;
   // Image.GetAdjustedBorders: where the two do not fit, they are drawn narrower.
-  const float bx = fminf(border, w * 0.5f), by = fminf(border, h * 0.5f);
-  const float xs[4] = {x, x + bx, x + w - bx, x + w};
-  const float ys[4] = {y, y + by, y + h - by, y + h};
-  const float us[4] = {0.0f, sx, 1.0f - sx, 1.0f};
-  const float vs[4] = {0.0f, sy, 1.0f - sy, 1.0f};
+  const float kx = fminf(1.0f, w / (b.left + b.right)), ky = fminf(1.0f, h / (b.top + b.bottom));
+  const float xs[4] = {x, x + b.left * kx, x + w - b.right * kx, x + w};
+  const float ys[4] = {y, y + b.top * ky, y + h - b.bottom * ky, y + h};
+  const float us[4] = {0.0f, b.left / tw, 1.0f - b.right / tw, 1.0f};
+  const float vs[4] = {0.0f, b.top / th, 1.0f - b.bottom / th, 1.0f};
   for (int cy = 0; cy < 3; ++cy) {
     for (int cx = 0; cx < 3; ++cx) {
       const float qw = xs[cx + 1] - xs[cx], qh = ys[cy + 1] - ys[cy];
@@ -6741,6 +6747,10 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
           entry_board_text(i, at, i == focus, i == focus, 1);
         }
   } else if (part) {
+  } else if (screen == OTPV_SCREEN_RESULT && g->rating_due) {
+    static RatingPrompt rating;
+    rating_open(&rating, g->songs[g->sel_song].title);
+    rating_draw(&rating);
   } else if (screen == OTPV_SCREEN_SELECT && g->song_count) {
     static SearchPanel search;
     search_panel_open(&search, &g->query);

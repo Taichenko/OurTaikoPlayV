@@ -13,6 +13,7 @@
 //   <frames> stall <ms>             the frame is held up for so long
 //   <frames> until <screen> <max>   waits on for OtpvScreen number <screen>
 //   <frames> song <ms>              waits on for the song to be there, or the play screen left
+//   <frames> ask                    Result's question about a chart comes up, which needs an account otherwise
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H

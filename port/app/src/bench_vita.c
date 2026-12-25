@@ -166,6 +166,9 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     sceKernelDelayThread((SceUInt)atoi(g_args) * 1000);
   } else if (!strcmp(g_act, "still")) {
     g_still = atoi(g_args);
+  } else if (!strcmp(g_act, "ask") && g->screen == OTPV_SCREEN_RESULT) {
+    rating_open(&g->rating, g->songs[g->sel_song].title);
+    g->rating_at = g->res_ms;
   } else if (!strcmp(g_act, "note")) {
     sceClibPrintf("OTPV_BENCH %s\n", g_args);
   } else if (!strcmp(g_act, "quit")) {
