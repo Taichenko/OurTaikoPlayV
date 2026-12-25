@@ -79,6 +79,7 @@ static inline int pb_next(PbIn* in, PbField* f) {  // 0 at the end, or where it 
   f->field = (uint32_t)(key >> 3);
   f->wire = (int)(key & 7);
   f->number = 0;
+  if (!f->field) return in->bad = 1, 0;
   if (f->wire == 0) f->number = pb_get(in);
   else if (f->wire == 1) f->number = pb_get_fixed(in, 8);
   else if (f->wire == 5) f->number = pb_get_fixed(in, 4);

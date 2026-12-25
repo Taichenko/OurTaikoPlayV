@@ -8,6 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define GRPC_STREAMS 4  // at once on a line; world mode has three
 
 enum {
@@ -75,5 +79,9 @@ void grpc_send_here(GrpcLine* line, int stream, const void* message, size_t size
 void grpc_lose_here(GrpcLine* line, const char* why);      // the line is dead whatever the socket says
 
 const char* grpc_code_of(int status, const char* detail);  // GrpcStream.CodeOf; RemoteTransport has one more
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif  // GRPC_LINE_H

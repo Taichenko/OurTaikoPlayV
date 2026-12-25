@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A gRPC server for grpc_line_test, on frames of its own: HTTP/2 (RFC 9113) and HPACK (RFC 7541) as far as gRPC needs them,
+"""A gRPC server for grpc_line_test and multi_server_test, on frames of its own: HTTP/2 (RFC 9113) and HPACK (RFC 7541) as far as gRPC needs them,
 written from the RFCs and sharing nothing with nghttp2, so that a client cannot be wrong in the same way.
 
   grpc_server.py [--tls cert.pem key.pem] [--alpn NAME] [--port N]
@@ -312,7 +312,8 @@ class Line:
         try:
             assert h[":method"] == "POST" and h["te"] == "trailers" and h["content-type"] == "application/grpc", h
             assert h["user-agent"].startswith("OurTaikoPlay")
-            if h.get("authorization") != TOKEN: return s.end(16, "AUTH_REQUIRED")
+            # What a client says without a word of its own: a session of 64 hex that ends in 1 is the site's newest.
+            if h.get("authorization") != TOKEN and h.get("authorization") != "Bearer " + "d" * 63 + "1": return s.end(16, "AUTH_REQUIRED")
             path = h[":path"].split("/")
             await PATHS.get(path[-1] if path[1].startswith("test") else h[":path"], unknown)(s)
         except (Gone, ConnectionError): pass
@@ -413,8 +414,71 @@ async def duo(s):
             await s.send(msg((10, msg((1, "LEFT")))))
             return s.end()
 
+ME, OTHERS = "a" * 32, [c * 32 for c in "bcde"]
+JOINS = {}  # by a room's number: how many came to it
+LISTENER = {}
+
+async def restart():
+    LISTENER["server"].close()
+    await asyncio.sleep(1)
+    LISTENER["server"] = await LISTENER["start"]()
+
+async def rooms(s):
+    """As much of ourtaiko.multiplay.v1.MultiEnso as one player sees, by multiplay.proto's numbers. What happens in a
+    room is in its number."""
+    first = pb(await s.take())
+    if 1 not in first: return s.end(9, "the first message was not join")
+    join = pb(first[1][0])
+    assert len(join) == 2 and len([k for k in join if k in (1, 2, 3)]) == 1 and 4 in join, join
+    number = join[3][0].decode() if 3 in join else "48213"
+    count = JOINS[number] = JOINS.get(number, 0) + 1
+    now = lambda: int(time.time() * 1000)
+
+    def room(phase=1, round=0, members=1, clock=0, song=b"", left=0):
+        fields = [(1, number), (2, int(1 in join)), (3, phase), (4, now() + left if left else 0), (5, clock or now()), (6, ME)]
+        for i, who in enumerate([ME] + OTHERS[:members - 1]):
+            fields.append((7, msg((1, who), (2, "P%d" % i), (4, i), (5, 1), (9, "Oni" if phase > 3 else ""), (12, int(phase == 6)))))
+        return msg((2, msg(*fields, (8, 5), (9, round), *([(10, song)] if song else []), (13, 2))))
+    async def closed(code):
+        await s.send(msg((8, msg((1, code), (2, "for the log")))))
+        s.end()
+
+    if join[4] != [2]: return await closed("UPDATE_REQUIRED")
+    for refused, code in ("10001", "ROOM_FULL"), ("10002", "ROOM_NOT_FOUND"), ("10003", "ROOM_BUSY"), ("10004", "UPDATE_REQUIRED"):
+        if number == refused: return await closed(code)
+    if number == "10010": await s.take(); return await closed("LEFT")          # says nothing until it is left
+    if number == "10005" and count in (2, 3): return s.line.writer.transport.abort()  # lost, and twice more on the way back
+    if number == "10014" and count % 4 != 1: return s.line.writer.transport.abort()   # lost for good
+    if number == "10011" and count > 1: return await closed("ROOM_NOT_FOUND")
+    await s.send(msg((1, msg((1, ME), (2, "P0"), (3, 2)))))
+    await s.send(room())
+    if number in ("10005", "10011") and count == 1 or number == "10014":
+        await asyncio.sleep(0.05)
+        return s.line.writer.transport.abort()
+    if number == "10006" and count == 1:  # the server starts anew: away for a second, on the same port
+        await asyncio.sleep(0.05)
+        LISTENER["again"] = asyncio.ensure_future(restart())  # the line's own tasks end with it
+        return s.line.writer.transport.abort()
+    if number == "10007":  # out of their order, and twice
+        late = now()
+        status = msg((4, b"".join(msg((1, msg((1, who), (2, msg((1, 1000 + i))), (3, 1)))) for i, who in enumerate([ME] + OTHERS))))
+        for m in (msg((3, msg((1, 3)))), msg((5, msg((1, OTHERS[0]), (2, 4)))), room(6, 3, 5, late), room(6, 3, 5, late), msg((3, msg((1, 3)))), status, status,
+                  room(5, 3, 5, late - 5000), room(6, 3, 5, late, left=30000)): await s.send(m)
+    if number == "10008" and count == 1: await s.send(room(4, 1, song=msg((1, "fanmade"), (2, "c" * 32), (6, pattern((1 << 20) + 1)))))  # over 1 MB
+    if number == "10009" and count == 1: await s.send(b"\x12\x7f\x0a")
+    if number == "10012": await s.send(room(4, 1, song=msg((1, "fanmade"), (2, "c" * 32), (3, "Large"), (6, pattern(900000)))))  # as large as may be
+    answers = {3: "NOT_HOST", 5: "SOURCE_OFFLINE", 13: "NOT_IN_ROOM"}
+    while True:
+        m = pb(await s.take())
+        kind = next(iter(m))
+        if kind == 2: return await closed("LEFT")
+        if kind == 12: await s.send(msg((6, msg((1, pb(m[12][0])[1][0]), (2, now())))))
+        elif kind == 14 and number == "10013": return await closed("KICKED")
+        elif kind == 11: await s.send(msg((5, msg((1, ME), (2, pb(m[11][0]).get(1, [0])[0])))))
+        elif kind in answers: await s.send(msg((7, msg((1, answers[kind])))))
+
 PATHS = {"Unary": unary, "Deny": deny, "Many": many, "Big": big, "Upload": upload, "Flood": flood, "Reset": reset, "GoAway": go_away,
-         "GoAwayLost": go_away_lost, "Cut": cut, "Mute": mute, "Echo": echo, "/ourtaiko.duo.v1.Duo/Connect": duo}
+         "GoAwayLost": go_away_lost, "Cut": cut, "Mute": mute, "Echo": echo, "/ourtaiko.duo.v1.Duo/Connect": duo, "/ourtaiko.multiplay.v1.MultiEnso/Connect": rooms}
 
 
 async def main():
@@ -441,8 +505,10 @@ async def main():
             writer.close()
 
     server = await asyncio.start_server(on, "127.0.0.1", a.port, ssl=context)
-    print(server.sockets[0].getsockname()[1], flush=True)
-    async with server: await server.serve_forever()
+    port = server.sockets[0].getsockname()[1]
+    LISTENER["server"], LISTENER["start"] = server, lambda: asyncio.start_server(on, "127.0.0.1", port, ssl=context)
+    print(port, flush=True)
+    await asyncio.Event().wait()
 
 try: asyncio.run(main())
 except KeyboardInterrupt: pass
