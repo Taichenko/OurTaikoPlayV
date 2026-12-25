@@ -23,7 +23,9 @@
 #include "work.h"
 
 #define AUDIO_SR 48000
-#define AUDIO_BUFSAMPLES 512
+// A sound begins with the next buffer, and that is heard once the one before has been: one and a half of them after it
+// was asked for on average, 8 ms.
+#define AUDIO_BUFSAMPLES 256
 #define MAX_VOICES 12
 #define SFX_QUEUE 32
 #define MENU_MUSIC_GAIN 0.8f  // the AudioSource volume saved in the menu scenes
@@ -50,6 +52,9 @@ static volatile float g_volume[VOLUMES] = {1, 1, 1, 1, 1, 1};  // of each group,
 static Voice g_voices[MAX_VOICES];
 static volatile int g_sfx_queue[SFX_QUEUE];  // a kind to play, or ~kind to stop it
 static volatile uint32_t g_sfx_asked[SFX_KINDS], g_sfx_done[SFX_KINDS];
+static volatile uint32_t g_hit_at_us;  // when the last of them was
+static struct { int count, us, most_us; } g_heard;
+static volatile uint32_t g_hits_now[2];  // of SFX_DON and SFX_KA, asked for beside the queue, which is the game's thread's
 static volatile uint32_t g_sfx_head = 0, g_sfx_tail = 0;
 
 static volatile int g_running = 0;
@@ -93,7 +98,7 @@ typedef struct {
 // Music that is decoded already, at AUDIO_SR and at the pace it is played at. The decoder's thread writes it,
 // the one that is heard reads it.
 #define RING 32768  // frames: 0.68 s
-#define PIECE AUDIO_BUFSAMPLES
+#define PIECE 512  // what is decoded at once
 typedef struct {
   int16_t data[RING][2];
   uint32_t wrote, read;
@@ -846,6 +851,7 @@ static int audio_thread(SceSize args, void* argp) {
   // sound into the same one is heard as a crackle, all the time.
   static int16_t outs[4][AUDIO_BUFSAMPLES * 2] __attribute__((aligned(64)));
   uint64_t before = 0;
+  uint32_t hits[2] = {0, 0};
   for (unsigned turn = 0; g_running; ++turn) {
     int16_t* out = outs[turn % 4];
     swap_hits();
@@ -856,6 +862,15 @@ static int audio_thread(SceSize args, void* argp) {
       if (k < 0) stop_kind(~k);
       else spawn_voice(k);
     }
+
+    int hit = 0;
+    for (int i = 0; i < 2; ++i)
+      while (hits[i] != g_hits_now[i]) {
+        ++hits[i];
+        spawn_voice(SFX_DON + i);
+        hit = 1;
+      }
+    const uint32_t hit_at_us = g_hit_at_us;
 
     int32_t mixL[AUDIO_BUFSAMPLES];
     int32_t mixR[AUDIO_BUFSAMPLES];
@@ -916,12 +931,18 @@ static int audio_thread(SceSize args, void* argp) {
     if (g_port >= 0) {
       sceAudioOutOutput(g_port, out);
     } else {
-      sceKernelDelayThread(10666);
+      sceKernelDelayThread(1000000 * AUDIO_BUFSAMPLES / AUDIO_SR);
     }
 
     const uint64_t now = sceKernelGetProcessTimeWide();
     if (before && now - before > 1500000ull * AUDIO_BUFSAMPLES / AUDIO_SR) ++g_late;
     before = now;
+    if (hit) {  // the console plays from the buffer from here on
+      const int us = (int)((uint32_t)now - hit_at_us);
+      ++g_heard.count;
+      g_heard.us += us;
+      if (us > g_heard.most_us) g_heard.most_us = us;
+    }
 
     if (song_runs) {
       ring_lock();
@@ -1011,8 +1032,23 @@ void audio_play_sfx(OtSfxKind kind) {
     g_hits_missed |= 1u << kind;
     return;
   }
-  ++g_sfx_asked[kind];
-  if (!enqueue((int)kind)) --g_sfx_asked[kind];
+  __atomic_add_fetch(&g_sfx_asked[kind], 1, __ATOMIC_RELAXED);
+  if (!enqueue((int)kind)) __atomic_sub_fetch(&g_sfx_asked[kind], 1, __ATOMIC_RELAXED);
+}
+
+int audio_play_hit_now(int ka) {
+  if (g_hits_wanted != g_hits_there) return 0;  // the game's own call waits for them
+  __atomic_add_fetch(&g_sfx_asked[SFX_DON + ka], 1, __ATOMIC_RELAXED);
+  g_hit_at_us = (uint32_t)sceKernelGetProcessTimeWide();
+  __atomic_add_fetch(&g_hits_now[ka], 1, __ATOMIC_RELEASE);
+  return 1;
+}
+
+void audio_hits_heard(int* count, int* us, int* most_us) {
+  *count = g_heard.count;
+  *us = g_heard.us;
+  *most_us = g_heard.most_us;
+  memset(&g_heard, 0, sizeof g_heard);
 }
 
 void audio_stop_sfx(OtSfxKind kind) { enqueue(~(int)kind); }

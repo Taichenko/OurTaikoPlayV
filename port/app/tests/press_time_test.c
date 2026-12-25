@@ -80,6 +80,35 @@ static void cases(int offset, double rate) {
   g.songs[g.sel_song].server = 0;
 }
 
+// A finger that came down `age` ms before the frame at `ms` by the clock.
+static void finger_at(double ms, double age) {
+  g.touch_age_ms = age;
+  if (!game_touch_drum(&g, 860, 980)) s_fail |= printf("FAIL no drum\n") > 0;
+  at(ms, 0);
+}
+static void fingers(int offset, double rate) {
+  printf("a finger judged at its own time, told %+g ms from the clock, judge offset %d, rate %g\n", -s_late, offset, rate);
+  const double b = offset * rate, bad = BAD_MS * rate;
+  open_with("1000,\n0000,", 0, offset, rate);
+  at(b - 10 * rate, 0);
+  finger_at(b + 6 * rate, 9);
+  want("3 ms early, seen 6 ms late", round(g.last_offset_ms * 100), round(-3 * rate * 100));
+  want("the press before the frame's own time", g.press_age_ms, 0);
+  open_with("1000,\n0000,", 0, offset, rate);
+  at(b + bad - 5, 0);
+  finger_at(b + bad + 5, 10 / rate - 1);
+  want("the note it still hit has not run out before it", state(0), 3);
+  want("counted once", g.bad, 1);
+  open_with("1000,\n0000,", 0, offset, rate);
+  at(b + 10, 0);
+  finger_at(b + 20, 60);
+  want("no earlier than the frame before", round(g.last_offset_ms * 100), 1000);
+  open_with("1000,\n0000,", 0, offset, rate);
+  at(b - 700 * rate, 0);
+  finger_at(b + 10, 8);
+  want("after a stall: at the frame's", round(g.last_offset_ms * 100), 1000);
+}
+
 int main(int argc, char** argv) {
   static const double LATE[3] = {0, -17, 17};
   if (argc < 2) return 2;
@@ -91,6 +120,9 @@ int main(int argc, char** argv) {
     cases(-20, 1);
     cases(20, 0.5);
     cases(-20, 1.5);
+    fingers(0, 1);
+    fingers(20, 0.5);
+    fingers(-20, 1.5);
 
     // What a press 1 ms before a branch is decided does still counts for it, and one after does not.
     for (int out = 0; out < 2; ++out) {

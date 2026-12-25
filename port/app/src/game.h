@@ -481,6 +481,10 @@ typedef struct {
   struct { double due_ms; int faces; } presses[32];
   int press_count;
   int pad_faces;  // and above the bits which of them was first
+  double touch_age_ms, pad_age_ms;  // how long ago the finger being told of came down, and the first in pad_faces
+  double press_age_ms;   // while a press is judged: that much before the frame's own time
+  double advanced_ms;    // play_now_ms of the frame before
+  int pad_sounded;       // the first finger's sound is under way already: 1 don, 2 ka
   double pad_at_ms[2];  // real_ms at which each side was struck: it squeezes
   // FpsCounter
   int fps_frames, fps;  // -1 before the first count
@@ -514,6 +518,10 @@ void game_count_frame(OtpvGame* g, float sec);
 // The front touch panel, in design px (touch_panel.h). Every finger that comes down goes to the drum first:
 // 1 when that took it, and it is no pointer. AUTO has no drum.
 int game_touch_drum(OtpvGame* g, int design_x, int design_y);
+// For another thread, which has the drum sound before the frame that judges the finger: what it is now, 0 where a finger
+// strikes nothing or not at once; and what a finger there sounds like: 1 don, 2 ka, 0 nothing. That goes into pad_sounded.
+int game_drum_now(const OtpvGame* g);
+int game_drum_sound(int drum, int design_x, int design_y);
 typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);
 // The keyboard OTPV_ACT_TYPE_KEYWORD asked for is gone; NULL when it was cancelled.

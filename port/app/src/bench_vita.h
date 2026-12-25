@@ -7,6 +7,7 @@
 //   <frames> press <button>...      left right up down circle cross square triangle l r start select,
 //                                   ls-left ls-right ls-up ls-down, rs-... for the sticks
 //   <frames> touch <x> <y> [<x2> <y2> <frames>]   a tap, or a drag, in design px
+//   <frames> finger <x> <y> <n> <ms>   a finger on the panel itself, n times, one every ms
 //   <frames> shot <name>            writes bench/<name>.bmp
 //   <frames> still <n>              the game's time stands still for n frames
 //   <frames> stall <ms>             the frame is held up for so long
@@ -24,6 +25,7 @@
 #ifdef OTPV_BENCH
 void bench_start(const char* data_dir);
 uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the OTPV_BTN_* that go down in this frame
+int bench_finger(int* x, int* y);  // its id while there is one, 0 without
 int bench_still(void);  // whether this frame takes no time
 void bench_frame_done(void);
 // What a slow frame's time went to: from bench_us() to now was spent on one more of `what`.
@@ -35,6 +37,7 @@ void bench_slow(int screen, int phase, int update_us, int don_us, int render_us)
 #else
 static inline void bench_start(const char* data_dir) { (void)data_dir; }
 static inline uint32_t bench_input(OtpvGame* g, uint32_t* held) { (void)g; (void)held; return 0; }
+static inline int bench_finger(int* x, int* y) { (void)x; (void)y; return 0; }
 static inline int bench_still(void) { return 0; }
 static inline void bench_frame_done(void) {}
 #endif

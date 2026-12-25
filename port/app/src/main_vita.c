@@ -171,10 +171,20 @@ static void start_online(void) {
 }
 
 // The front panel's fingers since the last frame. While the keyboard is up, or as it goes, they are not the game's.
-static void read_touch(int ours) {
+static void read_touch(int ours, uint64_t now_us) {
   static TouchPanel panel;
   TouchSample samples[TOUCH_TAKEN];
-  touch_panel_read(&panel, &g_game, samples, touch_take(samples), ours);
+  int sounded;
+  const int count = touch_take(samples, now_us, &sounded);
+  g_game.pad_sounded = ours ? sounded : 0;
+  touch_panel_read(&panel, &g_game, samples, count, ours);
+}
+
+// The touch drum sounds as the finger comes down, on the panel's thread, and not with the frame that judges it.
+static int g_drum;  // game_drum_now
+static int drum_struck(int x, int y) {
+  const int sound = game_drum_sound(__atomic_load_n(&g_drum, __ATOMIC_RELAXED), x, y);
+  return sound && audio_play_hit_now(sound == 2) ? sound : 0;
 }
 
 int main(void) {
@@ -194,7 +204,7 @@ int main(void) {
 
   lang_set_system(lang_of_console(keyboard_init()));
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-  touch_start();
+  touch_start(drum_struck);
   skin_set_root("app0:/data/skin");
   expect_screen(OTPV_SCREEN_TITLE);
   gfx_vita_init();
@@ -282,7 +292,7 @@ int main(void) {
       game_typed(&g_game, typed);
       keyboard_forget();
     }
-    read_touch(!typing && !keyboard_up());
+    read_touch(!typing && !keyboard_up(), now_us);
     if (keyboard_up()) edge = 0;
     edge |= bench_input(&g_game, &prev_btn);
 
@@ -306,6 +316,9 @@ int main(void) {
     audio_set_volumes(g_game.settings.volume);
     audio_use_hit_sounds(g_game.opt_neiro);
     game_update(&g_game, dt, song_ms, clock_runs, edge);
+    const int drum = keyboard_up() ? 0 : game_drum_now(&g_game);
+    if (g_drum && !drum) touch_tell();
+    __atomic_store_n(&g_drum, drum, __ATOMIC_RELAXED);
     if (g_game.screen == OTPV_SCREEN_PLAY && g_game.song_running && !g_game.paused && !clock_runs) {
       // Until the music has begun half of the silence before it is there to meet it.
       const double pace = 1000.0 * g_game.song_rate;

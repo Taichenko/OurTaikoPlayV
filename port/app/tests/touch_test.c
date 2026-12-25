@@ -69,6 +69,48 @@ static void zones(void) {
   want("every point of upstream's layout tests strikes its face", right, n);
 }
 
+// The panel's thread has the drum sound before the frame comes: the very sound, once, and none where the frame has none.
+static void sounds(void) {
+  static const int AT[][2] = {{DON_L}, {DON_R}, {KA_L}, {KA_R}, {700, 1000}, {5, 1075}, {1900, 5}};
+  int same = 0, tried = 0;
+  for (int sides = 0; sides < 2; ++sides)
+    for (int size = 50; size <= 150; size += 50)
+      for (int i = 0; i < (int)(sizeof AT / sizeof *AT); ++i, ++tried) {
+        open_drum("1111,\n1111,", sides);
+        g.settings.drum_pad_size = size;
+        const int early = game_drum_sound(game_drum_now(&g), AT[i][0], AT[i][1]);
+        seen(SAMPLE({1, AT[i][0], AT[i][1]}));
+        frame(0);
+        same += early == (s_dons ? 1 : s_kas ? 2 : 0) && s_dons + s_kas == 1;
+      }
+  want("it sounds as the frame would have it", same, tried);
+  open_drum("1111,\n1111,", 0);
+  g.pad_sounded = game_drum_sound(game_drum_now(&g), DON_L);
+  seen(SAMPLE({1, DON_L}));
+  frame(0);
+  want("what sounded is not heard again", s_dons + s_kas, 0);
+  want("but it is judged", g.input_count == 0 && g.flash_l_don > 0, 1);
+  seen(SAMPLE({1, DON_L}, {2, DON_R}));
+  frame(0);
+  want("the next one is", s_dons, 1);
+  g.pad_sounded = 2;
+  frame(0);
+  frame(OTPV_BTN_L);
+  want("a sound that no frame took silences no other", s_kas, 1);
+  want("the pause button is silent", game_drum_sound(game_drum_now(&g), 60, 36), 0);
+  g.played.input_delay_ms = 20;
+  want("with an input delay it waits for the frame", game_drum_now(&g), 0);
+  g.played.input_delay_ms = 0;
+  g.opt_neiro = -1;
+  want("without a drum sound it is silent", game_drum_now(&g), 0);
+  g.opt_neiro = 0;
+  pause_play(&g);
+  want("in the pause menu as well", game_drum_now(&g), 0);
+  open_drum("1111,\n1111,", 0);
+  g.auto_play = 1;
+  want("and while AUTO plays", game_drum_now(&g), 0);
+}
+
 static void strikes(void) {
   open_drum("1111,\n1111,", 0);
   seen(SAMPLE({1, 60, 36}));
@@ -334,6 +376,7 @@ int main(int argc, char** argv) {
   s_dir = argv[1];
   pictures_at_once();  // its frames wait for no thread
   zones();
+  sounds();
   strikes();
   order();
   same_path();

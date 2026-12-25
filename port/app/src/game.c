@@ -523,6 +523,7 @@ static void reset_attempt(OtpvGame* g) {
   g->expr_open_start = g->expr_fast_start = g->expr_angry_start = NAN;
   g->auto_flash_right = 1;
   g->press_count = g->pad_faces = 0;
+  g->press_age_ms = 0;
   clear_effects(g);
 }
 
@@ -998,14 +999,16 @@ static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
 }
 
 static void drum_feedback(OtpvGame* g, int is_ka, int is_right) {
+  const int sounds = g->opt_neiro >= 0 && g->pad_sounded != 1 + is_ka;
+  g->pad_sounded = 0;
   // DrumFlash.anim: the overlay is enabled for 0.12 s from its own hit, then off. The lane drum
   // itself never scales (it is the bottom touch DrumPad that squeezes, and only for a finger).
   if (is_ka) {
     if (is_right) g->flash_r_ka = 0.12f; else g->flash_l_ka = 0.12f;
-    if (g->opt_neiro >= 0) emit(g, OTPV_ACT_SFX_KA, NULL, 0, NULL, 0, 0, 0, 0);
+    if (sounds) emit(g, OTPV_ACT_SFX_KA, NULL, 0, NULL, 0, 0, 0, 0);
   } else {
     if (is_right) g->flash_r_don = 0.12f; else g->flash_l_don = 0.12f;
-    if (g->opt_neiro >= 0) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);
+    if (sounds) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);
   }
 }
 
@@ -1022,7 +1025,7 @@ static int next_in_lane(const OtpvGame* g, int ka, int start) {
 // Where the song is for what a player's presses decide: by the clock, as they are read, and not by the time the frame
 // is told, which may be up to a refresh ahead or some behind. Nothing may run out before a press of the same frame.
 double play_now_ms(const OtpvGame* g) {
-  return g->auto_play ? g->song_ms : g->song_ms + g->late_ms * g->song_rate;
+  return g->auto_play ? g->song_ms : g->song_ms + (g->late_ms - g->press_age_ms) * g->song_rate;
 }
 
 // Offset B moves the judgment of a player's presses alone (PlaySession.Hit, AdvanceNotes).
@@ -3196,20 +3199,23 @@ static void pause_play(OtpvGame* g) {
 // Faces are bits of KEY_LEFT_DON to KEY_RIGHT_KA; where it is known which was struck first, that one stands above them.
 #define STRUCK_FIRST(face) (((face) + 1) << 4)
 
-// InputManager.DrumDelay: the faces struck now, or as long ago as the settings have them wait.
-static int drum_presses(OtpvGame* g, uint32_t pressed) {
+// InputManager.DrumDelay: the faces struck now, or as long ago as the settings have them wait. `age_ms`: how long
+// before the frame's time that was (InputPress.Time): a finger's, as buttons do not say.
+static int drum_presses(OtpvGame* g, uint32_t pressed, double* age_ms) {
   int faces = g->pad_faces;  // with the finger that came first, STRUCK_FIRST
   g->pad_faces = 0;
+  *age_ms = faces ? g->pad_age_ms : 0.0;
   for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i)
     if (pressed & (uint32_t)g->settings.keys[i]) faces |= 1 << i;
   if (!g->played.input_delay_ms) return faces;
   const double now = g->real_ms + g->late_ms;  // the clock's
   if (faces && g->press_count < (int)(sizeof g->presses / sizeof g->presses[0])) {
-    g->presses[g->press_count].due_ms = now + g->played.input_delay_ms;
+    g->presses[g->press_count].due_ms = now - *age_ms + g->played.input_delay_ms;
     g->presses[g->press_count++].faces = faces;
   }
   if (!g->press_count || g->presses[0].due_ms > now) return 0;
   faces = g->presses[0].faces;
+  *age_ms = now - g->presses[0].due_ms;
   memmove(g->presses, g->presses + 1, sizeof g->presses[0] * (size_t)--g->press_count);
   return faces;
 }
@@ -3222,14 +3228,30 @@ static int drum_pad_enabled(const OtpvGame* g) {
   return g->screen == OTPV_SCREEN_PLAY && drum_pad_shown(g) && !g->paused && !g->ending_active && g->cover != 1;
 }
 
+static int on_pause_button(int x, int y) { return (x - 60) * (x - 60) + (y - 36) * (y - 36) < 36 * 36; }
+
+int game_drum_now(const OtpvGame* g) {
+  if (!drum_pad_enabled(g) || !g->song_running || g->opt_neiro < 0 || g->played.input_delay_ms || (g->dan_mode && !dan_accepts_hits(g))) return 0;
+  return 1 | (g->settings.drum_pad_sides ? 2 : 0) | g->settings.drum_pad_size << 2;
+}
+
+int game_drum_sound(int drum, int x, int y) {
+  if (!drum || on_pause_button(x, y)) return 0;
+  const int face = settings_drum_pad_zone((drum & 2) != 0, drum >> 2, x, y);
+  return face == KEY_LEFT_KA || face == KEY_RIGHT_KA ? 2 : 1;
+}
+
 // DrumPad.TryHit: wherever a finger comes down on the play screen, but on its button.
 int game_touch_drum(OtpvGame* g, int x, int y) {
   if (!drum_pad_enabled(g)) return 0;
-  if ((x - 60) * (x - 60) + (y - 36) * (y - 36) < 36 * 36) return 0;
+  if (on_pause_button(x, y)) return 0;
   const int face = settings_drum_pad_zone(g->settings.drum_pad_sides, g->settings.drum_pad_size, x, y);
   g->pad_at_ms[g->settings.drum_pad_sides && (face == KEY_RIGHT_DON || face == KEY_RIGHT_KA)] = g->real_ms;
   if (!g->song_running) return 1;  // behind the curtain, and between a course's songs, it only squeezes
-  if (!g->pad_faces) g->pad_faces = STRUCK_FIRST(face);
+  if (!g->pad_faces) {
+    g->pad_faces = STRUCK_FIRST(face);
+    g->pad_age_ms = g->touch_age_ms;
+  }
   g->pad_faces |= 1 << face;
   return 1;
 }
@@ -3442,10 +3464,16 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     }
   }
 
+  // PlayerLane.Advance: a press is judged where the chart was when it happened, before the frame's own time passes the
+  // notes it could still hit; no earlier than the frame before, and at the frame's where that is not its last step
+  // (PressTimeMap).
+  double age_ms;
+  const int faces = drum_presses(g, pressed, &age_ms);
+  const double step_ms = (play_now_ms(g) - g->advanced_ms) / g->song_rate;
+  g->press_age_ms = step_ms > 0.0 && step_ms <= 500.0 ? fmax(0.0, fmin(age_ms, step_ms)) : 0.0;
   play_advance(g);
 
   // PlayerLane.HitFirstDrumPress: a frame judges one press, later ones in it are dropped.
-  const int faces = drum_presses(g, pressed);
   if (faces && !g->auto_play && !(g->dan_mode && !dan_accepts_hits(g))) {
     // The exception is the other colour when the first left a Kadon waiting for it. Buttons of one frame
     // come in no order: ka before don, left before right.
@@ -3456,6 +3484,12 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     if ((faces & (left[!ka] | right[!ka])) && kadon_waits(g, g->kadon_waiting) && g->kadon_first_ka == ka)
       handle_drum_hit(g, !ka, !(faces & left[!ka]));
   }
+  g->pad_sounded = 0;
+  if (g->press_age_ms > 0.0) {
+    g->press_age_ms = 0.0;
+    play_advance(g);
+  }
+  g->advanced_ms = play_now_ms(g);
   show_play_visuals(g);
   if (g->dan_mode) {
     dan_run(g, dt_sec);
