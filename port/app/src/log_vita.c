@@ -13,13 +13,13 @@
 
 #define ROOM 16384
 #define MOST (512 * 1024)  // of one run
-static char g_text[ROOM];
+static char g_texts[2][ROOM], *g_text = g_texts[0];
 static int g_len, g_open, g_written;
 static char g_path[160];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void log_line(const char* format, ...) {
-  char line[400];
+  char line[512];
   const uint64_t ms = sceKernelGetProcessTimeWide() / 1000;
   int n = snprintf(line, sizeof line, "%5u.%03u ", (unsigned)(ms / 1000), (unsigned)(ms % 1000));
   va_list args;
@@ -40,12 +40,13 @@ void log_line(const char* format, ...) {
 
 static int log_thread(SceSize size, void* arg) {
   (void)size; (void)arg;
-  static char copy[ROOM];
   while (g_open && g_written < MOST) {
     sceKernelDelayThread(500 * 1000);
     pthread_mutex_lock(&g_lock);
+    // Only taken here, and not copied: this thread comes last, and the game's would wait for the lock with it.
+    const char* const copy = g_text;
     const int n = g_len;
-    memcpy(copy, g_text, (size_t)n);
+    g_text = g_texts[copy == g_texts[0]];
     g_len = 0;
     pthread_mutex_unlock(&g_lock);
     if (!n) continue;

@@ -169,7 +169,7 @@ static int g_ring;                         // the part of the frame being drawn
 static unsigned g_ring_at, g_ring_end = RING_BYTES;  // free of it: from .. to
 static unsigned g_ring_most, g_frame;
 static int g_lost;                         // draws that found no room
-static int g_gpu_wait_us;
+static int g_gpu_wait_us, g_fence_us, g_swap_us;
 
 static void gpu_look_start(void);
 
@@ -198,7 +198,8 @@ static void ring_turn(void) {
   g_ring_end = RING_BYTES;
   const uint64_t since = sceKernelGetProcessTimeWide();
   if (g_fence[g_ring].value && *g_fence[g_ring].address != g_fence[g_ring].value) sceGxmNotificationWait(&g_fence[g_ring]);
-  g_gpu_wait_us += (int)(sceKernelGetProcessTimeWide() - since);
+  g_fence_us = (int)(sceKernelGetProcessTimeWide() - since);
+  g_gpu_wait_us += g_fence_us;
 }
 
 // ---------------------------------------------------------------- the GPU's time
@@ -208,7 +209,7 @@ static void ring_turn(void) {
 typedef struct { volatile unsigned* address; unsigned value, frame; int counts; uint64_t since; } GpuWork;
 static GpuWork g_gpu_work[8];
 static volatile unsigned g_gpu_given, g_gpu_stop;
-static volatile int g_gpu_us;
+static volatile int g_gpu_us[16];  // by the frame's number
 static SceUID g_gpu_sema = -1;
 static pthread_t g_gpu_thread;
 
@@ -226,7 +227,7 @@ static void* gpu_look(void* arg) {
     while ((int)(*w.address - w.value) < 0 && !g_gpu_stop) sceKernelDelayThread(GPU_LOOK_US);
     const uint64_t now = sceKernelGetProcessTimeWide(), from = w.since > done ? w.since : done;
     if (w.frame != frame) {
-      g_gpu_us = sum;
+      g_gpu_us[frame % 16] = sum;
       sum = 0;
       frame = w.frame;
     }
@@ -264,7 +265,9 @@ static void gpu_look_stop(void) {
   g_gpu_sema = -1;
 }
 
-int gfx_vita_gpu_us(void) { return g_gpu_us; }
+int gfx_vita_gpu_us(unsigned frame) { return g_gpu_us[frame % 16]; }
+int gfx_vita_fence_us(void) { return g_fence_us; }
+int gfx_vita_swap_us(void) { return g_swap_us; }
 
 // Ends the frame's last scene, which tells when all of the frame is drawn.
 static void ring_end_scene(void) {
@@ -689,7 +692,9 @@ void gfx_vita_end(void) {
   ring_end_scene();
   g_drawing = 0;
   vita2d_common_dialog_update();  // the keyboard, when it is up
+  const uint64_t since = sceKernelGetProcessTimeWide();
   vita2d_swap_buffers();
+  g_swap_us = (int)(sceKernelGetProcessTimeWide() - since);
 }
 
 // ---------------------------------------------------------------- frosted glass (GlassBlur.shader)

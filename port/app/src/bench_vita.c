@@ -6,6 +6,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -138,6 +139,8 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     snprintf(g_shot, sizeof g_shot, "%.60s", g_args);
     sceClibPrintf("OTPV_BENCH at sel_ms=%d closing_us=%d opening_us=%d %s\n", (int)g->sel_ms, (int)(g->loading_timer * 1e6f),
                   g->intro_curtain ? (int)(g->intro_curtain_t * 1e6f) : -1, g_shot);
+  } else if (!strcmp(g_act, "stall")) {
+    sceKernelDelayThread((SceUInt)atoi(g_args) * 1000);
   } else if (!strcmp(g_act, "still")) {
     g_still = atoi(g_args);
   } else if (!strcmp(g_act, "note")) {

@@ -9,6 +9,7 @@
 //   <frames> touch <x> <y> [<x2> <y2> <frames>]   a tap, or a drag, in design px
 //   <frames> shot <name>            writes bench/<name>.bmp
 //   <frames> still <n>              the game's time stands still for n frames
+//   <frames> stall <ms>             the frame is held up for so long
 //   <frames> until <screen> <max>   waits on for OtpvScreen number <screen>
 //   <frames> song <ms>              waits on for the song to be there, or the play screen left
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux

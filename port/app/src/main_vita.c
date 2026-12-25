@@ -211,6 +211,7 @@ int main(void) {
   bench_start(DATA_ROOT);
   uint32_t prev_btn = 0;
   uint64_t prev_us = sceKernelGetProcessTimeWide();
+  uint64_t told_us = prev_us, handed_us = prev_us;
   uint64_t perf_t0 = prev_us;
   int perf_frames = 0;
   // CPU time of a frame's three parts: the game's rules, skinning and submitting the 3D Don, and
@@ -227,8 +228,14 @@ int main(void) {
     }
 
     const uint64_t now_us = sceKernelGetProcessTimeWide();
-    float dt = (float)(now_us - prev_us) / 1000000.0f;
+    game_count_frame(&g_game, (float)(now_us - prev_us) / 1000000.0f);
     prev_us = now_us;
+    // The game goes by the time that the frame is told, which is even where the clock is not; presses are judged by the
+    // clock's own, as they are read now.
+    const uint64_t told_before = told_us;
+    told_us = frames_begin(now_us);
+    float dt = (float)(told_us - told_before) / 1000000.0f;
+    g_game.late_ms = (double)(int64_t)(now_us - told_us) / 1000.0;
 
     // Frame budget probe, into log.txt (and an emulator's own) every 2 s.
     ++perf_frames;
@@ -241,20 +248,21 @@ int main(void) {
       const uint64_t n = (uint64_t)perf_frames;
       GfxVitaStats gfx;
       int starved, late;
+      char clocks[80];
       gfx_vita_stats(&gfx);
       audio_stats(&starved, &late);
+      frames_clocks(clocks, sizeof clocks);
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
-               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d | sound: starved %d late %d",
+               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d | sound: starved %d late %d | %s",
                fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
                (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
-               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(mallinfo().uordblks / 1024), starved, late);
+               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(mallinfo().uordblks / 1024), starved, late, clocks);
       update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
       perf_frames = 0;
     }
-    if (dt < 0.0f) dt = 0.0166667f;
-    game_count_frame(&g_game, dt);
+    const uint64_t input_us = sceKernelGetProcessTimeWide();
     if (dt > 0.05f) dt = 0.05f;
     if (bench_still()) dt = 0;
 
@@ -273,7 +281,7 @@ int main(void) {
     g_game.held = prev_btn;
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     const uint64_t frame_us = sceKernelGetProcessTimeWide();
-    // SongClock.cs; it is told where the music was when the frame's time was taken.
+    // SongClock.cs; it is told where the music is at the frame's time.
     static SongClock clock;
     static int clock_runs = 0;
     double song_ms = 0;
@@ -281,8 +289,8 @@ int main(void) {
     if (!use_audio_clk) clock_runs = 0;
     else if (clock_runs) {
       // It runs on the console's time: the song's, by how fast practice plays it.
-      const double heard = audio_song_time_ms() / rate - (double)(sceKernelGetProcessTimeWide() - now_us) / 1000.0;
-      song_ms = 1000.0 * rate * song_clock_tick(&clock, (double)now_us / 1e6, heard / 1000.0);
+      const double heard = audio_song_time_ms() / rate - (double)(int64_t)(sceKernelGetProcessTimeWide() - told_us) / 1000.0;
+      song_ms = 1000.0 * rate * song_clock_tick(&clock, (double)told_us / 1e6, heard / 1000.0);
     }
     g_game.music_over = audio_song_over();
     audio_set_volumes(g_game.settings.volume);
@@ -293,7 +301,7 @@ int main(void) {
       const double pace = 1000.0 * g_game.song_rate;
       const double at = g_game.song_ms / pace + g_game.played.audio_offset_ms / 1000.0;
       const double silence = g_game.chart.offset_ms / pace - at;
-      song_clock_start(&clock, (double)now_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
+      song_clock_start(&clock, (double)told_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
       clock_runs = 1;
     }
     play_menu_music();
@@ -335,7 +343,11 @@ int main(void) {
 #endif
     gfx_vita_end();
     bench_frame_done();
-    frames_done((int)g_game.screen, game_unseen(&g_game), (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
+    const int swap_us = gfx_vita_swap_us(), top_us = (int)(input_us - handed_us);
+    handed_us = sceKernelGetProcessTimeWide();
+    frames_done((int)g_game.screen, game_unseen(&g_game),
+                (int[FRAME_PARTS]){top_us, (int)(frame_us - input_us), (int)(prepare_us - frame_us), (int)(draw_us - prepare_us),
+                                   (int)(done_us - draw_us), (int)(handed_us - done_us) - swap_us, swap_us});
   }
 
   game_fini(&g_game);

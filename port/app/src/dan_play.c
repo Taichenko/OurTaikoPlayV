@@ -378,7 +378,7 @@ void dan_run(OtpvGame* g, float dt_sec) {
     const DanStats s = counted(g);
     if (dan_progress_update(&d->progress, &s, percent(g))) sfx(g, OTPV_ACT_SFX_DAN_FAILED);
     const double window = g->chart.course_id <= 1 ? 125.125 : 108.442;  // JudgeWindows.Standard
-    if (g->song_ms > g->chart.duration_ms + late + window) end_song(g);
+    if (play_now_ms(g) > g->chart.duration_ms + late + window) end_song(g);
   } else if (d->progress.ended) {
     if (g->song_ms >= g->chart.duration_ms + 2000 + late) finish(g);
   } else if (g->music_over || d->play_ms - d->song_over_ms >= LONGEST_TAIL_MS) {
