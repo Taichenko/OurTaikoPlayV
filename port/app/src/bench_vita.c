@@ -211,6 +211,8 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     bench_room(g_args);
   } else if (!strcmp(g_act, "duel")) {
     bench_duel(g_args);
+  } else if (!strcmp(g_act, "remote")) {
+    bench_remote(g_args);
   } else if (!strcmp(g_act, "rooms")) {
     bench_rooms(g_args);
     game_open_room(g);
@@ -222,7 +224,7 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
 }
 
 uint32_t bench_input(OtpvGame* g, uint32_t* held) {
-  const uint32_t down = follow(g, held);
+  const uint32_t down = follow(g, held) | bench_remote_frame(g);
   if (!g_gallery) return down;
   room_gallery_update(1.0f / 60, down);
   return 0;
