@@ -44,6 +44,7 @@ class NetClient {
   NetClient();
   ~NetClient();
   NetReply send(const NetRequest& request, const std::atomic<bool>& cancel);
+  bool quiet = false;  // what goes wrong is not logged: the same was a moment ago
 
  private:
   void* handle_;

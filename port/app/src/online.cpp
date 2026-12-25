@@ -40,6 +40,7 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include "net.h"
 #include "online_replays.h"
 #include "plate_set.h"
+#include "presence.h"
 #include "replay.h"
 #include "stage_downloads.h"
 
@@ -197,6 +198,7 @@ struct State {
 
   OnlineLibrary* library = nullptr;
   bool connected = false, list_wanted = false;
+  bool presence = false;               // its thread was asked for
   enum { UP, LINE, LISTS } starting = UP;  // the first lists: the line is chosen, they are fetched
   int listed[3] = {};                  // songs, by server
   int task = ONLINE_TASK_NONE;         // the one that runs
@@ -1800,10 +1802,12 @@ void password_login(NetClient& net, std::string username, std::string password) 
 }
 
 // OnlineEndpoint.AuthorizedAsync: with the player's session, traded once more when it ran out. Not sent
-// when somebody else than `player` plays by now ("" for whoever does).
-Answer authorized(NetClient& net, NetRequest request, const std::string& player = "") {
+// when somebody else than `player` plays by now ("" for whoever does). `sent`: with which session the answer is the
+// site's, "" for one that is not.
+Answer authorized(NetClient& net, NetRequest request, const std::string& player = "", std::string* sent = nullptr) {
   Answer answer;
   for (int attempt = 0; attempt < 2; ++attempt) {
+    if (sent) sent->clear();
     std::string token, session, account;
     {
       Lock lock(g.mutex);
@@ -1823,6 +1827,7 @@ Answer authorized(NetClient& net, NetRequest request, const std::string& player 
       if (g.current.token == token) g.session = session;
     }
     request.bearer = session;
+    if (sent) *sent = session;
     answer = call(net, request, g.stop);
     if (answer.status != 401) return answer;
     Lock lock(g.mutex);
@@ -2167,9 +2172,13 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
   return 1;
 }
 
+// With the mutex held. The first time that somebody can be spoken for: a thread takes tens of milliseconds to make,
+// which are not the game's to wait.
+bool presence_wanted() { return !g.presence && g.connected && !g.current.token.empty(); }
+
 // With the mutex held.
 bool wants_worker() {
-  return g.accounts_unsaved || g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.accounts_unsaved || g.stop || presence_wanted() || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
@@ -2241,6 +2250,10 @@ void* work_main(void*) {
       else if (job == State::CHECK) check_account(net);
       else sign_in(net, account, save);
       wipe(&password);
+    } else if (presence_wanted()) {
+      g.presence = true;
+      lock.unlock();
+      presence_begin();
     } else if (g.dan_wanted) {
       g.dan_wanted = false;
       const std::string code = g.dan_code, url = source_url(g.dan_server) + "/game/dans/" + code;
@@ -2412,6 +2425,22 @@ bool online_read_song(const std::string& json, int server, OtpvSongEntry* out) {
   return true;
 }
 
+std::string online_player() {
+  if (!g.started) return "";
+  Lock lock(g.mutex);
+  return g.connected && !g.current.token.empty() ? g.current.id : "";
+}
+std::string online_site() { return site(); }
+std::string online_avatar(NetClient& net, const std::string& url, const std::atomic<bool>& cancel) { return avatar(net, url, cancel); }
+Presence::Reply online_authorized(NetClient& net, const NetRequest& request, const std::string& player) {
+  Presence::Reply reply;
+  Answer answer = authorized(net, request, player, &reply.bearer);
+  if (reply.bearer.empty()) return reply;
+  reply.status = answer.status;
+  reply.json = std::move(answer.json);
+  return reply;
+}
+
 extern "C" {
 
 int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret) {
@@ -2420,6 +2449,7 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   sync_make(g.publishing.native_handle(), nullptr);
   g.wake.make();
   don_looks_prepare();
+  presence_prepare();
   if (!net_start(ca_file ? ca_file : "")) return 0;
   g.seed = seed_dir ? seed_dir : "";
   plates.set = PlateSet();
@@ -2432,7 +2462,7 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   g.accounts.clear();
   g.current = Account();
   g.session.clear();
-  g.connected = g.current_kept = g.last_guest = g.expired = false;
+  g.connected = g.presence = g.current_kept = g.last_guest = g.expired = false;
   g.line_wanted = g.line_chosen = g.list_wanted = g.plate_fresh = g.settings_wanted = g.mainland = false;
   g.root.clear();
   memset(&g.task, 0, sizeof g.task);
@@ -2474,6 +2504,7 @@ void online_stop(void) {
   stage_choose_stop();
   online_replays_stop();
   pthread_join(g.work_thread, nullptr);
+  presence_stop();  // which that one begins
   pthread_join(g.song_thread, nullptr);
   pthread_join(g.catalog_thread, nullptr);
   write_accounts();

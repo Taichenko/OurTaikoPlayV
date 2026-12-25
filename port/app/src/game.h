@@ -504,6 +504,7 @@ typedef struct {
   float fps_sec;
   int saved_counts[4];  // 良 可 不可 連打 of the play that OTPV_ACT_SAVE_SCORE is about
   int music_over;  // the song has played to its end, or there is none; the caller's to say
+  double music_sec;  // how long it is, 0 when that is not known; said as it starts
   int voice_playing;
 
   TitleScreen title;

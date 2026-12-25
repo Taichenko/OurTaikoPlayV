@@ -4,6 +4,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "friends.h"
 #include "game.h"
 #include "gfx.h"
 #include "keyscheme.h"
@@ -146,6 +147,27 @@ static int practise(void) {
   return 1;
 }
 
+// The cards of friends who came, over Entry and song select.
+static int friends_come(void) {
+  static const char* const NAMES[] = {"どんちゃん", "Katsu-chan", "一位名字特别特别特别特别特别长的好友", "Bachio"};  // FriendOnlineStack.png's
+  press(OTPV_BTN_CIRCLE);
+  run(120);
+  for (int i = 0; i < 4; ++i) {
+    PresenceNews news = {{0}, {0}, i == 0, {0}};
+    snprintf(news.id, sizeof news.id, "%032d", i);
+    snprintf(news.name, sizeof news.name, "%s", NAMES[i]);
+    friends_came(&news);
+    if (i == 0 || i == 2) run(30);
+    if (i == 0) shot("friends_entry.png");
+    if (i == 2) shot("friends_long.png");
+  }
+  run(30);
+  shot("friends_stack.png");
+  run(60 * 6);
+  char name[192], line[192];
+  return !friends_shown(0, name, line, sizeof name);
+}
+
 // The program from its start: the three pages, the line about what is being done, and Entry.
 static int title_page(const char* songs_dir, OtpvCallbacks cb) {
   game_fini(&game);
@@ -165,6 +187,7 @@ static int title_page(const char* songs_dir, OtpvCallbacks cb) {
   }
   for (int i = 0; i < 300 && (game.screen == OTPV_SCREEN_TITLE || game.cover); ++i) press(0);
   shot("title_entry.png");
+  if (!friends_come()) return 0;
   return game.screen == OTPV_SCREEN_ENTRY && game.title.left;
 }
 

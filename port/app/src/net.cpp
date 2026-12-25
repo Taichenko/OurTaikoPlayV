@@ -264,7 +264,7 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
   curl_slist_free_all(headers);
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, nullptr);
 #ifdef __vita__
-  if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK) {
+  if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK && !quiet) {
     // A certificate is refused when the console's clock is wrong, and nothing answers without Wi-Fi.
     int state = -1;
     sceNetCtlInetGetState(&state);
@@ -298,7 +298,7 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
     curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &after);
     reply.status = (int)status;
     reply.retry_after = (int)after;
-    if (status >= 400) net_log(("net: " + host_of(request.url) + ": HTTP " + std::to_string(status)).c_str());
+    if (status >= 400 && !quiet) net_log(("net: " + host_of(request.url) + ": HTTP " + std::to_string(status)).c_str());
   } else {
     reply.timed_out = result == CURLE_OPERATION_TIMEDOUT;
     reply.code = network_code(result);
