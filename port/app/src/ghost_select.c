@@ -13,6 +13,7 @@
 #include "curtain.h"
 #include "draw.h"
 #include "game_parts.h"
+#include "ghost_battle.h"
 #include "hints.h"
 #include "lang.h"
 #include "log_vita.h"
@@ -93,7 +94,7 @@ static struct State {
   char message[256];
 }* s;
 
-int (*ghost_battle_begin)(OtpvGame* g, GhostMatch* match);
+int (*ghost_battle_begin)(OtpvGame* g, GhostMatch* match) = ghost_battle;
 
 // Where the player was when a battle began, and what came of it.
 static struct {
@@ -578,7 +579,7 @@ void ghost_select_enter(OtpvGame* g) {
                                          "multi/inset.png", "multi/focus.png", "ghost/ghost_face.png", "game/lane/lane_difficulty.png",
                                          "result/score/max_combo_ja.png", "hints/buttons.png"};
   static const char* const RESULT[] = {"ghost/vs.png", "multi/disc.png", "multi/ribbon.png"};
-  static const char* const BEFORE[] = {"entry/", "about/", "pad/", "result/", "rating/", "game/"};
+  static const char* const BEFORE[] = {"entry/", "ghost/ghost_board", "about/", "pad/", "result/", "rating/", "game/"};
   for (size_t i = 0; i < sizeof BEFORE / sizeof *BEFORE; ++i) skin_evict(BEFORE[i]);
   if (g->screen != OTPV_SCREEN_ENTRY) {
     stage_shutdown();
@@ -611,10 +612,10 @@ void ghost_select_free(void) {
 void ghost_select_leave(OtpvGame* g) {
   (void)g;
   drop();
-  skin_evict("ghost/");
-  skin_evict("multi/");
-  skin_evict("game/lane/lane_difficulty.png");
-  skin_evict("result/score/max_combo_ja.png");
+  // Its own of ghost/, not the boards of Entry, which may be read ahead already.
+  static const char* const OWN[] = {"ghost/ghost_bg", "ghost/ghost_mark", "ghost/ghost_face", "ghost/wisp", "ghost/vs", "multi/",
+                                    "game/lane/lane_difficulty.png", "result/score/max_combo_ja.png"};
+  for (size_t i = 0; i < sizeof OWN / sizeof *OWN; ++i) skin_evict(OWN[i]);
 }
 
 // ---------------------------------------------------------------- drawing

@@ -17,7 +17,7 @@ context,zh,en,ja,upstream,comment
 ,下一页,Next,つぎへ,Play/ghostSelect.next,
 ,幽灵,Ghost,ゴースト,Play/ghost.defaultName,
 ,对战结果,Battle Result,対戦結果,Play/ghostResult.heading,
-,幽灵对战,Ghost Battle,ゴーストバトル,Play/ghostSelect.heading,
+,幽灵对战,Ghost Battle,ゴーストバトル,Play/ghostSelect.heading,Menu/entry.ghost.title too
 ,选择服务器,Choose a server,サーバーをえらぶ,Play/ghostSelect.pickServer,
 ,选择分类,Choose a category,カテゴリをえらぶ,Play/ghostSelect.pickCategory,
 plate,确定,OK,OK,Common/ok,

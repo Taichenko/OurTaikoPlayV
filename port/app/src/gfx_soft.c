@@ -766,14 +766,14 @@ int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx,
   return 1;
 }
 
-void gfx_model_show(int picture, float x, float y, float scale, float alpha) {
+void gfx_model_show(int picture, float x, float y, float scale, float alpha, int mirrored) {
   const uint32_t* const comp = g_mcomp[picture];
   if (!comp) return;
-  const float side = (float)MODEL_COMP * scale;
+  const float side = (float)MODEL_COMP * scale, x0 = mirrored ? x - side : x;
   for (int py = (int)floorf(y); py <= (int)ceilf(y + side); ++py)
-    for (int px = (int)floorf(x); px <= (int)ceilf(x + side); ++px) {
+    for (int px = (int)floorf(x0); px <= (int)ceilf(x0 + side); ++px) {
       if (px < 0 || py < 0 || px >= OTPV_SCREEN_W || py >= OTPV_SCREEN_H) continue;
-      const float u = ((float)px + 0.5f - x) / scale - 0.5f, v = ((float)py + 0.5f - y) / scale - 0.5f;
+      const float across = (float)px + 0.5f - x, u = (mirrored ? -across : across) / scale - 0.5f, v = ((float)py + 0.5f - y) / scale - 0.5f;
       const int left = (int)floorf(u), top = (int)floorf(v);
       const float fx = u - (float)left, fy = v - (float)top;
       float s[4] = {0, 0, 0, 0};  // premultiplied light and coverage between the texels

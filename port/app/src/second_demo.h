@@ -15,6 +15,8 @@ typedef enum { SECOND_GHOST, SECOND_REMOTE } SecondDemo;
 #define DEMO_LOST_TO_MS 14500.0
 // The next song played has it. `course` is the other's, of the song's list, -1 for the player's.
 void second_demo(OtpvGame* g, SecondDemo kind, int own_below, int course);
+// On the ghost screen: a battle on the list's first song, its hardest course, as if its play had been picked there.
+int battle_demo(OtpvGame* g);
 
 #ifdef __cplusplus
 }

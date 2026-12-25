@@ -86,6 +86,12 @@ typedef enum {
   SFX_DAN_POPUP,
   SFX_VOICE_PRESENTED,
   SFX_ROOM_JOINED,  // the file is in a bench build alone (room_screen.h)
+  SFX_VOICE_HIGH_SCORE_2P,  // in the order of 1P's
+  SFX_VOICE_FULL_COMBO_2P,
+  SFX_VOICE_RESULT_MISS_2P,
+  SFX_VOICE_RESULT_NEAR_2P,
+  SFX_VOICE_RESULT_SUCCESS_2P,
+  SFX_VOICE_RESULT_PERFECT_2P,
   SFX_KINDS
 } OtSfxKind;
 
