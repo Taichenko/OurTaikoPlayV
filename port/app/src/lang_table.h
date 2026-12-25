@@ -3,13 +3,15 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 466
-static const char* const otpv_texts[466][3] = {
+#define OTPV_TEXTS 471
+static const char* const otpv_texts[471][3] = {
     {"%d 以上", "%d or more", "%d 以上"},
+    {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
     {"%d ％以上", "%d%% or more", "%d ％以上"},
     {"%s  ·  方向键调整，○ 确定，× 取消", "%s  ·  D-pad changes, ○ keeps, × cancels", "%s  ·  方向キーで変更、○ で決定、× で取り消し"},
     {"%s  ·  默认 %s  ·  步长 %d%s", "%s  ·  Default %s  ·  Step %d%s", "%s  ·  初期値 %s  ·  刻み %d%s"},
     {"%s 的登录已过期，请重新登录。", "%s's sign-in has expired. Sign in again.", "%s のログインが切れました。もう一度ログインしてください。"},
+    {"%s 等", "%s and others", "%s さん ほか"},
     {"%s 首歌曲", "%s songs", "%s 曲"},
     {"%s：%s", "%s: %s", "%s: %s"},
     {"%s：离线", "%s: offline", "%s: オフライン"},
@@ -64,6 +66,7 @@ static const char* const otpv_texts[466][3] = {
     {"三段", "三段", "三段"},
     {"三级", "三級", "三級"},
     {"上一个请求仍在进行中。", "Still busy with the previous request.", "前の処理がまだ終わっていません。"},
+    {"上线了", "is now online", "がオンラインになりました"},
     {"下一项", "Next", "つぎへ"},
     {"下载失败", "Download failed", "ダウンロードに失敗しました"},
     {"不可", "BAD", "不可"},
@@ -201,6 +204,7 @@ static const char* const otpv_texts[466][3] = {
     {"底色：", "Bands: ", "背景："},
     {"康加鼓", "Conga", "コンガ"},
     {"开始", "Start", "スタート"},
+    {"开始游戏了", "is now playing", "がゲームを始めました"},
     {"开始游戏！", "Start!", "スタート！"},
     {"开始画面、选曲、连击和成绩画面的语音。0% 为静音。", "Entry, song selection, combo and result voices. 0% mutes this group.", "エントリー・曲えらび・コンボ・成績発表のボイス。0% で消音します。"},
     {"开始练习", "Start Practice", "練習スタート"},
@@ -328,6 +332,7 @@ static const char* const otpv_texts[466][3] = {
     {"演奏选项", "Song Options", "演奏オプション"},
     {"猫狗", "Dogs & Cats", "いぬねこ"},
     {"玄人", "玄人", "玄人"},
+    {"玩家", "Player", "プレイヤー"},
     {"用户名", "Username", "ユーザー名"},
     {"用户名或密码错误", "wrong username or password", "ユーザー名またはパスワードが違います"},
     {"用手机扫描二维码打开", "Scan the QR code with your phone to open it", "スマートフォンでQRコードを読み取って開きます"},
