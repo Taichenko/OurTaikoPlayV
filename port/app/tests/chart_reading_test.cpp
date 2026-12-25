@@ -108,6 +108,27 @@ static void numbers() {
   body("#BPMCHANGE 90bpm\n1,\n1,", "#BPMCHANGE 90\n1,\n1,");
 }
 
+static void scrolls() {
+  for (const char* none : {"abc", "0.8x", "", "0.8E", "1+1i*/", "0.75 + 0.5i", "1+", "+-1i"})
+    body(std::string("#SCROLL 2\n1,\n#SCROLL ") + none + "\n1,", "#SCROLL 2\n1,\n1,");
+  body("#SCROLL 1,5\n1,", "#SCROLL 1.5\n1,");
+  body("#SCROLL 0.75 0.5i\n1,", "#SCROLL 0.75+0.5i\n1,");
+  body("#SCROLL 1e-1+2i\n1,", "#SCROLL 0.1+2i\n1,");
+  body("#SCROLL 1+2e+1i\n1,", "#SCROLL 1+20i\n1,");
+  body("#SCROLL i i\n1,", "#SCROLL 0+1i\n1,");
+  body("#SCROLL -i\n1,", "#SCROLL 0-1i\n1,");
+  body("#SCROLL 1+i\n1,", "#SCROLL 1+1i\n1,");
+  body("#SCROLL 2+0i\n1,", "#SCROLL 2\n1,");
+  body("#SCROLL 1+2i+3\n1,", "#SCROLL 1+2i\n1,");
+  body("#SCROLL inf\n1,", "#SCROLL Infinity\n1,");
+  ++g_all;
+  const ParseResult r = parse(song("#SCROLL -inf\n1,"));
+  if (!(std::isinf(r.song.courses[0].notes[0].scroll) && r.song.courses[0].notes[0].scroll < 0 && r.song.courses[0].notes[0].scroll_y == 0)) ++g_bad, printf("FAIL #SCROLL -inf\n");
+  for (const char* none : {"1 1 x", "x 1", "1 abc 1", "1", "", "1 1 1.5"}) body(std::string("#JPOSSCROLL ") + none + "\n1,", "1,");
+  body("#JPOSSCROLL 0.5 100,5 1\n1,", "#JPOSSCROLL 0.5 100.5 1\n1,");
+  body("#JPOSSCROLL 0,5 100+20i\n1,", "#JPOSSCROLL 0.5 100+20i 0\n1,");
+}
+
 static std::string crs(std::string text, const char* with) {
   for (std::size_t at = 0; (at = text.find('\n', at)) != std::string::npos; at += strlen(with)) text.replace(at, 1, with);
   return text;
@@ -196,6 +217,7 @@ int main(int argc, char** argv) {
   comments();
   courses();
   numbers();
+  scrolls();
   blocks();
   names(dir + "/names");
   damaged();

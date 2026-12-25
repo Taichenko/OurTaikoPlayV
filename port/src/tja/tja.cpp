@@ -163,15 +163,6 @@ double to_double(const std::string& s, double fallback) {
   return end == s.c_str() ? fallback : v;
 }
 
-int to_int(const std::string& s, int fallback) {
-  if (s.empty()) return fallback;
-  const char* c = s.c_str();
-  char* end = nullptr;
-  long v = std::strtol(c, &end, 10);
-  if (end == c) return fallback;
-  return (int)v;
-}
-
 // A whole number and nothing else (int.TryParse, NumberStyles.Integer).
 bool whole_int(const std::string& s, int* out) {
   const std::string t = trim(s);
@@ -310,25 +301,59 @@ struct Timing {
   double now() const { return on_grid(ms - offset_ms); }
 };
 
-// TjaParser.Scroll: a real (SCROLL X) or a complex value (SCROLL X+Yi / Xi).
-bool parse_scroll_value(const std::string& src, double* ox, double* oy) {
-  std::string t;
-  t.reserve(src.size());
-  for (char c : src) if (c != ' ' && c != '\t') t.push_back(c);
-  *oy = 0.0;
-  const std::size_t ip = t.find('i');
-  if (ip == std::string::npos) { *ox = to_double(t, 1.0); return true; }
-  std::string prefix = t.substr(0, ip);
-  if (prefix.empty() || prefix == "+") { *ox = 0.0; *oy = 1.0; return true; }
-  if (prefix == "-") { *ox = 0.0; *oy = -1.0; return true; }
-  std::size_t split = std::string::npos;
-  for (std::size_t i = 1; i < prefix.size(); ++i) {
-    if (prefix[i] == '+' || prefix[i] == '-') { split = i; break; }
+// Regex.Replace(s, "inf(?:inity)?", "Infinity", IgnoreCase)
+std::string with_infinity(const std::string& s) {
+  const std::string u = upper(s);
+  std::string out;
+  for (std::size_t i = 0; i < s.size();) {
+    const int size = u.compare(i, 8, "INFINITY") == 0 ? 8 : u.compare(i, 3, "INF") == 0 ? 3 : 0;
+    if (size) out += "Infinity";
+    else out += s[i];
+    i += size ? size : 1;
   }
-  if (split == std::string::npos) { *ox = 0.0; *oy = to_double(prefix, 1.0); return true; }
-  *ox = to_double(prefix.substr(0, split), 0.0);
-  const std::string ys = prefix.substr(split);
-  *oy = (ys == "+") ? 1.0 : (ys == "-") ? -1.0 : to_double(ys, 0.0);
+  return out;
+}
+
+// TjaParser.ComplexParts: a new part begins at a sign, or after a space; but the sign of an exponent.
+std::vector<std::string> complex_parts(const std::string& s) {
+  const auto exponent = [&](std::size_t i) { return s[i] == 'e' || s[i] == 'E'; };
+  std::vector<std::string> parts;
+  std::size_t from = 0;
+  bool after_space = true;  // or at the start
+  for (std::size_t i = 0; i < s.size();) {
+    std::size_t to = i;
+    while (const std::size_t n = space_at(s, to)) to += n;
+    if (!after_space && !exponent(i - 1) && to < s.size() && (s[to] == '+' || s[to] == '-' || (to > i && !exponent(to)))) {
+      parts.push_back(s.substr(from, i - from));
+      from = to;
+    }
+    after_space = to > i;
+    i = to > i ? to : i + 1;
+  }
+  parts.push_back(s.substr(from));
+  return parts;
+}
+
+// TjaParser.Scroll: a real number, or a complex one: X+Yi, X Yi, Yi. false, with nothing read, for anything else.
+bool read_scroll(const std::string& s, double* x, double* y) {
+  double read[2] = {0.0, 0.0};
+  if (s.find('i') == std::string::npos) {
+    if (!read_double(with_infinity(s), &read[0])) return false;
+  } else {
+    const std::vector<std::string> parts = complex_parts(s);
+    const std::size_t first = !parts[0].empty() && parts[0].back() == 'i';
+    for (std::size_t k = first; k < 2 && k - first < parts.size(); ++k) {
+      std::string part = with_infinity(parts[k - first]);
+      part.erase(std::remove(part.begin(), part.end(), ' '), part.end());
+      if (k == 1 && !part.empty() && part.back() == 'i') {
+        while (!part.empty() && part.back() == 'i') part.pop_back();
+        if (part.empty() || part.back() == '+' || part.back() == '-') part += '1';
+      }
+      if (!plain_double(trim(part), &read[k])) return false;
+    }
+  }
+  *x = read[0];
+  *y = read[1];
   return true;
 }
 
@@ -942,11 +967,7 @@ struct Parser {
       return;
     }
     if (name == "SCROLL") {
-      double sx = t.scroll, sy = t.scroll_y;
-      if (parse_scroll_value(arg, &sx, &sy)) {
-        t.scroll = sx;
-        t.scroll_y = sy;
-      }
+      if (!read_scroll(arg, &t.scroll, &t.scroll_y)) warn("unreadable #SCROLL");  // and the one before stays
       return;
     }
     if (name == "NMSCROLL") { t.mode = 0; return; }
@@ -965,11 +986,9 @@ struct Parser {
     if (name == "JPOSSCROLL") {
       std::vector<std::string> a;
       split_blanks(arg, a);
-      if (a.size() >= 2) {
-        const double seconds = to_double(a[0], 0.0);
-        double mx = 0.0, my = 0.0;
-        parse_scroll_value(a[1], &mx, &my);
-        const int dir = a.size() >= 3 ? to_int(a[2], 0) : 0;
+      double seconds = 0.0, mx = 0.0, my = 0.0;
+      int dir = 0;
+      if (a.size() >= 2 && read_double(with_infinity(a[0]), &seconds) && read_scroll(a[1], &mx, &my) && (a.size() < 3 || whole_int(a[2], &dir))) {
         if (dir == 0) { mx = -mx; my = -my; }
         JudgeMove m;  // moves on every route count
         m.time_ms = t.now();
