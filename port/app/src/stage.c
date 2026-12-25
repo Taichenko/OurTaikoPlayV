@@ -444,7 +444,7 @@ int stage_load_step(void) {
   if (!g_dir[0] || g_made == FILES) return 0;
   if (!__atomic_load_n(&g_reading, __ATOMIC_ACQUIRE) && !g_there[g_made]) {
     if (!g_planned) {  // nobody said which
-      stage_choose_here(NULL, 0, STAGE_SINGLE, &g_plan);
+      stage_choose_here(NULL, 0, STAGE_SINGLE, 0, &g_plan);
       g_planned = 1;
     }
     if (!g_measured) measure();

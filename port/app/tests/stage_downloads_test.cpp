@@ -127,7 +127,7 @@ static void refresh_now() {
 }
 static Choice ask(const std::vector<std::string>& presets) {
   std::atomic<bool> cancel{false};
-  return resolve(presets, Mode::SINGLE, [](unsigned) { return 0u; }, cancel);
+  return resolve(presets, Mode::SINGLE, [] { return Catalog::Random([](unsigned) { return 0u; }); }, cancel);
 }
 
 static void downloads() {

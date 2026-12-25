@@ -300,11 +300,11 @@ void refresh(NetClient& net, const std::atomic<bool>& cancel) {
   state.read = true;
 }
 
-Choice resolve(const std::vector<std::string>& presets, Mode mode, const Catalog::Random& random, const std::atomic<bool>& cancel) {
+Choice resolve(const std::vector<std::string>& presets, Mode mode, const std::function<Catalog::Random()>& draw, const std::atomic<bool>& cancel, const Catalog* pool) {
   const auto all = catalog();
   std::vector<std::string> asked = presets;
   for (;;) {
-    const Choice choice = all->choose(asked, mode, random);
+    const Choice choice = all->choose(asked, mode, draw(), {}, pool);
     if (ensure(*all, choice, cancel)) return choice;
     // A pack the play asked for is dropped and the next one tried; the mode's own, or a draw, has nothing after it.
     const Pack* pack = all->asked(asked, mode);
@@ -313,7 +313,7 @@ Choice resolve(const std::vector<std::string>& presets, Mode mode, const Catalog
     while (all->pack(asked.front()) != pack) asked.erase(asked.begin());
     asked.erase(asked.begin());
   }
-  return all->choose({}, mode, random, has);
+  return all->choose({}, mode, draw(), has, pool);
 }
 
 // ---------------------------------------------------------------- for the game's thread
@@ -331,7 +331,8 @@ struct Chooser {
 void* choose_main(void*) {
   thread_be(PRIORITY_PICTURES, CORE_HELPERS);
   const std::vector<std::string> presets(chooser.ask.presets, chooser.ask.presets + chooser.ask.count);
-  const Choice choice = resolve(presets, mode_of(chooser.ask.mode), random_below, chooser.cancel);
+  const uint32_t seed = chooser.ask.seed;
+  const Choice choice = resolve(presets, mode_of(chooser.ask.mode), [seed] { return draw_of(seed); }, chooser.cancel, pool_of(seed).get());
   plan_of(*catalog(), choice, &chooser.plan);
   std::string line = "backdrop" + (choice.preset.empty() ? "" : " " + choice.preset) + ":";
   for (const auto& set : chooser.plan.sets) line += *set ? std::string(" ") + set : " -";

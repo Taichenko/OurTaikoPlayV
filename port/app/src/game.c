@@ -735,7 +735,7 @@ void start_song(OtpvGame* g) {
     const char* presets[STAGE_ASKED];
     ask_stage(g, seat->chart.preset);
     for (int i = 0; i < g->stage_ask.count; ++i) presets[i] = g->stage_ask.presets[i];
-    stage_choose_here(presets, g->stage_ask.count, g->stage_ask.mode, &plan);
+    stage_choose_here(presets, g->stage_ask.count, g->stage_ask.mode, g->stage_ask.seed, &plan);
     stage_leave(don3d_look_bytes());
     stage_use(&plan);
     g->stage_chosen = 1;

@@ -4,6 +4,7 @@
 #define OTPV_STAGE_PLAN_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -36,7 +37,8 @@ void stage_library_start(const char* data_dir);
 int stage_file(int part, const char* name, int place, char* path, size_t size);
 
 // A play's backdrop out of what is here. Reads the card.
-void stage_choose_here(const char* const* presets, int count, int mode, StagePlan* out);
+// `seed`: StageAsk's.
+void stage_choose_here(const char* const* presets, int count, int mode, uint32_t seed, StagePlan* out);
 
 #ifdef __cplusplus
 }

@@ -139,7 +139,7 @@ static uint32_t taken(void) {
 static void play(const char* root) {
   stage_set_root(root);
   StagePlan plan;
-  stage_choose_here(NULL, 0, STAGE_SINGLE, &plan);
+  stage_choose_here(NULL, 0, STAGE_SINGLE, 0, &plan);
   stage_use(&plan);
   StageView v = {.running = 1, .bpm = 150, .header_shade = 1};
   show(&v, 1000, 0, 0);
@@ -230,7 +230,7 @@ static void play(const char* root) {
   want("some is always left", g_most, TEXTURES_LEAST);
   stage_leave(0);
   StagePlan dan;
-  stage_choose_here(NULL, 0, STAGE_DAN, &dan);
+  stage_choose_here(NULL, 0, STAGE_DAN, 0, &dan);
   stage_use(&dan);
   want("another lets them go", g_made, 0);
   show(&v, 1070, 1, 1);
@@ -249,7 +249,7 @@ static const Drawn* at_y(int file, int is, float y) {
 static void play_two(const char* root) {
   stage_set_root(root);
   StagePlan plan;
-  stage_choose_here(NULL, 0, STAGE_DOUBLE, &plan);
+  stage_choose_here(NULL, 0, STAGE_DOUBLE, 0, &plan);
   want("two lanes have no scene, dancers, stand or crowd", plan.two && plan.sets[STAGE_HEADER][0] && plan.sets[STAGE_RENDA][0] && !plan.sets[STAGE_SCENE][0] &&
        !plan.sets[STAGE_CLEAR][0] && !plan.members && !plan.sets[STAGE_FOOTER][0] && !plan.sets[STAGE_CROWD][0], 1);
   stage_use(&plan);

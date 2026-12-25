@@ -30,7 +30,7 @@ struct State {
   std::mutex mutex;
   std::string player, fetched;
   bool prepared = false;             // the player's folder
-  std::shared_ptr<const Catalog> catalog;
+  std::shared_ptr<const Catalog> catalog, common;  // `common`: without what the player added
   std::string root;                  // the game's folder, when `catalog` was read
   Stamp player_stamp, fetched_stamp;
   std::set<std::pair<int, std::string>> carried;
@@ -175,8 +175,13 @@ std::shared_ptr<const Catalog> catalog() {
     if (file_size(file_in(state.root, part, all.main_file(part, set))) >= 0) state.carried.emplace(part, set);
   Catalog other;
   if (fetched_stamp.size >= 0 && outside(published, "published", &other)) all = other;
-  if (player_stamp.size >= 0 && outside(mine, "player's", &other)) all.merge(other);
+  state.common = nullptr;
+  if (player_stamp.size >= 0 && outside(mine, "player's", &other)) {
+    state.common = std::make_shared<const Catalog>(all);
+    all.merge(other);
+  }
   state.catalog = std::make_shared<const Catalog>(std::move(all));
+  if (!state.common) state.common = state.catalog;
   return state.catalog;
 }
 
@@ -195,6 +200,51 @@ unsigned random_below(unsigned n) {
   const std::string some = net_random(sizeof value);
   if (some.size() == sizeof value) memcpy(&value, some.data(), sizeof value);
   return value % n;
+}
+
+namespace {
+// System.Random with a seed, as .NET has had it from the start and keeps it.
+class SeededRandom {
+ public:
+  explicit SeededRandom(uint32_t seed) {
+    const int32_t given = static_cast<int32_t>(seed);
+    int32_t last = 161803398 - (given == INT32_MIN ? INT32_MAX : std::abs(given)), next = 1;
+    all_[55] = last;
+    for (int i = 1; i < 55; ++i) {
+      const int at = 21 * i % 55;
+      all_[at] = next;
+      next = fitted(static_cast<int64_t>(last) - next);
+      last = all_[at];
+    }
+    for (int round = 0; round < 4; ++round)
+      for (int i = 1; i < 56; ++i) all_[i] = fitted(static_cast<int64_t>(all_[i]) - all_[1 + (i + 30) % 55]);
+  }
+  unsigned below(unsigned n) {
+    if (++first_ == 56) first_ = 1;
+    if (++second_ == 56) second_ = 1;
+    int64_t one = static_cast<int64_t>(all_[first_]) - all_[second_];
+    if (one == INT32_MAX) --one;
+    all_[first_] = fitted(one);
+    return static_cast<unsigned>(all_[first_] * (1.0 / INT32_MAX) * n);
+  }
+
+ private:
+  static int32_t fitted(int64_t v) { return static_cast<int32_t>(v < 0 ? v + INT32_MAX : v); }
+  int32_t all_[56] = {};
+  int first_ = 0, second_ = 21;
+};
+}  // namespace
+
+Catalog::Random draw_of(uint32_t seed) {
+  if (!seed) return random_below;
+  const auto random = std::make_shared<SeededRandom>(seed);
+  return [random](unsigned n) { return random->below(n); };
+}
+
+std::shared_ptr<const Catalog> pool_of(uint32_t seed) {
+  const auto all = catalog();
+  Lock lock(state.mutex);
+  return seed ? state.common : all;
 }
 
 Mode mode_of(int stage_mode) { return stage_mode == STAGE_DAN ? Mode::DAN : stage_mode == STAGE_PRACTICE ? Mode::PRACTICE : stage_mode == STAGE_DOUBLE ? Mode::DOUBLE : Mode::SINGLE; }
@@ -245,10 +295,10 @@ int stage_file(int part, const char* name, int place, char* path, size_t size) {
   return -1;
 }
 
-void stage_choose_here(const char* const* presets, int count, int mode, StagePlan* out) {
+void stage_choose_here(const char* const* presets, int count, int mode, uint32_t seed, StagePlan* out) {
   const std::vector<std::string> asked(presets, presets + count);
   const auto catalog = stage::catalog();
-  stage::plan_of(*catalog, catalog->choose(asked, stage::mode_of(mode), stage::random_below, stage::has), out);
+  stage::plan_of(*catalog, catalog->choose(asked, stage::mode_of(mode), stage::draw_of(seed), stage::has, stage::pool_of(seed).get()), out);
 }
 
 }  // extern "C"

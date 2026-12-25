@@ -27,6 +27,10 @@ bool has_outside(Part part, const std::string& name);
 bool has(Part part, const std::string& set);
 
 unsigned random_below(unsigned n);
+// StageDraw: what a play's backdrop is drawn with. A room's seed has everybody in it draw the same, each time from the
+// draw's beginning; so it is out of the sets everybody has. 0: the game's own choice.
+Catalog::Random draw_of(uint32_t seed);
+std::shared_ptr<const Catalog> pool_of(uint32_t seed);
 void plan_of(const Catalog& catalog, const Choice& choice, StagePlan* out);
 Mode mode_of(int stage_mode);
 
