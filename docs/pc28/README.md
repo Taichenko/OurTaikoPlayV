@@ -3405,5 +3405,5 @@ remote_own_report(&t.own, inputs, input_count, progress_ms, now);
 
 ### 安装包
 
-macOS 上打的包（Linux 构建机不在线）：76,747,198 字节，SHA-256 `c269bfd875d2f55a71378aef92b7df56661ac7b140fd8d23ba9b2e25f5dccd89`，比同样方法打的起点 1317409（76,783,173 字节）少 35,975 字节。
+macOS 上打的包（Linux 构建机不在线）：76,747,198 字节，SHA-256 `7f88849b2a4a46b43c08cc454aa6286d89aa5b6d88daeafd877a7072d80071a8`，比同样方法打的起点 1317409（76,783,173 字节）少 35,975 字节。
 `eboot.bin` 3,735,019 字节，SHA-256 `fa68bc47d3246b69e6d05c64a392d37d69063e5ad02589aed1a84e86caac2b69`，比起点多 8,338 字节。演示的代码不在正式包里。
