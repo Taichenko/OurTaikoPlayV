@@ -18,7 +18,7 @@
 #include "pause_menu.h"
 #include "practice.h"
 #include "title.h"
-#include "room_screen.h"
+#include "room_play.h"
 #include "room_select.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT, OTPV_MUSIC_DAN_SELECT, OTPV_MUSIC_DAN_RESULT } OtpvMusic;
@@ -416,6 +416,8 @@ typedef struct {
 #ifdef OTPV_ROOMS
   RoomScreen room;
   RoomSelect room_select;
+  RoomPlay round;      // of the room, from its launch until the rooms' screen is back
+  int round_leave;     // the plate that leaves was tapped since the last frame
 #endif
   LoginPanel login;
   SettingsOverlay overlay;

@@ -22,7 +22,7 @@ struct Desk {  // shared with the room's thread
   std::string ends, find_says, session_says;
   std::vector<Bytes> greeting;  // what a stream begins with
   std::atomic<int> opened{0}, open{0}, renewed{0};
-  std::atomic<bool> hold{false}, mute{false};
+  std::atomic<bool> hold{false}, mute{false}, dead{false};  // dead: nobody answers a new stream
   Bytes taken;
 } desk;
 static int s_account = 1;
@@ -41,9 +41,11 @@ static const MultiServices FAKE = {
     },
     [](void*) { return (int)!multi_giving_up(); },
     [](void*, const char*, const char*) -> void* {
+      for (int i = 0; desk.dead && i < 1000 && !multi_giving_up(); ++i) usleep(1000);
       std::lock_guard<std::mutex> lock(desk.mutex);
       desk.inbox.assign(desk.greeting.begin(), desk.greeting.end());
-      desk.ends.clear();
+      desk.ends = desk.dead ? "SERVER_UNREACHABLE" : "";
+      if (desk.dead) desk.inbox.clear();
       ++desk.open, ++desk.opened;
       return &desk;
     },

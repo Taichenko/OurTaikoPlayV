@@ -43,7 +43,7 @@ static int can_unpick(const OtpvGame* g) {
 int room_select_blocks(const OtpvGame* g) {
   const RoomSelect* s = &g->room_select;
   if (!s->on) return 0;
-  if (s->waiting || s->drawing || s->stamps_open || g->room.now->status == MULTI_LEAVING) return 1;
+  if (in_round(g) || s->waiting || s->drawing || s->stamps_open || g->room.now->status == MULTI_LEAVING) return 1;
   // The room has gone on, and what it is at is still to be shown.
   return !g->room.now->has_room || (!s->courses && room_of(g)->phase != MULTI_SONG_SELECT);
 }
@@ -262,6 +262,10 @@ static void follow(OtpvGame* g) {
   const MultiMember* me = multi_me(g->room.now);
   const MultiRoom* room = room_of(g);
   const int over = doubt_over(g), next = s->round != room->round;
+  if (in_round(g) || room_play_due(&g->room)) {  // the play begins from here (TryLaunch)
+    close_panels(g);
+    return;
+  }
   if (!me || !choosing(room->phase)) {
     close_panels(g);
     switch_scene(g, OTPV_SCREEN_ROOM);
@@ -410,7 +414,7 @@ uint32_t room_select_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
   if (urgent && urgent != s->ticked) sfx(g, OTPV_ACT_SFX_MOVE);
   s->ticked = urgent;
 
-  if (g->cover) return 0;
+  if (g->cover || in_round(g)) return 0;
   pressed &= ~(uint32_t)OTPV_BTN_SELECT;  // AUTO
   if (s->stamps_open) {
     act_on(g, plates_input(&s->ui, pressed));
@@ -436,6 +440,7 @@ uint32_t room_select_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
 int room_select_tap(OtpvGame* g, int x, int y) {
   RoomSelect* s = &g->room_select;
   if (!s->on) return 0;
+  if (in_round(g)) return 1;
   if (g->search.open || g->seats[0].option_open) return 0;
   const PlateAct what = plates_tap(&s->ui, x, y);
   if (what == PLATE_PRESSED && !strcmp(plates_focused(&s->ui), "stamps")) {

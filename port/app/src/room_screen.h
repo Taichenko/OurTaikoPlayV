@@ -7,11 +7,11 @@
 //   a frame:   wish = room_screen_update(&r, dt, pressed);   then room_screen_sounds(&r), room_screen_draw(&r)
 //   leaving:   room_screen_close(&r), which gives every picture back
 //
-// A round goes on elsewhere, and with it the room: there room_follow(&r, dt) every frame, and at the end of it
-// room_screen_open(&r, 0). room_call says when the room wants the player somewhere else.
+// A round goes on elsewhere (room_play.h), and with it the room: there room_follow(&r, dt) every frame, and at the end
+// of it room_screen_open(&r, 0), which begins with the round's ranking (room_result.h). room_call says when the room
+// wants the player somewhere else.
 //
-// No player comes here yet, as the play and the ranking of a round are still to be made: only the host's
-// build and a bench build have any of it (OTPV_ROOMS). What is missing is said on the screen itself.
+// No player comes here yet: only the host's build and a bench build have any of it (OTPV_ROOMS).
 #ifndef OTPV_ROOM_SCREEN_H
 #define OTPV_ROOM_SCREEN_H
 
@@ -26,7 +26,7 @@ extern "C" {
 #endif
 
 typedef enum { ROOM_OPEN_TO_ALL, ROOM_PRIVATE, ROOM_BY_NUMBER } RoomWay;
-typedef enum { ROOM_VIEW_MENU, ROOM_VIEW_CODE, ROOM_VIEW_ROOM } RoomView;  // and a round's ranking, once it is made
+typedef enum { ROOM_VIEW_MENU, ROOM_VIEW_CODE, ROOM_VIEW_ROOM, ROOM_VIEW_RESULT } RoomView;
 
 // What the game has to do for it.
 typedef enum {
@@ -45,6 +45,7 @@ typedef struct {
   int state;   // online_picture's
   float wait;  // until it is asked for again
 } RoomFace;
+#define ROOM_FACES (2 * MULTI_MEMBERS)  // who is here, and who was in the round
 
 typedef struct {
   const MultiState* now;  // multi_look's
@@ -71,10 +72,11 @@ typedef struct {
   int heard, heard_phase, heard_count;
   char heard_members[MULTI_MEMBERS][MULTI_ID];
   RoomStamp stamps[MULTI_MEMBERS];
-  RoomFace faces[MULTI_MEMBERS];
+  RoomFace faces[ROOM_FACES];
   float returned_in;     // until the room is told again that the player is back
   int shown_round;       // the last one whose ranking was seen (MultiSession.ShownResultRound)
-  int refused_round;     // see refuse_round
+  int reviewing;         // the last ranking is looked at once more
+  int launched_round;    // the last one whose play was begun, or could not be (MultiSession.LaunchedRound)
   int tells_stamps;      // on another screen that shows nobody: what comes is said in a toast (MultiDirector.OnStamp)
   unsigned notices;      // how many came
   RoomWish wish;
@@ -105,13 +107,16 @@ typedef enum {
   ROOM_CALL_LOAD     // TryLaunch: the play of room.song, which the player is in and has not loaded
 } RoomCall;
 RoomCall room_call(const MultiState* s);
-// Whether the ranking of a round is to be seen (ResultWaiting), and that it was.
+// Whether the ranking of a round is to be seen (ResultWaiting), and that it was. This screen does both.
 int room_result_waits(const RoomScreen* r, const MultiState* s);
 void room_result_seen(RoomScreen* r, const MultiState* s);
 
 RoomPhase room_card_phase(int phase);    // of a MultiPhase, for the cards and the rows
 const char* room_phase_text(int phase);  // MultiDirector.PhaseText, of a MultiPhase
 void room_error_text(const char* code, char* out, size_t size);  // MultiText.Describe
+void room_say_error(RoomScreen* r, const char* code);  // the same, in a toast
+// The file of somebody's account picture, by its address: 0 and "" while there is none.
+int room_face(const RoomScreen* r, const char* url, char* path, size_t size);
 int room_members(const RoomScreen* r, const MultiState* s, RoomMember out[MULTI_MEMBERS]);  // by their places
 
 #ifdef __cplusplus

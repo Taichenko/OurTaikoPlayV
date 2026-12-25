@@ -23,6 +23,15 @@ room,等待其他玩家…,Waiting for the others…,ほかの人を待ってい
 ,连接中断，正在重连…,Connection lost. Reconnecting…,接続が切れました。再接続しています…,Multi/notice.reconnecting,
 room,确定,OK,OK,Common/ok,
 room,掉线,Offline,オフライン,Multi/member.offline,
+,剩余 %d 秒,%d s left,のこり %d 秒,,Multi/banner.left
+play,等待其他玩家…,Waiting for the other players…,ほかのプレイヤーを待っています…,Multi/play.waiting,
+play,再按一次退出房间。,Press again to leave the room.,もう一度押すとルームから退出します。,Multi/play.leaveConfirm,
+play,退出,Leave,退出,Multi/play.leave,
+,%d 连击,%d combo,%d コンボ,,Multi/play.combo
+,团队分数 %s,Team score %s,チームスコア %s,,Multi/result.team
+ranking,掉线,Left,切断,Multi/result.disconnected,
+,未过关,Not cleared,ノルマ未達成,Multi/result.failed,
+,/ 点击屏幕  返回房间,/ Tap: Room,/ タップ：ルームにもどる,,After a ○; the ranking of a round
 ,本局不参加,Sitting out,お休み中,Multi/member.sittingOut,
 room,结算中,Viewing results,リザルト確認中,Multi/member.away,
 ,空位,Open seat,あき,Multi/room.empty,
@@ -102,5 +111,4 @@ room,随机,Surprise Me,おまかせ,Multi/pick.chance,
 ,取消选择,Cancel pick,えらびなおす,Multi/pick.unpick,
 ,%s 选的歌,Picked by %s,%s さんの選曲,,Multi/draw.pickedBy
 ,随机抽中的歌,Surprise pick,おまかせでえらばれた曲,Multi/draw.chance,
-,剩余 %d 秒,%d s left,のこり %d 秒,,Multi/banner.left
 ,已选择,Picked,選択済み,Multi/pick.picked,

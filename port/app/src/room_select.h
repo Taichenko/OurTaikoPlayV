@@ -4,12 +4,8 @@
 // what of it is taken and draws the room over it, and game_parts.h has its functions. What there is to see follows from
 // the newest state of the room every frame, whatever the player was at: a folder, a search, the options.
 //
-// What a round's play begins with, once the room loads (MultiDirector.TryLaunch), whichever of the two screens is up:
-//   the song     g->songs[room_song(g, &code)]
-//   the course   multi_me(g->room.now)->course: the room gives one to those who took none
-//   the options  g->seats[0].opt_*, as the player left them beside the courses
-//   by hand      whatever auto_play says, which the options still turn on (PlayRequest.MultiRound)
-// Until there is a play, a room that loads sends the player to its own screen, which answers for them (refuse_round).
+// Once the room loads, the round's play begins from here as from the rooms' screen (launch_round in game.c): with
+// room_song, the course the room has for this player, and the options as they were left beside the courses.
 #ifndef OTPV_ROOM_SELECT_H
 #define OTPV_ROOM_SELECT_H
 

@@ -2,7 +2,7 @@
 """A gRPC server for grpc_line_test, multi_server_test and remote_server_test, on frames of its own: HTTP/2 (RFC 9113) and HPACK (RFC 7541) as far as gRPC needs them,
 written from the RFCs and sharing nothing with nghttp2, so that a client cannot be wrong in the same way.
 
-  grpc_server.py [--tls cert.pem key.pem] [--alpn NAME] [--port N]
+  grpc_server.py [--tls cert.pem key.pem] [--alpn NAME] [--port N] [--song SOURCE CHART.json]
 
 Prints the port it listens on. What a stream does is in its path (see PATHS). It listens on 127.0.0.1 alone.
 """
@@ -597,11 +597,102 @@ async def duel(s, join):
 ME, OTHERS = "a" * 32, [c * 32 for c in "bcde"]
 JOINS = {}  # by a room's number: how many came to it
 LISTENER = {}
+SONG = {}  # of rounds(): the source, and a chart as its API describes it
 
 async def restart():
     LISTENER["server"].close()
     await asyncio.sleep(1)
     LISTENER["server"] = await LISTENER["start"]()
+
+async def rounds(s, number):
+    """Rounds of five on the chart of --song, for a script: the room goes through its phases by itself as soon as it
+    knows what it waits for of the player, and the four others play. In 10032 the song and the courses are chosen first,
+    and whatever the player picks the draw is the chart's."""
+    chart = json.loads(SONG["chart"])
+    now, names = lambda: int(time.time() * 1000), ["P0", "Katsu", "\u4e09\u90ce", "Shiro", "Goro"]
+    chooses, picked, ready = number == "10032", set(), set()
+    everyone, courses = [ME] + OTHERS, ["Oni", "Normal", "Oni", "Oni", "Normal"]
+    heard = asyncio.Queue()
+    async def listen():
+        while True:
+            m = pb(await s.take())
+            kind = next(iter(m))
+            if kind == 2: await s.send(msg((8, msg((1, "LEFT"))))); s.end(); await heard.put((2, {})); return
+            if kind == 12: await s.send(msg((6, msg((1, pb(m[12][0])[1][0]), (2, now())))))
+            elif kind == 11: await s.send(msg((5, msg((1, ME), (2, pb(m[11][0]).get(1, [0])[0])))))
+            else: await heard.put((kind, pb(m[kind][0]) if m[kind][0] else {}))
+    listens = asyncio.ensure_future(listen())
+    s.line.tasks.append(listens)
+    async def until(kind, sec):
+        by = time.time() + sec
+        while time.time() < by:
+            try: got, m = await asyncio.wait_for(heard.get(), by - time.time())
+            except asyncio.TimeoutError: break
+            if got == 2: raise Gone()
+            if got == kind: return m
+    def room(phase, round, left=0, loaded=(), more=()):
+        fields = [(1, number), (3, phase), (4, now() + left if left else 0), (5, now()), (6, ME)]
+        for i, who in enumerate(everyone):
+            fields.append((7, msg((1, who), (2, names[i]), (4, i), (5, 1), (6, int(i in picked)), *([(7, SONG["source"]), (8, chart["id"])] if i in picked and phase > 2 else []),
+                                  (9, courses[i] if phase > 3 else ""), (10, int(i in ready)), (11, int(i in loaded)), (12, int(phase in (5, 6))), (14, int(phase == 7 and who == ME)))))
+        return msg((2, msg(*fields, (8, 5), (9, round), *more, *([(11, OTHERS[0])] if picked and phase > 2 else []), (13, 2))))
+    song = (10, msg((1, SONG["source"]), (2, chart["id"]), (3, chart["title"]), *((5, msg((1, d["course"]), (2, d["level"]))) for d in chart["difficulties"]), (6, SONG["chart"])))
+    try:
+        await s.send(msg((1, msg((1, ME), (2, "P0"), (3, 2)))))
+        await s.send(room(1, 0))
+        for round in 1, 2, 3:
+            await asyncio.sleep(3)
+            if chooses:
+                picked, ready = {1, 3}, set()
+                await s.send(room(2, round, 90000))
+                if await until(5, 90) is None: return s.end(4, "never picked")
+                picked = set(range(5))
+                await s.send(room(2, round, 60000))
+                await asyncio.sleep(1)
+                await s.send(room(3, round, 6000, (), [song]))
+                await asyncio.sleep(6)
+                await s.send(room(4, round, 60000, (), [song]))
+                got = 0
+                while got != 7:  # ready
+                    got, m = await asyncio.wait_for(heard.get(), 60)
+                    if got == 2: raise Gone()
+                    if got == 6: courses[0] = m[1][0].decode()
+                ready = set(range(5))
+                await s.send(room(4, round, 60000, (), [song]))
+                await asyncio.sleep(1)
+            await s.send(room(5, round, 60000, (1, 3), [song]))
+            if await until(8, 60) is None: return s.end(4, "never loaded")
+            await s.send(room(5, round, 40000, (0, 1, 3), [song]))
+            await asyncio.sleep(3)
+            await s.send(msg((3, msg((1, round)))))
+            await s.send(room(6, round, 0, range(5), [song]))
+            began, mine, end = time.time(), {}, None
+            while end is None and time.time() - began < chart["duration"] + 30:
+                at = min((time.time() - began) / chart["duration"], 1)
+                while not heard.empty():
+                    kind, m = heard.get_nowait()
+                    if kind == 2: raise Gone()
+                    if kind == 9: mine = m
+                    if kind == 10: end = m
+                plays = [msg(*((k, v[0]) for k, v in sorted(mine.items())))] + [msg((1, int(at * (900000 - 1000 * i) * (1 + 0.1 * ((i + int(at * 12)) % 3)))), (2, int(at * 200) % (40 + 30 * i)), (8, int(at * 10000 / i ** 0.3))) for i in (1, 2, 3, 4)]
+                await s.send(msg((4, b"".join(msg((1, msg((1, who), (2, plays[i]), (3, int(not (i == 3 and 0.3 < at < 0.6))), (4, int(at == 1 and i > 0))))) for i, who in enumerate(everyone)))))
+                await asyncio.sleep(0.25)
+            await asyncio.sleep(1)
+            mine = pb(end[1][0]) if end and 1 in end else {}
+            score = mine.get(1, [0])[0]
+            rows = [(3, msg((1, who), (2, names[i]), (3, courses[i]), (4, 6), (5, msg((1, 1010000 - 50000 * i), (3, 200 - i), (4, 180), (5, 20), (6, i), (7, 30))), (6, i), (7, {1: 3, 2: 2}.get(i, 1)), (8, int(i < 4)), (9, int(i == 4)), (10, int(i == 1)), (12, i)))
+                    for i, who in enumerate(everyone) if i]
+            rows.append((3, msg((1, ME), (2, names[0]), (3, courses[0]), (4, 6), (5, msg(*((k, v[0]) for k, v in sorted(mine.items())))), (6, 5), (8, (end or {}).get(2, [0])[0]), (12, 0))))
+            result = (12, msg((1, round), (2, score + 3540000), *rows, (4, SONG["source"]), (5, chart["id"]), (6, chart["title"])))
+            await s.send(room(7, round, 30000, range(5), [song, result]))
+            await until(14, 60)
+            await asyncio.sleep(4)
+            await s.send(msg((5, msg((1, OTHERS[0]), (2, 15)))))
+            await asyncio.sleep(4)
+            picked, ready = set(), set()
+            await s.send(room(1, round, 0, (), [result]))
+        while True: await until(0, 60)
+    except Gone: pass
 
 ROUNDS = {}  # by a room's number, in this order: what its round does; the phase it has got to
 ROUNDS.update({"10020": 0, "10021": 0, "10022": 0})
@@ -684,6 +775,7 @@ async def rooms(s):
     assert len(join) == 2 and len([k for k in join if k in (1, 2, 3)]) == 1 and 4 in join, join
     number = join[3][0].decode() if 3 in join else "48213"
     count = JOINS[number] = JOINS.get(number, 0) + 1
+    if number in ("10031", "10032"): return await rounds(s, number)
     now = lambda: int(time.time() * 1000)
 
     def room(phase=1, round=0, members=1, clock=0, song=b"", left=0):
@@ -740,7 +832,9 @@ async def main():
     p.add_argument("--tls", nargs=2)
     p.add_argument("--alpn", default="h2")
     p.add_argument("--port", type=int, default=0)
+    p.add_argument("--song", nargs=2, metavar=("SOURCE", "CHART.json"))
     a = p.parse_args()
+    if a.song: SONG["source"], SONG["chart"] = a.song[0], open(a.song[1], "rb").read()
     context = None
     if a.tls:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

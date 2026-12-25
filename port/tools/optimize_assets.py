@@ -44,6 +44,9 @@ MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png",
 # And what ghost_select.c is.
 GHOST_MULTI_FILES = ["multi/inset.png", "multi/disc.png", "multi/ribbon.png", "multi/crown_clear.png", "multi/crown_fc.png", "multi/crown_dfc.png"]
 MULTI_FILES += GHOST_MULTI_FILES
+# And of the scoreboard of a round (room_play.c).
+ROUND_FILES = ["multi/bar.png"]
+MULTI_FILES += ROUND_FILES
 # Entry has no board for it.
 GHOST_UNUSED = ["ghost/ghost_board_closed.png", "ghost/ghost_board_open.png"]
 
@@ -89,7 +92,7 @@ HALF_PNG_PREFIXES = [
     "song_select/dan_transition/",
     "multi/stamps/", "ghost/",
 ]
-HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES
+HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES + ROUND_FILES
 
 # ChartRatingPrompt's faces, 512 x 512 in the skin and drawn 204 design px wide: two texels to a pixel of the
 # console, as they stand half a pixel off its rows.
