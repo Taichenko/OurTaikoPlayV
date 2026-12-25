@@ -179,11 +179,11 @@ extern const uint32_t* gfx_soft_pixels(void);
 static void draw_page(int page) {
   if (page == 0) {
     draw_branch_lane(&g, p2, 276, 0);
-    draw_soul_gauge(&g, p2, 276);
-    draw_soul(&g, p2, 276, 0);
-    draw_flights(&g, p2);
-    draw_judge_counter(p2);
-    draw_ending(&g, p2);
+    draw_soul_gauge(&g, p2, &LANES[0]);
+    draw_soul(&g, p2, &LANES[0], 0);
+    draw_flights(&g, p2, &LANES[0]);
+    draw_judge_counter(p2, &LANES[0]);
+    draw_ending(&g, p2, &LANES[0]);
   }
   if (page == 1) draw_result_score_page(&g, p2, 0, 1, result_clear(&g, p2));
   if (page == 2) draw_result_timing_page(&g, p2, 0, 1);

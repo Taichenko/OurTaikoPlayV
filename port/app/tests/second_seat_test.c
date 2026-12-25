@@ -328,6 +328,92 @@ static void around(void) {
   play_with(&g, NULL);
 }
 
+// ---------------------------------------------------------------- drawn
+
+extern void gfx_soft_clear(uint32_t color);
+extern const uint32_t* gfx_soft_pixels(void);  // three floats a pixel
+#define PIXELS ((size_t)OTPV_SCREEN_W * OTPV_SCREEN_H * 3)
+static uint32_t* draw(void) {
+  uint32_t* const out = (uint32_t*)malloc(PIXELS * 4);
+  if (!out) exit(2);
+  for (int i = 0; i < 2; ++i) {  // words come with the second frame they are asked for in
+    gfx_soft_clear(OTPV_RGB(0, 0, 0));
+    skin_frame();
+    text_frame();
+    render_play(&g);
+  }
+  memcpy(out, gfx_soft_pixels(), PIXELS * 4);
+  return out;
+}
+// How many pixels of the box in `a` are other ones `down` lower in `b`, by more than what the sums come to with other
+// numbers in them. In pixels of the screen.
+static int other(const uint32_t* a, const uint32_t* b, int x0, int y0, int x1, int y1, int down) {
+  int n = 0;
+  for (int y = y0; y < y1; ++y)
+    for (int x = x0; x < x1; ++x) {
+      float p[3], q[3];
+      memcpy(p, a + ((size_t)y * OTPV_SCREEN_W + (size_t)x) * 3, sizeof p);
+      memcpy(q, b + ((size_t)(y + down) * OTPV_SCREEN_W + (size_t)x) * 3, sizeof q);
+      const float most = down ? 0.002f : 0.0f;
+      n += fabsf(p[0] - q[0]) > most || fabsf(p[1] - q[1]) > most || fabsf(p[2] - q[2]) > most;
+    }
+  return n;
+}
+
+#define TWINS(course) "COURSE:" course "\nLEVEL:9\nBALLOON:5\n#START\n1020304011221122,\n500000000008000070000008,\n1212121212121212,\n,\n#END\n"
+static void drawn(char** argv) {
+  char path[600];
+  skin_set_root(argv[2]);
+  stage_set_root(argv[3]);
+  static const char* const FONTS[3] = {"ui", "title", "zh"};
+  static const int FACES[3] = {GFX_FONT_UI, GFX_FONT_TITLE, GFX_FONT_ZH};
+  for (int i = 0; i < 3; ++i) {
+    snprintf(path, sizeof path, "%s/%s.ttf", argv[4], FONTS[i]);
+    gfx_font_load(FACES[i], path);
+  }
+  snprintf(path, sizeof path, "%s/faces.bin", argv[4]);
+  ui_font_load_table(path);
+
+  printf("drawn\n");
+  pictures_at_once();
+  static const double AT[] = {-200, 900, 2300, 3300, 4700};
+  enum { TIMES = sizeof AT / sizeof *AT };
+  uint32_t* alone[TIMES];
+  int faded = 0;
+  for (int kind = 0; kind < 4; ++kind) {  // alone, a ghost, a partner, and the player below a ghost
+    write_song("TITLE:Twins\nBPM:120\nOFFSET:0\n" TWINS("Oni") TWINS("Easy"));
+    p1->opt_speed = 10;
+    g.settings.drum_pad = 0;  // it lies over the lower lane
+    if (kind) {
+      hands(kind != 2, kind == 2);
+      s_hands.fade = kind == 2 ? 140 : 0;
+      s_hands.own_below = kind == 3;
+    }
+    open_play();
+    for (int i = 0; i < TIMES; ++i) {
+      run_to(AT[i]);
+      uint32_t* const now = draw();
+      char what[64];
+      // Lane and cover, from the lane's top edge to its bottom, at whole pixels.
+      snprintf(what, sizeof what, "%.0f ms: the %s lane as alone", AT[i], kind == 3 ? "own" : "upper");
+      // Nobody strikes: the same notes on both. Right of the drum.
+      if (kind == 1) want(what, other(alone[i], now, 0, 140, 960, 270, 0), 0);
+      if (kind == 2) want(what, other(alone[i], now, 0, 140, 960, 270, 0), 0);
+      if (kind == 3) want(what, other(alone[i], now, 380, 146, 960, 262, 132), 0);
+      snprintf(what, sizeof what, "%.0f ms: the lower like the upper", AT[i]);
+      if (kind == 1 || kind == 2) want(what, other(now, now, kind == 2 ? 430 : 390, 146, 960, 262, 132), 0);
+      if (kind == 2) faded += other(now, now, 390, 146, 430, 262, 132);
+      if (!kind) alone[i] = now;
+      else free(now);
+    }
+  }
+  want("but before the judge, where a partner's fade", faded > 100, 1);
+  s_hands.fade = 0;
+  s_hands.own_below = 0;
+  for (int i = 0; i < TIMES; ++i) free(alone[i]);
+  play_with(&g, NULL);
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
@@ -338,6 +424,7 @@ int main(int argc, char** argv) {
   balls();
   late();
   around();
+  if (argc > 4) drawn(argv);
   game_fini(&g);
   printf(s_fail ? "FAILED\n" : "all ok\n");
   return s_fail;

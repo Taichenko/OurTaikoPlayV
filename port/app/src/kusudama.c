@@ -5,7 +5,6 @@
 #include <string.h>
 
 #define MATCH_MS 100.0   // Kusudama.MatchWindow
-#define MOJI_BALLOON 9   // NoteMoji.Balloon
 
 void balls_free(KusudamaBalls* b) {
   free(b->members);

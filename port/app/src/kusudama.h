@@ -8,6 +8,8 @@
 extern "C" {
 #endif
 
+#define MOJI_BALLOON 9  // NoteMoji.Balloon, as OtpvNote.moji
+
 typedef struct { int seat, note; } BallMember;
 typedef struct {
   int from, count;  // of KusudamaBalls.members
