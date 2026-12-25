@@ -28,7 +28,10 @@ int room_parts_ready(void) {
   return ready;
 }
 
-void room_parts_free(void) { skin_evict("multi/"); }
+void room_parts_free(void) {
+  skin_evict("multi/");
+  skin_evict(PICTURES[PICTURE_COUNT - 1]);  // the courses' plates
+}
 
 // ---------------------------------------------------------------- the room's number
 

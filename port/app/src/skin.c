@@ -94,6 +94,14 @@ void skin_evict(const char* prefix) {
   work_on(was);
 }
 
+#ifndef __vita__
+int skin_cached(const char* prefix) {
+  int n = 0;
+  for (int i = 0; i < g_count; ++i) n += g_entries[i].tex && !strncmp(g_entries[i].rel, prefix, strlen(prefix));
+  return n;
+}
+#endif
+
 static void ahead_stop(void);
 
 void skin_shutdown(void) {

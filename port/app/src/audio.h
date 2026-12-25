@@ -85,6 +85,7 @@ typedef enum {
   SFX_VOICE_DAN_GLAD,
   SFX_DAN_POPUP,
   SFX_VOICE_PRESENTED,
+  SFX_ROOM_JOINED,  // the file is in a bench build alone (room_screen.h)
   SFX_KINDS
 } OtSfxKind;
 
