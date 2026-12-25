@@ -5,7 +5,7 @@
 #   port/scripts/test.sh settings wheel  settings_test and wheel_test
 #
 # OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer,
-# OTPV_SANITIZE=thread with ThreadSanitizer. grpc_line_test and multi_server_test need OpenSSL's headers and libraries,
+# OTPV_SANITIZE=thread with ThreadSanitizer. grpc_line_test and the *_server_tests need OpenSSL's headers and libraries,
 # which macOS has not; OTPV_OPENSSL names where they are (what OpenSSL's own `make install` made: include, lib), else
 # they are skipped there.
 # Logs and what the tests write are under build/tests.
@@ -75,7 +75,7 @@ has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == ghost_sel
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
   name=$(basename "${source%.*}")
-  [[ $name != grpc_line_test && $name != multi_server_test ]] || { run_grpc "$name"; return; }
+  [[ $name != grpc_line_test && $name != *_server_test ]] || { run_grpc "$name"; return; }
   [[ $name != replays_curl_test ]] || { run_curl; return; }
   dir=$out/$name.dir
   log=$out/$name.log
@@ -122,13 +122,13 @@ run_grpc() {
   local name=$1 dir=$out/$1.dir log=$out/$1.log own=("${flags[@]}" ${ssl[@]+"${ssl[@]}"} "${h2_flags[@]}" -Wall -Wextra) objects=() s
   [[ -z $no_grpc ]] || { echo "skipped $name: $no_grpc"; return 0; }
   : > "$log"
-  if [[ $name == multi_server_test ]]; then  # the game as on the console, but for net.cpp
+  if [[ $name == *_server_test ]]; then  # the game as on the console, but for net.cpp
     for s in "${sources[@]}"; do [[ $s == */net_none.cpp || $s == */room_link_none.c ]] || objects+=("$out/obj/$(basename "$s").o"); done
     compile "$src/net_crypto.cpp" "$out/obj/net_crypto.cpp.o" || { echo "FAILED  $name (net_crypto)"; return 1; }
     objects+=("$out/obj/net_crypto.cpp.o")
     for s in room_link grpc_line sock; do
-      gcc "${own[@]}" -c "$src/$s.c" -o "$out/h2/room_$s.o" >> "$log" 2>&1 || { echo "FAILED  $name ($s): $log"; return 1; }
-      objects+=("$out/h2/room_$s.o")
+      gcc "${own[@]}" -c "$src/$s.c" -o "$out/h2/$name.$s.o" >> "$log" 2>&1 || { echo "FAILED  $name ($s): $log"; return 1; }
+      objects+=("$out/h2/$name.$s.o")
     done
     g++ -std=c++17 "${own[@]}" "$root/port/app/tests/$name.cpp" "${objects[@]}" "${h2_objects[@]}" "${ssl_libraries[@]}" -lz -lpthread -lm -o "$out/$name" >> "$log" 2>&1
   else
@@ -167,7 +167,7 @@ fi
 # The interface's texts are all in the tables.
 (($#)) || { limit; { python3 "$root/port/tools/strings.py" --check > "$out/strings.log" 2>&1 && echo "ok      strings.py" ||
   { echo "FAILED  strings.py: $out/strings.log"; tail -5 "$out/strings.log"; touch "$out/failed"; }; } & }
-for t in "${tests[@]}"; do [[ $t != */grpc_line_test.c && $t != */multi_server_test.cpp ]] || { prepare_grpc; break; }; done
+for t in "${tests[@]}"; do [[ $t != */grpc_line_test.c && $t != *_server_test.cpp ]] || { prepare_grpc; break; }; done
 for t in "${tests[@]}"; do limit; { run "$t" || touch "$out/failed"; } & done
 wait
 [[ ! -e $out/failed ]]

@@ -13,7 +13,9 @@
 
 #include "grpc_line.h"
 #include "multi.h"
+#include "remote.h"
 #include "room_link.h"
+#include "../tests/duel_drum.h"
 
 #define ECHO "/test.v1.Test/Echo"
 #define TOKEN "test-session"
@@ -219,6 +221,117 @@ void bench_room(const char* args) {
   }
   sceClibPrintf("OTPV_BENCH room 50 times: ended in %d us at most; heap %d, %d\n", (int)(longest * 1e6), before, heap());
   multi_use(NULL);
+}
+
+// ---- a room of two there (remote.cpp), whose partner is app/tests/remote_server_test on the same machine ----
+
+static const char* duel_find(void* u, char* url, size_t size, int* protocol) {
+  (void)u;
+  snprintf(url, size, "%s", g_rooms);
+  *protocol = REMOTE_PROTOCOL;
+  return "";
+}
+static int duel_stays(void* u) { return (void)u, !remote_giving_up(); }
+
+// What a frame costs the game: everything that it calls of the session.
+static double g_longest, g_all;
+static int g_frames;
+static double g_from;
+static void frame_begins(void) { g_from = grpc_now(); }
+static void frame_ends(void) {
+  const double took = grpc_now() - g_from;
+  g_all += took, ++g_frames;
+  if (took > g_longest) g_longest = took;
+}
+
+// One song with the partner, whose drum has to be theirs strike by strike.
+static int duel_song(int* asked) {
+  static DuelDrum own, theirs;
+  static OnlineInput played[512];
+  static const int FLIPPED[] = {1, 5, 9};
+  RemotePlayout playout;
+  int round = 0, ready = 0, prepared = 0, loaded = 0, answered = 0, finished = 0, drums = 0, count = 0, struck = 0, wrong = 0, most = 0;
+  g_longest = g_all = 0, g_frames = 0;
+  for (const double by = grpc_now() + 60; grpc_now() < by; sceKernelDelayThread(16000)) {
+    frame_begins();
+    const RemoteState* s = remote_look();
+    const double now = grpc_now();
+    RemoteEvent e;
+    while (remote_take(&e)) {}
+    if (s->status == REMOTE_OUT) return sceClibPrintf("OTPV_BENCH duel: out, %s\n", s->code), 0;
+    if (s->has_match && !round) round = s->play.round, remote_playout_make(&playout, &s->play.partner, 0.25, 0);
+    if (s->room.phase == REMOTE_SELECT && remote_is_chooser(s) && !s->picking && *asked != s->room.round) {
+      static OtpvSongEntry song;
+      song.server = 1;
+      snprintf(song.online_id, sizeof song.online_id, "%032d", 7);
+      if (remote_pick_song(&song)) *asked = s->room.round;
+    }
+    if (s->room.phase == REMOTE_SETUP && ready != s->room.round) {
+      const OnlineBlock blocks[] = {{3, 0, 5, 12, "h"}, {3, 1, 5, 13, "h1"}, {3, 2, 5, 14, "h2"}};
+      RemoteSetup setup;
+      if (remote_setup_for(s, blocks, 3, 3, 10, 0, 0, 0, &setup) && remote_set_setup(&setup, 1)) ready = s->room.round;
+    }
+    if (round && s->play.round == round) {
+      int flipped[3];
+      memcpy(flipped, FLIPPED, sizeof flipped), flipped[2] += s->seat;
+      if (!prepared) prepared = remote_prepared("audio", flipped, 3);
+      if (prepared && !loaded && s->play.flipped_known) loaded = remote_loaded("one", "two", 1.5);
+      if (s->play.has_start && !answered) answered = remote_answer_start(remote_in_time(s, now, 1.5));
+      if (answered && s->play.match[0]) {
+        if (!drums) drums = 1, duel_drum(&own, s->play.match, s->seat), duel_drum(&theirs, s->play.match, 1 - s->seat);
+        const double song_ms = remote_song_ms(s, now, 0);
+        for (; count < own.count && own.all[count].ms <= song_ms; ++count) played[count] = own.all[count];
+        if (!finished) {
+          const RemoteStats stats = {.score = own.count, .gauge = own.final_ms};
+          remote_report(played, count, song_ms < own.final_ms ? song_ms : own.final_ms);
+          if (song_ms >= own.final_ms) finished = remote_finish(&stats, own.final_ms);
+        }
+        remote_follow(s, round, &playout, now);
+        remote_playout_frame(&playout, song_ms);
+        double at;
+        int is_ka, is_right;
+        while (remote_playout_take(&playout, &at, &is_ka, &is_right)) wrong += !duel_same(&theirs, struck++, at, is_ka, is_right);
+      }
+    }
+    frame_ends();
+    const int used = heap();
+    if (used > most) most = used;
+    if (s->status == REMOTE_CONNECTED && finished && s->room.phase == REMOTE_RESULT && s->play.finish_known && remote_inputs_whole(&s->play.partner) && remote_playout_reached(&playout, theirs.final_ms)) {
+      sceClibPrintf("OTPV_BENCH duel round %d: %d of %d strikes, %d wrong, delay %d ms; %d frames, all calls %d us a frame, at most %d; heap at most %d\n", round, struck, theirs.count, wrong,
+                    (int)(s->play.delay_sec * 1000), g_frames, (int)(g_all / g_frames * 1e6), (int)(g_longest * 1e6), most);
+      return remote_again(1), round;
+    }
+  }
+  return sceClibPrintf("OTPV_BENCH duel: the song does not end\n"), 0;
+}
+
+void bench_duel(const char* args) {
+  int port = 0;
+  char number[16] = "";
+  if (sscanf(args, "%d %15s", &port, number) != 2) return;
+  static const RoomServices SITE = {.find = duel_find, .session = room_session, .stays = duel_stays};
+  snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);
+  remote_use(&SITE);
+  const int before = heap();
+  int asked = -1;
+  double from = grpc_now();
+  remote_join(number);
+  const int started = (int)((grpc_now() - from) * 1e6);
+  while (remote_look()->status == REMOTE_CONNECTING && grpc_now() < from + 10) sceKernelDelayThread(1000);
+  sceClibPrintf("OTPV_BENCH duel: status %d after %d ms, started in %d us; a state is %d bytes; heap %d, %d\n", remote_look()->status, (int)((grpc_now() - from) * 1000), started,
+                (int)sizeof(RemoteState), before, heap());
+  for (int i = 0; i < 3; ++i) {
+    const int round = duel_song(&asked);
+    if (!round) break;
+    for (const double by = grpc_now() + 20; remote_look()->room.phase == REMOTE_RESULT && remote_look()->room.round == round && grpc_now() < by;) sceKernelDelayThread(1000);
+  }
+  from = grpc_now();
+  remote_leave();
+  while (remote_look()->status != REMOTE_OUT && grpc_now() < from + 5) sceKernelDelayThread(1000);
+  sceClibPrintf("OTPV_BENCH duel: left in %d ms \"%s\"", (int)((grpc_now() - from) * 1000), remote_look()->code);
+  remote_forget();
+  sceClibPrintf("; heap %d\n", heap());
+  remote_use(NULL);
 }
 
 #endif  // OTPV_BENCH

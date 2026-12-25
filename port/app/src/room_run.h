@@ -92,7 +92,7 @@ RoomServices room_site_services(RoomSite* site);
 //   KEEPS                    whether a state points into its session, which then goes with the room and not the thread
 //   way()                    the RoomWay
 //   first()                  the state before the first of the session's
-//   make(services, join, server, channel, tell, last_words)   a new Session: step(), stop(), state()
+//   make(services, join, server, tell, last_words)            a new Session: step(), stop(), state()
 //   watch(session, channel)  for the line's thread, or NULL
 //   say(session, channel, said), turn(session, channel)       the game's words, and what is done every time around
 //   drop(said)               one that nobody took
@@ -133,7 +133,9 @@ class RoomRun {
     room_->join = join;
     room_->site.way = Kind::way();
     room_->site.giving_up = &giving_up_;
-    room_->services = services_ ? *services_ : room_site_services(&room_->site);
+    room_->services = room_site_services(&room_->site);
+    if (services_ && services_->open) room_->services = *services_;
+    else if (services_) room_->services.find = services_->find, room_->services.session = services_->session, room_->services.stays = services_->stays;
     room_->newest.show(Kind::first());
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -157,7 +159,7 @@ class RoomRun {
     drop();
     server_ = typename Kind::Server();
   }
-  void use(const RoomServices* services) { services_ = services; }
+  void use(const RoomServices* services) { services_ = services; }  // without `open`: only the site is another, and `user` not its own
   bool giving_up() const { return giving_up_; }
 
  private:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A gRPC server for grpc_line_test and multi_server_test, on frames of its own: HTTP/2 (RFC 9113) and HPACK (RFC 7541) as far as gRPC needs them,
+"""A gRPC server for grpc_line_test, multi_server_test and remote_server_test, on frames of its own: HTTP/2 (RFC 9113) and HPACK (RFC 7541) as far as gRPC needs them,
 written from the RFCs and sharing nothing with nghttp2, so that a client cannot be wrong in the same way.
 
   grpc_server.py [--tls cert.pem key.pem] [--alpn NAME] [--port N]
@@ -313,7 +313,7 @@ class Line:
             assert h[":method"] == "POST" and h["te"] == "trailers" and h["content-type"] == "application/grpc", h
             assert h["user-agent"].startswith("OurTaikoPlay")
             # What a client says without a word of its own: a session of 64 hex that ends in 1 is the site's newest.
-            if h.get("authorization") != TOKEN and h.get("authorization") != "Bearer " + "d" * 63 + "1": return s.end(16, "AUTH_REQUIRED")
+            if h.get("authorization") not in (TOKEN, "Bearer " + "c" * 63 + "1", "Bearer " + "d" * 63 + "1"): return s.end(16, "AUTH_REQUIRED")
             path = h[":path"].split("/")
             await PATHS.get(path[-1] if path[1].startswith("test") else h[":path"], unknown)(s)
         except (Gone, ConnectionError): pass
@@ -397,6 +397,7 @@ async def duo(s):
     if 1 not in first: return s.end(9, "the first message was not join")
     join = pb(first[1][0])
     assert join[5] == [1] and join[6] == [1], join
+    if s.headers["authorization"] != TOKEN or 3 in join: return await duel(s, join)
     member = msg((1, 1), (2, "user-1"), (3, "名無し"), (5, 1))
     await s.send(msg((1, msg((1, "user-1"), (2, 1), (3, "token"), (4, 1), (6, 15000)))))
     await s.send(msg((2, msg((1, "12345"), (2, 1), (5, 1), (6, 1), (7, member)))))
@@ -413,6 +414,185 @@ async def duo(s):
         elif 2 in m:
             await s.send(msg((10, msg((1, "LEFT")))))
             return s.end()
+
+SELECT, SETUP, LOADING, STARTING, PLAYING, RESULT = range(2, 8)
+DUELS = {}   # by their number, "" for the one that waits for a quick match
+clock_ms = lambda: time.clock_gettime(time.CLOCK_MONOTONIC) * 1000 + CLOCK_AHEAD_MS
+
+class Seat:
+    def __init__(self, number, who):
+        self.number, self.who, self.token, self.out, self.away = number, who, "%s-%d-%016x" % (who, number, random.getrandbits(64)), None, None
+        self.setup, self.ready = b"", 0
+        self.clear()
+    def clear(self):
+        self.prepared = self.loaded = self.finished = self.left = self.again = self.answered = 0
+        self.audio, self.flipped, self.digests, self.lead, self.batches, self.finish = b"", b"", None, 0, [], None
+
+class Duel:
+    """A room of two as proto/duo.proto has it. In one of a quick match (`breaks`) every connection breaks sooner or later,
+    and the way back does not always work at once."""
+    def __init__(self, number, breaks=False):
+        self.number, self.breaks, self.seats, self.phase, self.round, self.chooser, self.match, self.completed, self.zero = number, breaks, [None, None], 1, 1, 0, "", 0, 0.0
+
+    def tell(self, *messages, to=None):
+        for seat in self.seats if to is None else [to]:
+            if seat and seat.out:
+                for m in messages: seat.out.put_nowait(m)
+
+    def room(self):
+        now = int(time.time() * 1000)
+        fields = [(1, "" if self.breaks else self.number), (2, self.phase), (3, self.round), (4, now + 60000), (5, now), (6, self.chooser + 1)]
+        for x in filter(None, self.seats):
+            fields.append((7, msg((1, x.number + 1), (2, x.who * 32), (3, "P%d" % (x.number + 1)), (5, int(x.out is not None)), *([(6, x.setup)] if x.setup else []), (7, x.ready),
+                                  (8, x.prepared), *([(9, x.flipped)] if x.flipped else []), (10, x.loaded), (11, x.finished), (12, x.left), (13, x.again))))
+        if self.phase >= SETUP: fields.append((8, msg((1, "fanmade"), (2, "c" * 32), (3, "Duel"), (5, b"{}"))))
+        return msg((2, msg(*fields, (9, self.match if self.phase >= STARTING else ""), (10, self.completed), (11, self.round + 100 if self.phase >= LOADING else 0))))
+    def show(self): self.tell(self.room())
+    def start(self): return msg((3, msg((1, self.round), (2, self.match), (3, self.zero))))
+    def finish(self, seat): return msg((6, msg((1, self.match), *seat.finish)))
+
+    def back(self, code, seat=None):
+        self.round, self.phase, self.match = self.round + 1, SETUP, ""
+        for x in filter(None, self.seats): x.clear(); x.ready = 0
+        self.tell(msg((9, msg((1, code), (2, "for the log"), (3, seat.number + 1 if seat else 0)))))
+        self.show()
+
+    def close(self, code, seats=None):
+        for x in filter(None, seats or self.seats):
+            self.tell(msg((10, msg((1, code)))), None, to=x)
+            x.out = None
+            self.seats[x.number] = None
+        DUELS.pop(self.number, None)
+
+    def lost(self, seat):
+        seat.out = None
+        self.show()
+        def gone():
+            if self.seats[seat.number] is seat and not seat.out: self.seats[seat.number] = None; self.close("PARTNER_LEFT")
+        seat.away = asyncio.get_running_loop().call_later(15, gone)
+
+    def sit(self, seat, out, resume=None):
+        if seat.away: seat.away.cancel()
+        if seat.out: self.tell(msg((10, msg((1, "REPLACED")))), None, to=seat)
+        seat.out = out
+        same = resume is not None and self.match and resume.get(2, [b""])[0].decode() == self.match
+        self.tell(msg((1, msg((1, seat.who * 32), (2, seat.number + 1), (3, seat.token), (4, 1), (5, len(seat.batches) if same else 0), (6, 15000)))), to=seat)
+        if resume is None and self.phase == 1 and all(self.seats): self.phase = SELECT
+        if self.phase >= STARTING and not same or self.phase == STARTING: self.tell(self.start(), to=seat)
+        other = self.seats[1 - seat.number]
+        if self.phase >= PLAYING and other:
+            self.tell(*(msg((4, b)) for b in other.batches[resume.get(3, [0])[0] if same else 0:]), to=seat)
+            if other.finish: self.tell(self.finish(other), to=seat)
+        self.show()
+
+    def said(self, seat, m):
+        kind = next(iter(m))
+        x, other = pb(m[kind][0]), self.seats[1 - seat.number]
+        ours, phase = x.get(1, [0])[0] == (self.match.encode() if 9 <= kind <= 11 else self.round), self.phase
+        if kind == 13: return self.tell(msg((8, msg((1, x[1][0]), (2, clock_ms())))), to=seat)
+        if kind == 2:
+            self.close("LEFT", [seat])
+            return self.close("PARTNER_LEFT")
+        if not ours: return
+        if kind == 3 and phase == SELECT and seat.number == self.chooser:
+            if x[3][0] == b"gone": return self.tell(msg((9, msg((1, "SONG_UNAVAILABLE"), (3, seat.number + 1)))), to=seat)
+            self.round, self.phase = self.round + 1, SETUP
+            for y in self.seats: y.clear(); y.ready = 0
+        elif kind == 4 and phase == SETUP and seat.number == self.chooser: self.phase = SELECT
+        elif kind == 5 and phase == SETUP:
+            seat.setup, seat.ready = x[2][0], x.get(3, [0])[0]
+            if other.ready and seat.ready: self.phase = LOADING
+        elif kind == 6 and phase == LOADING:
+            if not x.get(2): return self.back("LOAD_FAILED", seat)
+            assert not seat.prepared
+            seat.prepared, seat.audio, seat.flipped = 1, x[4][0], x.get(5, [b""])[0]
+            if other.prepared and other.audio != seat.audio: return self.back("AUDIO_MISMATCH")
+        elif kind == 7 and phase == LOADING:
+            assert seat.prepared and other.prepared
+            if not x.get(2): return self.back("LOAD_FAILED", seat)
+            seat.loaded, seat.digests, seat.lead = 1, (x[4], x[5]), x[6][0]
+            if other.loaded:
+                if other.digests != seat.digests: return self.back("CHART_MISMATCH")
+                self.phase, self.match, self.zero = STARTING, "%032x" % random.getrandbits(128), clock_ms() + max(3500, seat.lead, other.lead)
+                self.tell(self.start())
+                round = self.round
+                asyncio.get_running_loop().call_later(3, lambda: (self.round, self.phase) == (round, STARTING) and self.back("START_VOIDED"))
+        elif kind == 8 and phase == STARTING and x[2][0].decode() == self.match:
+            if not x.get(3): return self.back("START_VOIDED", seat)
+            seat.answered = 1
+            if not other.answered: return
+            self.phase = PLAYING
+        elif kind == 9 and phase >= PLAYING:
+            assert len(x.get(3, [b""])[0]) == 8 * len(x.get(4, [b""])[0]) <= 2048
+            if x[2][0] == len(seat.batches) + 1:
+                assert not seat.finish
+                seat.batches.append(m[9][0])
+                self.tell(msg((4, m[9][0])), to=other)
+            return self.tell(msg((5, msg((1, self.match), (2, len(seat.batches))))), to=seat)
+        elif kind == 10 and phase >= PLAYING and x.get(2, [0])[0] <= len(seat.batches):
+            self.tell(msg((7, msg((1, self.match)))), to=seat)
+            if seat.finish: return
+            seat.finished, seat.finish = 1, [(n, x[n][0]) for n in (2, 3, 4) if n in x]
+            self.tell(self.finish(seat), to=other)
+            if other.finished or other.left: self.phase, self.completed = RESULT, self.completed + 1
+        elif kind == 11 and phase == PLAYING:
+            seat.left = 1
+            if other.finished or other.left: self.phase, self.completed = RESULT, self.completed + 1
+        elif kind == 12 and phase == RESULT:
+            seat.again = x.get(2, [0])[0]
+            if other.again and seat.again:
+                self.phase, self.chooser, self.match = SELECT, 1 - self.chooser, ""
+                for y in self.seats: y.clear()
+        else: return
+        self.show()
+
+async def duel(s, join):
+    who = s.headers["authorization"][7]
+    async def refused(code): await s.send(msg((10, msg((1, code))))); s.end()
+    number, seat, resume = join.get(3, [b""])[0].decode(), None, None
+    if number == "20001": return s.end(8, "SERVER_FULL")
+    if number == "20002": return await refused("ROOM_NOT_FOUND")
+    if number == "20003": return await refused("UPDATE_REQUIRED")
+    if number == "20004": await s.take(); return await refused("LEFT")  # says nothing until it is left
+    if 4 in join:
+        resume = pb(join[4][0])
+        for room in DUELS.values():
+            for x in filter(None, room.seats):
+                if x.token.encode() == resume[1][0]: here, seat = room, x
+        if not seat: return await refused("RESUME_REFUSED")
+        if here.breaks and random.random() < .4: return s.line.writer.transport.abort()
+    else:
+        if 1 in join:
+            here = DUELS.pop("", None)
+            if not here: here = DUELS[""] = Duel("q%d" % random.getrandbits(40), True)
+            else: DUELS[here.number] = here
+        elif 2 in join: here = Duel("%05d" % random.randrange(50000, 60000)); DUELS[here.number] = here
+        else:
+            here = DUELS.get(number) or (DUELS.setdefault(number, Duel(number)) if number.startswith("4") else None)
+            if not here: return await refused("ROOM_NOT_FOUND")
+            if all(here.seats): return await refused("ROOM_FULL")
+            if any(x and x.who == who for x in here.seats): return await refused("SAME_ACCOUNT")
+        seat = Seat(0 if here.seats[0] is None else 1, who)
+        here.seats[seat.number] = seat
+    out = asyncio.Queue()
+    async def write():
+        while True:
+            m = await out.get()
+            if m is None: return s.end()
+            await s.send(m)
+    writing = asyncio.ensure_future(write())
+    if here.breaks: asyncio.get_running_loop().call_later(random.uniform(1.5, 7), s.line.writer.transport.abort)
+    here.sit(seat, out, resume)
+    try:
+        while True:
+            m = pb(await s.take())
+            if seat.out is not out: break
+            here.said(seat, m)
+            if seat.out is not out: break
+        await writing
+    finally:
+        writing.cancel()
+        if seat.out is out: here.lost(seat)
 
 ME, OTHERS = "a" * 32, [c * 32 for c in "bcde"]
 JOINS = {}  # by a room's number: how many came to it
