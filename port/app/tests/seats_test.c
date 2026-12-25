@@ -53,7 +53,7 @@ static void strike(OtpvSeat* seat, const Player* who, int frame) {
     const double at = note_is_long(n) ? to : n->time_ms + who->late_ms;
     if (note_is_long(n) ? to < n->time_ms || to >= n->end_ms || frame % who->roll : i % who->every || at <= from || at > to) continue;
     const int ka = n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA;
-    if (who->recorded) strike_at(&g, seat, at, ka, i & 1);
+    if (who->recorded) strike_at(&g, seat, at, ka, i >> 1 & 1);
     else seat->pad_faces = 1 << (ka ? KEY_LEFT_KA : KEY_LEFT_DON) | STRUCK_FIRST(ka ? KEY_LEFT_KA : KEY_LEFT_DON);
     return;
   }
@@ -162,17 +162,27 @@ int main(int argc, char** argv) {
   want("the routes", p1->branch.current == OTPV_ROUTE_MASTER && p2->branch.current == OTPV_ROUTE_NORMAL, 1);
   want("the colours of one chart alone are swapped", p2->chart.notes[0].kind == OTPV_NOTE_KA && p1->chart.notes[0].kind == OTPV_NOTE_DON, 1);
 
+  printf("windows of their own\n");
+  double w[OTPV_SEATS][3];
+  p1->played.judge_custom = p2->played.judge_custom = 1;
+  for (int i = 0; i < 3; ++i) p1->played.judge_ms[i] = 10 + i, p2->played.judge_ms[i] = 50 + i;
+  for (int i = 0; i < OTPV_SEATS; ++i) play_windows(&g, &g.seats[i], &w[i][0], &w[i][1], &w[i][2]);
+  want("both seats", w[0][0] == 10 && w[0][1] == 11 && w[0][2] == 12 && w[1][0] == 50 && w[1][1] == 51 && w[1][2] == 52, 1);
+  p1->played.judge_custom = p2->played.judge_custom = 0;
+
   printf("the results\n");
   s_saves = 0;
   g.songs[0].server = 0;
   const int first = p1->score;
   finish_seat(&g, p1);
+  p1->res_page = p2->res_page = 1;
   finish_seat(&g, p2);
+  want("one board opens on its first page, the other stays", p1->res_page == 1 && p2->res_page == 0, 1);
   want("1P's crown", p1->res_crown, 3);
   want("2P's", p2->res_crown, 0);
   want("1P's record alone is kept", s_saves == 1 && s_saved[0][0] == p1->sel_course && s_saved[0][1] == first && s_saved[0][2] == 3, 1);
   want("the words on them", result_message(p1) == 3 && result_message(p2) == 0, 1);
-  want("the boards turn by themselves", (p2->res_page = 1, p1->res_page), 0);
+  want("the boards turn by themselves", (p2->res_page = 1, p1->res_page = 0, p2->res_page), 1);
 
   printf("choosing\n");
   static OtpvSeat before;
@@ -184,6 +194,11 @@ int main(int argc, char** argv) {
   course_right(&g, p2);
   want("moves", p2->diff_focus, 3);
   want("with its course", p2->sel_course, course_index(&g.songs[0], 3));
+  g.wheel.chosen_at = -1e6;  // long open
+  select_confirm(&g, p2);
+  want("is decided on", g.select_phase, 3);
+  want("and remembered", p2->last_course, 3);
+  g.select_phase = 2;
   open_options(&g, p2);
   for (p2->option_row = 0; p2->option_row < 5; ++p2->option_row) change_option_value(&g, p2, 1);
   want("2P's options", p2->auto_play && p2->opt_speed == HASTY.speed + 10 && p2->opt_display && !p2->opt_inverse && p2->opt_random, 1);
