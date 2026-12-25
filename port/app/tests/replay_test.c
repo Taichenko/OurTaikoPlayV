@@ -2,6 +2,18 @@
 //   (objects of the game) replay_test <empty folder>
 // The refused records are those of upstream's Tests/Finished/EditMode/ReplayTests.cs, and more. The charts and the
 // plays are made here.
+// What the stage and the Don would have shown.
+static int s_shown;
+static void show_judged(int missed, double bpm) { (void)missed; (void)bpm; ++s_shown; }
+static void show_renda(void) { ++s_shown; }
+static void show_react(int id) { (void)id; ++s_shown; }
+static void show_balloon(double at, int hits, int total, int popped) { (void)at; (void)hits; (void)total; (void)popped; ++s_shown; }
+static void show_kusu(double at, int result) { (void)at; (void)result; ++s_shown; }
+#define stage_judged show_judged
+#define stage_renda_hit show_renda
+#define don3d_react show_react
+#define don3d_balloon_hit show_balloon
+#define don3d_kusu_hit show_kusu
 #include "play_test.h"
 
 #include "../src/replay.h"
@@ -166,21 +178,21 @@ typedef struct {
   int state[4096], missed[4096], hits[4096], kind[4096], route[16];
 } End;
 
-static void end_of(End* e) {
+static void end_of(const OtpvSeat* seat, End* e) {
   memset(e, 0, sizeof *e);
-  const int counts[9] = {g.good, g.ok, g.bad, g.rolls, g.score, g.max_combo, g.adlib_good, g.adlib_ok, g.mines};
+  const int counts[9] = {seat->good, seat->ok, seat->bad, seat->rolls, seat->score, seat->max_combo, seat->adlib_good, seat->adlib_ok, seat->mines};
   memcpy(e->counts, counts, sizeof counts);
-  e->gauge = g.gauge;
-  e->notes = g.chart.note_count;
-  e->branches = g.chart.branch_count;
+  e->gauge = seat->gauge;
+  e->notes = seat->chart.note_count;
+  e->branches = seat->chart.branch_count;
   for (int i = 0; i < e->notes && i < 4096; ++i) {
-    const OtpvNote* n = &g.chart.notes[i];
+    const OtpvNote* n = &seat->chart.notes[i];
     e->state[i] = n->state;
     e->missed[i] = n->missed;
     e->hits[i] = n->roll_hits;
     e->kind[i] = n->kind;
   }
-  for (int i = 0; i < e->branches && i < 16; ++i) e->route[i] = g.chart.branches[i].selected;
+  for (int i = 0; i < e->branches && i < 16; ++i) e->route[i] = seat->chart.branches[i].selected;
 }
 
 typedef struct {
@@ -199,13 +211,14 @@ static int by_time(const void* a, const void* b) {
   return (d > 0) - (d < 0);
 }
 
-static void start(const Case* c, int inverse, int random) {
+static void start(const Case* c, int inverse, int random, int recorded) {
   open_chart(c->headers, c->body, 0);
-  g.opt_inverse = inverse;
-  g.opt_random = random;
+  p1->recorded = recorded;
+  p1->opt_inverse = inverse;
+  p1->opt_random = random;
   begin();
   g.songs[g.sel_song].server = 1;  // what a record is made for
-  g.input_count = 0;
+  p1->input_count = 0;
 }
 
 // Somebody plays: near the notes and beside them, by buttons and by a finger seen some ms late, on frames of no even length.
@@ -214,10 +227,10 @@ static void perform(const Case* c, unsigned seed, double spread) {
   static OnlineInput plan[16384];
   int count = 0;
   s_seed = seed;
-  start(c, c->inverse, c->random);
-  g.played.judge_offset_ms = c->offset;
-  for (int i = 0; i < g.chart.note_count; ++i) {
-    const OtpvNote* n = &g.chart.notes[i];
+  start(c, c->inverse, c->random, 0);
+  p1->played.judge_offset_ms = c->offset;
+  for (int i = 0; i < p1->chart.note_count; ++i) {
+    const OtpvNote* n = &p1->chart.notes[i];
     if (note_is_long(n)) {
       for (double t = n->time_ms - 40; t < n->end_ms + 40 && count < 16000; t += 40 + 60 * chance()) plan[count++] = (OnlineInput){t, chance() < 0.8};
       continue;
@@ -231,7 +244,7 @@ static void perform(const Case* c, unsigned seed, double spread) {
   }
   qsort(plan, (size_t)count, sizeof *plan, by_time);
   int next = 0;
-  const double b = c->offset, until = g.chart.duration_ms + 1500;
+  const double b = c->offset, until = p1->chart.duration_ms + 1500;
   for (double now = -1500, before = now; now < until; before = now, now += 8 + 18 * chance() + (chance() < 0.01 ? 90 : 0)) {
     uint32_t press = 0;
     g.late_ms = (chance() - 0.5) * 30;
@@ -266,22 +279,64 @@ static void compare(const char* what, const End* a, const End* b) {
   }
 }
 
-static void play_again(const Case* c, const Replay* r, double frame, End* e) {
-  start(c, 0, 0);
-  g.played.judge_offset_ms = 0;
-  replay_apply(r, &g.chart);
-  ReplayFeed feed = replay_feed(r, &g.chart);
+// On the first seat, or on the second while somebody else plays the first with an offset, windows and options of their own:
+// there as the song goes, without a sound or an effect, or a good way behind and brought level in silence now and then, as
+// a partner's drum is.
+enum { FIRST, SECOND, SILENT, BEHIND, WAYS };
+static const char* const WAY[WAYS] = {"first seat", "second seat", "in silence", "behind the song"};
+static void play_again(const Case* c, const Replay* r, double frame, int way, End* e) {
+  const int second = way != FIRST;
+  start(c, second, second, !second);
+  OtpvSeat* const seat = &g.seats[second];
+  g.settings.judge_offset_ms = 31;
+  g.settings.judge_custom = 1;
+  for (int i = 0; i < 3; ++i) g.settings.judge_ms[i] = 5 + i;
+  if (second) {
+    seat->recorded = 1;
+    seat->opt_neiro = NEIRO_MUTE;
+    seat->has_chart = songlib_load_chart(&g.songs[g.sel_song], p1->sel_course, &seat->chart);
+    begin();
+    take_settings(&g, seat);
+    prepare_notes(&g, seat);
+    begin_seat(&g, seat, 0);
+  } else begin();
+  replay_apply(r, &seat->chart);
+  ReplayFeed feed = replay_feed(r, &seat->chart);
   double at;
-  int ka, right;
-  for (double now = -1500; now < g.chart.duration_ms + 1500 + frame; now += frame) {
-    while (replay_take(&feed, now, &at, &ka, &right)) strike_at(&g, at, ka, right);
-    game_update(&g, (float)(frame / 1000), now, 1, 0);
+  int ka, right, turn = 0;
+  const double late = way == BEHIND ? 340 : 0;
+  for (double now = -1500; now < seat->chart.duration_ms + 1500 + late + frame; now += frame, ++turn) {
+    s_drums = s_acts = s_shown = 0;
+    const int silent = way == SILENT || (way == BEHIND && turn % 5 < 2);
+    while (replay_take(&feed, now - late, &at, &ka, &right)) strike_at(&g, seat, at, ka, right, silent);
+    if (way >= SILENT) advance_to(&g, seat, now - late, silent);
+    if (seat->silent || (silent && (s_acts || s_shown))) {
+      printf("FAIL %s: heard or seen in silence\n", c->name);
+      s_fail = 1;
+    }
+    if (way == SILENT && (seat->judge_timer > 0 || seat->ring_timer > 0 || seat->hit_timer > 0 || seat->score_pop_timer > 0 || seat->combo_pop > 0 ||
+                          seat->combo_announce_timer > 0 || seat->balloon_pop_timer > 0 || seat->fly_next || seat->score_add_next ||
+                          seat->flash_l_don > 0 || seat->flash_r_don > 0 || seat->flash_l_ka > 0 || seat->flash_r_ka > 0)) {
+      printf("FAIL %s: an effect in silence\n", c->name);
+      s_fail = 1;
+    }
+    if (second && s_drums) {
+      printf("FAIL %s: a silent drum sounds\n", c->name);
+      s_fail = 1;
+    }
+    g.late_ms = turn % 5 * 6 - 12;  // the player's presses alone are moved by it
+    game_update(&g, (float)(frame / 1000), now, 1, second && turn % 3 == 0 ? OTPV_BTN_SQUARE : second && turn % 7 == 0 ? OTPV_BTN_L : 0);
+    if (way == SECOND) advance_seat(&g, seat, 0);
   }
-  if (feed.next != r->input_count || g.input_count) {
-    printf("FAIL %s: %d of %d presses handed out, %d recorded again\n", c->name, feed.next, r->input_count, g.input_count);
+  if (feed.next != r->input_count || seat->input_count) {
+    printf("FAIL %s: %d of %d presses handed out, %d recorded again\n", c->name, feed.next, r->input_count, seat->input_count);
     s_fail = 1;
   }
-  end_of(e);
+  if (second && (!p1->input_count || p1->played.judge_offset_ms != 31 || !p1->played.judge_custom || seat->played.judge_offset_ms || seat->played.judge_custom)) {
+    printf("FAIL %s: the first seat does not play as the player has it\n", c->name);
+    s_fail = 1;
+  }
+  end_of(seat, e);
 }
 
 static void again(const Case* c) {
@@ -289,14 +344,14 @@ static void again(const Case* c) {
   int presses = 0, plays = 0, special = 0, routes = 0;
   for (unsigned seed = 1; seed <= 12; ++seed) {
     perform(c, seed * 77, seed % 4 ? 30.0 * (seed % 4) : 5);
-    end_of(&played);
+    end_of(p1, &played);
     const char* apart = c->apart;
     if (*apart == 'G')
       for (int i = 0; i < played.notes; ++i) special += played.kind[i] == OTPV_NOTE_KADON && (played.state[i] == 1 || played.state[i] == 2);
     if (*apart == 'C') special += played.counts[8];
     if (*apart == 'F') special += played.counts[6] + played.counts[7];
     for (int i = 0; i < played.branches; ++i) routes |= 1 << (played.route[i] + 1);
-    OnlinePlay play = make_play(&g, 0);
+    OnlinePlay play = make_play(&g, p1, 0);
     char* text = replay_write(&play, seed % 2);
     Replay* r = read_text_of(text);
     if (!r || r->input_count != play.input_count || r->flipped_count != play.flipped_count || (c->random && !r->flipped_count)) {
@@ -305,10 +360,12 @@ static void again(const Case* c) {
     } else {
       static const double FRAMES[] = {1000 / 60.0, 1000 / 30.0, 100, 7, 777};
       for (int f = 0; f < 5; ++f) {
-        char what[96];
-        snprintf(what, sizeof what, "%s, play %u, frames of %.1f ms", c->name, seed, FRAMES[f]);
-        play_again(c, r, FRAMES[f], &seen);
-        compare(what, &played, &seen);
+        char what[128];
+        for (int way = 0; way < WAYS; ++way) {
+          snprintf(what, sizeof what, "%s, play %u, frames of %.1f ms, %s", c->name, seed, FRAMES[f], WAY[way]);
+          play_again(c, r, FRAMES[f], way, &seen);
+          compare(what, &played, &seen);
+        }
       }
       presses += r->input_count;
       ++plays;

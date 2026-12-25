@@ -184,6 +184,7 @@ static void start_play(OtpvGame* g) {
 }
 
 void dan_update_loading(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
   d->load_ms += dt_sec * 1000.0;
   if (d->load_ms < CLOSE_MS) {
@@ -194,8 +195,8 @@ void dan_update_loading(OtpvGame* g, float dt_sec, uint32_t pressed) {
     d->load_closed = 1;
     d->load_ms = CLOSE_MS;
     if (!d->load_over_play) dan_leave_select(g);
-    if (g->has_chart) songlib_free_chart(&g->chart);
-    g->has_chart = 0;
+    if (seat->has_chart) songlib_free_chart(&seat->chart);
+    seat->has_chart = 0;
     g->paused = 0;
     skin_evict("dan_select/");
     skin_evict("dan_result/");
@@ -284,57 +285,59 @@ void dan_draw_cover(const OtpvGame* g) {
 int dan_accepts_hits(const OtpvGame* g) { return !g->dan->song_over; }
 
 // What the song at hand has counted.
-static DanStats counted(const OtpvGame* g) {
+static DanStats counted(const OtpvGame* g, const OtpvSeat* seat) {
   const DanStats* c = &g->dan->carry;
-  return (DanStats){.good = g->good - c->good, .ok = g->ok - c->ok, .bad = g->bad - c->bad, .rolls = g->rolls - c->rolls,
-                    .score = g->score - c->score, .max_combo = g->combo_top, .adlib_good = g->adlib_good - c->adlib_good,
-                    .adlib_ok = g->adlib_ok - c->adlib_ok, .mines = g->mines - c->mines};
+  return (DanStats){.good = seat->good - c->good, .ok = seat->ok - c->ok, .bad = seat->bad - c->bad, .rolls = seat->rolls - c->rolls,
+                    .score = seat->score - c->score, .max_combo = seat->combo_top, .adlib_good = seat->adlib_good - c->adlib_good,
+                    .adlib_ok = seat->adlib_ok - c->adlib_ok, .mines = seat->mines - c->mines};
 }
 
-static int percent(const OtpvGame* g) { return (int)floor(g->gauge / 100 + 1e-6); }
+static int percent(const OtpvSeat* seat) { return (int)floor(seat->gauge / 100 + 1e-6); }
 
 void dan_song_started(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
-  memcpy(g->gauge_inc, d->gauge_inc, sizeof g->gauge_inc);
-  g->good = d->carry.good;
-  g->ok = d->carry.ok;
-  g->bad = d->carry.bad;
-  g->rolls = d->carry.rolls;
-  g->score = d->carry.score;
-  g->adlib_good = d->carry.adlib_good;
-  g->adlib_ok = d->carry.adlib_ok;
-  g->mines = d->carry.mines;
-  g->gauge = g->gauge_prev_points = d->kept.gauge;
-  g->combo = g->combo_carried = g->combo_top = d->kept.combo;
-  g->play_rank = d->kept.rank;
-  g->play_rank_changed_ms = d->kept.rank_changed_ms;
+  memcpy(seat->gauge_inc, d->gauge_inc, sizeof seat->gauge_inc);
+  seat->good = d->carry.good;
+  seat->ok = d->carry.ok;
+  seat->bad = d->carry.bad;
+  seat->rolls = d->carry.rolls;
+  seat->score = d->carry.score;
+  seat->adlib_good = d->carry.adlib_good;
+  seat->adlib_ok = d->carry.adlib_ok;
+  seat->mines = d->carry.mines;
+  seat->gauge = seat->gauge_prev_points = d->kept.gauge;
+  seat->combo = seat->combo_carried = seat->combo_top = d->kept.combo;
+  seat->play_rank = d->kept.rank;
+  seat->play_rank_changed_ms = d->kept.rank_changed_ms;
   d->song_over = d->doors_opened = 0;
   d->doors_ms = -1;
   const DanStats none = {0};
-  dan_progress_update(&d->progress, &none, percent(g));
+  dan_progress_update(&d->progress, &none, percent(seat));
 }
 
 static void end_song(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
-  const DanStats s = counted(g);
+  const DanStats s = counted(g, seat);
   d->song_over = 1;
   d->song_over_ms = d->play_ms;
-  dan_progress_update(&d->progress, &s, percent(g));
+  dan_progress_update(&d->progress, &s, percent(seat));
   if (dan_progress_end_song(&d->progress)) sfx(g, OTPV_ACT_SFX_DAN_FAILED);
   if (d->progress.ended && d->song + 1 < d->course->song_count) d->failed_out = 1;
-  d->auto_used |= g->auto_used || g->played.judge_custom;
+  d->auto_used |= seat->auto_used || seat->played.judge_custom;
   // PlayResult.From, StoredCrown; the song counts as cleared unless the course failed on it
   DanSongResult* r = &d->results[d->result_count++];
   const int full = s.bad == 0 && s.mines == 0 && s.good + s.ok > 0;
   r->crown = full ? (s.ok == 0 ? 3 : 2) : !d->failed_out;
   r->score = s.score;
-  r->rank = score_rank_from_kiwami(s.score, g->kiwami_threshold);
+  r->rank = score_rank_from_kiwami(s.score, seat->kiwami_threshold);
   r->counts[0] = s.good;
   r->counts[1] = s.ok;
   r->counts[2] = s.bad;
   r->counts[3] = s.rolls;
-  if (g->auto_used || g->played.judge_custom || !dan_song_entry(g)->server) return;
-  r->play = make_play(g, r->crown);
+  if (seat->auto_used || seat->played.judge_custom || !dan_song_entry(g)->server) return;
+  r->play = make_play(g, seat, r->crown);
   r->play.good = s.good;
   r->play.ok = s.ok;
   r->play.bad = s.bad;
@@ -345,8 +348,9 @@ static void end_song(OtpvGame* g) {
 }
 
 static void next_song(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
-  const DanStats s = counted(g);
+  const DanStats s = counted(g, seat);
   d->carry.good += s.good;
   d->carry.ok += s.ok;
   d->carry.bad += s.bad;
@@ -355,20 +359,21 @@ static void next_song(OtpvGame* g) {
   d->carry.adlib_good += s.adlib_good;
   d->carry.adlib_ok += s.adlib_ok;
   d->carry.mines += s.mines;
-  d->kept.gauge = g->gauge;
-  d->kept.combo = g->combo;
-  d->kept.rank = g->play_rank;
-  d->kept.rank_changed_ms = g->play_rank_changed_ms;
+  d->kept.gauge = seat->gauge;
+  d->kept.combo = seat->combo;
+  d->kept.rank = seat->play_rank;
+  d->kept.rank_changed_ms = seat->play_rank_changed_ms;
   dan_progress_next(&d->progress);
   ++d->song;
   start_song(g);
 }
 
 static void finish(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
   d->verdict = dan_verdict(&d->progress);
-  d->gauge_points = g->gauge;
-  g->ending_crown = d->verdict > 0;
+  d->gauge_points = seat->gauge;
+  seat->ending_crown = d->verdict > 0;
   g->ending_duration = 3.0f;
   g->ending_active = 1;
   g->ending_t = 0;
@@ -377,8 +382,9 @@ static void finish(OtpvGame* g) {
 }
 
 void dan_run(OtpvGame* g, float dt_sec) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
-  const double ms = dt_sec * 1000.0, late = g->auto_play ? 0 : fmax(0, g->played.judge_offset_ms);
+  const double ms = dt_sec * 1000.0, late = seat->auto_play ? 0 : fmax(0, seat->played.judge_offset_ms);
   d->play_ms += ms;
   if (d->doors_ms < 0) {
     d->doors_ms = 0;
@@ -391,12 +397,12 @@ void dan_run(OtpvGame* g, float dt_sec) {
     sfx(g, OTPV_ACT_SFX_DAN_DOORS_OPEN);
   }
   if (!d->song_over) {
-    const DanStats s = counted(g);
-    if (dan_progress_update(&d->progress, &s, percent(g))) sfx(g, OTPV_ACT_SFX_DAN_FAILED);
-    const double window = g->chart.course_id <= 1 ? 125.125 : 108.442;  // JudgeWindows.Standard
-    if (play_now_ms(g) > g->chart.duration_ms + late + window) end_song(g);
+    const DanStats s = counted(g, seat);
+    if (dan_progress_update(&d->progress, &s, percent(seat))) sfx(g, OTPV_ACT_SFX_DAN_FAILED);
+    const double window = seat->chart.course_id <= 1 ? 125.125 : 108.442;  // JudgeWindows.Standard
+    if (play_now_ms(g, seat) > seat->chart.duration_ms + late + window) end_song(g);
   } else if (d->progress.ended) {
-    if (g->song_ms >= g->chart.duration_ms + 2000 + late) finish(g);
+    if (g->song_ms >= seat->chart.duration_ms + 2000 + late) finish(g);
   } else if (g->music_over || d->play_ms - d->song_over_ms >= LONGEST_TAIL_MS) {
     next_song(g);
   }
@@ -509,7 +515,7 @@ void dan_draw_ending_text(const OtpvGame* g) {
   static const float HOP[20][2] = {{4.25f, .19f}, {8.05f, .36f}, {11.4f, .51f}, {14.35f, .64f}, {16.8f, .75f}, {18.85f, .84f}, {20.4f, .91f},
                                    {21.55f, .96f}, {22.2f, .99f}, {22.5f, 1}, {22.2f, 1}, {21.6f, 1}, {20.4f, 1}, {18.85f, 1},
                                    {16.3667f, 1}, {13.8833f, 1}, {11.4f, 1}, {7.6f, 1}, {3.8f, 1}, {0, 1}};
-  if (!g->ending_active || g->ending_crown != 1) return;
+  if (!g->ending_active || g->seats[0].ending_crown != 1) return;
   const float f = g->ending_t * 60, cx = 1209, cy = 385.5f, s = 1.15f;
   if (f < 78) {
     for (int i = 0; i < 2; ++i) {

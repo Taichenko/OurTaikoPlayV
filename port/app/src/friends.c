@@ -78,8 +78,9 @@ static void of_song(const OtpvGame* g, PresenceActivity* out) {
     snprintf(out->source, sizeof out->source, "%s", source_of(song->server));
     snprintf(out->chart, sizeof out->chart, "%s", song->online_id);
   }
-  const int course = g->chart.course_id;
-  if (g->has_chart && course >= 0 && course < 5) snprintf(out->course, sizeof out->course, "%s", COURSES[course]);
+  const OtpvSeat* const lead = &g->seats[0];  // whose account it is
+  const int course = lead->chart.course_id;
+  if (lead->has_chart && course >= 0 && course < 5) snprintf(out->course, sizeof out->course, "%s", COURSES[course]);
   snprintf(out->mode, sizeof out->mode, "%s", g->practice_mode ? "practice" : "single");
 }
 
