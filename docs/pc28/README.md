@@ -3425,7 +3425,8 @@ remote_own_report(&t.own, inputs, input_count, progress_ms, now);
 
 - 歌：`g->songs[room_song(g, &code)]`；返回 -1 时 `code` 是要告诉房间的原因。
 - 难度：`multi_me(g->room.now)->course`。没有选的人由房间给一个，所以不要用本机的光标。
-- 选项：`g->seats[0].opt_*`，是玩家在选难度时留下的。自动演奏一定是关的。
+- 选项：`g->seats[0].opt_*`，是玩家在选难度时留下的。
+- 自动演奏：进选难度时关掉，但选项里的「自动」一行仍能打开 `auto_play`。上游的 `PlayRequest.MultiRound` 固定不用自动，所以 M4 开始演奏时必须强制关掉，不能只看这个值。
 
 现在房间加载时，选曲画面先换到房间画面，由那里的 `refuse_round` 回答 `LOAD_FAILED`。上游（`TryLaunch`）从选曲直接开始演奏；M4 要改的是 `room_select.c` 里 `follow` 的第一个判断。
 
