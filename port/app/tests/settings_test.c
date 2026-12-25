@@ -372,7 +372,7 @@ static void play(void) {
   frame(OTPV_BTN_CROSS);  // 咚 in type G, as ○ is 咔
   want("custom windows judge", p1->ok + p1->bad, 1);
   finish_song(&g);
-  want("such a play is no record", g.res_high_diff, 0);
+  want("such a play is no record", p1->res_high_diff, 0);
 
   open_chart("", "1111,\n1111,", 0);
   g.settings.input_delay_ms = 50;

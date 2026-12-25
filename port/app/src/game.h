@@ -181,8 +181,9 @@ typedef struct {
 typedef enum { OTPV_DON_NONE, OTPV_DON_LOGIN, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT,
                OTPV_DON_DAN_SELECT, OTPV_DON_DAN_RESULT, OTPV_DON_DAN_PASSED } OtpvDonScene;
 
-// What each player has of their own: choosing a course (DifficultyCursor, OptionMenu), and playing it (PlayerLane). The
-// song, the clock, the music, the pause menu and the kusudama are the scene's, OtpvGame's.
+// What each player has of their own: choosing a course (DifficultyCursor, OptionMenu), playing it (PlayerLane) and
+// what came of it (ResultBoard). The song, the clocks, the music, the pause menu and the kusudama are the scenes',
+// OtpvGame's.
 typedef struct {
   // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
   int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
@@ -312,6 +313,20 @@ typedef struct {
   int pad_sounded;       // the first finger's sound is under way already: 1 don, 2 ka
 
   int ending_crown;    // EndingView: which clip plays over the lane
+
+  // ResultBoard: what the play came to, and its page switch (ScorePage <-> TimingPage)
+  int res_crown;
+  int res_rank;
+  int res_clear;
+  ResultSeq res_seq;
+  double res_success_at;  // on the scene's clock, -1 before it comes
+  int res_page_dir;    // the side the shown page came in from: 1 right, -1 left
+  int res_high_diff;   // ScoreDifference shown by the high-score plate (0 = no record)
+  int res_page;       // 0 = 成绩, 1 = 判定详情
+  float res_page_t;   // transition progress 0..1
+  TimingCalibration calibration;
+  int calibration_failed[2];  // the setting could not be saved
+  int don_result_miss;   // ResultBoard.donMissLoop
 } OtpvSeat;
 
 // 1P and 2P. Only the first plays so far.
@@ -408,7 +423,6 @@ typedef struct {
   int don_scene;         // OtpvDonScene it was placed for
   int don_version;       // online_don's
   double don_ms;         // since it was placed
-  int don_result_miss;   // ResultBoard.donMissLoop
 
   // Active play
   OtpvSeat seats[OTPV_SEATS];
@@ -487,21 +501,11 @@ typedef struct {
 
   OtpvSettings played;       // the offsets this play ran with
   float measured_offset_ms;  // SongDefinition.measuredOffsetMs: under offset A, and no part of the settings
-  TimingCalibration calibration;
-  int calibration_failed[2];  // the setting could not be saved
   int bests_version;         // of the account's bests the songs show
 
-  // Result snapshot & page switch (ScorePage <-> TimingPage)
-  int res_crown;
-  int res_rank;
-  int res_clear;
-  ResultSeq res_seq;
+  // Result
   double res_ms;       // the scene's clock
-  double res_reveal_at, res_success_at, res_fuji_at;  // on it, -1 before they come
-  int res_page_dir;    // the side the shown page came in from: 1 right, -1 left
-  int res_high_diff;   // ScoreDifference shown by the high-score plate (0 = no record)
-  int res_page;       // 0 = 成绩, 1 = 判定详情
-  float res_page_t;   // transition progress 0..1
+  double res_reveal_at, res_fuji_at;  // on it, -1 before they come
   RatingPrompt rating;
   double rating_at;  // when it opened, by res_ms
   int rating_due;     // the play was a record on an online chart, and nothing was asked yet

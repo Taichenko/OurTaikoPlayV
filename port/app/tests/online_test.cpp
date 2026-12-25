@@ -1076,7 +1076,7 @@ int main(int argc, char** argv) {
   CHECK(game.seats[0].input_count == 4 && fabs(game.seats[0].inputs[3].ms - game.seats[0].inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
   CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":" + std::to_string(game.seats[0].good) + ",\"ok\":" + std::to_string(game.seats[0].ok) + ",\"bad\":" + std::to_string(game.seats[0].bad)) == 1);
   CHECK(wait_until([] { return online_my_vote() == 0; }));
-  for (int i = 0; i < 60 * 30 && !game.res_seq.message_done; ++i) press(0);
+  for (int i = 0; i < 60 * 30 && !game.seats[0].res_seq.message_done; ++i) press(0);
   press(OTPV_BTN_CIRCLE);
   CHECK(game.rating.open && !game.cover);
   press(OTPV_BTN_CIRCLE);  // one that was on its way answers nothing

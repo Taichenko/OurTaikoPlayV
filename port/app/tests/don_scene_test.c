@@ -118,7 +118,7 @@ int main(int argc, char** argv) {
   step(OTPV_BTN_SELECT);
   step(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 60 * 600 && !g.ending_active; ++i) step(0);
-  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", g.res_clear, p1->good, p1->ok, p1->bad);
+  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", p1->res_clear, p1->good, p1->ok, p1->bad);
   expect("Ending, full combo", DON_ANIM_FULL_COMBO);
   run(20);
   shot("ending_fullcombo");
@@ -136,7 +136,7 @@ int main(int argc, char** argv) {
   if (p1->auto_play) step(OTPV_BTN_SELECT);
   step(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 60 * 600 && !g.ending_active; ++i) step(0);
-  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", g.res_clear, p1->good, p1->ok, p1->bad);
+  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", p1->res_clear, p1->good, p1->ok, p1->bad);
   if (don3d_anim() == DON_ANIM_FULL_COMBO) s_fail |= printf("FAIL cheers on a failed play\n") > 0;
   for (int i = 0; i < 60 * 60 && g.screen == OTPV_SCREEN_PLAY; ++i) step(0);
   expect("Result, failed", DON_ANIM_MISS_NORMAL);
@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
   until_not(DON_ANIM_MISS_NORMAL, 600);
   expect("Result, failed, waiting", DON_ANIM_NORMAL);
   int n = 0;
-  while (!g.don_result_miss && n < 3000) { step(0); ++n; }
+  while (!p1->don_result_miss && n < 3000) { step(0); ++n; }
   printf("     sulks at %.3f s\n", g.end_timer);
   expect("Result, failed, rows landed", DON_ANIM_MISS6);
   run(10);

@@ -48,12 +48,12 @@ static void mines(void) {
   hit(DON, 0); hit(DON, 500); hit(DON, 1000);
   p1->gauge = 10000;
   finish_song(&g);
-  want("a hit loses the full combo", g.res_crown, 1);
+  want("a hit loses the full combo", p1->res_crown, 1);
   open_body("1C1C,", 0);
   hit(DON, 0); hit(DON, 1000); go(3000);
   p1->gauge = 10000;
   finish_song(&g);
-  want("avoided: donderful", g.res_crown, 3);
+  want("avoided: donderful", p1->res_crown, 3);
   open_body("1000,", 0);
   const int plain = p1->base_good_score;
   open_body("1C00,", 0);

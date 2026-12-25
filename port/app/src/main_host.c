@@ -687,18 +687,18 @@ int main(int argc, char** argv) {
       shot(SHOTS[i].name);
       if (i == 1) filling = game;
     }
-    if (game.screen != OTPV_SCREEN_RESULT || game.song_ms != stopped || !game.res_seq.message_done) return 9;
+    if (game.screen != OTPV_SCREEN_RESULT || game.song_ms != stopped || !p1->res_seq.message_done) return 9;
     press(OTPV_BTN_RIGHT);
     run(4);
     shot("result_turn.png");
     run(15);
-    if (game.res_page != 1) return 14;
+    if (p1->res_page != 1) return 14;
     shot("result_detail.png");
     // A don while the gauge fills lands everything and stays; so does turning the page.
     const OtpvGame settled = game;
     game = filling;
     press(OTPV_BTN_CIRCLE);
-    if (!game.res_seq.message_done || game.cover || game.screen != OTPV_SCREEN_RESULT) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 15;
+    if (!p1->res_seq.message_done || game.cover || game.screen != OTPV_SCREEN_RESULT) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 15;
     run(60);
     shot("result_skip.png");
     // A play by hand that failed with a new best: its bubble, its plate and its timing page.
@@ -706,26 +706,26 @@ int main(int argc, char** argv) {
     p1->auto_play = 0;
     p1->opt_speed = 20;
     p1->opt_display = 1;
-    game.res_clear = game.res_crown = 0;
-    game.res_high_diff = 1234;
+    p1->res_clear = p1->res_crown = 0;
+    p1->res_high_diff = 1234;
     p1->gauge = 2500;
-    game.res_success_at = game.res_fuji_at = -1;
-    game.res_page = 0;
+    p1->res_success_at = game.res_fuji_at = -1;
+    p1->res_page = 0;
     for (int i = 0; i < 200; ++i)
       p1->hit_offsets[i] = (float)((i * 37 % 61) + (i * 17 % 43) - 58);
     p1->hit_offset_count = 200;
-    result_seq_begin(&game.res_seq, 12, 0, 0, 1, 1);
+    result_seq_begin(&p1->res_seq, 12, 0, 0, 1, 1);
     game.res_reveal_at = -1;
-    for (int f = 0; f < 60 * 20 && !game.res_seq.message_done; ++f) press(0);
+    for (int f = 0; f < 60 * 20 && !p1->res_seq.message_done; ++f) press(0);
     run(60);
     shot("result_failed.png");
     press(OTPV_BTN_RIGHT);
     run(15);
     double sum = 0;
     for (int i = 0; i < 200; ++i) sum += p1->hit_offsets[i];
-    calibration_begin(&game.calibration, &game.played, 200, sum / 200);
+    calibration_begin(&p1->calibration, &game.played, 200, sum / 200);
     shot("result_timing.png");
-    const int suggested = calibration_recommended(&game.calibration, CALIBRATE_JUDGE);
+    const int suggested = calibration_recommended(&p1->calibration, CALIBRATE_JUDGE);
     press(OTPV_BTN_SQUARE);
     if (!suggested || game.settings.judge_offset_ms != suggested) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 19;
     press(OTPV_BTN_SQUARE);  // once a play
@@ -743,8 +743,8 @@ int main(int argc, char** argv) {
     for (int crown = 1; crown <= 2; ++crown) {
       char name[40];
       game = settled;
-      game.res_crown = crown;
-      game.res_seq.full = 0;
+      p1->res_crown = crown;
+      p1->res_seq.full = 0;
       p1->good -= 20;
       p1->ok = crown == 1 ? 17 : 20;
       p1->bad = crown == 1 ? 3 : 0;
@@ -754,7 +754,7 @@ int main(int argc, char** argv) {
       shot(name);
       press(OTPV_BTN_RIGHT);
       run(15);
-      if (game.res_page != 1) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 14;
+      if (p1->res_page != 1) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 14;
       snprintf(name, sizeof name, "result_%s_detail.png", crown == 1 ? "clear" : "combo");
       shot(name);
       rating_open(&game.rating, game.songs[game.sel_song].title);
@@ -764,7 +764,7 @@ int main(int argc, char** argv) {
     game = settled;
     press(OTPV_BTN_LEFT);
     run(15);
-    if (game.res_page != 0) return 14;
+    if (p1->res_page != 0) return 14;
   } else fprintf(stderr, "Expected Result, got screen %d\n", game.screen);
 
   printf("songs=%d  final_screen=%d  score=%d  good=%d ok=%d bad=%d rolls=%d max_combo=%d\n",
