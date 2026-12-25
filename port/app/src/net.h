@@ -33,6 +33,7 @@ struct NetRequest {
 struct NetReply {
   int status = 0;       // 0: there was no answer
   bool timed_out = false;
+  const char* code = "";  // why there was none: OnlineEndpoint.NetworkCode's
   int retry_after = 0;
   std::string body;
 };

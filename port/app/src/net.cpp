@@ -110,6 +110,19 @@ int on_progress(void* user, curl_off_t, curl_off_t got, curl_off_t, curl_off_t) 
   return t->request->keep_on && t->request->keep_on((long long)got) ? 0 : 1;
 }
 
+// OnlineEndpoint.NetworkCode
+const char* network_code(CURLcode result) {
+  switch (result) {
+    case CURLE_COULDNT_RESOLVE_HOST: return "NETWORK_DNS_ERROR";
+    case CURLE_COULDNT_RESOLVE_PROXY: return "NETWORK_PROXY_DNS_ERROR";
+    case CURLE_COULDNT_CONNECT: return "NETWORK_CONNECT_ERROR";
+    case CURLE_OPERATION_TIMEDOUT: return "NETWORK_TIMEOUT";
+    case CURLE_PEER_FAILED_VERIFICATION: return "TLS_CERTIFICATE_VERIFY_FAILED";
+    case CURLE_SSL_CONNECT_ERROR: return "TLS_HANDSHAKE_FAILED";
+    default: return "NETWORK_ERROR";
+  }
+}
+
 // The log names the host alone: what follows it may say who plays.
 std::string host_of(const std::string& url) {
   const size_t from = url.find("://");
@@ -288,6 +301,7 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
     if (status >= 400) net_log(("net: " + host_of(request.url) + ": HTTP " + std::to_string(status)).c_str());
   } else {
     reply.timed_out = result == CURLE_OPERATION_TIMEDOUT;
+    reply.code = network_code(result);
     // Shown to the player. libcurl's "Out of memory" is also what it says when OpenSSL cannot begin, and it blames the
     // certificates' file when they cannot be kept; the log has why.
     const bool unsure = result == CURLE_OUT_OF_MEMORY || result == CURLE_SSL_CACERT_BADFILE;

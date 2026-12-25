@@ -1181,11 +1181,7 @@ static void record_input(OtpvGame* g, int is_ka, int is_right) {
 
 // PlaySession.Hit: don and ka are separate lanes, so a press judges the front of its own colour's
 // lane whatever waits in the other; a press no note takes counts for a long note under it.
-static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
-  if (!g->has_chart) return;
-  g->struck_ka = is_ka;
-  drum_feedback(g, is_ka, is_right);
-  record_input(g, is_ka, is_right);
+static void judge_press(OtpvGame* g, int is_ka) {
   double good_ms, ok_ms, bad_ms;
   play_windows(g, &good_ms, &ok_ms, &bad_ms);
   const double now = judge_ms(g);
@@ -1236,6 +1232,14 @@ static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
     hit_long(g, n, is_ka);
     return;
   }
+}
+
+static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
+  if (!g->has_chart) return;
+  g->struck_ka = is_ka;
+  drum_feedback(g, is_ka, is_right);
+  record_input(g, is_ka, is_right);
+  judge_press(g, is_ka);
 }
 
 // Whether another long note of this kind is still being rolled.
@@ -1326,6 +1330,24 @@ static void play_advance(OtpvGame* g) {
     branch_apply_event(&g->branch, &g->chart);
   }
   advance_notes(g, now);
+}
+
+// PlayerLane.ReplayHit
+void strike_at(OtpvGame* g, double ms, int is_ka, int is_right) {
+  if (!g->has_chart) return;
+  const double song_ms = g->song_ms, late_ms = g->late_ms, age_ms = g->press_age_ms;
+  const int sounded = g->pad_sounded;  // that is a finger's
+  g->song_ms = ms;
+  g->late_ms = g->press_age_ms = 0.0;
+  g->pad_sounded = 0;
+  g->struck_ka = is_ka;
+  drum_feedback(g, is_ka, is_right);
+  play_advance(g);
+  judge_press(g, is_ka);
+  g->song_ms = song_ms;
+  g->late_ms = late_ms;
+  g->press_age_ms = age_ms;
+  g->pad_sounded = sounded;
 }
 
 // BranchLaneView.Select / ShowTime: BranchChange.anim runs 1.392 s from a change of the route shown.
