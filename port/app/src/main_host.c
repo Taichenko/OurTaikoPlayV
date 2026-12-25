@@ -40,6 +40,7 @@ static void save_frame(const OtpvGame* g, const char* path) {
 }
 
 static OtpvGame game;
+static OtpvSeat* const p1 = &game.seats[0];
 static const char* out_dir = ".";
 
 static void press(uint32_t button) {
@@ -106,7 +107,7 @@ static int practise(void) {
   shot("practice_play.png");
   press(OTPV_BTN_START);
   run(30);
-  if (!game.paused || !game.practice.reviewed || !game.good) return 0;
+  if (!game.paused || !game.practice.reviewed || !p1->good) return 0;
   shot("practice_review.png");
   for (int i = 0; i < 20; ++i) press(OTPV_BTN_DOWN);
   run(30);
@@ -129,18 +130,18 @@ static int practise(void) {
   run(45);
   if (!until(OTPV_SCREEN_PLAY) || !game.practice_mode || !game.paused || game.song_ms > left || game.song_ms < left - 5000) return 0;
   // By hand, on the touch drum: both thumbs, the right one after the left, in either layout.
-  game.auto_play = 0;
+  p1->auto_play = 0;
   press(OTPV_BTN_START);
   run(60 * 4);
   if (game.paused) return 0;
   if (!game_touch_drum(&game, 860, 980)) return 0;
   run(4);
-  if (!(game.flash_l_don > 0)) return 0;
+  if (!(p1->flash_l_don > 0)) return 0;
   shot("play_drum_hit.png");
   game.settings.drum_pad_sides = 1;
   if (!game_touch_drum(&game, 1300, 700)) return 0;
   run(4);
-  if (!(game.flash_r_ka > 0)) return 0;
+  if (!(p1->flash_r_ka > 0)) return 0;
   shot("play_drum_sides_hit.png");
   game.settings.drum_pad_sides = 0;
   return 1;
@@ -621,26 +622,26 @@ int main(int argc, char** argv) {
   shot("curtain_open.png");
   for (int i = 0; i < 1400; ++i) {
     game_update(&game, 1.0f / 60.0f, 0.0, 0, 0);
-    if (game.song_ms >= 20500.0 && game.gogo_active) break;
+    if (game.song_ms >= 20500.0 && p1->gogo_active) break;
   }
   {
     int pending = 0, vis = 0;
-    for (int i = 0; i < game.chart.note_count; ++i) {
-      const OtpvNote* n = &game.chart.notes[i];
+    for (int i = 0; i < p1->chart.note_count; ++i) {
+      const OtpvNote* n = &p1->chart.notes[i];
       if (n->state == 0) ++pending;
       double x = 618.0 + n->scroll * (n->time_ms - game.song_ms) * n->bpm / 240000.0 * 1440.0;
       if (n->state == 0 && x > -240 && x < 2160) ++vis;
     }
     printf("dbg play: song_ms=%.1f notes=%d pending=%d visible=%d gogo=%d combo=%d score=%d good=%d ok=%d bad=%d\n",
-           game.song_ms, game.chart.note_count, pending, vis, game.gogo_active,
-           game.combo, game.score, game.good, game.ok, game.bad);
+           game.song_ms, p1->chart.note_count, pending, vis, p1->gogo_active,
+           p1->combo, p1->score, p1->good, p1->ok, p1->bad);
   }
   snprintf(path, sizeof path, "%s/play.png", out_dir);
   save_frame(&game, path);
   static const struct { int sides, size; const char* name; } DRUMS[] = {
       {0, 50, "play_drum_50.png"}, {0, 150, "play_drum_150.png"}, {1, 50, "play_drum_sides_50.png"},
       {1, 100, "play_drum_sides.png"}, {1, 150, "play_drum_sides_150.png"}};
-  game.auto_play = 0;  // which has no drum
+  p1->auto_play = 0;  // which has no drum
   for (int i = 0; i < (int)(sizeof DRUMS / sizeof *DRUMS); ++i) {
     game.settings.drum_pad_sides = DRUMS[i].sides;
     game.settings.drum_pad_size = DRUMS[i].size;
@@ -648,7 +649,7 @@ int main(int argc, char** argv) {
   }
   game.settings.drum_pad_sides = 0;
   game.settings.drum_pad_size = 100;
-  game.auto_play = 1;
+  p1->auto_play = 1;
 
   // 4) Result screen (run to song end), grabbing Ending clip frames on the way
   {
@@ -702,17 +703,17 @@ int main(int argc, char** argv) {
     shot("result_skip.png");
     // A play by hand that failed with a new best: its bubble, its plate and its timing page.
     game = settled;
-    game.auto_play = 0;
+    p1->auto_play = 0;
     game.opt_speed = 20;
     game.opt_display = 1;
     game.res_clear = game.res_crown = 0;
     game.res_high_diff = 1234;
-    game.gauge = 2500;
+    p1->gauge = 2500;
     game.res_success_at = game.res_fuji_at = -1;
     game.res_page = 0;
     for (int i = 0; i < 200; ++i)
-      game.hit_offsets[i] = (float)((i * 37 % 61) + (i * 17 % 43) - 58);
-    game.hit_offset_count = 200;
+      p1->hit_offsets[i] = (float)((i * 37 % 61) + (i * 17 % 43) - 58);
+    p1->hit_offset_count = 200;
     result_seq_begin(&game.res_seq, 12, 0, 0, 1, 1);
     game.res_reveal_at = -1;
     for (int f = 0; f < 60 * 20 && !game.res_seq.message_done; ++f) press(0);
@@ -721,7 +722,7 @@ int main(int argc, char** argv) {
     press(OTPV_BTN_RIGHT);
     run(15);
     double sum = 0;
-    for (int i = 0; i < 200; ++i) sum += game.hit_offsets[i];
+    for (int i = 0; i < 200; ++i) sum += p1->hit_offsets[i];
     calibration_begin(&game.calibration, &game.played, 200, sum / 200);
     shot("result_timing.png");
     const int suggested = calibration_recommended(&game.calibration, CALIBRATE_JUDGE);
@@ -744,9 +745,9 @@ int main(int argc, char** argv) {
       game = settled;
       game.res_crown = crown;
       game.res_seq.full = 0;
-      game.good -= 20;
-      game.ok = crown == 1 ? 17 : 20;
-      game.bad = crown == 1 ? 3 : 0;
+      p1->good -= 20;
+      p1->ok = crown == 1 ? 17 : 20;
+      p1->bad = crown == 1 ? 3 : 0;
       press(OTPV_BTN_LEFT);
       run(15);
       snprintf(name, sizeof name, "result_%s.png", crown == 1 ? "clear" : "combo");
@@ -767,8 +768,8 @@ int main(int argc, char** argv) {
   } else fprintf(stderr, "Expected Result, got screen %d\n", game.screen);
 
   printf("songs=%d  final_screen=%d  score=%d  good=%d ok=%d bad=%d rolls=%d max_combo=%d\n",
-         game.song_count, (int)game.screen, game.score, game.good, game.ok, game.bad,
-         game.rolls, game.max_combo);
+         game.song_count, (int)game.screen, p1->score, p1->good, p1->ok, p1->bad,
+         p1->rolls, p1->max_combo);
 
   if (finished) {
     press(OTPV_BTN_CIRCLE);

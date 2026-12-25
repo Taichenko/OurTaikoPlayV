@@ -370,7 +370,7 @@ static void play(void) {
   begin();
   at(8);
   frame(OTPV_BTN_CROSS);  // 咚 in type G, as ○ is 咔
-  want("custom windows judge", g.ok + g.bad, 1);
+  want("custom windows judge", p1->ok + p1->bad, 1);
   finish_song(&g);
   want("such a play is no record", g.res_high_diff, 0);
 
@@ -379,13 +379,13 @@ static void play(void) {
   begin();
   at(-50);
   game_update(&g, 0.001f, 0, 0, OTPV_BTN_CROSS);
-  want("a press waits", g.good, 0);
+  want("a press waits", p1->good, 0);
   at(5);
-  want("and is judged as it comes out", g.good == 1 && fabs(g.last_offset_ms) < 5, 1);
+  want("and is judged as it comes out", p1->good == 1 && fabs(p1->last_offset_ms) < 5, 1);
   game_update(&g, 0.001f, 0, 0, OTPV_BTN_CROSS);
   frame(OTPV_BTN_START);
   want("the pause", g.paused, 1);
-  want("drops those that wait", g.press_count, 0);
+  want("drops those that wait", p1->press_count, 0);
 
   open_chart("", "1111,\n1111,", 0);
   g.settings.timing_display = TIMING_OK;
@@ -394,13 +394,13 @@ static void play(void) {
   begin();
   at(0);
   frame(OTPV_BTN_START);
-  want("a button does what it is bound to", g.good == 1 && !g.paused, 1);
-  want("a good hit's timing stays out", g.real_ms - g.timing_ms > 1e6, 1);
+  want("a button does what it is bound to", p1->good == 1 && !g.paused, 1);
+  want("a good hit's timing stays out", g.real_ms - p1->timing_ms > 1e6, 1);
   at(530);
   frame(OTPV_BTN_CROSS);
-  want("one no longer bound does nothing", g.ok, 0);
+  want("one no longer bound does nothing", p1->ok, 0);
   frame(OTPV_BTN_START);
-  want("an ok one's shows", g.ok == 1 && g.real_ms - g.timing_ms < 100, 1);
+  want("an ok one's shows", p1->ok == 1 && g.real_ms - p1->timing_ms < 100, 1);
   frame(OTPV_BTN_SELECT);
   want("the restart key", g.cover == 1 && g.cover_to == OTPV_SCREEN_PLAY, 1);
 
@@ -409,14 +409,14 @@ static void play(void) {
   begin();
   at(0);
   frame(OTPV_BTN_LS_LEFT | OTPV_BTN_RS_DOWN);
-  want("both sticks strike a big don", g.good == 1 && g.combo == 1, 1);
+  want("both sticks strike a big don", p1->good == 1 && p1->combo == 1, 1);
   at(500);
   frame(OTPV_BTN_RS_UP);
-  want("in type G no side of one is a ka", g.good, 1);
+  want("in type G no side of one is a ka", p1->good, 1);
   keyscheme_apply(&g.settings, SCHEME_E);
   at(1000);
   frame(OTPV_BTN_LS_LEFT | OTPV_BTN_RS_RIGHT);
-  want("in type E some are", g.good, 2);
+  want("in type E some are", p1->good, 2);
   frame(OTPV_BTN_START);
   want("paused", g.paused, 1);
   const int focus = g.pause.focus;
@@ -537,8 +537,8 @@ static void button_lines(const char* fonts) {
     Hint hints[HINTS_MAX];
     g.select_phase = 0;
     for (g.searching = 0; g.searching < 2; ++g.searching)
-      for (g.auto_play = 0; g.auto_play < 2; ++g.auto_play) strip = fmaxf(strip, hints_width(hints, hints_wheel(&g, hints)));
-    g.searching = g.auto_play = 0;
+      for (p1->auto_play = 0; p1->auto_play < 2; ++p1->auto_play) strip = fmaxf(strip, hints_width(hints, hints_wheel(&g, hints)));
+    g.searching = p1->auto_play = 0;
     strip = fmaxf(strip, hints_width(hints, hints_entry(&g, hints)));
     g.select_phase = 2;
     g.songs[g.sel_song].num_courses = 2;

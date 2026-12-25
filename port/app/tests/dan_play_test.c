@@ -11,6 +11,7 @@ extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
 
 static OtpvGame g;
+static OtpvSeat* const p1 = &g.seats[0];
 static const char* s_dir;
 static int s_draws, s_failures, s_saves, s_sounds[OTPV_ACT_SFX_DAN_POPUP + 1];
 static int s_saved[8][4];  // score, crown, 良, 可
@@ -71,8 +72,8 @@ static int s_ok_every, s_miss = -1, s_hits, s_dons;
 static void play_frame(void) {
   uint32_t press = 0;
   if (g.screen == OTPV_SCREEN_PLAY && g.song_running && !g.paused && g.dan->song != s_miss) {
-    for (int i = 0; i < g.chart.note_count && !press; ++i) {
-      const OtpvNote* n = &g.chart.notes[i];
+    for (int i = 0; i < p1->chart.note_count && !press; ++i) {
+      const OtpvNote* n = &p1->chart.notes[i];
       if (n->state) continue;
       const int late = s_ok_every && (i + 1) % s_ok_every == 0 ? 50 : 0;
       if (n->kind <= OTPV_NOTE_BIG_KA) {
@@ -183,7 +184,7 @@ static void pass(void) {
   run(700);
   shot("dan_title");
   CHECK(d->doors_ms > 0 && !d->doors_opened);
-  CHECK(g.song_ms < g.chart.notes[0].time_ms - 3000);
+  CHECK(g.song_ms < p1->chart.notes[0].time_ms - 3000);
   // the pause stops the doors with everything else
   frame(OTPV_BTN_START);
   const double doors = d->doors_ms;
@@ -198,28 +199,28 @@ static void pass(void) {
   s_ok_every = 0;
   for (int i = 0; i < 60 * 14; ++i) play_frame();
   shot("dan_play");
-  const int notes = g.chart.total_hittable;
+  const int notes = p1->chart.total_hittable;
   play_to(1);
   WANT(d->song, 1);
-  WANT(g.good, notes);
-  WANT(g.combo, notes);  // it goes on
-  WANT(own_combo(&g), 0);
+  WANT(p1->good, notes);
+  WANT(p1->combo, notes);  // it goes on
+  WANT(own_combo(p1), 0);
   WANT(d->carry.good, notes);
   WANT(d->results[0].counts[0], notes);
   WANT(d->results[0].crown, 3);
-  CHECK(g.gauge > 0 && g.gauge < 10000);
-  const double gauge = g.gauge;
+  CHECK(p1->gauge > 0 && p1->gauge < 10000);
+  const double gauge = p1->gauge;
   play_frame();
   run(1000);
-  WANT(g.gauge, gauge);
+  WANT(p1->gauge, gauge);
   shot("dan_second");
   s_ok_every = 5;
   play_to(2);
   WANT(d->song, 2);
-  CHECK(g.ok > 0 && g.bad == 0);
+  CHECK(p1->ok > 0 && p1->bad == 0);
   WANT(d->results[1].crown, 2);
-  WANT(d->results[1].counts[1], g.ok);
-  WANT(d->results[0].score + d->results[1].score, g.score);
+  WANT(d->results[1].counts[1], p1->ok);
+  WANT(d->results[0].score + d->results[1].score, p1->score);
   run(500);
   shot("dan_third");
   s_ok_every = 0;
@@ -228,8 +229,8 @@ static void pass(void) {
   play_to(-1);
   CHECK(g.ending_active);
   WANT(d->result_count, 3);
-  WANT(g.gauge, 10000);
-  WANT(g.good + g.ok, d->progress.total_notes);
+  WANT(p1->gauge, 10000);
+  WANT(p1->good + p1->ok, d->progress.total_notes);
   CHECK(!d->failed_out);
   WANT(d->verdict, dan_verdict(&d->progress));
   CHECK(d->verdict > 0);
@@ -341,24 +342,24 @@ static void again(void) {
   frame(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 120 && g.screen == OTPV_SCREEN_PLAY; ++i) frame(0);
   CHECK(g.screen == OTPV_SCREEN_DAN_LOADING && d->load_over_play);
-  g.auto_play = 1;
+  p1->auto_play = 1;
   WANT(d->song, 1);  // still shown while the cover closes
   run(150);
   shot("dan_restart");
   for (int i = 0; i < 1200 && g.screen != OTPV_SCREEN_PLAY; ++i) frame(0);
   WANT(d->song, 0);
-  WANT(g.score, 0);
-  WANT(g.gauge, 0);
-  WANT(g.combo, 0);
+  WANT(p1->score, 0);
+  WANT(p1->gauge, 0);
+  WANT(p1->combo, 0);
   for (int i = 0; i < 60 && dan_covered(&g); ++i) frame(0);
   frame(0);
   s_saves = 0;
-  CHECK(g.auto_play && g.auto_used && !game_touch_drum(&g, 860, 980));
+  CHECK(p1->auto_play && p1->auto_used && !game_touch_drum(&g, 860, 980));
   if (s_draws) {
     CHECK(!draws_drum());
-    g.auto_play = 0;
+    p1->auto_play = 0;
     CHECK(draws_drum());
-    g.auto_play = 1;
+    p1->auto_play = 1;
   }
   play_to(-1);
   WANT(d->verdict, 6);

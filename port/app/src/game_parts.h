@@ -19,12 +19,12 @@ void open_library(OtpvGame* g);                   // afterwards, on the game's o
 #define ENTRY_AHEAD_PARTS 5
 void draw_entry_ahead(const OtpvGame* g, int part);
 void start_song(OtpvGame* g);
-void set_rules(OtpvGame* g);                      // of g->chart
+void set_rules(OtpvSeat* seat);                   // of its chart
 int score_rank_from_kiwami(int score, int kiwami);
 // SongLoadingScene.MeasureOffset: 1 while a song of this music has to be measured before it is played; × gives it up.
 int wait_for_measure(OtpvGame* g, const char* path, uint32_t pressed);
 int preload_play(OtpvGame* g);                    // one thing for the play screen; 0 when all is in
-void preload_for_chart(const OtpvGame* g);
+void preload_for_chart(const OtpvGame* g, const OtpvSeat* seat);
 void render_play(const OtpvGame* g);
 void player_tag(const OtpvGame* g, float x, float y, float alpha);
 const char* visible_subtitle(const char* s);
@@ -37,9 +37,9 @@ void option_input(OtpvGame* g, uint32_t pressed);
 void option_tap(OtpvGame* g, int x, int y);
 void draw_option_panel(const OtpvGame* g);
 // Where the song is for what a player's presses decide.
-double play_now_ms(const OtpvGame* g);
+double play_now_ms(const OtpvGame* g, const OtpvSeat* seat);
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
-OnlinePlay make_play(const OtpvGame* g, int crown);
+OnlinePlay make_play(const OtpvGame* g, const OtpvSeat* seat, int crown);
 void free_play(OnlinePlay* play);
 
 // ---- title.c ----

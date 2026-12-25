@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
   want("begun: sought while it stands", s_seeks == 1 && g.paused && s_resumes == 0, 1);
   want("two real seconds before", s_seek_ms, 1000);
   want("at half speed", s_seek_tenths, 5);
-  want("what lies before is skipped", g.chart.notes[3].skipped && !g.chart.notes[4].skipped, 1);
+  want("what lies before is skipped", p1->chart.notes[3].skipped && !p1->chart.notes[4].skipped, 1);
   frames(20);
   want("it plays", !g.paused && s_resumes == 1, 1);
   {
@@ -99,13 +99,13 @@ int main(int argc, char** argv) {
     want("a second of it is half a chart second", fabs(g.song_ms - at - 500) < 0.01, 1);
   }
   run_until(3990);
-  want("AUTO struck the measure alone", g.good, 4);
-  want("whose times show", g.chart.notes[5].timed && g.chart.notes[5].offset_ms == 0, 1);
+  want("AUTO struck the measure alone", p1->good, 4);
+  want("whose times show", p1->chart.notes[5].timed && p1->chart.notes[5].offset_ms == 0, 1);
   press(OTPV_BTN_START);
   want("the pause key stops it", g.paused && g.pause.open, 1);
   want("the review is kept", g.practice.review[5].timed && !g.practice.review[1].timed && !g.practice.review[1].missed, 1);
-  want("the counts stay", g.good, 4);
-  want("the notes are fresh", g.chart.notes[12].state == 0 && g.chart.notes[4].skipped, 1);
+  want("the counts stay", p1->good, 4);
+  want("the notes are fresh", p1->chart.notes[12].state == 0 && p1->chart.notes[4].skipped, 1);
   want("in the second measure", g.practice.at.measure, 1);
   frames(20);
   // From inside the roll: only the rest of it is struck.
@@ -116,11 +116,11 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 5; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_START);
   frames(30);
-  want("the counts begin anew", g.good, 0);
+  want("the counts begin anew", p1->good, 0);
   run_until(4980);
-  want("not struck before practice begins", g.rolls, 0);
+  want("not struck before practice begins", p1->rolls, 0);
   run_until(5900);
-  want("half a second of roll at 30 a second", g.rolls, 16);
+  want("half a second of roll at 30 a second", p1->rolls, 16);
   run_until(1e9);
   want("the song's end reopens the menu", g.screen == OTPV_SCREEN_PLAY && g.paused && g.pause.open, 1);
   want("at the first measure", g.practice.at.target, 0);
@@ -131,7 +131,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE);
   want("restart: the menu stays, back on the measure",
        g.pause.open && !g.pause.closing && g.pause.focus == PAUSE_MEASURE && s_don == 1, 1);
-  want("nothing seen", g.practice.furthest == 0 && g.rolls == 0 && !g.practice.review, 1);
+  want("nothing seen", g.practice.furthest == 0 && p1->rolls == 0 && !g.practice.review, 1);
 
   // A player's presses: windows, offsets and their review at half speed.
   open_practice("", "1111,\n1111,", 0);
@@ -147,12 +147,12 @@ int main(int argc, char** argv) {
   frames(20);
   run_until(-20);
   g.song_ms = 10 + 12;
-  handle_drum_hit(&g, 0, 0);
-  want("12 ms late at half speed: good", g.good, 1);
-  want("chart time, the judge offset taken off", fabs(g.chart.notes[0].offset_ms - 12) < 1e-3, 1);
+  handle_drum_hit(&g, p1, 0, 0);
+  want("12 ms late at half speed: good", p1->good, 1);
+  want("chart time, the judge offset taken off", fabs(p1->chart.notes[0].offset_ms - 12) < 1e-3, 1);
   g.song_ms = 500 + 10 + 20;
-  handle_drum_hit(&g, 0, 0);
-  want("20 ms late is 40 of the player's: ok", g.ok, 1);
+  handle_drum_hit(&g, p1, 0, 0);
+  want("20 ms late is 40 of the player's: ok", p1->ok, 1);
   run_until(1400);
   press(OTPV_BTN_START);
   want("missed ones are marked", g.practice.review[2].missed, 1);
@@ -166,10 +166,10 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE);
   want("adjusting", g.pause.adjusting, 1);
   press(OTPV_BTN_R);
-  want("inverse turns the colours", g.chart.notes[0].kind, OTPV_NOTE_KA);
+  want("inverse turns the colours", p1->chart.notes[0].kind, OTPV_NOTE_KA);
   want("the cursor stays", g.practice.at.target, 2000);
   press(OTPV_BTN_START);
-  want("the pause key puts it back", g.chart.notes[0].kind == OTPV_NOTE_DON && !g.opt_inverse && !g.pause.adjusting, 1);
+  want("the pause key puts it back", p1->chart.notes[0].kind == OTPV_NOTE_DON && !g.opt_inverse && !g.pause.adjusting, 1);
   want("and starts nothing", g.pause.closing, 0);
   focus_row(PAUSE_OPT_RANDOM);
   press(OTPV_BTN_RIGHT);
@@ -177,10 +177,10 @@ int main(int argc, char** argv) {
   want("shuffled", g.opt_random, 2);
   {
     int before[8], same = 1;
-    for (int i = 0; i < 8; ++i) before[i] = g.chart.notes[i].kind;
+    for (int i = 0; i < 8; ++i) before[i] = p1->chart.notes[i].kind;
     focus_row(PAUSE_OPT_SPEED);
     press(OTPV_BTN_RIGHT);
-    for (int i = 0; i < 8; ++i) same &= before[i] == g.chart.notes[i].kind;
+    for (int i = 0; i < 8; ++i) same &= before[i] == p1->chart.notes[i].kind;
     want("another option keeps the shuffle", same, 1);
   }
   focus_row(PAUSE_MODE);
@@ -224,11 +224,11 @@ int main(int argc, char** argv) {
   focus_row(PAUSE_ROUTE);
   press(OTPV_BTN_RIGHT);
   want("expert", g.practice.route, OTPV_ROUTE_EXPERT);
-  want("shown at once", branch_active(&g.chart, 0, OTPV_ROUTE_EXPERT), 1);
+  want("shown at once", branch_active(&p1->chart, 0, OTPV_ROUTE_EXPERT), 1);
   press(OTPV_BTN_START);
   frames(40);
   run_until(1e9);
-  want("AUTO, all good, stayed on it: 4 + 4 + 4", g.good, 12);
+  want("AUTO, all good, stayed on it: 4 + 4 + 4", p1->good, 12);
   want("the route is kept", g.practice.route, OTPV_ROUTE_EXPERT);
   frames(20);
 

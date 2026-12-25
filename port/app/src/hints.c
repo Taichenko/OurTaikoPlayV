@@ -31,7 +31,7 @@ int hints_entry(const OtpvGame* g, Hint out[HINTS_MAX]) {
 
 static int add_auto(const OtpvGame* g, Hint* out, int n) {
   static const char* const STATES[] = {N_("自动：关"), N_("自动：开")};
-  n = add(out, n, HINT_SELECT, HINT_NONE, tr(STATES[!!g->auto_play]));
+  n = add(out, n, HINT_SELECT, HINT_NONE, tr(STATES[!!g->seats[0].auto_play]));
   among(&out[n - 1], STATES, 2);
   return n;
 }

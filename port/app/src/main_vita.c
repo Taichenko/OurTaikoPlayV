@@ -199,7 +199,7 @@ static void read_touch(int ours, uint64_t now_us) {
   TouchSample samples[TOUCH_TAKEN];
   int sounded;
   const int count = touch_take(samples, now_us, &sounded);
-  g_game.pad_sounded = ours ? sounded : 0;
+  g_game.seats[0].pad_sounded = ours ? sounded : 0;
   touch_panel_read(&panel, &g_game, samples, count, ours);
 }
 
@@ -353,7 +353,7 @@ int main(void) {
       // Until the music has begun half of the silence before it is there to meet it.
       const double pace = 1000.0 * g_game.song_rate;
       const double at = g_game.song_ms / pace + game_audio_offset_ms(&g_game) / 1000.0;
-      const double silence = g_game.chart.offset_ms / pace - at;
+      const double silence = g_game.seats[0].chart.offset_ms / pace - at;
       song_clock_start(&clock, (double)told_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
       clock_runs = 1;
     }

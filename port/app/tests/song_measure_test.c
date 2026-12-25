@@ -193,7 +193,7 @@ int main(int argc, char** argv) {
   g.played = g.settings;
   g.measured_offset_ms = found;
   want("offset A is on top", game_audio_offset_ms(&g), 5 + found, 1e-4);
-  OnlinePlay play = make_play(&g, 0);
+  OnlinePlay play = make_play(&g, &g.seats[0], 0);
   want("the record has all of them", play.audio_offset_ms, rint(5 + (double)found) + 2, 0);
   free_play(&play);
   TimingCalibration c;

@@ -15,6 +15,7 @@ static void keep_submitted(const OtpvSongEntry* song, const OnlinePlay* play) {
 #include "../src/game.c"
 
 static OtpvGame g;
+static OtpvSeat* const p1 = &g.seats[0];
 static int s_fail = 0;
 static const char* s_dir;
 
@@ -49,6 +50,6 @@ static void open_chart(const char* headers, const char* body, int automatic) {
   game_fini(&g);
   game_init(&g, s_dir, NULL, NULL, cb);
   g.sel_song = g.sel_course = 0;
-  g.auto_play = automatic;
+  p1->auto_play = automatic;
   begin();
 }
