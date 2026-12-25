@@ -38,6 +38,10 @@ void option_tap(OtpvGame* g, int x, int y);
 void draw_option_panel(const OtpvGame* g);
 // Where the song is for what a player's presses decide.
 double play_now_ms(const OtpvGame* g);
+// A press of a recorded play (replay.h), judged at `ms` of the chart, whatever time the frame is at, and not recorded
+// again. The caller hands over all that are due before the frame's own time is played, in the record's order. There
+// may be no judge offset, as the record has it taken off already, and no AUTO.
+void strike_at(OtpvGame* g, double ms, int is_ka, int is_right);
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
 OnlinePlay make_play(const OtpvGame* g, int crown);
 void free_play(OnlinePlay* play);
