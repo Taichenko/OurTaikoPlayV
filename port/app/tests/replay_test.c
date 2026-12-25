@@ -2,6 +2,18 @@
 //   (objects of the game) replay_test <empty folder>
 // The refused records are those of upstream's Tests/Finished/EditMode/ReplayTests.cs, and more. The charts and the
 // plays are made here.
+// What the stage and the Don would have shown.
+static int s_shown;
+static void show_judged(int missed, double bpm) { (void)missed; (void)bpm; ++s_shown; }
+static void show_renda(void) { ++s_shown; }
+static void show_react(int id) { (void)id; ++s_shown; }
+static void show_balloon(double at, int hits, int total, int popped) { (void)at; (void)hits; (void)total; (void)popped; ++s_shown; }
+static void show_kusu(double at, int result) { (void)at; (void)result; ++s_shown; }
+#define stage_judged show_judged
+#define stage_renda_hit show_renda
+#define don3d_react show_react
+#define don3d_balloon_hit show_balloon
+#define don3d_kusu_hit show_kusu
 #include "play_test.h"
 
 #include "../src/replay.h"
@@ -294,12 +306,12 @@ static void play_again(const Case* c, const Replay* r, double frame, int way, En
   int ka, right, turn = 0;
   const double late = way == BEHIND ? 340 : 0;
   for (double now = -1500; now < seat->chart.duration_ms + 1500 + late + frame; now += frame, ++turn) {
-    s_drums = s_acts = 0;
+    s_drums = s_acts = s_shown = 0;
     const int silent = way == SILENT || (way == BEHIND && turn % 5 < 2);
     while (replay_take(&feed, now - late, &at, &ka, &right)) strike_at(&g, seat, at, ka, right, silent);
     if (way >= SILENT) advance_to(&g, seat, now - late, silent);
-    if (silent && s_acts) {
-      printf("FAIL %s: heard in silence\n", c->name);
+    if (silent && (s_acts || s_shown)) {
+      printf("FAIL %s: heard or seen in silence\n", c->name);
       s_fail = 1;
     }
     if (way == SILENT && (seat->judge_timer > 0 || seat->ring_timer > 0 || seat->hit_timer > 0 || seat->score_pop_timer > 0 || seat->combo_pop > 0 ||
