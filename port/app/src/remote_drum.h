@@ -44,8 +44,8 @@ int remote_inputs_whole(const RemoteInputs* in);  // their play is over and all 
 //
 // A frame of theirs, with the seat's own functions of game_parts.h:
 //   remote_playout_frame(&p, song_ms);
-//   while (remote_playout_take(&p, &at_ms, &is_ka, &is_right)) strike_at(seat, at_ms, is_ka, is_right);
-//   if (p.advances) judge the seat's windows, tails and branches up to p.advance_ms
+//   while (remote_playout_take(&p, &at_ms, &is_ka, &is_right)) strike_at(g, seat, at_ms, is_ka, is_right, p.silent);
+//   if (p.advances) advance_to(g, seat, p.advance_ms, p.restored);
 //   if (p.restored) show how the seat stands, at once
 // While p.silent a strike has no sound and no effect.
 typedef struct {

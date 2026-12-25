@@ -2954,14 +2954,14 @@ B4 的 R2。只有逻辑：没有入口、画面和网络连接，还没有人�
 remote_timing_follow(&t, &p, now);
 /* 判定自己的座位 */
 remote_playout_frame(&p, song_ms);
-while (remote_playout_take(&p, &at_ms, &is_ka, &is_right)) strike_at(partner, at_ms, is_ka, is_right);
-if (p.advances) /* 把对方座位判定到 p.advance_ms */;
+while (remote_playout_take(&p, &at_ms, &is_ka, &is_right)) strike_at(g, partner, at_ms, is_ka, is_right, p.silent);
+if (p.advances) advance_to(g, partner, p.advance_ms, p.restored);
 if (p.restored) /* 直接显示现在的分数、连击、魂槽，不放动画 */;
 remote_own_report(&t.own, inputs, input_count, progress_ms, now);
 ```
 
-4. `p.silent` 为 1 时，这一下不出声也不放动画。`strike_at` 现在一定会放，要加一个开关。
-5. 「把座位判定到某一刻」现在只有 `game.c` 里的静态函数 `play_advance`，要给出一个入口。对方座位的判定校准必须是 0。
+4. `p.silent` 为 1 时，这一下不出声也不放动画。
+5. 对方的座位要设 `recorded`（第四十八轮），判定校准因此是 0。`remote_playout_test` 就是这样打第二个座位的。
 6. `progress_ms` 是「到此为止的敲击都已给出」，从音乐开头算，扣掉判定校准：以后的敲击不会早于它。
 
 ### 与上游不同
