@@ -50,9 +50,12 @@ int curtain_load(const char* title, const char* subtitle, int wait) {
   static int step;
   const int pictures = (int)(sizeof PICTURES / sizeof *PICTURES);
   if (step == 0) curtain_status("", 0);
-  if (step < pictures && !wait && !skin_want(PICTURES[step])) return 1;
-  if (step < pictures) skin_get(PICTURES[step]);
-  else {
+  if (step < pictures && !wait && !skin_want(PICTURES[step])) return -1;
+  if (step < pictures) {
+    const int patient = skin_patient(0);
+    skin_get(PICTURES[step]);
+    skin_patient(patient);
+  } else {
     line_set(&g_title, title, 0);
     line_set(&g_subtitle, subtitle, 0);
     step = 0;

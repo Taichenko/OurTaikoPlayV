@@ -14,7 +14,9 @@ void expect_screen(OtpvScreen to);
 void switch_scene(OtpvGame* g, OtpvScreen to);  // under the cover
 void read_library(OtpvGame* g);                   // the device's songs, on any thread while nothing uses them
 void open_library(OtpvGame* g);                   // afterwards, on the game's own
-void draw_entry_ahead(const OtpvGame* g);         // asks for the characters Entry will show, under what is drawn next
+// Asks for the pictures and characters Entry will show, a part (from 0) at a time, under what is drawn next.
+#define ENTRY_AHEAD_PARTS 5
+void draw_entry_ahead(const OtpvGame* g, int part);
 void start_song(OtpvGame* g);
 void set_rules(OtpvGame* g);                      // of g->chart
 int score_rank_from_kiwami(int score, int kiwami);

@@ -1,6 +1,7 @@
 // Practice (PracticeMode.cs, PlaySession.PracticeAt), the pause menu's focus, values and touches, and
 // Entry's corner (EntryAbout.cs).
 //   practice_test <empty folder>
+#include "pictures.h"
 #include "play_test.h"
 
 static int s_seeks, s_resumes, s_ka, s_don;
@@ -63,6 +64,7 @@ static void progress(void) {
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
+  pictures_at_once();  // its frames wait for no thread
   progress();
 
   // Four measures of 2 s: a don each beat, then a roll through the third.

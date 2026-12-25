@@ -13,6 +13,7 @@
 #include "tja.hpp"
 #include "asset_io.h"
 #include "charset.h"
+#include "work.h"
 
 #ifdef __vita__
 #include <psp2/io/dirent.h>
@@ -740,6 +741,7 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
 }
 
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out) {
+  const struct Work { int was = work_on(WORK_CHART); ~Work() { work_on(was); } } work;
   if (!entry || !out || course_slot < 0 || course_slot >= entry->num_courses) return 0;
   std::string text;
   if (entry->builtin_idx >= 0 && entry->builtin_idx < NUM_BUILTINS) {
@@ -949,6 +951,7 @@ void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
 
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
                         int score, int crown, int rank, const int counts[4]) {
+  const struct Work { int was = work_on(WORK_FILES); ~Work() { work_on(was); } } work;
   if (!entry || course_slot < 0 || course_slot >= entry->num_courses) return;
   OtpvCourseInfo& ci = entry->courses[course_slot];
   // ScoreStore: the counts are the best score's own.

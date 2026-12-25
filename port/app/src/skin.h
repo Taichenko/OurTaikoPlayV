@@ -28,15 +28,21 @@ int skin_want(const char* rel);
 // The next screen is `screen`: what it begins with (pack_pictures.py's lists) is decoded on the threads from
 // now on. NULL: it has begun.
 void skin_expect(const char* screen);
-// Of what skin_expect asked for, makes a texture of one that is decoded: 0 once none is left. Call it every
-// frame while there is time before the screen begins.
+// Of what skin_expect asked for, takes in what the threads have made textures of, and makes some itself where they had no
+// room, for 10 ms or so: 0 once none is left, 1 while the threads have some, 2 when it could go on. Call it every frame while there is time before the screen begins.
 int skin_settle(void);
 // This one is about to be shown too: it is decoded after those, and forgotten when another screen is next.
 void skin_expect_too(const char* rel);
+// Where nothing moves, the game's thread decodes one of what no thread has come to yet: the last, and a small one. 0: none.
+int skin_help(void);
 // Whether skin_get would neither read nor wait.
 int skin_ready(const char* rel);
 void skin_frame(void);  // once a frame
-int skin_unexpected(const char** last);  // how many pictures skin_get has decoded since the last call, and one of them
+// From then on, with the threads, skin_get never reads: it asks for a picture that is not there yet and returns NULL, and
+// the picture comes some frames later rather than all the frames.
+int skin_patient(int on);  // returns what it was
+int skin_missing(void);  // how many times that was since it was last asked: once none in a frame, the screen is whole
+int skin_unexpected(const char** last);  // how many pictures no list had since the last call, and one of them
 
 // Frees every cached picture whose path starts with `prefix` (memory optimisation when leaving
 // a screen: e.g. the 3 MB song-select backdrop).

@@ -20,7 +20,7 @@ int pictures_are_at_once(void);
 uint32_t* pictures_decode(const void* data, int size, int* w, int* h);
 int pictures_is_webp(const void* data, int size);
 // A chart's own WebP, averaged down as gfx_picture_load does; NULL for anything else.
-GfxTexture* pictures_webp(const char* path);
+uint32_t* pictures_webp(const char* path, int* w, int* h);
 // Runs `job` on that thread, before the pictures that wait.
 void pictures_run(void (*job)(void*), void* arg);
 // Lets go of the pictures, which are read again when they are asked for.

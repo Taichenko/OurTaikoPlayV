@@ -53,6 +53,7 @@ arguments() {
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
     dan_play_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
+    loads_test) echo "$dir $assets/stage" ;;
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     title_test) echo "$dir $assets/skin $assets/fonts" ;;

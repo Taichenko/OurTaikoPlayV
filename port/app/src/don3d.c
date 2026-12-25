@@ -13,6 +13,7 @@
 #include "don_poses.h"
 #include "gfx.h"
 #include "skin.h"
+#include "work.h"
 
 // The console's CPU takes several ms of a frame's 16 for the model unless four vertices are done at a time.
 // The plain C it stands for is what the host runs; port/app/tests/don_test.c built with -DDON_NEON=1 has the other.
@@ -486,8 +487,11 @@ static unsigned char* read_all(const char* path, size_t* out_len) {
     fclose(f);
     return NULL;
   }
+  const int was = work_on(WORK_FILES);
   const size_t got = fread(d, 1, (size_t)n, f);
   fclose(f);
+  work_did(WORK_FILES, got);
+  work_on(was);
   if (got != (size_t)n) {
     free(d);
     return NULL;
@@ -549,9 +553,12 @@ static int make_sets(void) {
 #endif
 
 // The sheets' pixels, from don3d_read to the textures.
-static struct { uint32_t* px; int w, h, opaque; } s_sheets[3][3];
+static struct { uint32_t* px; GfxTexture* tex; int w, h, opaque; } s_sheets[3][3];  // `tex`: there was room for it already
 static void drop_sheets(void) {
-  for (int i = 0; i < 9; ++i) free(s_sheets[i / 3][i % 3].px);
+  for (int i = 0; i < 9; ++i) {
+    free(s_sheets[i / 3][i % 3].px);
+    gfx_texture_free(s_sheets[i / 3][i % 3].tex);
+  }
   memset(s_sheets, 0, sizeof s_sheets);
 }
 
@@ -631,6 +638,11 @@ static int read_files(void) {
       uint32_t all = 0xFFFFFFFFu;
       for (int k = 0; k < s_sheets[t][i].w * s_sheets[t][i].h; ++k) all &= s_sheets[t][i].px[k];
       s_sheets[t][i].opaque = all >> 24 == 255;
+      s_sheets[t][i].tex = gfx_texture_ahead(s_sheets[t][i].px, s_sheets[t][i].w, s_sheets[t][i].h);
+      if (s_sheets[t][i].tex) {
+        free(s_sheets[t][i].px);
+        s_sheets[t][i].px = NULL;
+      }
     }
   }
   printf("don3d: read %d joints, %d motions, %d prims, %d vertices (bin %u KB)\n", g_joints,
@@ -645,8 +657,12 @@ void don3d_read(void) {
 static int make_textures(void) {
   g_loaded = -1;
   for (int i = 0; i < 9; ++i) {
-    if (!(g_tex[i / 3][i % 3] = gfx_texture_create(s_sheets[i / 3][i % 3].px, s_sheets[i / 3][i % 3].w, s_sheets[i / 3][i % 3].h))) break;
-    if (s_sheets[i / 3][i % 3].opaque) gfx_texture_opaque(g_tex[i / 3][i % 3]);
+    GfxTexture** const to = &g_tex[i / 3][i % 3];
+    *to = s_sheets[i / 3][i % 3].tex;
+    s_sheets[i / 3][i % 3].tex = NULL;
+    if (!*to) *to = gfx_texture_create(s_sheets[i / 3][i % 3].px, s_sheets[i / 3][i % 3].w, s_sheets[i / 3][i % 3].h);
+    if (!*to) break;
+    if (s_sheets[i / 3][i % 3].opaque) gfx_texture_opaque(*to);
   }
   drop_sheets();
   if (!g_tex[2][2]) return 0;

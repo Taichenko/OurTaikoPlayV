@@ -13,6 +13,8 @@
 #include <time.h>
 #include <vita2d.h>
 
+#include "work.h"
+
 static FILE* g_script;
 static char g_dir[128], g_shot[64];
 static char g_act[16], g_args[200];
@@ -168,6 +170,13 @@ void bench_slow(int screen, int phase, int update_us, int don_us, int render_us)
     sceClibPrintf("OTPV_SLOW screen=%d phase=%d update_us=%d don_us=%d render_us=%d glyphs=%d/%d pictures=%d/%d textures=%d/%d\n",
                   screen, phase, update_us, don_us, render_us, g_spent[0].n, g_spent[0].us, g_spent[1].n, g_spent[1].us,
                   g_spent[2].n, g_spent[2].us);
+  // What does not depend on whose CPU it is, or on how often it has run this before.
+  size_t bytes = 0;
+  for (int i = 0; i < WORK_KINDS; ++i) bytes += work_bytes(i);
+  if (bytes > 65536 || update_us + don_us + render_us > 5000)
+    sceClibPrintf("OTPV_WORK screen=%d us=%d/%d/%d files=%d/%u decode=%d/%u textures=%d/%u glyphs=%d/%u | %s\n", screen, update_us, don_us, render_us,
+                  work_count(WORK_FILES), (unsigned)work_bytes(WORK_FILES), work_count(WORK_DECODE), (unsigned)work_bytes(WORK_DECODE),
+                  work_count(WORK_TEXTURES), (unsigned)work_bytes(WORK_TEXTURES), work_count(WORK_GLYPHS), (unsigned)work_bytes(WORK_GLYPHS), work_told());
   memset(g_spent, 0, sizeof g_spent);
 }
 

@@ -7,6 +7,7 @@
 #include "log_vita.h"
 #include "pictures.h"
 #include "threads_vita.h"
+#include "work.h"
 
 #include <arm_neon.h>
 #include <math.h>
@@ -23,6 +24,8 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
+#include FT_TRUETYPE_TABLES_H
+#include FT_TRUETYPE_TAGS_H
 
 // Internal libvita2d GXP shaders and program slots (verified via arm-vita-eabi-nm).
 extern const SceGxmProgram color_v_gxp_start;
@@ -163,6 +166,7 @@ static int display_init(void) {
 
 static int glass_targets(void);
 static void heap_init(void);
+static pthread_mutex_t g_heap_lock, g_font_lock;
 static int ring_init(void);
 
 static int free_cdram_kb(void) {
@@ -172,6 +176,8 @@ static int free_cdram_kb(void) {
 }
 
 void gfx_vita_init(void) {
+  sync_make(&g_heap_lock, NULL);
+  sync_make(&g_font_lock, NULL);
   const int before = free_cdram_kb();
   vita2d_init();
   const int begun = free_cdram_kb();
@@ -601,16 +607,23 @@ typedef struct Freed {
 } Freed;
 static Freed* g_freed;
 static int g_drawing;
+static pthread_mutex_t g_heap_lock = PTHREAD_MUTEX_INITIALIZER;  // over gpu_heap: the helpers take from it as well
 static SceUID g_block_uids[16];
 static int g_block_count, g_refused;
+static uint32_t g_short;  // what a helper found no room for
 
 static int heap_block(SceKernelMemBlockType type, uint32_t size) {
   void* base = NULL;
   if (g_block_count == (int)(sizeof g_block_uids / sizeof *g_block_uids)) return 0;
+  const int was = work_on(WORK_WAIT);
   const SceUID uid = sceKernelAllocMemBlock("otpv_textures", type, size, NULL);
+  work_on(was);
   if (uid < 0) return 0;
   if (sceKernelGetMemBlockBase(uid, &base) >= 0 && sceGxmMapMemory(base, size, SCE_GXM_MEMORY_ATTRIB_READ) >= 0) {
-    if (gpu_heap_add(base, size)) {
+    pthread_mutex_lock(&g_heap_lock);
+    const int added = gpu_heap_add(base, size);
+    pthread_mutex_unlock(&g_heap_lock);
+    if (added) {
       g_block_uids[g_block_count++] = uid;
       return 1;
     }
@@ -632,6 +645,8 @@ static void heap_init(void) {
 
 static void free_older_than(unsigned age) {
   int gave = 0;
+  if (!g_freed) return;
+  pthread_mutex_lock(&g_heap_lock);
   for (Freed** at = &g_freed; *at;) {
     Freed* f = *at;
     if (g_frame - f->frame < age) { at = &f->next; continue; }
@@ -645,6 +660,7 @@ static void free_older_than(unsigned age) {
     sceGxmUnmapMemory(base);
     sceKernelFreeMemBlock(g_block_uids[--g_block_count]);
   }
+  pthread_mutex_unlock(&g_heap_lock);
 }
 
 static void free_later(GpuPiece* mem) {
@@ -659,27 +675,63 @@ static void free_later(GpuPiece* mem) {
 // Frees all of it at once, waiting for the GPU; what the frame being drawn uses has to stay.
 static int free_now(void) {
   if (!g_freed) return 0;
+  const int was = work_on(WORK_WAIT);
   vita2d_wait_rendering_done();
+  work_on(WORK_FREE);
   free_older_than(g_drawing ? 1 : 0);
+  work_on(was);
   return 1;
 }
 
+// Of what is free, `spare` bytes stay.
+static GpuPiece* heap_piece(uint32_t size, uint32_t spare) {
+  pthread_mutex_lock(&g_heap_lock);
+  GpuPiece* p = gpu_heap_size() - gpu_heap_used() >= size + spare ? gpu_heap_take(size) : NULL;
+  pthread_mutex_unlock(&g_heap_lock);
+  return p;
+}
+
+// For a helper. Blocks are the game's thread's to add, which it does with the next frame: copying a large picture
+// itself would take it longer than the whole frame.
+#define AHEAD_SPARE (5u << 20)  // another sheet of characters, a song's cover
+#define AHEAD_WAIT_MS 60
+#define AHEAD_BLOCKS 4  // what the play screen takes in any case; the system and the network need the rest
+static GpuPiece* heap_piece_ahead(uint32_t size) {
+  for (int ms = 0;; ms += 4) {
+    GpuPiece* p = heap_piece(size, AHEAD_SPARE);
+    if (p || ms >= AHEAD_WAIT_MS || size > MORE_BYTES || (g_block_count >= AHEAD_BLOCKS && !g_freed)) return p;
+    __atomic_store_n(&g_short, size, __ATOMIC_RELAXED);
+    sceKernelDelayThread(4000);
+  }
+}
+
+static void heap_widen(void) {  // once what was given back is not enough
+  const uint32_t size = g_freed ? 0 : __atomic_exchange_n(&g_short, 0, __ATOMIC_RELAXED);
+  if (!size) return;
+  pthread_mutex_lock(&g_heap_lock);
+  const int room = gpu_heap_largest() >= size && gpu_heap_size() - gpu_heap_used() >= size + AHEAD_SPARE;
+  pthread_mutex_unlock(&g_heap_lock);
+  if (!room && g_block_count < AHEAD_BLOCKS) heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, MORE_BYTES);
+}
+
 static GpuPiece* heap_take(uint32_t size) {
-  GpuPiece* p = gpu_heap_take(size);
+  GpuPiece* p = heap_piece(size, 0);
   if (p) return p;
   // What earlier frames gave back may be enough: a scene drops its pictures and takes the next one's at once.
-  if (free_now() && (p = gpu_heap_take(size))) return p;
+  if (free_now() && (p = heap_piece(size, 0))) return p;
   // Not enough video memory: the GPU reads the main memory as well, uncached, so that it sees what was written.
   const uint32_t block = size > MORE_BYTES ? (size + 0xFFFFF) & ~0xFFFFFu : MORE_BYTES;
-  if (heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, block) && (p = gpu_heap_take(size))) return p;
+  if (heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, block) && (p = heap_piece(size, 0))) return p;
   if (!g_refused++) log_line("textures: no room for %u KB, %u of %u KB in use", (unsigned)(size / 1024), (unsigned)(gpu_heap_used() / 1024), (unsigned)(gpu_heap_size() / 1024));
   return NULL;
 }
 
 void gfx_vita_stats(GfxVitaStats* out) {
+  pthread_mutex_lock(&g_heap_lock);
   *out = (GfxVitaStats){.draws = g_draws, .calls = g_calls, .corners = g_corners, .gpu_wait_us = g_gpu_wait_us, .lost = g_lost, .refused = g_refused,
                         .texture_kb = (int)(gpu_heap_used() / 1024), .texture_kb_of = (int)(gpu_heap_size() / 1024),
                         .texture_blocks = g_block_count, .ring_kb = (int)(g_ring_most / 1024)};
+  pthread_mutex_unlock(&g_heap_lock);
   g_draws = g_calls = g_corners = g_gpu_wait_us = 0;
 }
 
@@ -723,6 +775,7 @@ void gfx_vita_begin(void) {
   ring_turn();
   gfx_cover_frame(COVER_CELLS);
   free_older_than(FREE_AFTER);
+  heap_widen();
   g_drawing = 1;
   g_depth = 0;
   unset();
@@ -984,7 +1037,13 @@ static struct {
   uint8_t* data;                 // FONT_BLOCKS of them
   int of[FONT_BLOCKS];           // which block of the file each is, plus 1
   unsigned used[FONT_BLOCKS];
+  uint8_t being_read[FONT_BLOCKS];
+  uint16_t* advances;            // of its glyphs, of which the last is every further one's; from 'hmtx'
+  unsigned advance_count, em;
+  int ready;
 } g_fonts[GFX_FONT_FACES];
+static pthread_mutex_t g_font_lock = PTHREAD_MUTEX_INITIALIZER;  // to open one for the game's reader
+static int g_no_card, g_far;  // gfx_font_no_card; something was not in the memory
 // FreeType's objects are one thread's alone: each reader has its own.
 static struct {
   FT_Library lib;
@@ -1001,25 +1060,40 @@ void gfx_font_load(int face, const char* path) {
 }
 
 static unsigned long font_read(FT_Stream stream, unsigned long at, unsigned char* to, unsigned long n) {
-  const int face = (int)(intptr_t)stream->descriptor.pointer;
+  const int face = (int)(intptr_t)stream->descriptor.pointer, near = stream->pathname.pointer && g_no_card;
   unsigned long got = 0;
   if (!n) return at > g_fonts[face].size;  // a seek: 0 is well
+  if (near && n > FONT_BLOCK * 4) return g_far = 1, 0;
   if (n > FONT_BLOCK * 4) {  // a table, read once
-    const int k = sceIoPread(g_fonts[face].file, to, n, (SceOff)at);
+    const int was = work_on(WORK_FILES), k = sceIoPread(g_fonts[face].file, to, n, (SceOff)at);
+    work_did(WORK_FILES, n);
+    work_on(was);
     return k > 0 ? (unsigned long)k : 0;
   }
   pthread_mutex_lock(&g_fonts[face].lock);
   while (got < n && at < g_fonts[face].size) {
     const int block = (int)(at / FONT_BLOCK) + 1;
-    int slot = 0;
+    int slot = -1;
     for (int i = 0; i < FONT_BLOCKS; ++i) {
+      if (g_fonts[face].being_read[i]) continue;
       if (g_fonts[face].of[i] == block) { slot = i; break; }
-      if (g_fonts[face].used[i] < g_fonts[face].used[slot]) slot = i;
+      if (slot < 0 || g_fonts[face].used[i] < g_fonts[face].used[slot]) slot = i;
     }
     uint8_t* data = g_fonts[face].data + slot * FONT_BLOCK;
     if (g_fonts[face].of[slot] != block) {
+      if (near) {
+        g_far = 1;
+        break;
+      }
       g_fonts[face].of[slot] = 0;
-      if (sceIoPread(g_fonts[face].file, data, FONT_BLOCK, (SceOff)(block - 1) * FONT_BLOCK) <= 0) break;
+      g_fonts[face].being_read[slot] = 1;
+      pthread_mutex_unlock(&g_fonts[face].lock);  // the game's thread is not to wait for the card either
+      const int was = work_on(WORK_FILES), k = sceIoPread(g_fonts[face].file, data, FONT_BLOCK, (SceOff)(block - 1) * FONT_BLOCK);
+      work_did(WORK_FILES, FONT_BLOCK);
+      work_on(was);
+      pthread_mutex_lock(&g_fonts[face].lock);
+      g_fonts[face].being_read[slot] = 0;
+      if (k <= 0) break;
       g_fonts[face].of[slot] = block;
     }
     g_fonts[face].used[slot] = ++g_fonts[face].clock;
@@ -1034,11 +1108,16 @@ static unsigned long font_read(FT_Stream stream, unsigned long at, unsigned char
   return got;
 }
 static void font_close(FT_Stream stream) { (void)stream; }
+static FT_Face font_open(int reader, int face);
 
 static FT_Face font(int reader, int face) {
+  if (!reader && !gfx_font_ready(face)) gfx_font_open(face);
+  return g_readers[reader].faces[face] || !reader ? g_readers[reader].faces[face] : font_open(reader, face);
+}
+
+static FT_Face font_open(int reader, int face) {
   FT_Library* lib = &g_readers[reader].lib;
   FT_Face* f = &g_readers[reader].faces[face];
-  if (*f) return *f;
   if (!g_fonts[face].size || !g_fonts[face].data) return NULL;
   if (!*lib && FT_Init_FreeType(lib)) { *lib = NULL; return NULL; }
   FT_StreamRec* stream = &g_readers[reader].streams[face];
@@ -1055,29 +1134,68 @@ static FT_Face font(int reader, int face) {
   return *f;
 }
 
-static void fonts_fini(void) {
-  for (int r = 0; r < GFX_READERS; ++r) {
-    for (int i = 0; i < GFX_FONT_FACES; ++i)
-      if (g_readers[r].faces[i]) FT_Done_Face(g_readers[r].faces[i]);
-    if (g_readers[r].lib) FT_Done_FreeType(g_readers[r].lib);
+// How wide the characters are is asked for every text of every frame, and so kept: the file has it glyph by glyph
+// with its outlines all over the 6 to 14 MB.
+static void advances_read(int face, FT_Face f) {
+  const TT_HoriHeader* head = (const TT_HoriHeader*)FT_Get_Sfnt_Table(f, FT_SFNT_HHEA);
+  FT_ULong size = head ? head->number_Of_HMetrics * 4ul : 0;
+  uint8_t* table = size ? (uint8_t*)malloc(size) : NULL;
+  uint16_t* advances = table ? (uint16_t*)malloc(size / 2) : NULL;
+  if (advances && !FT_Load_Sfnt_Table(f, TTAG_hmtx, 0, table, &size)) {
+    for (unsigned i = 0; i < head->number_Of_HMetrics; ++i) advances[i] = (uint16_t)(table[4 * i] << 8 | table[4 * i + 1]);
+    g_fonts[face].advances = advances;
+    g_fonts[face].advance_count = head->number_Of_HMetrics;
+    g_fonts[face].em = f->units_per_EM;
+  } else {
+    free(advances);
   }
-  memset(g_readers, 0, sizeof g_readers);
+  free(table);
+}
+
+int gfx_font_ready(int face) { return __atomic_load_n(&g_fonts[face].ready, __ATOMIC_ACQUIRE); }
+
+void gfx_font_open(int face) {
+  pthread_mutex_lock(&g_font_lock);
+  if (!g_fonts[face].ready) {
+    const FT_Face f = font_open(0, face);
+    if (f) advances_read(face, f);
+    g_readers[0].streams[face].pathname.pointer = &g_readers[0];  // from now on the game's thread is the one that reads it
+    __atomic_store_n(&g_fonts[face].ready, 1, __ATOMIC_RELEASE);
+  }
+  pthread_mutex_unlock(&g_font_lock);
+}
+
+void gfx_font_no_card(void) { g_no_card = 1; }
+
+void gfx_glyph_done(int reader) {
+  for (int i = 0; i < GFX_FONT_FACES; ++i)
+    if (g_readers[reader].faces[i]) FT_Done_Face(g_readers[reader].faces[i]);
+  if (g_readers[reader].lib) FT_Done_FreeType(g_readers[reader].lib);
+  memset(&g_readers[reader], 0, sizeof g_readers[reader]);
+}
+
+static void fonts_fini(void) {
+  for (int r = 0; r < GFX_READERS; ++r) gfx_glyph_done(r);
   for (int i = 0; i < GFX_FONT_FACES; ++i) {
     if (g_fonts[i].file >= 0) sceIoClose(g_fonts[i].file);
     free(g_fonts[i].data);
+    free(g_fonts[i].advances);
     g_fonts[i].data = NULL;
+    g_fonts[i].advances = NULL;
+    g_fonts[i].ready = 0;
     g_fonts[i].size = 0;
   }
 }
 
 float gfx_glyph_advance(int face, uint32_t c) {
   const FT_Face f = font(0, face);
-  if (!f || FT_Load_Char(f, c, FT_LOAD_NO_SCALE)) return 0;
-  return (float)f->glyph->metrics.horiAdvance / (float)f->units_per_EM;
+  if (!f || !g_fonts[face].advances) return 0;
+  const unsigned glyph = FT_Get_Char_Index(f, c), last = g_fonts[face].advance_count - 1;
+  return (float)g_fonts[face].advances[glyph < last ? glyph : last] / (float)g_fonts[face].em;
 }
 
-int gfx_glyph_ink(int face, uint32_t c, float x[2]) {
-  const FT_Face f = font(0, face);
+int gfx_glyph_ink(int reader, int face, uint32_t c, float x[2]) {
+  const FT_Face f = font(reader, face);
   if (!f || FT_Load_Char(f, c, FT_LOAD_NO_SCALE) || f->glyph->metrics.width <= 0) return 0;
   x[0] = (float)f->glyph->metrics.horiBearingX / (float)f->units_per_EM;
   x[1] = x[0] + (float)f->glyph->metrics.width / (float)f->units_per_EM;
@@ -1087,8 +1205,9 @@ int gfx_glyph_ink(int face, uint32_t c, float x[2]) {
 int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out) {
   memset(out, 0, sizeof *out);
   const FT_Face f = font(reader, face);
+  if (!reader) g_far = 0;
   if (!f || FT_Set_Char_Size(f, 0, (FT_F26Dot6)(px * 64.0f + 0.5f), 72, 72) ||
-      FT_Load_Char(f, c, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)) return 0;
+      FT_Load_Char(f, c, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP)) return !reader && g_far ? -1 : 0;
   const FT_GlyphSlot slot = f->glyph;
   FT_Outline_Translate(&slot->outline, (FT_Pos)(fx * 64.0f + 0.5f), -(FT_Pos)(fy * 64.0f + 0.5f));
   if (FT_Render_Glyph(slot, FT_RENDER_MODE_NORMAL)) return 0;
@@ -1107,14 +1226,16 @@ int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, Gf
 // ---------------------------------------------------------------- textures
 static int stride_of(int w) { return (w + 7) & ~7; }  // in pixels, as GXM has it for one stored in rows
 
-GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
+static GfxTexture* texture_make(const uint32_t* px, int w, int h, int ahead) {
   if (w < 1 || h < 1 || w > 4096 || h > 4096) return NULL;
   GfxTexture* g = (GfxTexture*)calloc(1, sizeof *g);
   if (!g) return NULL;
   const uint32_t size = (uint32_t)stride_of(w) * (uint32_t)h * 4;
-  g->mem = heap_take(size);
+  g->mem = ahead ? heap_piece_ahead(size) : heap_take(size);
   if (!g->mem || sceGxmTextureInitLinear(&g->tex, gpu_heap_at(g->mem), SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, (unsigned)w, (unsigned)h, 0) < 0) {
+    pthread_mutex_lock(&g_heap_lock);
     gpu_heap_give(g->mem);
+    pthread_mutex_unlock(&g_heap_lock);
     free(g);
     return NULL;
   }
@@ -1122,12 +1243,19 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   g->h = h;
   smooth(&g->tex);
   if (g_lit) sceGxmTextureSetGammaMode(&g->tex, SCE_GXM_TEXTURE_GAMMA_BGR);
-  if (!px) memset(gpu_heap_at(g->mem), 0, size);
-  else if (stride_of(w) == w) memcpy(gpu_heap_at(g->mem), px, size);
-  else gfx_texture_write(g, 0, 0, w, h, px);
+  const int was = work_on(WORK_TEXTURES);
+  if (px && stride_of(w) == w) {
+    memcpy(gpu_heap_at(g->mem), px, size);
+    work_did(WORK_TEXTURES, size);
+  } else if (px) {
+    gfx_texture_write(g, 0, 0, w, h, px);
+  }
+  work_on(was);
   return g;
 }
 
+GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) { return texture_make(px, w, h, 0); }
+GfxTexture* gfx_texture_ahead(const uint32_t* px, int w, int h) { return texture_make(px, w, h, 1); }
 void gfx_texture_opaque(GfxTexture* tex) { tex->opaque = 1; }
 
 void gfx_texture_cover(GfxTexture* tex, GfxCover* cover) {
@@ -1137,8 +1265,10 @@ void gfx_texture_cover(GfxTexture* tex, GfxCover* cover) {
 
 void gfx_texture_write(GfxTexture* tex, int x, int y, int w, int h, const uint32_t* px) {
   uint32_t* to = (uint32_t*)gpu_heap_at(tex->mem) + x;
-  const int stride = stride_of(tex->w);
+  const int stride = stride_of(tex->w), was = work_on(WORK_TEXTURES);
   for (int j = 0; j < h; ++j) memcpy(to + (y + j) * stride, px + j * w, (size_t)w * 4);
+  work_did(WORK_TEXTURES, (size_t)w * (size_t)h * 4);
+  work_on(was);
 }
 
 GfxTexture* gfx_texture_load_mem(const void* data, int size) {
@@ -1151,14 +1281,20 @@ GfxTexture* gfx_texture_load_mem(const void* data, int size) {
 }
 
 static void* read_file(const char* path, int* size) {
+  const int was = work_on(WORK_FILES);
   const SceUID f = sceIoOpen(path, SCE_O_RDONLY, 0);
-  if (f < 0) return NULL;
+  if (f < 0) {
+    work_on(was);
+    return NULL;
+  }
   const int n = (int)sceIoLseek(f, 0, SCE_SEEK_END);
   void* data = n > 0 && n < 64 << 20 ? malloc((size_t)n) : NULL;
   sceIoLseek(f, 0, SCE_SEEK_SET);
   int got = 0;
   for (int k; data && got < n && (k = sceIoRead(f, (char*)data + got, (SceSize)(n - got))) > 0;) got += k;
   sceIoClose(f);
+  work_did(WORK_FILES, (size_t)got);
+  work_on(was);
   if (data && got == n) {
     *size = n;
     return data;
@@ -1176,7 +1312,7 @@ GfxTexture* gfx_texture_load(const char* path) {
 }
 
 // Every pixel the mean of k x k of `bpp` bytes (red first; 1: grey).
-static GfxTexture* averaged(const unsigned char* src, int stride, int bpp, int w, int h, int k) {
+static uint32_t* averaged(const unsigned char* src, int stride, int bpp, int w, int h, int k) {
   uint32_t* px = (uint32_t*)malloc((size_t)w * (size_t)h * 4);
   if (!px) return NULL;
   const unsigned n = (unsigned)(k * k);
@@ -1191,17 +1327,14 @@ static GfxTexture* averaged(const unsigned char* src, int stride, int bpp, int w
       if (bpp == 1) sum[1] = sum[2] = sum[0];
       px[y * w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
     }
-  GfxTexture* g = gfx_texture_create(px, w, h);
-  if (g) gfx_texture_cover(g, gfx_cover_of(px, w, h, 0));
-  free(px);
-  return g;
+  return px;
 }
 
-GfxTexture* gfx_picture_load(const char* path) {
-  int size = 0, w = 0, h = 0;
+uint32_t* gfx_picture_read(const char* path, int* out_w, int* out_h) {
+  int size = 0, w = 0, h = 0, by = 1;
   unsigned char* data = path && *path ? (unsigned char*)read_file(path, &size) : NULL;
   if (!data) return NULL;
-  GfxTexture* g = NULL;
+  uint32_t* px = NULL;
   if (size > 2 && data[0] == 0xFF && data[1] == 0xD8) {
     // vita2d's libjpeg is several times as fast as the other; into memory the CPU reads quickly.
     vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW);
@@ -1209,20 +1342,34 @@ GfxTexture* gfx_picture_load(const char* path) {
     if (t) {
       w = (int)vita2d_texture_get_width(t);
       h = (int)vita2d_texture_get_height(t);
-      const int kx = w / OTPV_SCREEN_W, ky = h / 540, k = kx < ky ? kx : ky, by = k < 1 ? 1 : k;
+      const int kx = w / OTPV_SCREEN_W, ky = h / 540, k = kx < ky ? kx : ky;
+      by = k < 1 ? 1 : k;
       // it decodes to three bytes a pixel, red first, or, a grey one, to one
       const int bpp = vita2d_texture_get_format(t) == SCE_GXM_TEXTURE_FORMAT_U8U8U8_BGR ? 3 : 1;
-      g = averaged((const unsigned char*)vita2d_texture_get_datap(t), (int)vita2d_texture_get_stride(t), bpp, w / by, h / by, by);
+      px = averaged((const unsigned char*)vita2d_texture_get_datap(t), (int)vita2d_texture_get_stride(t), bpp, w / by, h / by, by);
       vita2d_free_texture(t);
     }
-  } else {
-    uint32_t* px = pictures_is_webp(data, size) ? NULL : pictures_decode(data, size, &w, &h);
+  } else if (!pictures_is_webp(data, size) && (px = pictures_decode(data, size, &w, &h))) {
     const int kx = w / OTPV_SCREEN_W, ky = h / 540, k = kx < ky ? kx : ky;
-    if (px && k > 1) g = averaged((const unsigned char*)px, w * 4, 4, w / k, h / k, k);
-    else if (px && (g = gfx_texture_create(px, w, h))) gfx_texture_cover(g, gfx_cover_of(px, w, h, 0));
-    free(px);
+    if (k > 1) {
+      uint32_t* small = averaged((const unsigned char*)px, w * 4, 4, w / k, h / k, k);
+      free(px);
+      px = small;
+      by = k;
+    }
   }
   free(data);
+  *out_w = w / by;
+  *out_h = h / by;
+  return px;
+}
+
+GfxTexture* gfx_picture_load(const char* path) {
+  int w = 0, h = 0;
+  uint32_t* px = gfx_picture_read(path, &w, &h);
+  GfxTexture* g = px ? gfx_texture_create(px, w, h) : NULL;
+  if (g) gfx_texture_cover(g, gfx_cover_of(px, w, h, 0));
+  free(px);
   return g;
 }
 

@@ -4,6 +4,8 @@
 // The play screen's backdrop: header band, festival scene, dancers and footer, all read from
 // OurTaikoPlay's Resources/Stage .otanim animations.
 
+#include "gfx.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,6 +23,15 @@ void stage_use_preset(const char* set);
 // The stage keeps it until the next call or stage_shutdown. NULL, a missing file or one that is no
 // picture leaves the stage. Returns whether there is a picture.
 int stage_use_picture(const char* path);
+// The same in two: read on any thread, and then handed to the stage, or freed.
+typedef struct {
+  uint32_t* px;  // of these one, or none
+  GfxTexture* tex;
+  int w, h;
+} StagePicture;
+void stage_picture_read(const char* path, StagePicture* out);
+int stage_picture_show(StagePicture* picture);
+void stage_picture_free(StagePicture* picture);
 // Whether it shows, for as long as the stage keeps it.
 void stage_show_picture(int on);
 
