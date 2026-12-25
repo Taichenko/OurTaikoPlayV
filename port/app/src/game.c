@@ -1497,11 +1497,12 @@ static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_pa
 }
 
 void read_library(OtpvGame* g) {
-  g->songs = (OtpvSongEntry*)malloc(sizeof(OtpvSongEntry) * OTPV_MAX_LOCAL_SONGS);
+  g->songs = (OtpvSongEntry*)malloc(sizeof(OtpvSongEntry) * (OTPV_MAX_LOCAL_SONGS + 1));
   if (!g->songs) return;
   g->song_count = songlib_scan(g->songs_dir[0] ? g->songs_dir : NULL, g->songs, OTPV_MAX_LOCAL_SONGS, g->folders, &g->folder_count);
   OtpvSongEntry* fitted = (OtpvSongEntry*)realloc(g->songs, sizeof(OtpvSongEntry) * (size_t)(g->song_count + 1));
   if (fitted) g->songs = fitted;
+  memset(&g->songs[g->song_count], 0, sizeof *g->songs);  // room_song's
   g->local_songs = g->song_count;
   g->local_folders = g->folder_count;
   g->local_lists = songlib_link_folders(g->songs, g->song_count, g->folders, g->folder_count);
@@ -1831,7 +1832,7 @@ static void count_scores(OtpvGame* g, int folder) {
   const Wheel* w = &g->wheel;
   const int courses = g->own.table_courses;
   if (g->own.table_scope == TABLE_ALL) folder = OTPV_MAX_FOLDERS;
-  for (int f = 0; f < w->folder_count; ++f) {
+  for (int f = w->first_folder; f < w->folder_count; ++f) {
     if (folder == OTPV_MAX_FOLDERS ? w->folders[f].playlist
                                    : !wheel_in_folder(w, f, folder) || (f != folder && w->folders[f].playlist)) continue;
     for (int i = 0; i < w->folders[f].song_count; ++i) {
@@ -1869,7 +1870,7 @@ static void enter_entry(OtpvGame* g) {
 
 // A new song select. `song` is the one it comes back from, -1 from Entry.
 static void read_ahead(OtpvGame* g);
-static void enter_select(OtpvGame* g, int song) {
+void enter_select(OtpvGame* g, int song) {
   OtpvSeat* const seat = &g->seats[0];
   g->dan_mode = 0;
   g->screen = OTPV_SCREEN_SELECT;
@@ -1927,9 +1928,17 @@ void switch_scene(OtpvGame* g, OtpvScreen to) {
   g->cover_to = to;
 }
 
+void show_library(OtpvGame* g) {
+  wheel_show(&g->wheel, g->folders, g->folder_count, 0);
+  g->wheel.songs = g->songs;
+#ifdef OTPV_ROOMS
+  if (g->room_select.on) g->wheel.first_folder = g->local_folders;  // SongSelectManager.Load: every player can download a room's song
+#endif
+}
+
 // Back from a song, with lists that came meanwhile (an account's playlists): the wheel opens the folder it
 // was in, on the song that was played.
-static void renew_lists(OtpvGame* g) {
+void renew_lists(OtpvGame* g) {
   if (g->searching) return;
   const OtpvSongEntry played = g->songs[g->sel_song];
   const int home = g->wheel.reopen;
@@ -1940,8 +1949,7 @@ static void renew_lists(OtpvGame* g) {
   for (int i = g->local_songs; played.server && i < g->song_count; ++i)
     if (g->songs[i].server == played.server && !strcmp(g->songs[i].online_id, played.online_id)) g->sel_song = i;
   if (g->sel_song >= g->song_count) g->sel_song = 0;
-  wheel_show(&g->wheel, g->folders, g->folder_count, 0);
-  g->wheel.songs = g->songs;
+  show_library(g);
   for (int f = 0; f < g->folder_count && home >= 0; ++f) {
     const int parent = g->folders[f].parent;
     if (!strcmp(g->folders[f].title, names[0]) && !strcmp(parent >= 0 ? g->folders[parent].title : "", names[1])) {
@@ -1972,6 +1980,9 @@ static void enter_room(OtpvGame* g) {
     skin_evict("entry/");
     skin_evict("about/");
     skin_evict("pad/");
+    g->room_select.opened = 0;  // MultiDirector.BeginVisit
+  } else if (g->screen == OTPV_SCREEN_SELECT) {
+    room_select_leave(g);
   }
   g->screen = OTPV_SCREEN_ROOM;
   g->pointer.down = 0;
@@ -1981,6 +1992,7 @@ static void enter_room(OtpvGame* g) {
 
 static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
   room_act(g, room_screen_update(&g->room, dt_sec, g->cover || g->login.open ? 0 : pressed));
+  if (!g->cover && !g->login.open && room_call(g->room.now) == ROOM_CALL_CHOOSE) switch_scene(g, OTPV_SCREEN_SELECT);
   if (!g->login.open) return;
   login_act(g, login_input(&g->login, pressed));
   if (g->login.open) login_act(g, login_update(&g->login, dt_sec));
@@ -1997,6 +2009,10 @@ static void arrive(OtpvGame* g) {
 #ifdef OTPV_ROOMS
   if (g->cover_to == OTPV_SCREEN_ROOM) {
     enter_room(g);
+    return;
+  }
+  if (g->cover_to == OTPV_SCREEN_SELECT && g->screen == OTPV_SCREEN_ROOM) {
+    room_select_enter(g);
     return;
   }
 #endif
@@ -2069,7 +2085,7 @@ void reset_options(OtpvGame* g, OtpvSeat* seat) {
   g->options_played = 0;
 }
 
-static void enter_courses(OtpvGame* g) {
+void enter_courses(OtpvGame* g) {
   OtpvSeat* const seat = &g->seats[0];
   reset_options(g, seat);
   g->sel_song = wheel_focus(&g->wheel)->song;
@@ -2143,7 +2159,12 @@ static void run_search(OtpvGame* g) {
   }
   g->query = g->search.query;
   int sources = 0, total = 0;
-  for (int f = 0; f < g->folder_count; ++f) {
+#ifdef OTPV_ROOMS
+  const int first = g->room_select.on ? g->local_folders : 0;
+#else
+  const int first = 0;
+#endif
+  for (int f = first; f < g->folder_count; ++f) {
     if (g->folders[f].parent >= 0 || (g->search_scope >= 0 && f != g->search_scope)) continue;
     int n = 0;
     for (int i = 0; i < g->song_count; ++i)
@@ -2176,7 +2197,7 @@ static void run_search(OtpvGame* g) {
 static void clear_search(OtpvGame* g) {
   const int genre = g->wheel.genre;
   g->searching = 0;
-  wheel_show(&g->wheel, g->folders, g->folder_count, 0);
+  show_library(g);
   g->wheel.reopen = g->search_home;
   wheel_load(&g->wheel, -1, g->sel_ms);
   wheel_focus_search(&g->wheel, g->search_scope, g->sel_ms);
@@ -2266,6 +2287,9 @@ void option_input(OtpvGame* g, OtpvSeat* seat, uint32_t pressed) {
 }
 
 static int select_accepts(const OtpvGame* g) {
+#ifdef OTPV_ROOMS
+  if (room_select_blocks(g)) return 0;
+#endif
   if (g->select_phase == 3 || g->select_drawing) return 0;
   return g->select_phase == 1 || course_fade(g) >= 1.0f;  // ignored while the panel fades in
 }
@@ -2304,6 +2328,9 @@ static void select_confirm(OtpvGame* g, OtpvSeat* seat) {
   sfx(g, OTPV_ACT_SFX_OK);
   if (g->select_phase == 1) {
     wheel_swipe_stop(&g->wheel, g->sel_ms);
+#ifdef OTPV_ROOMS
+    if (room_select_confirm(g)) return;
+#endif
     const WheelBoard* b = wheel_focus(&g->wheel);
     if (b->kind == WHEEL_SEARCH) request_search(g, b->folder);
     else if (b->kind == WHEEL_FOLDER) wheel_open_folder(&g->wheel, g->sel_ms);
@@ -2315,6 +2342,12 @@ static void select_confirm(OtpvGame* g, OtpvSeat* seat) {
     return;
   }
   if (seat->diff_focus == -2) {
+#ifdef OTPV_ROOMS
+    if (g->room_select.on) {
+      room_select_ask_leave(g);
+      return;
+    }
+#endif
     exit_courses(g);
   } else if (seat->diff_focus == -1) {
     open_options(g, seat);
@@ -2410,12 +2443,15 @@ static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   g->sel_ms += dt_sec * 1000.0;
   run_options(&g->seats[0], dt_sec);
   run_ura_flip(g, dt_sec);
+#ifdef OTPV_ROOMS
+  pressed = room_select_update(g, dt_sec, pressed);
+#endif
   if (g->search.open) {
     g->search.shown_sec += dt_sec;
     search_act(g, search_panel_input(&g->search, pressed));
   } else {
     // The servers' lists arrive while the wheel is up only when there were none yet.
-    if (!g->online && !g->cover && g->select_phase == 1 && !g->searching && !g->select_drawing &&
+    if (!g->online && !g->cover && select_accepts(g) && g->select_phase == 1 && !g->searching && !g->select_drawing &&
         !wheel_swiping(&g->wheel) && take_online_library(g)) {
       wheel_extend(&g->wheel, g->songs, g->folders, g->folder_count, g->sel_ms);
       g->table_folder = -1;
@@ -2425,6 +2461,13 @@ static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   }
   if (g->screen != OTPV_SCREEN_SELECT) return;
   // The curtain is made ready while the start voice speaks, so that nothing stops it on its way.
+#ifdef OTPV_ROOMS
+  if (g->room_select.on) {
+    if (g->select_phase == 3 && !g->voice_playing) room_select_decided(g);
+    animate_select(g, dt_sec);
+    return;
+  }
+#endif
   if (g->select_phase == 3) {
     int more = load_curtain(g, 0);
     while (more > 0 && !g->voice_playing) more = load_curtain(g, 0);
@@ -2545,8 +2588,25 @@ static int fit_ahead(float size, float max_w, int outline, const char* s) {
 static const char SEARCH_TITLE[] = N_("搜索／排序"), SEARCH_ABOUT[] = N_("Keyword · 难度 · 星级 · 全连 / 全良");
 static const char RANDOM_TITLE[] = N_("随机选曲"), BACK_TITLE[] = NC_("board", "返回");
 
-static void random_line(const Wheel* w, int folder, char out[160]) {
-  snprintf(out, 160, tr("从这 %d 首里随机一首"), wheel_folder_songs(w, folder));
+// `out` is 256 long.
+static const char* random_title(const OtpvGame* g, const WheelBoard* b, char* out) {
+#ifdef OTPV_ROOMS
+  if (g->room_select.on) {
+    snprintf(out, 256, "%s", room_select_random_line(b));
+    return room_select_random_title(g, b);
+  }
+#endif
+  snprintf(out, 256, tr("从这 %d 首里随机一首"), wheel_folder_songs(&g->wheel, b->folder));
+  return tr(RANDOM_TITLE);
+}
+
+// The width of a board's title: whose pick it is stands beside it in a room's draw.
+static float title_room(const OtpvGame* g, const WheelBoard* b) {
+#ifdef OTPV_ROOMS
+  if (room_select_pick(g, b)) return 600;
+#endif
+  (void)g, (void)b;
+  return 860;
 }
 
 // Under a search board's title: what it searches, `scope` a source or -1.
@@ -2580,7 +2640,7 @@ static int board_ahead(const OtpvGame* g, const WheelBoard* b, int opens) {
   switch (b->kind) {
     case WHEEL_SONG: {
       const OtpvSongEntry* s = &g->songs[b->song];
-      all &= fit_ahead(42, 860, 1, s->title);
+      all &= fit_ahead(42, title_room(g, b), 1, s->title);
       if (!opens) break;
       all &= fit_ahead(24, 860, 1, visible_subtitle(s->subtitle));
       snprintf(text, sizeof text, tr("谱师：%s"), s->maker);
@@ -2590,8 +2650,8 @@ static int board_ahead(const OtpvGame* g, const WheelBoard* b, int opens) {
     case WHEEL_FOLDER: return folder_ahead(w, b->folder, opens);
     case WHEEL_BACK: return fit_ahead(42, 860, 1, trc(BACK_TITLE));
     case WHEEL_RANDOM:
-      all &= fit_ahead(42, 860, 1, tr(RANDOM_TITLE));
-      if (opens) random_line(w, b->folder, text), all &= fit_ahead(32, 860, 1, text);
+      all &= fit_ahead(42, title_room(g, b), 1, random_title(g, b, text));
+      if (opens) all &= fit_ahead(32, 860, 1, text);
       break;
     case WHEEL_SEARCH:
       all &= fit_ahead(42, 860, 1, tr(SEARCH_TITLE));
@@ -2658,6 +2718,9 @@ static void animate_select(OtpvGame* g, float dt_sec) {
     g->preview_of = song;
   }
   if (song != g->jacket_song && !opened) song = -1;
+#ifdef OTPV_ROOMS
+  if (g->room_select.on) song = -1;  // the members stand there
+#endif
   g->jacket_song = song;
   if (song >= 0 && !song_cover(&g->songs[song])) song = -1;
   const float step = dt_sec / VIEW_FADE_SEC;
@@ -2668,6 +2731,9 @@ static void animate_select(OtpvGame* g, float dt_sec) {
   int folder = wheel_current_folder(&g->wheel);
   if (folder < 0) folder = OTPV_MAX_FOLDERS;
   if (g->seats[0].option_open) folder = -1;
+#ifdef OTPV_ROOMS
+  if (g->room_select.drawing || g->room_select.courses) folder = -1;
+#endif
   same = folder >= 0 && g->table_folder == folder;
   g->table_alpha = move_towards(g->table_alpha, same ? 1.0f : 0.0f, step);
   if (g->table_alpha <= 0 && !same) {
@@ -3689,6 +3755,12 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 
   // ---------------------------------------------------------------- Song Select
   if (g->screen == OTPV_SCREEN_SELECT) {
+#ifdef OTPV_ROOMS
+    if (g->room_select.on) {
+      update_select(g, dt_sec, pressed);
+      return;
+    }
+#endif
     if (g->song_count > 0) update_select(g, dt_sec, pressed);
     return;
   }
@@ -3868,6 +3940,16 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 }
 
 // Entry's and song select's music stop as the cover closes, the result's when the next scene is there.
+// A room's wheel stands without a song too: the way back is on it.
+static int in_room(const OtpvGame* g) {
+#ifdef OTPV_ROOMS
+  return g->room_select.on;
+#else
+  (void)g;
+  return 0;
+#endif
+}
+
 static void choose_music(OtpvGame* g) {
   const int leaving = g->cover == 1;
   g->music = g->screen == OTPV_SCREEN_RESULT             ? OTPV_MUSIC_RESULT
@@ -3879,7 +3961,7 @@ static void choose_music(OtpvGame* g) {
                                                          : OTPV_MUSIC_NONE;
   g->music_muted = 0;
   g->preview_song = -1;
-  if (g->music != OTPV_MUSIC_SELECT || !g->song_count) {
+  if (g->music != OTPV_MUSIC_SELECT || (!g->song_count && !in_room(g))) {
     online_preview(NULL);
     return;
   }
@@ -4026,7 +4108,10 @@ static void tap(OtpvGame* g, int x, int y) {
   if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_tap_select(g, x, y);
   if (g->screen == OTPV_SCREEN_DAN_RESULT) dan_tap_result(g, x, y);
   if (g->screen == OTPV_SCREEN_GHOST_SELECT) ghost_select_tap(g, x, y);
-  if (g->screen != OTPV_SCREEN_SELECT || !g->song_count) return;
+#ifdef OTPV_ROOMS
+  if (g->screen == OTPV_SCREEN_SELECT && room_select_tap(g, x, y)) return;
+#endif
+  if (g->screen != OTPV_SCREEN_SELECT || (!g->song_count && !in_room(g))) return;
   if (g->search.open) {
     search_act(g, search_panel_tap(&g->search, x, y));
     return;
@@ -4071,7 +4156,7 @@ static void tap(OtpvGame* g, int x, int y) {
 }
 
 static int swipes_wheel(const OtpvGame* g) {
-  return g->screen == OTPV_SCREEN_SELECT && g->song_count && !g->cover && !g->search.open && g->select_phase == 1 &&
+  return g->screen == OTPV_SCREEN_SELECT && (g->song_count || in_room(g)) && !g->cover && !g->search.open && g->select_phase == 1 &&
          select_accepts(g);
 }
 
@@ -4667,8 +4752,11 @@ static void draw_song_board(const OtpvGame* g, const WheelBoard* b) {
   }
   const OtpvCourseInfo* ranked = best_course(s, 1);
   if (ranked) draw_rank_icon(ranked->best_rank, x - 425.0f, y + 27.0f - 69.0f * open, 72.0f * scale, fade);
-  sel_text_fit(x, y - 70.0f * open, 42, 860, white_a(alpha), 1, s->title);
+  sel_text_fit(x, y - 70.0f * open, 42, title_room(g, b), white_a(alpha), 1, s->title);
   if (info > 0) sel_text_fit(x, y - 28.0f, 24, 860, white_a(info * alpha), 1, visible_subtitle(s->subtitle));
+#ifdef OTPV_ROOMS
+  room_select_draw_pick(g, b);
+#endif
 }
 
 // SongSelectScene.DrawFolderCover: a playlist's picture fills the open board inside its frame, cropped to cover it
@@ -4711,11 +4799,11 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
     sel_text_fit(x, y, 42, 860, white_a(alpha), 1, trc(BACK_TITLE));
     return;
   }
-  const char *title = tr(RANDOM_TITLE), *line = NULL;
+  const char *title = "", *line = NULL;
   char text[256];
   if (b->kind == WHEEL_RANDOM) {
     draw_board_panel("song_select/box/bar_random.png", b, alpha);
-    random_line(&g->wheel, b->folder, text);
+    title = random_title(g, b, text);
     if (intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 860, white_a(intro * alpha), 1, text);
   } else {
     if (b->kind == WHEEL_SEARCH) {
@@ -4743,7 +4831,10 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
       sel_uv(path, 0.5f, 0, 1.0f, 1, x + 480.0f - (450.0f + tx) - 480.0f, y - 240.0f, 960, 480, white_a(a));
     }
   }
-  sel_text_fit(x, y - 94.0f * open, 42, 860, white_a(alpha), 1, title);
+  sel_text_fit(x, y - 94.0f * open, 42, title_room(g, b), white_a(alpha), 1, title);
+#ifdef OTPV_ROOMS
+  room_select_draw_pick(g, b);
+#endif
   if (line && intro > 0) sel_text_fit(x, y + 49.0f * open, 32, 790, white_a(intro * alpha), 1, line);
 }
 
@@ -4870,7 +4961,7 @@ static void draw_search_summary(const OtpvGame* g) {
 
 static void render_select(const OtpvGame* g) {
   const OtpvSeat* const seat = &g->seats[0];
-  if (!g->song_count) return;
+  if (!g->song_count && !in_room(g)) return;
   const Wheel* w = &g->wheel;
   draw_select_background(g);
   text_moving(wheel_scrolling(w, g->sel_ms) || wheel_swiping(w));
@@ -4900,11 +4991,18 @@ static void render_select(const OtpvGame* g) {
     // Where upstream has ControlGuide, and CourseGuideView once the course panel takes the buttons.
     Hint hints[HINTS_MAX];
     const int browsing = g->select_phase == 1;
+#ifdef OTPV_ROOMS
+    if (g->room_select.on) hints_bar(hints, room_select_hints(g, hints), 1, 1);
+    else
+#endif
     hints_bar(hints, browsing ? hints_wheel(g, hints) : hints_courses(g, hints), 1, browsing ? 1.0f : course_fade(g));
   }
   if (seat->option_open) draw_option_panel(g, seat);
   draw_fps(g);
   if (g->search.open && gfx_glass_ready()) search_panel_draw(&g->search);
+#ifdef OTPV_ROOMS
+  room_select_draw(g);
+#endif
 }
 
 // ---------------------------------------------------------------- Entry (EntryViews.cs)
@@ -7032,6 +7130,8 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
 #ifdef OTPV_ROOMS
   } else if (screen == OTPV_SCREEN_ROOM) {
     if (part < ROOM_AHEAD_PARTS) room_screen_draw_ahead(part);
+  } else if (screen == OTPV_SCREEN_SELECT && part && g->room_select.on) {
+    room_select_draw_ahead(part);
 #endif
   } else if (part) {
   } else if (screen == OTPV_SCREEN_RESULT && g->rating_due) {

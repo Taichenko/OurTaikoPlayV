@@ -10,7 +10,7 @@
 // A round goes on elsewhere, and with it the room: there room_follow(&r, dt) every frame, and at the end of it
 // room_screen_open(&r, 0). room_call says when the room wants the player somewhere else.
 //
-// No player comes here yet, as song select, the play and the ranking of a round are still to be made: only the host's
+// No player comes here yet, as the play and the ranking of a round are still to be made: only the host's
 // build and a bench build have any of it (OTPV_ROOMS). What is missing is said on the screen itself.
 #ifndef OTPV_ROOM_SCREEN_H
 #define OTPV_ROOM_SCREEN_H
@@ -75,6 +75,8 @@ typedef struct {
   float returned_in;     // until the room is told again that the player is back
   int shown_round;       // the last one whose ranking was seen (MultiSession.ShownResultRound)
   int refused_round;     // see refuse_round
+  int tells_stamps;      // on another screen that shows nobody: what comes is said in a toast (MultiDirector.OnStamp)
+  unsigned notices;      // how many came
   RoomWish wish;
 } RoomScreen;
 
@@ -84,6 +86,7 @@ int room_screen_ready(void);         // every frame while it is coming: 1 once i
 const char* room_screen_picture(int i);  // by number, NULL after the last
 void room_screen_open(RoomScreen* r, int visit);  // `visit`: from Entry, else back from a round
 void room_screen_close(RoomScreen* r);
+void room_screen_away(RoomScreen* r);    // to another screen of the round: what is drawn of the room there stays
 
 RoomWish room_screen_update(RoomScreen* r, float dt_sec, uint32_t pressed);
 RoomWish room_screen_tap(RoomScreen* r, int x, int y);
@@ -106,6 +109,7 @@ RoomCall room_call(const MultiState* s);
 int room_result_waits(const RoomScreen* r, const MultiState* s);
 void room_result_seen(RoomScreen* r, const MultiState* s);
 
+RoomPhase room_card_phase(int phase);    // of a MultiPhase, for the cards and the rows
 const char* room_phase_text(int phase);  // MultiDirector.PhaseText, of a MultiPhase
 void room_error_text(const char* code, char* out, size_t size);  // MultiText.Describe
 int room_members(const RoomScreen* r, const MultiState* s, RoomMember out[MULTI_MEMBERS]);  // by their places
