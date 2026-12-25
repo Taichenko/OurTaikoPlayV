@@ -614,7 +614,7 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs, int front) {
   }
   OnlineLibrary* out = (OnlineLibrary*)calloc(1, sizeof *out);
   if (!out) return nullptr;
-  OtpvSongEntry* const block = (OtpvSongEntry*)calloc((size_t)front + count + 1, sizeof *out->songs);
+  OtpvSongEntry* const block = (OtpvSongEntry*)calloc((size_t)front + count + 1, sizeof *out->songs);  // one more: room_song's
   if (block) {
     out->front = front;
     out->songs = block + front;
