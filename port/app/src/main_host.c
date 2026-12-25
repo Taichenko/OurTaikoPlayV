@@ -333,8 +333,11 @@ int main(int argc, char** argv) {
   run(40);
   shot("entry_practice.png");
   press(OTPV_BTN_DOWN);
+  run(40);
+  shot("entry_ghost.png");
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_DOWN);  // the end of the list
-  if (game.entry_focus != 4) return 11;
+  if (game.entry_focus != 5) return 11;
   run(40);
   shot("entry_settings.png");
   press(OTPV_BTN_CIRCLE);
@@ -515,8 +518,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE);
   run(20);
   if (game.page_card.visible) return 11;
-  for (int i = 0; i < 4; ++i) press(OTPV_BTN_UP);
-  if (game.entry_focus) return 11;
+  while (game.entry_focus) press(OTPV_BTN_UP);
   run(40);
 
   // Entry -> song select: the root's folders, in and out of one, then a song.

@@ -60,7 +60,7 @@ static int on_card(void) {
 }
 static int boards_are(int modes) {
   int n = 0;
-  const int want_boards[ENTRY_BOARDS] = {1, 1, 1, 1, modes & 1, modes >> 1, 1};
+  const int want_boards[ENTRY_BOARDS] = {1, 1, 1, 1, 1, modes & 1, modes >> 1, 1};
   for (int board = 0; board < ENTRY_BOARDS; ++board)
     if (want_boards[board] && (n >= g.entry_board_count || g.entry_boards[n++] != board)) return 0;
   return n == g.entry_board_count;
@@ -225,14 +225,14 @@ static void boards(void) {
   can_enter(3);
   start_with(3);
   join();
-  want("seven boards, the settings last", g.entry_board_count == 7 && g.entry_boards[6] == ENTRY_SETTINGS, 1);
-  for (int i = 0; i < 9; ++i) { press(DOWN); frames(20); }
+  want("eight boards, the settings last", g.entry_board_count == 8 && g.entry_boards[7] == ENTRY_SETTINGS, 1);
+  for (int i = 0; i < 10; ++i) { press(DOWN); frames(20); }
   want("the list ends at the settings", entry_focused(&g), ENTRY_SETTINGS);
   for (int i = 0; i < 2; ++i) { press(UP); frames(30); }
   want("remote two-player play before world mode", entry_focused(&g), ENTRY_REMOTE);
   picture("remote.png");
   float at[2];
-  entry_board_at(&g, 5, at);
+  entry_board_at(&g, 6, at);
   tap_at(960 + (int)at[0], 535 + (int)at[1]);
   frames(30);
   want("a tap moves to world mode", entry_focused(&g), ENTRY_WORLD);
@@ -250,7 +250,7 @@ static void boards(void) {
   game_fini(&g);
   start();
   join();
-  for (int i = 0; i < 4; ++i) { press(DOWN); frames(20); }
+  for (int i = 0; i < 5; ++i) { press(DOWN); frames(20); }
   press(A);
   frames(60);
   want("and the other its own", g.cover_to, s_remote_screen);

@@ -374,7 +374,8 @@ static void preload_scene(const OtpvGame* g) {
       {"entry/mode_select/box/1.png", 0}, {"entry/mode_select/box/2.png", 0}, {"entry/mode_select/box/3.png", 0},
       {"entry/mode_select/box/6.png", 0}, {"entry/mode_select/box/7.png", 0},
       {"entry/mode_select/box/8.png", 0}, {"entry/mode_select/box/9.png", 0},
-      {"entry/mode_select/box/10.png", 0}, {"entry/mode_select/box_highlight_center.png", 0}};
+      {"entry/mode_select/box/10.png", 0}, {"entry/mode_select/box_highlight_center.png", 0},
+      {"ghost/ghost_board_closed.png", 0}, {"ghost/ghost_board_open.png", 0}};
   static const Pictures REMOTE[] = {{"entry/mode_select/remote_board_closed.png", 0}, {"entry/mode_select/remote_board_open.png", 0}};
   static const Pictures WORLD[] = {{"entry/mode_select/world_board_closed.png", 0}, {"entry/mode_select/world_board_open.png", 0}};
   // Without the genres' backdrops: ten of them are more than the cache holds beside the rest.
@@ -2175,6 +2176,7 @@ static void arrive_at(OtpvGame* g) {
   } else if (g->cover_to == OTPV_SCREEN_DAN_SELECT) {
     const int from_entry = g->screen == OTPV_SCREEN_ENTRY;
     skin_evict("entry/");
+    skin_evict("ghost/ghost_board");
     skin_evict("about/");
     skin_evict("pad/");
     skin_evict("dan_result/");
@@ -2190,6 +2192,7 @@ static void arrive_at(OtpvGame* g) {
     finish_song(g);
   } else if (g->screen == OTPV_SCREEN_ENTRY) {
     skin_evict("entry/");
+    skin_evict("ghost/ghost_board");
     skin_evict("about/");
     skin_evict("pad/");
     take_online_library(g);
@@ -3296,6 +3299,7 @@ static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
     g->practice_mode = board == ENTRY_PRACTICE;
     g->practice.has_entry = 0;
     switch_scene(g, board == ENTRY_DAN      ? OTPV_SCREEN_DAN_SELECT
+                    : board == ENTRY_GHOST  ? OTPV_SCREEN_GHOST_SELECT
                     : board == ENTRY_REMOTE ? (OtpvScreen)REMOTE_TWO_PLAYER_SCREEN
                     : board == ENTRY_WORLD  ? (OtpvScreen)WORLD_MODE_SCREEN : OTPV_SCREEN_SELECT);
   }
@@ -5186,11 +5190,12 @@ static float entry_board_open(float frame) {
 // EntryModeList.Show, EntryModeBoard.Draw
 static void entry_board_text(int board, const float at[2], float open, float info, float title) {
   static const char* const TITLES[ENTRY_BOARDS] = {N_("演奏游戏"), N_("自动演奏"), N_("段位道场"), N_("练习模式"),
-                                                    N_("远程双人"), N_("世界"), N_("游戏设置")};
+                                                    N_("幽灵对战"), N_("远程双人"), N_("世界"), N_("游戏设置")};
   static const char* const INFO[ENTRY_BOARDS][3] = {{N_("自由选择喜欢的歌曲"), N_("和难度来游玩！")},
                                                     {N_("由 AUTO 示范演奏，"), N_("成绩不会记录！")},
                                                     {N_("连续演奏三首歌曲，"), N_("努力达成所有课题！"), N_("合格即可获得段位认定！")},
                                                     {N_("选择小节和速度，"), N_("可以反复练习！")},
+                                                    {N_("和其他玩家的演奏记录"), N_("在同一谱面上对决吧！")},
                                                     {N_("和远方的朋友"), N_("一起演奏同一首歌吧！")},
                                                     {N_("走进街机厅"), N_("和大家一起打太鼓！")},
                                                     {N_("在这里可以更改"), N_("游戏的设置！")}};
@@ -5208,6 +5213,7 @@ static void draw_entry_boards(const OtpvGame* g) {
       {"entry/mode_select/box/1.png", "entry/mode_select/box/0.png"},
       {"entry/mode_select/box/7.png", "entry/mode_select/box/6.png"},
       {"entry/mode_select/box/3.png", "entry/mode_select/box/2.png"},
+      {"ghost/ghost_board_closed.png", "ghost/ghost_board_open.png"},
       {"entry/mode_select/remote_board_closed.png", "entry/mode_select/remote_board_open.png"},
       {"entry/mode_select/world_board_closed.png", "entry/mode_select/world_board_open.png"},
       {"entry/mode_select/box/10.png", "entry/mode_select/box/9.png"}};

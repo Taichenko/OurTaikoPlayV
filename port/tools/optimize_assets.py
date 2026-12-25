@@ -43,11 +43,9 @@ MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png",
 # And what ghost_select.c is.
 GHOST_MULTI_FILES = ["multi/inset.png", "multi/disc.png", "multi/ribbon.png", "multi/crown_clear.png", "multi/crown_fc.png", "multi/crown_dfc.png"]
 MULTI_FILES += GHOST_MULTI_FILES
-# Entry has no board for it.
-GHOST_UNUSED = ["ghost/ghost_board_closed.png", "ghost/ghost_board_open.png"]
 
 # Flip-book sheets that select_bake.py packs instead.
-SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"] + GHOST_UNUSED
+SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"]
 
 # Files the game draws whole, safe to store at half resolution (source size shown for reference).
 HALF_PNG_SUFFIXES = [

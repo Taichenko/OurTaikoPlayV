@@ -853,7 +853,7 @@ static void memory() {
   for (int i = 0; i < 30; ++i) frame(), draw();
   const long before = gfx_soft_bytes();
   long most = 0;
-  static const char* const ENTRY[] = {"entry/", "about/", "pad/"};
+  static const char* const ENTRY[] = {"entry/", "about/", "pad/", "ghost/ghost_board"};
   for (const char* folder : ENTRY) skin_evict(folder);
   const long bare = gfx_soft_bytes();
   open_screen();
@@ -877,7 +877,9 @@ static void memory() {
   for (int i = 0; i < 30; ++i) frame(), draw();
   const long after = gfx_soft_bytes();
   printf("textures: %ld KB on Entry before, %ld KB after\n", before / 1024, after / 1024);
-  for (const char* own : OWN) skin_evict(own);
+  static const char* const LEFT[] = {"ghost/ghost_bg", "ghost/ghost_mark", "ghost/ghost_face", "ghost/wisp", "ghost/vs", "multi/", "game/lane/lane_difficulty.png",
+                                     "result/score/max_combo_ja.png"};  // the boards are Entry's
+  for (const char* own : LEFT) skin_evict(own);
   CHECK(gfx_soft_bytes() == after);  // there were none left
   CHECK(labs(after - before) <= 64 * 1024);  // the letters' sheets may differ
 }
