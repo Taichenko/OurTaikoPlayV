@@ -156,6 +156,12 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_DAN_GLAD,
   OTPV_ACT_SFX_DAN_POPUP,
   OTPV_ACT_SFX_VOICE_PRESENTED,
+  OTPV_ACT_SFX_VOICE_HIGH_SCORE_2P,  // the right board's, in the order of the left's
+  OTPV_ACT_SFX_VOICE_FULL_COMBO_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_MISS_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_NEAR_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_SUCCESS_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_PERFECT_2P,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
@@ -519,6 +525,7 @@ typedef struct {
 
   // Result
   double res_ms;       // the scene's clock
+  int res_loops;           // boards that count on the one loop
   double res_reveal_at, res_fuji_at;  // on it, -1 before they come
   RatingPrompt rating;
   double rating_at;  // when it opened, by res_ms

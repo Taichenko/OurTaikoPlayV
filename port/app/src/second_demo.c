@@ -143,7 +143,7 @@ void second_demo(OtpvGame* g, SecondDemo kind, int own_below, int course) {
                         .course = course < 0 ? g->seats[0].sel_course : course, .side = -1, .own_side = -1,
                         .back = OTPV_SCREEN_SELECT, .prepare = prepare, .begin = begin, .leave = leave};
   if (kind == SECOND_GHOST) {
-    s.seat.shares = s.seat.timing = 1;
+    s.seat.shares = s.seat.timing = s.seat.both = 1;
     s.seat.play = play_ghost;
   } else {
     s.seat.muted = s.seat.behind = s.seat.stays = 1;

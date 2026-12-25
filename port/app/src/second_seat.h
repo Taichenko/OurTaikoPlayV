@@ -32,7 +32,8 @@ struct SecondSeat {
   int timing;   // how early or late they were may be shown (the settings say whether it is)
   float fade;   // PlayerLane.PartnerFade: their notes fade out over so many design px before the judge; 0: not
   int stays;    // the play is neither stopped nor begun again: there is no button for it, and the keys do nothing
-  OtpvScreen back;  // where the way out of the pause menu, and of a song that cannot be read, leads
+  int both;     // ResultScene.boards: the result shows both plays, the upper lane's on the left. Else the player's alone
+  OtpvScreen back;  // where the way out of the pause menu, of the result and of a song that cannot be read, leads
 
   void* of;  // the mode's own, for the functions. All of them but `play` may be NULL
   // A chart was just read, as it is written: sets the options it is played with (seat->opt_*, auto_play), of the
@@ -47,8 +48,9 @@ struct SecondSeat {
   // ending. NULL: it has.
   int (*ends)(void* of, const OtpvGame* g, const OtpvSeat* seat);
   // The ending is through: goes on to a scene of the mode's own (switch_scene), whose beginning calls finish_seats for
-  // what came of both. NULL: the result of the player alone.
+  // what came of both. NULL: the result.
   void (*over)(void* of, OtpvGame* g);
+  void (*seen)(void* of, OtpvGame* g);  // the result is left for `back`
   void (*leave)(void* of);  // nothing of this is read any more
 };
 

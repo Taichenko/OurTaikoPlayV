@@ -171,8 +171,8 @@ void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16
 int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx, float fy);
 void gfx_model_forget(int picture);  // not 0
 // Shows the composite with its first texel at screen (x, y), `scale` screen pixels to a texel, premultiplied,
-// faded by alpha.
-void gfx_model_show(int picture, float x, float y, float scale, float alpha);
+// faded by alpha. `mirrored`: its rows run from x to the left.
+void gfx_model_show(int picture, float x, float y, float scale, float alpha, int mirrored);
 
 #ifdef __cplusplus
 }

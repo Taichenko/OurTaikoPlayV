@@ -235,7 +235,20 @@ static int second_lane(const char* who) {
   settle();
   const OtpvSeat* const p2 = &game.seats[1];
   printf("theirs: score=%d good=%d ok=%d bad=%d rolls=%d max_combo=%d\n", p2->score, p2->good, p2->ok, p2->bad, p2->rolls, p2->max_combo);
-  return game.screen == OTPV_SCREEN_RESULT ? 0 : 32;
+  if (game.screen != OTPV_SCREEN_RESULT) return 32;
+  if (strcmp(who, "ghost")) return 0;
+  static const double AT[] = {1500, 3500, 6000, 9000, 14000};
+  for (size_t i = 0; i < sizeof AT / sizeof *AT; ++i) {
+    while (game.res_ms < AT[i]) press(0);
+    snprintf(name, sizeof name, "boards_%05d.png", (int)AT[i]);
+    shot(name);
+  }
+  press(OTPV_BTN_RIGHT);
+  run(4);
+  shot("boards_turning.png");
+  run(30);
+  shot("boards_timing.png");
+  return game.seats[0].res_page && game.seats[1].res_page ? 0 : 33;
 }
 
 int main(int argc, char** argv) {
