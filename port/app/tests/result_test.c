@@ -107,6 +107,55 @@ int main(int argc, char** argv) {
     s_vote = -99;
   }
 
+  // ... with the buttons: from the first answer on, round the ends; a don gives the focused one, × none.
+  static const struct { uint32_t moves[3], gives; int vote; } KEYS[] = {
+      {{0}, OTPV_BTN_CIRCLE, 1},
+      {{OTPV_BTN_RIGHT}, OTPV_BTN_CIRCLE, 0},
+      {{OTPV_BTN_RIGHT, OTPV_BTN_R}, OTPV_BTN_START, -1},
+      {{OTPV_BTN_LEFT}, OTPV_BTN_CIRCLE, -1},
+      {{OTPV_BTN_L, OTPV_BTN_L}, OTPV_BTN_CIRCLE, 0},
+      {{OTPV_BTN_RIGHT, OTPV_BTN_RIGHT, OTPV_BTN_RIGHT}, OTPV_BTN_CIRCLE, 1},
+      {{0}, OTPV_BTN_CROSS, 0},
+      {{OTPV_BTN_LEFT}, OTPV_BTN_CROSS, 0}};
+  // Whatever the crown, and over the page that was left.
+  for (int i = 0; i < (int)(sizeof KEYS / sizeof *KEYS); ++i) {
+    char what[64];
+    open_result(1);
+    g.res_crown = i % 4;
+    g.res_clear = g.res_crown > 0;
+    g.rating_due = 1;
+    if (i % 2) { press(OTPV_BTN_RIGHT); frames(30); }
+    press(OTPV_BTN_CIRCLE);
+    snprintf(what, sizeof what, "question %d comes up over its page", i);
+    want(what, g.rating.open && g.rating.focus == 0 && g.res_page == i % 2 && !leaves(), 1);
+    frames(40);
+    for (int k = 0; k < 3 && KEYS[i].moves[k]; ++k) press(KEYS[i].moves[k]);
+    snprintf(what, sizeof what, "question %d is open still, on the same page", i);
+    want(what, g.rating.open && s_vote == -99 && g.res_page == i % 2, 1);
+    press(KEYS[i].gives);
+    snprintf(what, sizeof what, "answer %d", i);
+    want(what, s_vote, KEYS[i].vote ? KEYS[i].vote : -99);  // none: nothing is sent
+    want("and it is left, not asked again", !g.rating.open && !g.rating_due && leaves(), 1);
+    s_vote = -99;
+  }
+  // A plate is 300 x 330 about its centre; a finger may move on it, but not off it.
+  static const struct { int from[2], to[2], vote; } FINGERS[] = {
+      {{471, 458}, {471, 458}, 1},    {{769, 786}, {769, 786}, 1},    {{468, 600}, {468, 600}, -99}, {{772, 600}, {772, 600}, -99},
+      {{620, 455}, {620, 455}, -99},  {{620, 789}, {620, 789}, -99},  {{1151, 458}, {1151, 458}, -1}, {{1449, 786}, {1449, 786}, -1},
+      {{500, 500}, {740, 740}, 1},    {{620, 600}, {1300, 600}, -99}, {{620, 600}, {620, 900}, -99}, {{960, 1028}, {960, 1028}, -99}};
+  for (int i = 0; i < (int)(sizeof FINGERS / sizeof *FINGERS); ++i) {
+    char what[64];
+    open_result(1);
+    g.rating_due = 1;
+    press(OTPV_BTN_CIRCLE);
+    frames(40);
+    finger(FINGERS[i].from[0], FINGERS[i].from[1], FINGERS[i].to[0], FINGERS[i].to[1], 10);
+    snprintf(what, sizeof what, "a finger at %d, %d to %d, %d", FINGERS[i].from[0], FINGERS[i].from[1], FINGERS[i].to[0], FINGERS[i].to[1]);
+    want(what, s_vote, FINGERS[i].vote);
+    want("which leaves when it is an answer", leaves() && !g.rating.open, FINGERS[i].vote != -99);
+    s_vote = -99;
+  }
+
   // Two fingers, and one from the play.
   static TouchPanel panel;
   const TouchSample two = {2, {{1, 1300, 500}, {2, 1500, 500}}}, moved = {2, {{1, 1100, 500}, {2, 1300, 500}}}, one = {1, {{2, 1300, 500}}}, none = {0};
