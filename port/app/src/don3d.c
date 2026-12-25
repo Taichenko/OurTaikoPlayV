@@ -1497,7 +1497,7 @@ static void still_job(void* arg) {
   }
   if (step == STILL_POSES) {
     const uint8_t face = g_mot[slot_of(DON_ANIM_NORMAL)].faces[0];
-    const DonPose pose = {DON_ANIM_NORMAL, 0, face == 255 ? 0 : face, DON_TINT_NONE, 1.0f, DON_ROT_Y};
+    const DonPose pose = {DON_ANIM_NORMAL, 0, face == 255 ? 0 : face, DON_TINT_NONE, 1.0f, DON_ROT_Y, 0};
     pose_into(&s_still.work, s_still.place, &pose);
   }
   __atomic_store_n(&s_still.step, step + 1, __ATOMIC_RELEASE);
