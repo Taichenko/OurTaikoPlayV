@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include "don_outfit.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -49,8 +51,14 @@ void don3d_shutdown(void);
 // textures. Without it they are read when they are first needed.
 void don3d_read(void);
 int don3d_ready(void);
+// DonView.Show, OnLookChanged: it wears this from now on, its motion going on as it was. The files are read on the
+// pictures' thread, and until all is there it stays as it is. NULL: the plain one.
+void don3d_wear(const DonDress* dress);
+int don3d_dressed(void);  // whether it wears what it was told to
 void don3d_show(int on);  // display.chara3D: off, nothing of it is drawn
 
+// The textures that the look takes beside the plain Don's, which stay.
+unsigned don3d_look_bytes(void);
 // A new play: the Don at its spot under the lane, in the skin's pose (23 degrees).
 void don3d_reset(void);
 // DonStage.Place: a menu's Don with its feet at (x, y) of the 1920x1080 layout, at a draw scale, in
@@ -83,6 +91,11 @@ int don3d_holding_balloon(void);
 // gfx_vita_begin (the target is a GPU scene of its own), after the game's update.
 void don3d_prepare(void);
 
+#if !defined __vita__ || defined OTPV_BENCH
+// For tests: what a guest wears instead of the plain look, by a text file. Its lines are "cos 80 <file>" and so on by
+// don_look_kind, and "colors rrggbb rrggbb rrggbb". 0 without one.
+int don3d_guest_wears(const char* path);
+#endif
 // For tests: holds a frame of a motion, and how many it has (0: not baked).
 void don3d_pose(int anim_id, int frame);
 int don3d_frames(int anim_id);
@@ -91,9 +104,17 @@ int don3d_frames(int anim_id);
 // page sliding), faded by alpha.
 void don3d_draw(void);
 void don3d_draw_at(float dx, float alpha);
-// DonStill: the Don in its rest pose, for don3d_still to show any number of times: feet at (x, y).
+// DonStill: a Don in its rest pose and in a look of its own, without the puchichara and the background. Each is made
+// once it was asked for, one after another in don3d_prepare, and shown any number of times, feet at (x, y): not at all
+// until it is there, or if it cannot be. While they are made the moving Don is at rest (don3d_place_still).
+#define DON3D_STILLS 7  // the login panel's guest, and its accounts
+enum { DON3D_BACK = 1 };  // of gfx.h's pictures: the background's, and then the stills'
 void don3d_place_still(void);
-void don3d_still(float x, float y, float scale, float alpha);
+// What still `which` wears is what `dress` says of `who`, on the pictures' thread; the plain Don if that returns 0 or
+// `who` is "". It may be called every frame: only another `who` changes anything.
+void don3d_still_of(int which, const char* who, int (*dress)(const char* who, DonDress* out));
+void don3d_still(int which, float x, float y, float scale, float alpha);
+void don3d_stills_over(void);
 
 #ifdef __cplusplus
 }

@@ -63,6 +63,26 @@ int main(void) {
   late = play(3, 200, 120);
   printf("%d of 120 made in their own frame with a new motion\n", late);
   assert(late <= 5);
+  // Fewer places than poses foreseen (a costume's): each is made once, not again and again in another one's place.
+  poses_stop();
+  memset(g_shown, 0, sizeof g_shown);
+  poses_start(34, make, 1);
+  const int before = poses_made(1);
+  play(1, 200, 200);
+  printf("%d made ahead for 200 shown, with 34 places\n", poses_made(1) - before);
+  assert(poses_made(1) - before <= 200 + 34);
+  // Only asked for, it comes a little later, and the game's thread makes none. Another model: none of the old is left.
+  while (!poses_quiet()) usleep(100);
+  poses_again(12);
+  const int own = poses_made(0);
+  const DonPose asked = {5, 3, 1, 0, 1.0f, 23.0f};
+  assert(poses_ask(&asked, NULL, 0) < 0);
+  int came = -1;
+  for (int i = 0; i < 1000 && came < 0; ++i) {
+    usleep(1000);
+    came = poses_ask(&asked, NULL, 0);
+  }
+  assert(came >= 0 && came < 12 && !memcmp(&g_at[came].pose, &asked, sizeof asked) && poses_made(0) == own);
   // The least room there is: a motion that nobody foresaw is there at once.
   poses_stop();
   memset(g_shown, 0, sizeof g_shown);

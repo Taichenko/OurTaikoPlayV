@@ -65,6 +65,33 @@ static int play(double bpm, double uneven_ms, int* in_gogo_start) {
   return late;
 }
 
+static void nothing(int by, int place, const DonPose* pose) { (void)by; (void)place; (void)pose; }
+
+// A costume with room for 34 poses, one of which takes the thread more than a refresh: no more than 36 a second are
+// asked of it, at any tempo, and none again and again.
+static void few(double bpm) {
+  s_few = 1;
+  don3d_reset();
+  poses_start(34, nothing, 1);
+  const int before = poses_made(1), own = poses_made(0);
+  for (int i = 0; i < 1200; ++i) {
+    const double now = i * 1000.0 / 60.0, beat = now * bpm / 60000.0;
+    don3d_expect_gogo(beat < 16 ? (16 - beat) * 60000.0 / bpm : -1);
+    don3d_drive(1000 + now, bpm, beat, beat >= 16, 0, 0, 0, 0, 0);
+    const DonPose pose = pose_now();
+    DonPose next[POSES_WANTED];
+    const int n = coming(next);
+    poses_frame();
+    poses_ask(&pose, next, n);
+    usleep(300);
+  }
+  const double made = (poses_made(1) - before) / 20.0;
+  printf("BPM %3.0f with few places: %.1f poses a second\n", bpm, made);
+  assert(made <= 36 && poses_made(0) == own);
+  poses_stop();
+  s_few = 0;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   skin_set_root(argv[1]);
@@ -78,5 +105,6 @@ int main(int argc, char** argv) {
            BPMS[i], late, start, uneven, start_uneven);
     assert(start == 0 && late <= 1);
   }
+  for (unsigned i = 0; i < sizeof BPMS / sizeof *BPMS; ++i) few(BPMS[i]);
   return 0;
 }

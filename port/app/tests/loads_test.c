@@ -2,6 +2,7 @@
 // for, a song's own files, and the account of what the game's thread did itself.
 //   loads_test <out dir> [stage dir]
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "play_test.h"
@@ -146,13 +147,16 @@ static void song(void) {
 static void stage(const char* root) {
   stage_shutdown();
   stage_set_root(root);
+  StagePlan plan;
+  stage_choose_here(NULL, 0, STAGE_SINGLE, &plan);
+  stage_use(&plan);
   stage_prepare();
   int steps = 0, left;
   for (int i = 0; i < 20000 && (left = stage_load_step()); ++i) {
     steps += left > 0;
     if (left < 0) usleep(1000);
   }
-  want("every part of the stage is taken over", steps, 10);
+  want("every part of the stage is taken over", steps, 12);
   stage_shutdown();
   stage_prepare();
   stage_load_step();
@@ -163,6 +167,53 @@ static void stage(const char* root) {
   stage_shutdown();
 }
 
+static int song_named(const char* title) {
+  for (int i = 0; i < g.song_count; ++i)
+    if (!strcmp(g.songs[i].title, title)) return i;
+  return -1;
+}
+
+// Which backdrops a play asks for (StageFlowTests): its chart's, then those of the folders it was opened from.
+static void asked(void) {
+  const char* home = s_dir;
+  char dir[500], path[600];
+  snprintf(dir, sizeof dir, "%s/shelves", home);
+  mkdir(dir, 0777);
+  s_dir = dir;
+  snprintf(path, sizeof path, "%s/Outer", dir), mkdir(path, 0777);
+  snprintf(path, sizeof path, "%s/Outer/Plain", dir), mkdir(path, 0777);
+  snprintf(path, sizeof path, "%s/Outer/Plain/Inner", dir), mkdir(path, 0777);
+  write_file("Outer/box.def", "#TITLE:Outer\n#SCENEPRESET:MIKU\n");
+  write_file("Outer/Plain/box.def", "#TITLE:Plain\n");
+  write_file("Outer/Plain/Inner/box.def", "#TITLE:Inner\n#SCENEPRESET:TOHO\n");
+#define SONG(name) "TITLE:" name "\nBPM:120\nCOURSE:Oni\n#START\n1212,\n#END\n"
+  write_file("Outer/Plain/Inner/a.tja", SONG("a"));
+  write_file("Outer/Plain/Inner/b.tja", "SCENEPRESET: no such \n" SONG("b"));
+  const OtpvCallbacks cb = {act, NULL};
+  game_fini(&g);
+  game_init(&g, dir, NULL, NULL, cb);
+  const int a = song_named("a"), b = song_named("b");
+  want("the songs are there", a >= 0 && b >= 0, 1);
+  for (int i = 0; i < 2; ++i) {
+    g.sel_song = i ? b : a;
+    g.sel_course = 0;
+    g.wheel.reopen = g.songs[g.sel_song].folder;
+    wheel_load(&g.wheel, g.sel_song, 0);
+    open_loading(&g, 0);
+    start_song(&g);
+    want("three are asked for", g.stage_ask.count, 3);
+    want("its own first", strcmp(g.stage_ask.presets[0], i ? "no such" : ""), 0);
+    want("then the nearest folder's", strcmp(g.stage_ask.presets[1], "TOHO"), 0);
+    want("then the outer one's", strcmp(g.stage_ask.presets[2], "MIKU"), 0);
+    want("for a play of one", g.stage_ask.mode, STAGE_SINGLE);
+  }
+  g.searching = 1;
+  open_loading(&g, 0);
+  g.searching = 0;
+  want("a search's songs are in no folder", g.stage_ask.count, 1);
+  s_dir = home;
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
@@ -171,6 +222,7 @@ int main(int argc, char** argv) {
   cover();
   song();
   if (argc > 2) stage(argv[2]);
+  asked();
   game_fini(&g);
   puts(s_fail ? "FAILED" : "all is well");
   return s_fail;

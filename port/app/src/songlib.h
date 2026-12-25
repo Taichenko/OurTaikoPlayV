@@ -182,9 +182,11 @@ typedef struct {
   int genre;   // GenreFrame, 0 for none
   int parent;  // -1 for a source folder
   int playlist;          // its songs are listed in other folders of the source too
+  char cover[65];        // and it may have a picture of its own: online_folder_cover's, "" without
   int search;            // a source's part of a search's results
   const int* songs;      // the songs right in it, as indices into the library
   int song_count;
+  char preset[48];  // SongFolder.ScenePreset: the backdrop for the charts in it that ask for none, "" for none
 } OtpvFolder;
 
 typedef struct {
@@ -207,6 +209,7 @@ typedef struct {
   OtpvChartEvent* events;
   int event_count;
   char background[300];  // BGIMAGE's path, "" for none
+  char preset[48];       // SCENEPRESET
   char* lyrics;          // the paths of LYRICS' files, one to a line; NULL for none
   double bpm;
   double offset_ms;

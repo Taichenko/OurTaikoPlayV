@@ -17,102 +17,129 @@
 static char g_dir[256] = "";
 static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
 static int g_picture_on = 1;
-static const char* g_preset = NULL;  // the preset PRACTICE or DAN, by its set: a header, a scene and nothing else
+static StagePlan g_plan;
+static int g_planned = 0;
+
 // The files in the order they are loaded in. They are read and unpacked on a thread of their own (stage_prepare),
 // which the console needs a second or two for; the game's makes the textures.
-enum { PART_HEADER, PART_SCENE, PART_CLEAR, PART_DANCERS, PART_FOOTER = PART_DANCERS + 5, PART_RENDA, PARTS };
-static Otanim* g_parts[PARTS];
-static int g_there[PARTS];   // whether it has been read, or cannot be
+enum { FILE_HEADER, FILE_SCENE, FILE_CLEAR, FILE_DANCERS, FILE_FOOTER = FILE_DANCERS + STAGE_DANCERS_MOST, FILE_CROWD, FILE_RENDA, FILE_CHIBI, FILES };
+static Otanim* g_files[FILES];
+static int g_there[FILES];   // whether it has been read, or cannot be
+static float g_scale[FILES]; // how much smaller its picture is made, for all of them to fit
+static int g_measured;
 static int g_next;           // the first that no thread has begun with
 static int g_made;           // and of these the game's thread has the texture
-static int g_header_layers = 1;     // its clips named normal and normal_*, back to front (StageBandView.AddLayers)
-static int g_header_has_clear = 0;  // the clip after them
 static pthread_t g_readers[2];  // as many as there are cores for them: unpacking the clips is what the loading takes longest over
 static int g_reading = 0;    // so many threads are
 static int g_leave;
-#define g_header g_parts[PART_HEADER]
-#define g_scene g_parts[PART_SCENE]
-#define g_scene_clear_clip g_parts[PART_CLEAR]
-#define g_dancers (&g_parts[PART_DANCERS])
-#define g_footer g_parts[PART_FOOTER]
-#define g_renda g_parts[PART_RENDA]
-static double g_scene_clear_t0 = 0.0;  // when on the frames' clock the clear scene started
-static int g_scene_clear = 0;
+// The textures one backdrop may take. The play screen has some 73 MB without it and 5 more as a song ends, of 111; a
+// chart's own picture and its lyrics want some of the rest, and what the player's Don wears comes off it (stage_leave).
+// What is refused is not seen at all, so the few sets that take more (GUMI's 36, IA's, MIKU's) are drawn a little
+// softer instead.
+#define TEXTURES_MOST (28u << 20)
+#define TEXTURES_LEAST (14u << 20)
+static uint32_t g_most = TEXTURES_MOST;
+static uint64_t g_wants;  // what the backdrop would take as it is, once measured
 
-// ---- StageRendaView.cs: what a drumroll hit throws -----------------------------------------
-// renda/common_0 has six one-shot clips hit_0..hit_5 (60 fps, 1.72..2.23 s). Each hit plays a
-// random clip once over the whole 1920x1080 play area at a random offset within the catalog's
-// hit spread (common_0: [375, 15]); any number can be out at once, the newest on top:
-// an autoplayed drumroll throws 30 a second.
-#define RENDA_CLIPS 6
-#define RENDA_SLOTS 72
-static double g_renda_start[RENDA_SLOTS];
-static int g_renda_clip[RENDA_SLOTS];
-static float g_renda_dx[RENDA_SLOTS], g_renda_dy[RENDA_SLOTS];
-static int g_renda_next = 0;  // the slots go round, so from here on they are in the order thrown
-static double g_renda_now = 0.0;
+// What a clip is for, by its name (StageBandView.AddLayers, StageRendaView.UseCharacters).
+enum { FOR_NOTHING, FOR_NORMAL, FOR_CLEAR, FOR_TOP, FOR_FULL, FOR_RELEASE, FOR_GOOD, FOR_BAD };
+static uint8_t g_for[FILES][OTANIM_MOST_CLIPS];
+static int g_header_hidden;  // nothing of the header's normal layers is seen under its clear ones
+
+// How far a band is with its clips: StageBandView's seconds, from the first time it is drawn.
+static double g_started = NAN;
+static double g_clear_started = NAN;  // while the clear layers show
+// The crowd's, which goes by the song's beats.
+static struct {
+  int full;
+  double beats, shown_at;
+  int out;     // it is still leaving
+  float alpha; // of one that has no way out
+} g_crowd;
+
+// ---- StageRendaView.cs: what a drumroll hit throws, and a preset's characters that notes bring out ----------
+// Every hit plays one of the file's clips once to its end, the newest on top; any number can be out at once. The
+// longest of the published ones takes 2.7 s, and a roll hits once a frame at most.
+#define THROWN_MOST 160
+typedef struct {
+  double start[THROWN_MOST];
+  float rate[THROWN_MOST], dx[THROWN_MOST], dy[THROWN_MOST];
+  int clip[THROWN_MOST];
+  int next;  // the slots go round, so from here on they are in the order thrown
+} Thrown;
+static Thrown g_renda, g_chibi;
+static double g_now = 0.0;  // of the last frame drawn
 static double g_renda_last = -1.0;
-static unsigned int g_renda_seed = 0x9E3779B9u;
+static unsigned int g_seed = 0x9E3779B9u;
 
-static unsigned int renda_rand(void) {
-  unsigned int x = g_renda_seed;
+static unsigned int stage_rand(void) {
+  unsigned int x = g_seed;
   x ^= x << 13;
   x ^= x >> 17;
   x ^= x << 5;
-  g_renda_seed = x;
+  g_seed = x;
   return x;
 }
-static float renda_rand01(void) { return (float)(renda_rand() & 0xFFFFFFu) / 16777216.0f; }
+static float within(float range) { return ((float)(stage_rand() & 0xFFFFFFu) / 8388608.0f - 1.0f) * range; }
 
-static void renda_clear(void) {
-  for (int i = 0; i < RENDA_SLOTS; ++i) {
-    g_renda_start[i] = -1e12;
-    g_renda_clip[i] = 0;
-    g_renda_dx[i] = g_renda_dy[i] = 0.0f;
-  }
-  g_renda_next = 0;
+static void thrown_clear(Thrown* t) {
+  memset(t, 0, sizeof *t);
+  for (int i = 0; i < THROWN_MOST; ++i) t->start[i] = -INFINITY;
+}
+
+static void throw_one(Thrown* t, int clip, double bpm_rate, const float spread[2]) {
+  const int slot = t->next;
+  t->next = (t->next + 1) % THROWN_MOST;
+  t->clip[slot] = clip;
+  t->start[slot] = g_now;
+  t->rate[slot] = (float)bpm_rate;
+  t->dx[slot] = spread ? within(spread[0]) : 0.0f;
+  t->dy[slot] = spread ? within(spread[1]) : 0.0f;
 }
 
 void stage_renda_hit(void) {
-  if (!g_dir[0] || g_preset || g_renda_last == g_renda_now) return;  // at most one a frame
-  g_renda_last = g_renda_now;
-  if (!g_renda || g_made < PARTS) return;
-  const int pick = (int)(renda_rand() % (unsigned)RENDA_CLIPS);
-  const int slot = g_renda_next;
-  g_renda_next = (g_renda_next + 1) % RENDA_SLOTS;
-  g_renda_clip[slot] = pick;
-  g_renda_start[slot] = g_renda_now;
-  g_renda_dx[slot] = (renda_rand01() * 2.0f - 1.0f) * 375.0f;
-  g_renda_dy[slot] = (renda_rand01() * 2.0f - 1.0f) * 15.0f;
+  if (!g_dir[0] || g_renda_last == g_now) return;  // at most one a frame
+  g_renda_last = g_now;
+  if (g_made < FILES || !g_files[FILE_RENDA]) return;
+  const int clip = (int)(stage_rand() % (unsigned)otanim_clip_count(g_files[FILE_RENDA]));
+  throw_one(&g_renda, clip, 1.0, g_plan.spreads ? g_plan.spread[clip % g_plan.spreads] : NULL);
+}
+
+void stage_judged(int missed, double bpm) {
+  if (g_made < FILES || !g_files[FILE_CHIBI]) return;
+  int of[OTANIM_MOST_CLIPS], n = 0;
+  for (int i = 0; i < otanim_clip_count(g_files[FILE_CHIBI]); ++i)
+    if (g_for[FILE_CHIBI][i] == (missed ? FOR_BAD : FOR_GOOD)) of[n++] = i;
+  if (n) throw_one(&g_chibi, of[stage_rand() % (unsigned)n], bpm > 0 ? bpm / 120.0 : 1.0, NULL);
 }
 
 // ---- DancerTroupe.cs (Core/DancerTroupe.cs): Nijiiro ArcadeDancerGroup ---------------------
 // The whole troupe shares one playhead advancing BeatFrames per beat; every dancer's dance is a
 // pure function of it. Three dance from the start, the fourth joins from half a gauge and the
 // fifth with the clear state. Ways in/out take MoveSeconds whatever the tempo and start on a
-// phrase. Slots: centre, left, right, far left, far right (the rig files common_0_0..4).
-#define DN_MAX 5
+// phrase. Slots: centre, left, right, far left, far right (the rig files <name>_0 .. 4). A troupe that is one movie
+// (DancerTroupeView.IsMovie) is one slot whose whole clip is its dance.
+#define DN_MAX STAGE_DANCERS_MOST
 #define DN_BEAT_FRAMES 40
 #define DN_PHRASE 80
 #define DN_MOVE_SECONDS 0.5
-#define DN_DANCE 80      // StageTroupe.dance default
-#define DN_LEAVE 720     // StageTroupe.leave default
-enum { DN_IDLE = 0, DN_IN, DN_DANCE_STATE, DN_OUT };
+enum { DN_IDLE = 0, DN_IN, DN_DANCING, DN_OUT };
 typedef struct {
   int state;
   double start, join, exit;
 } DancerSlot;
 static DancerSlot g_dn[DN_MAX];
 static int g_dn_members = 0;
-static int g_dn_least = 3;  // leadFirst false: DancerTroupe.MinDancers
+static int g_dn_least = 3;  // DancerTroupe.MinDancers, or 1 of a troupe whose lead comes first
 static int g_dn_active = 0;
 static double g_dn_now = NAN, g_dn_clock = 0.0, g_dn_frame = 0.0, g_dn_rate = 0.0;
 static int g_dn_frames[DN_MAX];
-static int g_dn_ready = 0;
+static int g_dn_dance = 0;            // where the looped dance starts, of all of them
+static int g_dn_leave[DN_MAX];        // and where each one's way out does
 
 static double dn_in_frames(void) {
   const double rate = g_dn_rate > 0.0 ? g_dn_rate : 80.0;
-  return DN_DANCE > 0 ? DN_MOVE_SECONDS * rate : 0.0;
+  return g_dn_dance > 0 ? DN_MOVE_SECONDS * rate : 0.0;
 }
 static double dn_phrase_at_or_after(double frame, double dance) {
   return dance + ceil((frame - dance) / (double)DN_PHRASE) * (double)DN_PHRASE;
@@ -125,14 +152,14 @@ static void dn_enter(int slot) {
   d->state = DN_IN;
   if (isnan(g_dn_now)) { d->join = NAN; return; }  // opening troupe: Advance places it
   const double rate = g_dn_rate > 0.0 ? g_dn_rate : 80.0;
-  d->join = dn_phrase_at_or_after(g_dn_frame + dn_in_frames(), DN_DANCE);
-  d->start = g_dn_clock + (d->join - g_dn_frame) / rate - (DN_DANCE > 0 ? DN_MOVE_SECONDS : 0.0);
+  d->join = dn_phrase_at_or_after(g_dn_frame + dn_in_frames(), g_dn_dance);
+  d->start = g_dn_clock + (d->join - g_dn_frame) / rate - (g_dn_dance > 0 ? DN_MOVE_SECONDS : 0.0);
 }
 static void dn_leave(int slot) {
   DancerSlot* d = &g_dn[slot];
   if (d->state == DN_IDLE || d->state == DN_OUT) return;
   if (d->state == DN_IN && !(g_dn_frame >= d->join)) { d->state = DN_IDLE; return; }
-  d->exit = dn_phrase_at_or_after(g_dn_frame, DN_DANCE);
+  d->exit = dn_phrase_at_or_after(g_dn_frame, g_dn_dance);
   d->start = NAN;
   d->state = DN_OUT;
 }
@@ -159,9 +186,9 @@ static void dn_advance(double time, double bpm) {
   g_dn_rate = (bpm > 0 ? bpm : 120.0) / 60.0 * DN_BEAT_FRAMES;
   if (isnan(g_dn_now)) {
     g_dn_now = time;
-    if (g_dn_members > 0) g_dn_frame = DN_DANCE - dn_in_frames();
+    if (g_dn_members > 0) g_dn_frame = g_dn_dance - dn_in_frames();
     for (int i = 0; i < g_dn_members; ++i)
-      if (g_dn[i].state == DN_IN) { g_dn[i].join = DN_DANCE; g_dn[i].start = g_dn_clock; }
+      if (g_dn[i].state == DN_IN) { g_dn[i].join = g_dn_dance; g_dn[i].start = g_dn_clock; }
   }
   double elapsed = time - g_dn_now;
   if (elapsed < 0) elapsed = 0;
@@ -169,7 +196,7 @@ static void dn_advance(double time, double bpm) {
   g_dn_clock += elapsed;
   g_dn_frame += elapsed * g_dn_rate;
   for (int i = 0; i < g_dn_members; ++i) {
-    if (g_dn[i].state == DN_IN && g_dn_frame >= g_dn[i].join) g_dn[i].state = DN_DANCE_STATE;
+    if (g_dn[i].state == DN_IN && g_dn_frame >= g_dn[i].join) g_dn[i].state = DN_DANCING;
     else if (g_dn[i].state == DN_OUT && g_dn_frame >= g_dn[i].exit) {
       if (isnan(g_dn[i].start)) g_dn[i].start = g_dn_clock - (g_dn_frame - g_dn[i].exit) / g_dn_rate;
       if (g_dn_clock - g_dn[i].start >= DN_MOVE_SECONDS) g_dn[i].state = DN_IDLE;
@@ -184,13 +211,13 @@ static int dn_frame_of(int slot) {
     case DN_IDLE:
       return -1;
     case DN_IN: {
-      if (isnan(g_dn_now) || g_dn_clock < d->start || DN_DANCE == 0) return -1;
-      const int f = dn_progress(DN_DANCE, d->start);
-      return f > DN_DANCE - 1 ? DN_DANCE - 1 : f;
+      if (isnan(g_dn_now) || g_dn_clock < d->start || g_dn_dance == 0) return -1;
+      const int f = dn_progress(g_dn_dance, d->start);
+      return f > g_dn_dance - 1 ? g_dn_dance - 1 : f;
     }
     case DN_OUT: {
       if (!isnan(d->start)) {
-        const int f = DN_LEAVE + dn_progress(frames - DN_LEAVE, d->start);
+        const int f = g_dn_leave[slot] + dn_progress(frames - g_dn_leave[slot], d->start);
         return f >= frames ? -1 : f;
       }
       break;  // falling through to the looped dance while waiting for the exit phrase
@@ -198,20 +225,23 @@ static int dn_frame_of(int slot) {
     default:
       break;
   }
-  const double span = (double)(DN_LEAVE - DN_DANCE);
-  if (span <= 0.0) return DN_DANCE;
-  double looped = fmod(g_dn_frame - DN_DANCE, span);
+  const double span = (double)(g_dn_leave[slot] - g_dn_dance);
+  if (span <= 0.0) return g_dn_dance;
+  double looped = fmod(g_dn_frame - g_dn_dance, span);
   if (looped < 0.0) looped += span;
-  return DN_DANCE + (int)floor(looped);
+  return g_dn_dance + (int)floor(looped);
 }
 
 static void dn_take_rigs(void) {
   g_dn_members = 0;
-  for (int i = 0; i < DN_MAX; ++i) {
-    g_dn_frames[i] = g_dancers[i] ? otanim_frame_count(g_dancers[i]) : 0;
-    if (g_dancers[i] && g_dn_frames[i] > 0) ++g_dn_members;
+  // They come in order, so a missing one ends the troupe there.
+  while (g_dn_members < g_plan.members && g_files[FILE_DANCERS + g_dn_members]) {
+    g_dn_frames[g_dn_members] = otanim_frame_count(g_files[FILE_DANCERS + g_dn_members]);
+    g_dn_leave[g_dn_members] = g_plan.movie ? g_dn_frames[0] : g_plan.leave[g_dn_members];
+    ++g_dn_members;
   }
-  g_dn_ready = 1;
+  g_dn_dance = g_plan.movie ? 0 : g_plan.dance;
+  g_dn_least = g_plan.lead_first ? 1 : 3;
   dn_restart();
 }
 
@@ -263,7 +293,9 @@ int stage_use_picture(const char* path) {
 void stage_show_picture(int on) { g_picture_on = on; }
 
 static void join_reader(void) {
-  while (g_reading) pthread_join(g_readers[--g_reading], NULL);
+  // The first starts the second.
+  for (int i = 0; i < __atomic_load_n(&g_reading, __ATOMIC_ACQUIRE); ++i) pthread_join(g_readers[i], NULL);
+  g_reading = 0;
 }
 
 void stage_shutdown(void) {
@@ -272,178 +304,274 @@ void stage_shutdown(void) {
   join_reader();
   g_leave = 0;
   stage_use_picture(NULL);
-  for (int i = 0; i < PARTS; ++i) {
-    otanim_free(g_parts[i]);
-    g_parts[i] = NULL;
+  for (int i = 0; i < FILES; ++i) {
+    otanim_free(g_files[i]);
+    g_files[i] = NULL;
     g_there[i] = 0;
   }
-  g_next = g_made = 0;
-  for (int i = 0; i < 5; ++i) g_dn_frames[i] = 0;
-  g_dn_ready = 0;
+  g_next = g_made = g_measured = 0;
   g_dn_members = 0;
   stage_restart();
   work_on(was);
 }
 
-void stage_use_preset(const char* set) {
-  if (set == g_preset || (set && g_preset && !strcmp(set, g_preset))) return;
+void stage_leave(uint32_t bytes) {
+  const uint32_t most = bytes < TEXTURES_MOST - TEXTURES_LEAST ? TEXTURES_MOST - bytes : TEXTURES_LEAST;
+  if (most == g_most) return;
+  join_reader();
+  if (g_measured && g_wants > (most < g_most ? most : g_most)) stage_shutdown();  // the plan stays
+  g_most = most;
+}
+
+void stage_use(const StagePlan* plan) {
+  if (g_planned && !memcmp(plan, &g_plan, sizeof g_plan)) return;
   stage_shutdown();
-  g_preset = set;
+  g_plan = *plan;
+  g_planned = 1;
 }
 
-static Otanim* open_clips(const char* name, const char* const* clips, int n) {
-  char path[320];
-  snprintf(path, sizeof path, "%s/%s.otanim", g_dir, name);
-  return otanim_open(path, clips, n);
+// ---- the files ------------------------------------------------------------------------------
+static int part_of(int file) {
+  static const uint8_t PARTS_OF[FILES] = {STAGE_HEADER, STAGE_SCENE, STAGE_CLEAR, STAGE_DANCERS, STAGE_DANCERS, STAGE_DANCERS, STAGE_DANCERS, STAGE_DANCERS,
+                                          STAGE_FOOTER, STAGE_CROWD, STAGE_RENDA, STAGE_CHIBI};
+  return PARTS_OF[file];
 }
 
-static Otanim* open_band(const char* part, const char* const* clips, int n) {
-  char name[48];
-  snprintf(name, sizeof name, "%s/%s", part, g_preset ? g_preset : "common_0");
-  return open_clips(name, clips, n);
+// Its place from `place` on (stage_file), or -1.
+static int find_file(int file, int place, char* path, size_t size) {
+  const int part = part_of(file), dancer = file - FILE_DANCERS;
+  char name[STAGE_NAME + 12];
+  if (!g_plan.sets[part][0] || (part == STAGE_DANCERS && dancer >= g_plan.members)) return -1;
+  if (part == STAGE_DANCERS && !g_plan.movie) snprintf(name, sizeof name, "%.63s_%d", g_plan.sets[part], dancer);
+  else snprintf(name, sizeof name, "%.63s", g_plan.sets[part]);
+  return stage_file(part, name, place, path, size);
 }
 
-static Otanim* read_part(int part) {
-  static const char* const DOJO[] = {"normal_back", "normal_mid_b", "normal_mid_c", "normal_petals", "normal_front"};
-  static const char* const BAND[] = {"normal", "clear"};
-  static const char* const HITS[RENDA_CLIPS] = {"hit_0", "hit_1", "hit_2", "hit_3", "hit_4", "hit_5"};
-  static const char* const RIG[] = {"rig"};
-  if (part == PART_HEADER) {
-    g_header_layers = 1;
-    g_header_has_clear = 0;
-    if (g_preset && !strcmp(g_preset, "dojo")) {  // it has no clear one
-      g_header_layers = (int)(sizeof DOJO / sizeof *DOJO);
-      return open_band("header", DOJO, g_header_layers);
-    }
-    Otanim* both = open_band("header", BAND, 2);
-    g_header_has_clear = both != NULL;
-    return both ? both : open_band("header", BAND, 1);
+// A picture that is larger than the others leaves them what they need: every one above one size is brought down to it.
+static void measure(void) {
+  uint32_t bytes[FILES], most = 0;
+  uint64_t all = 0;
+  char path[600];
+  for (int i = 0; i < FILES; ++i) {
+    const int place = find_file(i, 0, path, sizeof path);
+    bytes[i] = place >= 0 ? otanim_picture_bytes(path, place ? OTANIM_HALVED : OTANIM_WHOLE) : 0;
+    all += bytes[i];
+    if (bytes[i] > most) most = bytes[i];
   }
-  if (part == PART_SCENE) return open_band("scene", BAND, 1);
-  if (g_preset) return NULL;
-  if (part == PART_CLEAR) return open_clips("clear/common_0", BAND + 1, 1);
-  if (part == PART_FOOTER) return open_clips("footer/common_0", BAND, 1);
-  if (part == PART_RENDA) return open_clips("renda/common_0", HITS, RENDA_CLIPS);
-  char name[32];
-  snprintf(name, sizeof name, "dancers/common_0_%d", part - PART_DANCERS);
-  return open_clips(name, RIG, 1);
+  g_wants = all;
+  uint32_t low = 0, high = most;
+  while (all > g_most && high - low > 4096) {
+    const uint32_t mid = low + (high - low) / 2;
+    uint64_t sum = 0;
+    for (int i = 0; i < FILES; ++i) sum += bytes[i] < mid ? bytes[i] : mid;
+    if (sum > g_most) high = mid;
+    else low = mid;
+  }
+  for (int i = 0; i < FILES; ++i) g_scale[i] = all > g_most && bytes[i] > low ? sqrtf((float)low / (float)bytes[i]) : 1.0f;
 }
 
-static void* reader_main(void* arg) {
-  (void)arg;
+static int purpose(int file, const char* clip) {
+  static const struct { const char* name; int files, is; } NAMES[] = {
+      {"normal", 1 << FILE_HEADER | 1 << FILE_SCENE | 1 << FILE_FOOTER, FOR_NORMAL},
+      {"clear", 1 << FILE_HEADER | 1 << FILE_SCENE | 1 << FILE_CLEAR, FOR_CLEAR},
+      {"top", 1 << FILE_HEADER | 1 << FILE_SCENE | 1 << FILE_FOOTER, FOR_TOP},
+      {"full", 1 << FILE_CROWD, FOR_FULL}, {"release", 1 << FILE_CROWD, FOR_RELEASE},
+      {"good", 1 << FILE_CHIBI, FOR_GOOD}, {"bad", 1 << FILE_CHIBI, FOR_BAD}};
+  for (size_t i = 0; i < sizeof NAMES / sizeof *NAMES; ++i) {
+    const size_t n = strlen(NAMES[i].name);
+    if (NAMES[i].files >> file & 1 && !strncmp(clip, NAMES[i].name, n) && (!clip[n] || clip[n] == '_')) return NAMES[i].is;
+  }
+  return FOR_NOTHING;
+}
+
+static Otanim* read_part(int file) {
+  char path[600];
+  Otanim* a = NULL;
+  // One that cannot be read leaves the next place's.
+  for (int place = -1; !a && (place = find_file(file, place + 1, path, sizeof path)) >= 0;)
+    a = otanim_open_all(path, place ? OTANIM_HALVED : OTANIM_WHOLE, g_scale[file]);
+  if (!a) return NULL;
+  int hides = 0;
+  for (int i = 0; i < otanim_clip_count(a); ++i) {
+    g_for[file][i] = (uint8_t)purpose(file, otanim_clip_name(a, i));
+    if (file == FILE_HEADER && g_for[file][i] == FOR_CLEAR && !hides) hides = otanim_hides(a, i);
+  }
+  if (file == FILE_HEADER) g_header_hidden = hides;
+  return a;
+}
+
+static void* reader_main(void* second) {
   thread_be(PRIORITY_PICTURES, CORE_HELPERS);
-  for (int i; !__atomic_load_n(&g_leave, __ATOMIC_RELAXED) && (i = __atomic_fetch_add(&g_next, 1, __ATOMIC_RELAXED)) < PARTS;) {
-    g_parts[i] = read_part(i);
-    otanim_make_ahead(g_parts[i]);
+  if (!second) {
+    if (!g_measured) measure();
+    g_measured = 1;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 128 * 1024);
+    if (!pthread_create(&g_readers[1], &attr, reader_main, &g_readers)) __atomic_store_n(&g_reading, 2, __ATOMIC_RELEASE);
+    pthread_attr_destroy(&attr);
+  }
+  for (int i; !__atomic_load_n(&g_leave, __ATOMIC_RELAXED) && (i = __atomic_fetch_add(&g_next, 1, __ATOMIC_RELAXED)) < FILES;) {
+    g_files[i] = read_part(i);
+    otanim_make_ahead(g_files[i]);
     __atomic_store_n(&g_there[i], 1, __ATOMIC_RELEASE);
   }
   return NULL;
 }
 
 void stage_prepare(void) {
-  if (!g_dir[0] || g_reading || g_next || g_made || pictures_are_at_once()) return;
+  if (!g_dir[0] || !g_planned || g_reading || g_next || g_made || pictures_are_at_once()) return;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 128 * 1024);
-  while (g_reading < 2 && !pthread_create(&g_readers[g_reading], &attr, reader_main, NULL)) ++g_reading;
+  g_reading = 1;
+  if (pthread_create(&g_readers[0], &attr, reader_main, NULL)) g_reading = 0;
   pthread_attr_destroy(&attr);
 }
 
 void stage_restart(void) {
-  g_scene_clear = 0;
-  for (int i = 0; i < RENDA_SLOTS; ++i) g_renda_start[i] = -1e12;
-  g_renda_next = 0;
-  g_renda_now = 0.0;
+  g_started = g_clear_started = NAN;
+  memset(&g_crowd, 0, sizeof g_crowd);
+  thrown_clear(&g_renda);
+  thrown_clear(&g_chibi);
+  g_now = 0.0;
   g_renda_last = -1.0;
   dn_restart();
 }
 
 int stage_load_step(void) {
-  if (!g_dir[0] || g_made == PARTS) return 0;
-  if (!g_reading && !g_there[g_made]) {
-    g_parts[g_made] = read_part(g_made);
+  if (!g_dir[0] || g_made == FILES) return 0;
+  if (!__atomic_load_n(&g_reading, __ATOMIC_ACQUIRE) && !g_there[g_made]) {
+    if (!g_planned) {  // nobody said which
+      stage_choose_here(NULL, 0, STAGE_SINGLE, &g_plan);
+      g_planned = 1;
+    }
+    if (!g_measured) measure();
+    g_measured = 1;
+    g_files[g_made] = read_part(g_made);
     g_there[g_made] = 1;
   }
   if (!__atomic_load_n(&g_there[g_made], __ATOMIC_ACQUIRE)) return -1;
-  if (g_parts[g_made]) otanim_make_texture(g_parts[g_made]);
-  ++g_made;
-  if (g_made == PART_FOOTER && !g_preset) dn_take_rigs();
-  if (g_made == PARTS) {
-    renda_clear();
+  if (g_files[g_made]) otanim_make_texture(g_files[g_made]);
+  if (++g_made == FILES) {
+    dn_take_rigs();
     join_reader();
   }
   return 1;
 }
 
-// One-shot clips stay for all their frames, the last one held to its end.
-static double held_end(const Otanim* a, int clip, double seconds) {
-  return fmin(seconds, (otanim_clip_frames(a, clip) - 1) / (double)otanim_clip_fps(a, clip));
+// ---- drawing --------------------------------------------------------------------------------
+typedef struct { float x, y, w, h; } Area;
+static const Area HEADER_AREA = {0, 2, 960, 138}, LOWER_AREA = {0, 272, 960, 270}, WHOLE_AREA = {0, 2, 960, 540};
+
+static void draw_clip(int file, int clip, double seconds, Area at, float alpha, float shade) {
+  otanim_draw_clip(g_files[file], clip, seconds, at.x, at.y, at.w, at.h, alpha, shade, NULL, 0);
+}
+
+static void draw_layers(int file, int purpose, double seconds, Area at, float alpha, float shade) {
+  if (!g_files[file] || alpha <= 0.0f) return;
+  for (int i = 0; i < otanim_clip_count(g_files[file]); ++i)
+    if (g_for[file][i] == purpose) draw_clip(file, i, seconds, at, alpha, shade);
+}
+
+static void draw_thrown(const Thrown* t, int file, Area at) {
+  const Otanim* a = g_files[file];
+  for (int k = 0; k < THROWN_MOST && a; ++k) {
+    const int i = (t->next + k) % THROWN_MOST, clip = t->clip[i];
+    if (isinf(t->start[i])) continue;  // never thrown
+    const double seconds = (g_now - t->start[i]) * t->rate[i], fps = otanim_clip_fps(a, clip);
+    if (seconds < 0.0 || seconds > otanim_clip_frames(a, clip) / fps) continue;
+    const Area moved = {at.x + t->dx[i] * 0.5f, at.y - t->dy[i] * 0.5f, at.w, at.h};
+    // One-shot clips hold their last frame to its end.
+    draw_clip(file, clip, fmin(seconds, (otanim_clip_frames(a, clip) - 1) / fps), moved, 1.0f, 1.0f);
+  }
+}
+
+// StageBandView.Show with a "release": the crowd of a full gauge moves by the song's beats, and leaves once it is not.
+static void draw_crowd(const StageView* v) {
+  const Otanim* a = g_files[FILE_CROWD];
+  if (!a) return;
+  int full = -1, release = -1;
+  for (int i = otanim_clip_count(a); i--;) {
+    if (g_for[FILE_CROWD][i] == FOR_FULL) full = i;
+    if (g_for[FILE_CROWD][i] == FOR_RELEASE) release = i;
+  }
+  const double step = fmax(0.0, g_crowd.shown_at > 0.0 ? v->now - g_crowd.shown_at : 0.0);
+  g_crowd.shown_at = v->now;
+  if (v->gauge_full != g_crowd.full) g_crowd.beats = 0.0;
+  else g_crowd.beats += step * (v->bpm > 0 ? v->bpm : 120.0) / 60.0;
+  g_crowd.full = v->gauge_full;
+  if (full < 0) return;
+  if (release < 0) {
+    g_crowd.alpha = fminf(1.0f, fmaxf(0.0f, g_crowd.alpha + (float)(step / 0.25) * (v->gauge_full ? 1.0f : -1.0f)));
+    draw_clip(FILE_CROWD, full, g_crowd.beats, LOWER_AREA, g_crowd.alpha, 1.0f);
+    return;
+  }
+  if (v->gauge_full) g_crowd.out = 1;
+  else if (g_crowd.beats > (otanim_clip_frames(a, release) - 1) / (double)otanim_clip_fps(a, release)) g_crowd.out = 0;
+  if (g_crowd.out) draw_clip(FILE_CROWD, v->gauge_full ? full : release, g_crowd.beats, LOWER_AREA, 1.0f, 1.0f);
+}
+
+static void draw_dancers(const StageView* v) {
+  if (!g_dn_members || !v->running) return;  // they come with the chart's clock and go by it
+  dn_advance(v->song, v->bpm);
+  if (g_plan.movie) {
+    if (g_dn_frames[0] > 0) draw_clip(FILE_DANCERS, 0, (floor(fmod(g_dn_frame, g_dn_frames[0])) + 0.5) / DN_BEAT_FRAMES, WHOLE_AREA, 1.0f, 1.0f);
+    return;
+  }
+  // DancerTroupe.CountFor(gauge relative to the clear line, clear).
+  const double count = g_plan.lead_first ? 4.0 * v->gauge_ratio + 1.0 : 2.0 * v->gauge_ratio + 3.0;
+  dn_assemble(v->is_clear ? 5 : (int)fmax(g_dn_least, fmin(5.0, floor(count))));
+  // The first to come is drawn last, over the others.
+  for (int i = g_dn_members - 1; i >= 0; --i) {
+    const int frame = dn_frame_of(i);
+    if (frame >= 0) draw_clip(FILE_DANCERS + i, 0, (frame + 0.5) / DN_BEAT_FRAMES, WHOLE_AREA, 1.0f, 1.0f);
+  }
 }
 
 void stage_draw(const StageView* v) {
   if (!g_dir[0]) return;
   const float clear_alpha = fminf(1.0f, fmaxf(0.0f, v->clear_alpha));
-  g_renda_now = v->now;
+  g_now = v->now;
   // the loading screen has usually done it
   for (int at; (at = stage_load_step()) != 0;)
     if (at < 0) usleep(1000);
 
-  const int picture = g_picture && g_picture_on;
-  // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
-  if (picture) {
+  if (isnan(g_started)) g_started = v->now;
+  // A clear layer runs from the moment the line was crossed, and starts over once it has faded out.
+  if (v->is_clear && isnan(g_clear_started)) g_clear_started = v->now;
+  if (!v->is_clear && clear_alpha <= 0.0f) g_clear_started = NAN;
+  const double seconds = v->now - g_started, clear_seconds = isnan(g_clear_started) ? 0.0 : v->now - g_clear_started;
+
+  if (g_picture && g_picture_on) {
+    // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
     const float w = (float)gfx_texture_width(g_picture), h = (float)gfx_texture_height(g_picture);
     const float cw = w / h > 16.0f / 9.0f ? h * 16.0f / 9.0f : w;
     const float ch = w / h > 16.0f / 9.0f ? h : w * 9.0f / 16.0f;
     gfx_texture_draw_uv(g_picture, (w - cw) * 0.5f, (h - ch) * 0.5f, cw, ch, 0.0f, 2.0f, 960.0f, 540.0f,
                         OTPV_RGBA(255, 255, 255, 255));
+  } else {
+    // The band above the lane, over which the preset's characters come out. The clips of a band reach beyond it.
+    gfx_clip(HEADER_AREA.y, HEADER_AREA.y + HEADER_AREA.h);
+    if (clear_alpha < 1.0f || !g_header_hidden) draw_layers(FILE_HEADER, FOR_NORMAL, seconds, HEADER_AREA, 1.0f, v->header_shade);
+    draw_layers(FILE_HEADER, FOR_CLEAR, g_plan.sync_clear ? seconds : clear_seconds, HEADER_AREA, clear_alpha, v->header_shade);
+    draw_layers(FILE_HEADER, FOR_TOP, seconds, HEADER_AREA, 1.0f, v->header_shade);
+    draw_thrown(&g_chibi, FILE_CHIBI, HEADER_AREA);
+    // The scene below it, whose place the clear one takes; without one it may have clear layers of its own.
+    gfx_clip(LOWER_AREA.y, LOWER_AREA.y + LOWER_AREA.h);
+    const int own = !g_files[FILE_CLEAR] && !g_plan.clear_none;
+    if (clear_alpha < 1.0f || !g_files[FILE_CLEAR]) draw_layers(FILE_SCENE, FOR_NORMAL, seconds, LOWER_AREA, 1.0f, 1.0f);
+    draw_layers(own ? FILE_SCENE : FILE_CLEAR, FOR_CLEAR, clear_seconds, LOWER_AREA, clear_alpha, 1.0f);
+    draw_layers(FILE_SCENE, FOR_TOP, seconds, LOWER_AREA, 1.0f, 1.0f);
+    gfx_clip_off();
   }
 
-  // Header band (1920x276 design = screen 0,2 960x138). Its set common_0 is syncClear (catalog.json): the
-  // clear clip runs along with the normal one, which goes once the other covers it (StageBandView.Show).
-  if (!picture && g_header && (clear_alpha < 1.0f || g_preset))
-    for (int i = 0; i < g_header_layers; ++i)
-      otanim_draw_clip(g_header, i, v->now, 0.0f, 2.0f, 960.0f, 138.0f, 1.0f, v->header_shade, NULL, 0);
-  if (!picture && g_header_has_clear && clear_alpha > 0.0f)
-    otanim_draw_clip(g_header, g_header_layers, v->now, 0.0f, 2.0f, 960.0f, 138.0f, clear_alpha, v->header_shade, NULL, 0);
+  draw_thrown(&g_renda, FILE_RENDA, WHOLE_AREA);
+  draw_dancers(v);
 
-  // Festival scene (LOWER: design y 540..1080 = screen y 272..542). clear/common_0 is not syncClear: its
-  // clip runs from the moment the line was crossed, and starts over once it has faded out.
-  if (v->is_clear && !g_scene_clear) {
-    g_scene_clear = 1;
-    g_scene_clear_t0 = v->now;
-  }
-  if (!v->is_clear && clear_alpha <= 0.0f) g_scene_clear = 0;
-  if (!picture && g_scene && (clear_alpha < 1.0f || g_preset))
-    otanim_draw(g_scene, v->now, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f, 1.0f);
-  if (!picture && g_scene_clear_clip && g_scene_clear && clear_alpha > 0.0f)
-    otanim_draw(g_scene_clear_clip, v->now - g_scene_clear_t0, 0.0f, 272.0f, 960.0f, 270.0f, clear_alpha, 1.0f);
-
-  // Drumroll hits (StageRendaView): each active one-shot clip plays from its own start over the
-  // full 1920x1080 play area; anchoredPosition (dx,dy) moves it right/up in design units.
-  for (int k = 0; k < RENDA_SLOTS && g_renda; ++k) {
-    const int i = (g_renda_next + k) % RENDA_SLOTS, clip = g_renda_clip[i];
-    const double age = v->now - g_renda_start[i];
-    if (age < 0.0 || age > otanim_clip_frames(g_renda, clip) / (double)otanim_clip_fps(g_renda, clip)) continue;
-    otanim_draw_clip(g_renda, clip, held_end(g_renda, clip, age), g_renda_dx[i] * 0.5f, 2.0f - g_renda_dy[i] * 0.5f, 960.0f, 540.0f, 1.0f, 1.0f,
-                     NULL, 0);
-  }
-
-  // Dancers (DancerTroupeView.cs): CountFor(gauge relative to the clear line, clear). They come with the
-  // chart's clock and go by it. The first to come is drawn last, over the others.
-  if (g_dn_members > 0 && v->running) {
-    const int want = v->is_clear ? 5 : (int)fmax(3.0, fmin(5.0, floor(2.0 * v->gauge_ratio + 3.0)));
-    dn_advance(v->song, v->bpm);
-    dn_assemble(want);
-    for (int i = g_dn_members - 1; i >= 0; --i) {
-      const int frame = dn_frame_of(i);
-      if (frame < 0 || !g_dancers[i]) continue;
-      otanim_draw(g_dancers[i], (frame + 0.5) / otanim_fps(g_dancers[i]), 0.0f, 2.0f, 960.0f, 540.0f, 1.0f, 1.0f);
-    }
-  }
-
-  // Footer sparkles over the scene (LOWER)
-  if (g_footer) otanim_draw(g_footer, v->now, 0.0f, 272.0f, 960.0f, 270.0f, 1.0f, 1.0f);
-
-  // crowd/common_0 is never seen upstream: its clip "full" keeps to x -530..-395 of a view that begins at 0,
-  // and "release" is clear all through.
+  gfx_clip(LOWER_AREA.y, LOWER_AREA.y + LOWER_AREA.h);
+  draw_layers(FILE_FOOTER, FOR_NORMAL, seconds, LOWER_AREA, 1.0f, 1.0f);
+  draw_layers(FILE_FOOTER, FOR_TOP, seconds, LOWER_AREA, 1.0f, 1.0f);
+  draw_crowd(v);
+  gfx_clip_off();
 }

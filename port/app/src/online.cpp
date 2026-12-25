@@ -35,9 +35,11 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include <psp2/kernel/threadmgr.h>
 #endif
 
+#include "don_looks.h"
 #include "json.h"
 #include "net.h"
 #include "plate_set.h"
+#include "stage_downloads.h"
 #include "version.h"
 
 namespace {
@@ -91,9 +93,12 @@ struct Best {
 struct Listing {  // a category or a playlist
   std::string id, names[LANGUAGES];
   int genre = 0;
+  std::string preset;               // its scenePreset
   std::vector<std::string> charts;  // a playlist's
+  Resource cover;                   // and its picture, without a hash for none
   bool operator==(const Listing& o) const {
-    return id == o.id && std::equal(names, names + LANGUAGES, o.names) && genre == o.genre && charts == o.charts;
+    return id == o.id && std::equal(names, names + LANGUAGES, o.names) && genre == o.genre && preset == o.preset && charts == o.charts &&
+           cover.hash == o.cover.hash;
   }
 };
 typedef std::map<std::string, std::vector<Listing>> Playlists;  // by source
@@ -195,7 +200,7 @@ struct State {
   Line task_said;                      // OnlineTask.text
 
   // What the worker is to do, the first of these first.
-  bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, stars_wanted = false;
+  bool prepare_wanted = false, plate_wanted = false, stages_wanted = false, vote_ask_wanted = false, stars_wanted = false;
   bool preview_wanted = false, cover_wanted = false;  // the song thread's
   enum LoginJob { NO_LOGIN, PASSWORD, USE_ACCOUNT, SIGN_IN, CHECK } login_job = NO_LOGIN;
   std::string username, password;      // of a sign-in that is about to begin; wiped as it does
@@ -229,11 +234,16 @@ struct State {
   std::string vote_id;                 // the song my_vote is of
   Excerpt excerpts[EXCERPTS];
   unsigned excerpt_turn = 0;           // the last Excerpt.used
-  std::map<std::string, std::string> covers;  // by song, "" for one that has none
+  std::map<std::string, Resource> folder_covers;  // the playlists' pictures, by hash
+  std::string cover_folder;                       // the one asked for, instead of cover_song's
+  std::map<std::string, std::string> covers;  // by song or by a playlist's hash, "" for one that has none
   OnlinePlate plate;
   int plate_version = 0;
   bool plate_busy = false;             // the worker is at it
   bool plate_fresh = false;            // the set is the site's of today
+
+  DonDress don;                        // what the player's Don wears (DonDownloads.For)
+  int don_version = 0;
 
   std::vector<Account> accounts;       // those kept
   Account current;                     // token "" for a guest
@@ -435,6 +445,26 @@ bool read_chart(JsonReader& in, Catalog* out) {
   return true;
 }
 
+// OnlineResource.From: without a hash if it is none that can be fetched.
+Resource checked_resource(const std::string& path, const std::string& hash, double size, const std::string& type, long long limit) {
+  Resource r;
+  // Distribution.ValidPath
+  bool valid = !path.empty() && path.size() <= 1024 && path[0] != '/' && path.find_first_of("?#\\%:") == std::string::npos;
+  for (unsigned char c : path) valid = valid && c > ' ' && c != 0x7F;
+  for (size_t at = 0; valid && at <= path.size();) {
+    const size_t end = std::min(path.find('/', at), path.size());
+    const std::string part = path.substr(at, end - at);
+    valid = !part.empty() && part != "." && part != "..";
+    at = end + 1;
+  }
+  if (!valid || !is_hex(hash, 64) || size <= 0 || size > (double)limit) return r;
+  r.path = path;
+  r.hash = hash;
+  r.type = type;
+  r.size = (long long)size;
+  return r;
+}
+
 Listing listing_of(const Json& v) {
   Listing listing;
   listing.id = v["id"].text;
@@ -443,7 +473,10 @@ Listing listing_of(const Json& v) {
     listing.names[lang] = songlib_blank(name) ? v["title"].text : name;
   }
   listing.genre = songlib_genre_frame(v["genre"].text.c_str());
+  listing.preset = v["scenePreset"].text;
   for (const Json& id : v["chartIds"].items) listing.charts.push_back(id.str());
+  // OnlinePlaylist.MaxCoverBytes
+  listing.cover = checked_resource(v["songListCoverPath"].text, v["songListCoverSha256"].text, v["songListCoverSize"].number, "image/webp", 8LL << 20);
   return listing;
 }
 
@@ -519,12 +552,13 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
   struct Folder { OtpvFolder folder; std::vector<int> songs; };
   std::vector<Folder> folders;
   size_t count = 0, text = 0, listed = 0;
-  auto add = [&](const std::string* names, int genre, int parent) {
+  auto add = [&](const std::string* names, int genre, int parent, const std::string& preset = "") {
     Folder f = {};
     for (int lang = 0; names && lang < LANGUAGES; ++lang) put(f.folder.names[lang], names[lang]);
     songlib_name_folders(&f.folder, 1);
     f.folder.genre = genre;
     f.folder.parent = parent;
+    put(f.folder.preset, preset);
     folders.push_back(f);
     return folders.size() - 1;
   };
@@ -543,7 +577,7 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     if (c.charts.empty()) continue;
     const size_t source = add(nullptr, c.genre, -1), first = folders.size();
     put(folders[source].folder.title, c.name);
-    for (const Listing& category : c.categories) add(category.names, category.genre, (int)source);
+    for (const Listing& category : c.categories) add(category.names, category.genre, (int)source, category.preset);
     std::vector<std::pair<std::string, int>> places;  // of each id
     for (Chart& chart : c.charts) {
       const int at = out->song_count++;
@@ -567,8 +601,9 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     }
     std::sort(places.begin(), places.end());
     for (const Listing& playlist : c.playlists) {
-      const size_t f = add(playlist.names, playlist.genre, (int)source);
+      const size_t f = add(playlist.names, playlist.genre, (int)source, playlist.preset);
       folders[f].folder.playlist = 1;
+      put(folders[f].folder.cover, playlist.cover.hash);
       for (const std::string& id : playlist.charts) {
         const auto found = std::lower_bound(places.begin(), places.end(), std::make_pair(id, 0));
         std::vector<int>& songs = folders[f].songs;
@@ -618,6 +653,8 @@ bool publish_catalog(const std::string& path) {
       if (server) g.dans[server] = c.dan_version == 1 ? json_text(c.dans) : "";
       const auto own = g.own_lists.find(c.id);
       if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
+      for (const Listing& playlist : c.playlists)
+        if (!playlist.cover.hash.empty()) g.folder_covers[playlist.cover.hash] = playlist.cover;
     }
   }
   OnlineLibrary* library = build_library(catalogs);
@@ -685,25 +722,8 @@ std::string source_url(int server) { return site() + "/api/v2/sources/" + server
 
 std::string chart_url(const OtpvSongEntry& song) { return source_url(song.server) + "/charts/" + song.online_id; }
 
-Resource read_resource(const Json& v, long long limit) {
-  Resource r;
-  const std::string& path = v["path"].text;
-  // Distribution.ValidPath
-  bool valid = !path.empty() && path.size() <= 1024 && path[0] != '/' && path.find_first_of("?#\\%:") == std::string::npos;
-  for (unsigned char c : path) valid = valid && c > ' ' && c != 0x7F;
-  for (size_t at = 0; valid && at <= path.size();) {
-    const size_t end = std::min(path.find('/', at), path.size());
-    const std::string part = path.substr(at, end - at);
-    valid = !part.empty() && part != "." && part != "..";
-    at = end + 1;
-  }
-  const double size = v["size"].number;
-  if (!valid || !is_hex(v["sha256"].text, 64) || size <= 0 || size > (double)limit) return r;
-  r.path = path;
-  r.hash = v["sha256"].text;
-  r.type = v["contentType"].text;
-  r.size = (long long)size;
-  return r;
+Resource read_resource(const Json& v, long long limit, const char* where = "path") {
+  return checked_resource(v[where].text, v["sha256"].text, v["size"].number, v["contentType"].text, limit);
 }
 
 // NetRequest.keep_on for what song select shows and plays. The focus moves on faster than files come. Were each
@@ -954,6 +974,7 @@ void* catalog_main(void*) {
     if (error.empty()) {
       g.connected = true;
       if (!g.plate_fresh) g.plate_wanted = true;
+      g.stages_wanted = !stage::has_index();
     }
     g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
@@ -999,7 +1020,7 @@ bool file_is(const std::string& path, const Resource& r) {
 // already or not. With `finish_ms`, one that is nearly here comes even if it is cancelled.
 // Returns 0 when it is there, else the HTTP status, or -1 for anything else that went wrong.
 int fetch_file(NetClient& net, const Resource& r, const std::string& path, const std::atomic<bool>& cancel, const Report& report,
-               int finish_ms = 0) {
+               int finish_ms = 0, const std::function<void(long long)>& on_bytes = nullptr) {
   report(say(N_("校验中")));
   if (file_is(path, r)) {
     report(say(N_("已缓存")));
@@ -1023,6 +1044,7 @@ int fetch_file(NetClient& net, const Resource& r, const std::string& path, const
       got += (long long)n;
       if (got > (r.size ? r.size : 8LL << 20) || fwrite(data, 1, n, file) != n) return false;
       hash.add(data, n);
+      if (on_bytes) on_bytes(got);
       const int percent = r.size ? (int)(got * 100 / r.size) : shown;
       if (percent != shown) {
         shown = percent;
@@ -1267,6 +1289,16 @@ void cover(NetClient& net, const OtpvSongEntry& song) {
   else if (!strcmp(g.cover_song.online_id, song.online_id) && !g.cover_wanted) g.cover_song.online_id[0] = 0;  // asked for again when it is shown again
 }
 
+// OnlineClient.PlaylistCoverAsync.
+void folder_cover(NetClient& net, const Resource& r) {
+  const std::atomic<bool>& cancel = g.cover_cancel;
+  std::string path = object_path(r, ".webp");
+  if (fetch_file(net, r, path, cancel, [](const Line&) {}, FINISH_COVER_MS) != 0) path.clear();
+  Lock lock(g.mutex);
+  if (!cancel || !path.empty()) g.covers[r.hash] = path;
+  else if (g.cover_folder == r.hash && !g.cover_wanted) g.cover_folder.clear();
+}
+
 // GitHubProject.Read: a question that fails leaves the last count as it is.
 void ask_stars(NetClient& net) {
   NetRequest request;
@@ -1492,6 +1524,82 @@ void use_settings(const std::string& text) {
   ++g.settings_version;
 }
 
+// ---------------------------------------------------------------- the Don's look (DonDownloads.cs)
+
+const long long DON_FILE_LIMIT = 8 << 20;  // the largest seen is under 1 MB
+std::string looks_path() { return g.dir + "/don-looks.json"; }
+
+// The path of one of an answer's files that is here and whole, else "". Where it came from does not matter: OurTaikoPlay
+// 1 remembered another address.
+std::string don_file(const Json& file) {
+  Resource r;
+  const double size = file["size"].number;
+  if (!is_hex(file["sha256"].text, 64) || !(size > 0 && size <= (double)DON_FILE_LIMIT)) return "";
+  r.hash = file["sha256"].text;
+  r.size = (long long)size;
+  const std::string path = object_path(r, ".don");
+  return file_is(path, r) ? path : "";
+}
+
+// The files of an answer that are not here (DownloadAsync). Any that cannot be had, or is no such file, is a failure.
+bool don_download(NetClient& net, const Json& answer, const std::atomic<bool>& cancel, const Report& report) {
+  std::vector<Resource> lacking;
+  long long all = 0, before = 0;
+  for (const DonFile& file : don_look_files(answer)) {
+    const Resource r = read_resource(*file.json, DON_FILE_LIMIT, "3dCharaPath");
+    if (r.hash.empty()) return false;
+    if (file_is(object_path(r, ".don"), r)) continue;
+    lacking.push_back(r);
+    all += r.size;
+  }
+  const auto megabytes = [](long long n) {
+    char out[24];
+    snprintf(out, sizeof out, "%.2f", (double)n / 1048576.0);
+    return std::string(out);
+  };
+  for (const Resource& r : lacking) {
+    const auto on_bytes = [&](long long got) {
+      report(say(N_("正在下载 %s 的 3D 咚酱… %s / %s MB"), {std::string("1P"), megabytes(before + got), megabytes(all)}));
+    };
+    on_bytes(0);
+    if (fetch_file(net, r, object_path(r, ".don"), cancel, [](const Line&) {}, 0, on_bytes)) return false;
+    before += r.size;
+  }
+  return true;
+}
+
+// DonDownloads.FetchAsync: what the account chose, or what it wore last if that cannot be had, or the plain Don.
+DonDress fetch_don(NetClient& net, const std::string& player, const std::atomic<bool>& cancel, const Report& report) {
+  static const DonDress PLAIN = {DON_LOOK_DEFAULT, {}};
+  DonDress dress;
+  if (!is_id(player)) return PLAIN;
+  report(say(N_("正在准备 %s 的 3D 咚酱…"), {std::string("1P")}));
+  NetRequest request;
+  request.url = site() + "/api/v2/users/" + player + "/don";
+  request.timeout_sec = 30;
+  request.limit = 64 * 1024;
+  const Answer answer = call(net, request, cancel);
+  if (answer.outcome == OK && don_download(net, answer.json, cancel, report) && don_look_dress(answer.json, don_file, &dress)) {
+    don_looks_remember(looks_path(), player, answer.json);
+    return dress;
+  }
+  if (!cancel) note("the Don of the player: " + (answer.outcome == OK ? std::string("a file could not be had") : answer.error));
+  const Json last = don_looks_recall(looks_path(), player);
+  return last.type == Json::OBJECT && don_look_dress(last, don_file, &dress) ? dress : PLAIN;
+}
+
+// With the mutex held.
+void wear_don(const DonDress& dress) {
+  if (g.don_version && !memcmp(&dress, &g.don, sizeof dress)) return;
+  g.don = dress;
+  ++g.don_version;
+}
+
+void forget_don() {  // DonDownloads.Forget
+  static const DonDress PLAIN = {DON_LOOK_DEFAULT, {}};
+  wear_don(PLAIN);
+}
+
 std::string settings_path(const std::string& player) { return g.dir + "/settings-" + player + ".json"; }
 
 // With the mutex held: the player who sat here leaves, and a sign-in for this once goes with them.
@@ -1508,6 +1616,7 @@ void unseat() {
   g.own_lists.clear();
   g.settings_wanted = false;
   use_settings("");
+  forget_don();
 }
 
 // With the mutex held: the account centre refuses the account, which is no longer kept.
@@ -1542,12 +1651,19 @@ void sign_in(NetClient& net, Account account, bool save) {
     account.nickname = now.nickname;
     account.avatar = now.avatar;
   }
+  // OnlineManager.FetchDonsAsync: the login panel waits for it.
+  const DonDress don = fetch_don(net, account.id, g.login_cancel, [](const Line& line) {
+    Lock lock(g.mutex);
+    if (!g.login_cancel) g.login_said = line;
+  });
   Lock lock(g.mutex);
   if (g.login_cancel) return;
+  g.login_said = Line();
   if (g.current.token != account.token) unseat();
   g.current = account;
   g.current_kept = save;
   g.session = session;
+  wear_don(don);
   g.last_guest = false;
   if (save) {
     long long last = 0;  // the Vita's clock may be wrong: an order is all that is needed
@@ -1878,7 +1994,12 @@ void check_account(NetClient& net) {
   }
   fetch_settings(net);
   load_bests(net);
+  const DonDress don = fetch_don(net, account.id, g.stop, [](const Line& line) {
+    Lock lock(g.mutex);
+    show_task(ONLINE_TASK_LOGIN, line, true);
+  });
   Lock lock(g.mutex);
+  if (g.current.token == account.token && !g.stop) wear_don(don);
   show_task(ONLINE_TASK_LOGIN, item(std::string("1P ") + SITE_NAME, say(N_("已登录为 %s"), {account.nickname})), false);
 }
 
@@ -1976,7 +2097,7 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
 
 // With the mutex held.
 bool wants_worker() {
-  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
@@ -2065,6 +2186,13 @@ void* work_main(void*) {
       lock.lock();
       g.plate_busy = false;
       if (g.plate_cancel) g.plate_wanted = true;  // something more pressing came: again after it
+    } else if (g.stages_wanted) {  // StageDownloads.RefreshAsync
+      g.stages_wanted = false;
+      g.plate_cancel = false;
+      lock.unlock();
+      stage::refresh(net, g.plate_cancel);
+      lock.lock();
+      if (g.plate_cancel) g.stages_wanted = true;
     } else if (g.settings_wanted) {
       g.settings_wanted = false;
       lock.unlock();
@@ -2125,8 +2253,10 @@ void* song_main(void*) {
     (sound ? g.preview_wanted : g.cover_wanted) = false;
     (sound ? g.preview_cancel : g.cover_cancel) = false;
     const OtpvSongEntry song = sound ? g.preview_song : g.cover_song;
+    const Resource picture = sound || g.cover_folder.empty() ? Resource() : g.folder_covers[g.cover_folder];
     lock.unlock();
     if (sound) preview(net, song);
+    else if (!picture.hash.empty()) folder_cover(net, picture);
     else cover(net, song);
   }
 }
@@ -2210,6 +2340,9 @@ void begin_login(State::LoginJob job, int state) {
 
 }  // namespace
 
+const char* const ONLINE_DISTRIBUTION = DISTRIBUTION;
+std::string online_distribution_root(NetClient& net, const std::atomic<bool>& cancel) { return distribution_root(net, cancel); }
+
 extern "C" {
 
 int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret) {
@@ -2217,12 +2350,13 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   sync_make(g.mutex.native_handle(), nullptr);
   sync_make(g.publishing.native_handle(), nullptr);
   g.wake.make();
+  don_looks_prepare();
   if (!net_start(ca_file ? ca_file : "")) return 0;
   g.seed = seed_dir ? seed_dir : "";
   plates.set = PlateSet();
   plates.whole.clear();
   plates.opened = false;
-  g.plate_version = 0;
+  g.plate_version = g.don_version = 0;
   g.dir = std::string(data_dir) + "/online";
   g.secret = secret ? secret : "";
   otpv_mkdir(g.dir.c_str());
@@ -2239,7 +2373,7 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   for (Excerpt& e : g.excerpts) e = Excerpt();
   g.bests.clear();
   g.own_lists.clear();
-  g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = false;
+  g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = g.stages_wanted = false;
   g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
   g.plate_wanted = true;
   g.plate_busy = false;
@@ -2267,6 +2401,7 @@ void online_stop(void) {
     g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = true;
     g.wake.notify_all();
   }
+  stage_choose_stop();
   pthread_join(g.work_thread, nullptr);
   pthread_join(g.song_thread, nullptr);
   pthread_join(g.catalog_thread, nullptr);
@@ -2380,6 +2515,8 @@ void online_prepare(const OtpvSongEntry* song) {
   Lock lock(g.mutex);
   g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
   g.preview_wanted = g.cover_wanted = false;
+  g.cover_song.online_id[0] = 0;
+  g.cover_folder.clear();
   memset(&g.prepare, 0, sizeof g.prepare);
   g.prepare_said = say(g.started ? CHECKING_SERVER : DOWNLOAD_FAILED);
   g.prepare.state = g.started ? 0 : -1;
@@ -2438,7 +2575,26 @@ int online_cover(const OtpvSongEntry* song, char* path, int size) {
   }
   if (!strcmp(g.cover_song.online_id, song->online_id)) return 0;
   g.cover_song = *song;
+  g.cover_folder.clear();
   g.cover_cancel = true;  // of the one before
+  g.cover_wanted = true;
+  g.wake.notify_all();
+  return 0;
+}
+
+int online_folder_cover(const OtpvFolder* folder, char* path, int size) {
+  if (!g.started || !folder->cover[0]) return -1;
+  Lock lock(g.mutex);
+  const auto known = g.covers.find(folder->cover);
+  if (known != g.covers.end()) {
+    snprintf(path, (size_t)size, "%s", known->second.c_str());
+    return known->second.empty() ? -1 : 1;
+  }
+  if (g.cover_folder == folder->cover) return 0;
+  if (!g.folder_covers.count(folder->cover)) return -1;
+  g.cover_folder = folder->cover;
+  g.cover_song.online_id[0] = 0;
+  g.cover_cancel = true;
   g.cover_wanted = true;
   g.wake.notify_all();
   return 0;
@@ -2694,6 +2850,21 @@ void online_language_changed(void) {
   Lock lock(g.mutex);
   g.plate_wanted = true;
   g.wake.notify_all();
+}
+
+int online_don(DonDress* out, int* version) {
+  if (!g.started) return 0;
+  Lock lock(g.mutex);
+  if (*version == g.don_version) return 0;
+  *out = g.don;
+  *version = g.don_version;
+  return 1;
+}
+
+int online_last_don(const char* account, DonDress* out) {
+  if (!g.started) return 0;
+  const Json last = don_looks_recall(looks_path(), account);
+  return last.type == Json::OBJECT && don_look_dress(last, don_file, out);
 }
 
 int online_plate(OnlinePlate* out, int* version) {

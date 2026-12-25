@@ -890,6 +890,7 @@ struct Parser {
     if (key == "WAVE") { song->wave = val; return; }
     if (key == "BGMOVIE" || key == "MOVIE") { song->bgmovie = val; return; }
     if (key == "BGIMAGE") { song->bgimage = val; return; }
+    if (key == "SCENEPRESET") { song->scene_preset = val; return; }
     if (key == "PREIMAGE") { song->preimage = val; return; }
     if (key == "LYRICS" || key == "LYRICFILE") {
       const bool first = song->lyrics.empty();

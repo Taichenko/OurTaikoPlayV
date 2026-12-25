@@ -574,19 +574,22 @@ void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
 static uint32_t g_mcol[GFX_MODEL_SIZE * GFX_MODEL_SIZE][4];
 static float g_mz[GFX_MODEL_SIZE * GFX_MODEL_SIZE][4];
 static uint32_t g_mres[GFX_MODEL_SIZE * GFX_MODEL_SIZE];
-static uint32_t g_mcomp[MODEL_COMP * MODEL_COMP];
+static uint32_t* g_mcomp[GFX_MODEL_PICTURES];
 
 int gfx_model_ready(void) { return 1; }
 
 // The poses, as they were given.
 #define MODEL_POSES 8
-#define MODEL_PARTS 8
+#define MODEL_PARTS 80
 static struct {
-  struct { const GfxTexture* tex; GfxModelVertex* v; uint16_t* idx; int n; uint32_t color; } part[MODEL_PARTS];
+  struct { const GfxTexture* tex; GfxModelVertex* v; uint16_t* idx; int n; uint32_t color; int faded; } part[MODEL_PARTS];
   int parts;
-} g_poses[MODEL_POSES];
+} g_poses[MODEL_POSES + GFX_MODEL_APART];
 
 int gfx_model_poses(void) { return MODEL_POSES; }
+int gfx_model_apart(int which, unsigned bytes) { return bytes ? MODEL_POSES + which : -1; }
+int gfx_model_room(unsigned bytes) { (void)bytes; return MODEL_POSES; }
+unsigned gfx_model_bytes(int verts, int corners) { return (unsigned)verts * 20u + (unsigned)corners * 2u; }
 
 void gfx_model_pose(int pose) {
   for (int i = 0; i < g_poses[pose].parts; ++i) {
@@ -596,7 +599,7 @@ void gfx_model_pose(int pose) {
   g_poses[pose].parts = 0;
 }
 
-static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
+static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color, int faded) {
   if (g_poses[pose].parts == MODEL_PARTS || nidx < 3) return;
   const int k = g_poses[pose].parts++;
   g_poses[pose].part[k].tex = tex;
@@ -606,6 +609,7 @@ static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, i
   memcpy(g_poses[pose].part[k].idx, idx, (size_t)nidx * sizeof *idx);
   g_poses[pose].part[k].n = nidx;
   g_poses[pose].part[k].color = color;
+  g_poses[pose].part[k].faded = faded;
 }
 
 // Bilinear; (x, y) in texels. Outside the sheet it repeats or clamps.
@@ -641,7 +645,7 @@ static uint32_t pack4(const float c[4]) {
 }
 
 static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxModelVertex* b,
-                      const GfxModelVertex* c, uint32_t color) {
+                      const GfxModelVertex* c, uint32_t color, int faded, int hides) {
   static const float k_sx[4] = {0.375f, 0.875f, 0.125f, 0.625f};
   static const float k_sy[4] = {0.125f, 0.375f, 0.625f, 0.875f};
   const double den = (double)(b->x - a->x) * (c->y - a->y) - (double)(c->x - a->x) * (b->y - a->y);
@@ -666,6 +670,10 @@ static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxM
         if (wb < 0.0 || wc < 0.0 || wb + wc > 1.0) continue;
         const float z = (float)(a->z + wb * (b->z - a->z) + wc * (c->z - a->z));
         if (z > g_mz[at][k]) continue;
+        if (hides) {
+          g_mz[at][k] = z;
+          continue;
+        }
         if (!shaded) {
           shaded = 1;
           if (tex) {
@@ -677,6 +685,12 @@ static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxM
                           (float)(a->v + tb * (b->v - a->v) + tc * (c->v - a->v)) * (float)tex->h, src);
           } else {
             for (int i = 0; i < 4; ++i) src[i] = (float)((color >> (8 * i)) & 0xFF);
+            if (faded) {
+              const double cx = x + 0.5, cy = y + 0.5;
+              const double tb = ((cx - a->x) * (c->y - a->y) - (c->x - a->x) * (cy - a->y)) / den;
+              const double tc = ((b->x - a->x) * (cy - a->y) - (cx - a->x) * (b->y - a->y)) / den;
+              src[3] = 255.0f * fminf(1.0f, fmaxf(0.0f, (float)(a->u + tb * (b->u - a->u) + tc * (c->u - a->u))));
+            }
           }
         }
         g_mz[at][k] = z;
@@ -693,24 +707,37 @@ static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxM
   }
 }
 
-void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx) {
-  if (tex) add_part(pose, tex, v, nverts, idx, nidx, 0);
+void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, int opaque) {
+  (void)opaque;
+  if (tex) add_part(pose, tex, v, nverts, idx, nidx, 0, 0);
 }
 
-void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
-  add_part(pose, NULL, v, nverts, idx, nidx, color);
+void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color, int faded) {
+  add_part(pose, NULL, v, nverts, idx, nidx, color, faded);
 }
 
-void gfx_model_draw(int pose, float thickness, float fx, float fy) {
-  memset(g_mcol, 0, sizeof g_mcol);
-  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i)
-    for (int k = 0; k < 4; ++k) g_mz[i][k] = 1.0f;
+static void model_parts(int pose, int hides) {
   for (int p = 0; p < g_poses[pose].parts; ++p) {
     const GfxModelVertex* v = g_poses[pose].part[p].v;
     const uint16_t* idx = g_poses[pose].part[p].idx;
     for (int i = 0; i + 2 < g_poses[pose].part[p].n; i += 3)
-      model_tri(g_poses[pose].part[p].tex, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], g_poses[pose].part[p].color);
+      model_tri(g_poses[pose].part[p].tex, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], g_poses[pose].part[p].color, g_poses[pose].part[p].faded, hides);
   }
+}
+
+void gfx_model_forget(int picture) {
+  free(g_mcomp[picture]);
+  g_mcomp[picture] = NULL;
+}
+
+int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx, float fy) {
+  if (!g_mcomp[picture] && !(g_mcomp[picture] = (uint32_t*)malloc(MODEL_COMP * MODEL_COMP * 4))) return 0;
+  uint32_t* const comp = g_mcomp[picture];
+  memset(g_mcol, 0, sizeof g_mcol);
+  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i)
+    for (int k = 0; k < 4; ++k) g_mz[i][k] = 1.0f;
+  if (behind >= 0) model_parts(behind, 1);
+  model_parts(pose, 0);
   for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i) {
     float sum[4] = {0, 0, 0, 0};
     for (int k = 0; k < 4; ++k)
@@ -732,12 +759,15 @@ void gfx_model_draw(int pose, float thickness, float fx, float fy) {
                       ty + sinf(ang) * thickness, s);
         if (s[3] > out[3]) out[3] = s[3];
       }
-      g_mcomp[y * MODEL_COMP + x] = pack4(out);
+      comp[y * MODEL_COMP + x] = pack4(out);
     }
   }
+  return 1;
 }
 
-void gfx_model_show(float x, float y, float scale, float alpha) {
+void gfx_model_show(int picture, float x, float y, float scale, float alpha) {
+  const uint32_t* const comp = g_mcomp[picture];
+  if (!comp) return;
   const float side = (float)MODEL_COMP * scale;
   for (int py = (int)floorf(y); py <= (int)ceilf(y + side); ++py)
     for (int px = (int)floorf(x); px <= (int)ceilf(x + side); ++px) {
@@ -750,7 +780,7 @@ void gfx_model_show(float x, float y, float scale, float alpha) {
         const int tx = left + (k & 1), ty = top + (k >> 1);
         const float share = (k & 1 ? fx : 1.0f - fx) * (k >> 1 ? fy : 1.0f - fy);
         if (share <= 0.0f || tx < 0 || ty < 0 || tx >= MODEL_COMP || ty >= MODEL_COMP) continue;
-        const uint32_t p = g_mcomp[ty * MODEL_COMP + tx];
+        const uint32_t p = comp[ty * MODEL_COMP + tx];
         for (int c = 0; c < 3; ++c) s[c] += share * light_of(p >> (8 * c));
         s[3] += share * (float)(p >> 24) / 255.0f;
       }

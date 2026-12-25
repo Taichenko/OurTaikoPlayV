@@ -177,9 +177,60 @@ static const char* const PLAY_PICTURES[] = {
     "rank_result_anim/s86.png"};
 #define PLAY_PICTURE_COUNT ((int)(sizeof PLAY_PICTURES / sizeof *PLAY_PICTURES))
 
-static void begin_stage(const OtpvGame* g) {
-  stage_use_preset(g->dan_mode ? "dojo" : g->practice_mode ? "practice" : NULL);
+// PlayRequest.ScenePresets: the chart's SCENEPRESET, then those of the folders it was opened from.
+static void ask_stage(OtpvGame* g, const char* own) {
+  g->stage_ask.mode = g->dan_mode ? STAGE_DAN : g->practice_mode ? STAGE_PRACTICE : STAGE_SINGLE;
+  snprintf(g->stage_ask.presets[0], sizeof g->stage_ask.presets[0], "%s", own);
+  if (!g->stage_ask.count) g->stage_ask.count = 1;
+}
+
+// SongLoadingScene.PrepareStage: 1 while the backdrop is being chosen and fetched, 0 once its files can be read, and
+// -1 when start_song is to choose it.
+static int stage_comes(OtpvGame* g) {
+  if (g->stage_chosen) return 0;
+  if (pictures_are_at_once()) return -1;
+  if (!stage_choosing()) {
+    const char* own = "";  // the dojo's and practice's own do not ask
+    if (!g->dan_mode && !g->practice_mode) {
+      if (g->loading_files || !song_ahead_ready()) return 1;
+      if (!song_ahead_chart()) return -1;
+      own = song_ahead_chart()->preset;
+    }
+    ask_stage(g, own);
+    g->stage_sec = 0;
+    stage_choose_begin(&g->stage_ask);
+  }
+  StagePlan plan;
+  if (!stage_choose_done(&plan)) return 1;
+  stage_leave(don3d_look_bytes());
+  stage_use(&plan);
   stage_prepare();
+  g->stage_chosen = 1;
+  return 0;
+}
+
+// What the curtain says of it, and what ends the wait: SongLoadingScene.stageSeconds, or the player.
+static void wait_for_stage(OtpvGame* g, float dt_sec, unsigned pressed) {
+  long long received = 0, expected = 0;
+  if (stage_choosing()) {
+    g->stage_sec += dt_sec;
+    if (g->stage_sec > 20.0f || (pressed & OTPV_BTN_CROSS)) stage_choose_give_up();
+    stage_choose_progress(&received, &expected);
+  }
+  if (expected > 0) {
+    char size[2][24], how_far[80], text[160];
+    for (int i = 0; i < 2; ++i) {
+      const long long bytes = i ? expected : received;
+      if (bytes >= 1024 * 1024) snprintf(size[i], sizeof size[i], "%.1f MB", (double)bytes / 1048576.0);
+      else snprintf(size[i], sizeof size[i], "%.0f KB", (double)bytes / 1024.0);
+    }
+    snprintf(how_far, sizeof how_far, "%d%% (%s/%s)", (int)(received * 100 / expected), size[0], size[1]);
+    snprintf(text, sizeof text, tr("背景 %s"), how_far);
+    curtain_status(text, 0);
+  } else if (g->stage_said) {
+    curtain_status("", 0);
+  }
+  g->stage_said = expected > 0;
 }
 
 static void play_picture(int i, char path[80]) {
@@ -198,7 +249,7 @@ int preload_play(OtpvGame* g) {
   if (g->loading_step == PRELOAD_DONE) return 0;
   if (g->loading_step == PRELOAD_BEGIN) {
     evict_select_pictures();
-    begin_stage(g);
+    stage_comes(g);
     for (int i = 0; i < PLAY_PICTURE_COUNT + 38; ++i) {  // the screen's list has most of them
       play_picture(i, path);
       skin_expect_too(path);
@@ -208,7 +259,8 @@ int preload_play(OtpvGame* g) {
   }
   int stage, pictures;
   do {
-    stage = stage_load_step();
+    stage = stage_comes(g);
+    stage = stage > 0 ? -1 : stage ? 0 : stage_load_step();
     pictures = skin_settle();
   } while ((stage > 0 || pictures > 1 || (pictures && skin_help())) && work_clock() - since < PRELOAD_US);
   if (stage || pictures) return 1;
@@ -560,7 +612,16 @@ void start_song(OtpvGame* g) {
     g->chart = read.chart;
   }
   g->has_chart = 1;
-  stage_use_preset(g->dan_mode ? "dojo" : g->practice_mode ? "practice" : NULL);
+  if (!g->stage_chosen) {
+    StagePlan plan;
+    const char* presets[STAGE_ASKED];
+    ask_stage(g, g->chart.preset);
+    for (int i = 0; i < g->stage_ask.count; ++i) presets[i] = g->stage_ask.presets[i];
+    stage_choose_here(presets, g->stage_ask.count, g->stage_ask.mode, &plan);
+    stage_leave(don3d_look_bytes());
+    stage_use(&plan);
+    g->stage_chosen = 1;
+  }
   g->has_picture = stage_picture_show(&read.picture);
   lyrics_free(g->lyrics);
   g->lyrics = read.lyrics;
@@ -643,6 +704,12 @@ static void open_loading(OtpvGame* g, int files) {
   g->loading_step = 0;
   g->loading_error = -1;
   g->loading_files = files;
+  g->stage_chosen = g->stage_said = 0;
+  // SongSelectManager.ScenePresetsOf: the folders the board is in, the nearest first; a search lists songs out of
+  // theirs, and a change of the mode (SwitchPlayMode) asks for none.
+  g->stage_ask.count = 1;
+  for (int f = g->loading_over_play || g->searching ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
+    if (g->folders[f].preset[0]) memcpy(g->stage_ask.presets[g->stage_ask.count++], g->folders[f].preset, sizeof g->stage_ask.presets[0]);
   expect_screen(OTPV_SCREEN_LOADING);
   if (files) online_prepare(&g->songs[g->sel_song]);
 }
@@ -872,6 +939,7 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
   if (g->gauge > prev_points) g->gauge_cell_changed_ms = g->song_ms;
   else g->gauge_cell_changed_ms = -1e12;
   if (g->gauge < 10000.0) g->full_gauge_sec = 0;
+  stage_judged(kind == 3, g->cur_bpm);
   if (own_combo(g) > g->max_combo) g->max_combo = own_combo(g);
   if (g->combo > g->combo_top) g->combo_top = g->combo;
   if (add_score > 0) {
@@ -2195,6 +2263,15 @@ static GfxTexture* song_cover(const OtpvSongEntry* s) {
   return online_cover(s, path, sizeof path) ? pictures_get(path, 288, 0) : NULL;
 }
 
+// SongFolder.Cover, OnlineManager.CoverSide: NULL without one, or until it is here. `more` is 0 while it is on its way.
+static GfxTexture* folder_cover(const OtpvFolder* f, int* more) {
+  char path[300];
+  const int here = f->cover[0] ? online_folder_cover(f, path, sizeof path) : -1;
+  GfxTexture* const picture = here > 0 ? pictures_get(path, 512, 0) : NULL;
+  if (more) *more = here != 0;
+  return picture;
+}
+
 // SongSelectScene.BackgroundFrame: ten strips stand behind thirteen kinds of board.
 static int background_strip(int genre) { return genre < 10 ? genre : genre == 10 ? 1 : 9; }
 static void strip_path(int strip, char path[64]) { snprintf(path, 64, "song_select/box/background/%d.png", strip); }
@@ -2221,6 +2298,12 @@ static void read_ahead(OtpvGame* g) {
   if (wheel_focus(w)->kind == WHEEL_SONG) {
     snprintf(path, sizeof path, "song_select/diff_select/difficulty_back/%d.png", wheel_focus(w)->genre);
     if (!skin_want(path)) return;
+  }
+  // On a folder the playlists' pictures around it are fetched, the nearest first.
+  for (int k = 0, more = wheel_focus(w)->kind == WHEEL_FOLDER; more && k < 5 && k < w->count; ++k) {
+    const int away = k & 1 ? (k + 1) / 2 : -k / 2;
+    const WheelBoard* b = &w->boards[((w->focused + away) % w->count + w->count) % w->count];
+    if (b->kind == WHEEL_FOLDER) folder_cover(&w->folders[b->folder], &more);
   }
   for (int away = 0; away <= 1; ++away)
     for (int side = away ? -1 : 1; side <= 1; side += 2) {
@@ -2460,6 +2543,8 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
                       ? OTPV_DON_PLAY  // start_song resets it
                   : g->screen == OTPV_SCREEN_RESULT ? OTPV_DON_RESULT
                                                     : OTPV_DON_NONE;
+  if (g->login.open) login_stills(&g->login);
+  else don3d_stills_over();
   if (scene != g->don_scene) {
     g->don_scene = scene;
     g->don_ms = 0.0;
@@ -2670,10 +2755,18 @@ static void entry_join(OtpvGame* g) {
   sfx(g, OTPV_ACT_SFX_ENTRY_START);
 }
 
+// DonDownloads.For: what the player's Don wears, once that changes.
+static void take_don(OtpvGame* g) {
+  DonDress dress;
+  if (online_don(&dress, &g->don_version)) don3d_wear(&dress);
+}
+
 static void login_act(OtpvGame* g, LoginAct act) {
   if (act == LOGIN_KA || act == LOGIN_CLOSED) sfx(g, OTPV_ACT_SFX_MOVE);  // LoginPanel.Back: no don
   else if (act == LOGIN_DON || act == LOGIN_GUEST_JOINED || act == LOGIN_TYPE) sfx(g, OTPV_ACT_SFX_OK);
   if (act == LOGIN_TYPE) emit(g, OTPV_ACT_TYPE_KEYWORD, g->login.typing == LOGIN_FIELD_NAME ? g->login.name : "", 0, NULL, 0, 0, 0, 0);
+  take_don(g);
+  if (act == LOGIN_JOINED && !don3d_dressed()) return;  // asked again with the next frame: it leaves the pedestal in its look
   if (act == LOGIN_JOINED || act == LOGIN_GUEST_JOINED) entry_join(g);
 }
 
@@ -3344,6 +3437,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     const int shut = g->loading_timer >= CURTAIN_SEC;
     if (shut && g->loading_step == PRELOAD_BEGIN && !g->loading_files) read_song_ahead(g);
     int loading = shut && g->loading_error < 0 && preload_play(g);
+    if (shut && !g->loading_files) wait_for_stage(g, dt_sec, pressed);
     if (g->loading_error >= 0) {  // SongLoadingScene.errorSeconds, then back to the songs
       g->loading_error += dt_sec;
       if (g->loading_error >= 3.0f && g->loading_timer >= CURTAIN_SEC) switch_scene(g, OTPV_SCREEN_SELECT);
@@ -3602,6 +3696,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
   if (title_opened(g)) {  // until then another thread is at online_start
     follow_language(g);
     read_preferences(g);
+    take_don(g);
     // Beginning with a plate takes a while, which a page that fades does not have.
     if (g->screen != OTPV_SCREEN_TITLE || title_still(g->title.ms)) plate_update(dt_sec, g->screen);
   }
@@ -4301,6 +4396,36 @@ static void draw_song_board(const OtpvGame* g, const WheelBoard* b) {
   if (info > 0) sel_text_fit(x, y - 28.0f, 24, 860, white_a(info * alpha), 1, visible_subtitle(s->subtitle));
 }
 
+// SongSelectScene.DrawFolderCover: a playlist's picture fills the open board inside its frame, cropped to cover it
+// whatever its proportions. FolderBoardView.coverMask is folder_graphic itself, 24 smaller than the board: EDGE is
+// where that picture begins, rows from its top or bottom and columns from its left or right.
+static void draw_folder_cover(const GfxTexture* tex, const WheelBoard* b, float alpha) {
+  static const float EDGE[][2] = {{12, 42}, {15, 30}, {18, 24}, {21, 20}, {24, 17}, {27, 15}, {30, 13}, {33, 11}, {36, 10}, {39, 9}, {42, 8}, {48, 7}};
+  enum { ROWS = sizeof EDGE / sizeof *EDGE };
+  const float w = 960.0f - 24.0f, h = panel_height(b) - 24.0f;
+  const float tw = (float)gfx_texture_width(tex), th = (float)gfx_texture_height(tex);
+  const float scale = fmaxf(w / tw, h / th);
+  float xy[(2 * ROWS - 1) * 12], uv[(2 * ROWS - 1) * 12];
+  int n = 0;
+  float from_y = 0, from_x = 0;
+  for (int i = 0; i < 2 * ROWS; ++i) {
+    const float* const e = EDGE[i < ROWS ? i : 2 * ROWS - 1 - i];
+    const float y = i < ROWS ? e[0] - h * 0.5f : h * 0.5f - (e[0] - 4.0f), x = w * 0.5f - e[1] * w / 960.0f;
+    if (i) {
+      const float at[6][2] = {{-from_x, from_y}, {from_x, from_y}, {x, y}, {-from_x, from_y}, {x, y}, {-x, y}};
+      for (int k = 0; k < 6; ++k, n += 2) {
+        xy[n] = ((float)b->x + at[k][0]) * 0.5f;
+        xy[n + 1] = ((float)b->y + at[k][1]) * 0.5f + 2.0f;
+        uv[n] = tw * 0.5f + at[k][0] / scale;
+        uv[n + 1] = th * 0.5f + at[k][1] / scale;
+      }
+    }
+    from_x = x;
+    from_y = y;
+  }
+  gfx_texture_draw_tris(tex, xy, uv, n / 2, white_a(alpha));
+}
+
 static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
   const float x = (float)b->x, y = (float)b->y, open = (float)b->open, alpha = (float)b->alpha;
   const float intro = b->frame >= 0 ? lumen_sample(&otpv_fb_intro_a, (float)b->frame, 0.0f) : 0.0f;
@@ -4330,6 +4455,8 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
     if (open > 0) {
       snprintf(path, sizeof path, "song_select/box/folder_graphic/%d.png", b->genre);
       draw_board_panel(path, b, alpha);
+      GfxTexture* const cover = b->kind == WHEEL_FOLDER ? folder_cover(&g->wheel.folders[b->folder], NULL) : NULL;
+      if (cover) draw_folder_cover(cover, b, alpha);
     }
     snprintf(path, sizeof path, "song_select/box/bar_genre/%d.png", b->genre);
     if (open < 1) draw_board_panel(path, b, (1.0f - open) * alpha);
@@ -5401,7 +5528,7 @@ void render_play(const OtpvGame* g) {
     const double clear_points = (double)clear_cells(g) * 200.0;
     const int play_clear = g->gauge >= clear_points;
     const StageView view = {.now = g->real_ms / 1000.0, .song = g->song_ms / 1000.0, .running = g->song_running,
-                            .bpm = g->cur_bpm, .gauge_ratio = g->gauge / clear_points, .is_clear = play_clear,
+                            .bpm = g->cur_bpm, .gauge_ratio = g->gauge / clear_points, .is_clear = play_clear, .gauge_full = g->gauge >= 10000.0,
                             .clear_alpha = g->stage_clear_alpha, .header_shade = g->stage_shade};
     stage_draw(&view);
   }

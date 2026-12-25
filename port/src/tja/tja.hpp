@@ -172,7 +172,7 @@ struct CourseChart {
 
 struct Song {
   std::string title, subtitle, artist, genre, maker;
-  std::string wave, bgmovie, bgimage, preimage;
+  std::string wave, bgmovie, bgimage, preimage, scene_preset;
   std::vector<std::string> lyrics;  // the files named by the first LYRICS or LYRICFILE
   double bpm = 120.0;
   double offset_sec = 0.0;

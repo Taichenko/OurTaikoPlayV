@@ -4,6 +4,7 @@
 #ifndef OTPV_ONLINE_H
 #define OTPV_ONLINE_H
 
+#include "don_outfit.h"
 #include "songlib.h"
 
 #ifdef __cplusplus
@@ -81,6 +82,9 @@ int online_preview_ready(const OtpvSongEntry* song, char* path, int size, double
 
 // The song's cover: whether it is here, and its file. Asking fetches it; ask again every frame it is wanted.
 int online_cover(const OtpvSongEntry* song, char* path, int size);
+// The same of a playlist's picture (OnlineManager.LoadCover): 1 it is here, 0 on its way, -1 there is none to be had.
+// One is fetched at a time, a song's or a playlist's: the last that was asked for.
+int online_folder_cover(const OtpvFolder* folder, char* path, int size);
 
 // ---- the game's page (GitHubProject.cs) ----
 
@@ -158,7 +162,7 @@ typedef enum {
 typedef struct {
   int state;
   OnlineAccount who;
-  char message[160];  // why it failed
+  char message[160];  // what a sign-in is doing, or why it failed
   char picture[256];  // the authorized account's, "" until it is here
 } OnlineLogin;
 
@@ -214,6 +218,13 @@ typedef struct {
 void online_language_changed(void);
 // What the player's plate is made of, when that is something else than `*version` says; it says so then.
 int online_plate(OnlinePlate* out, int* version);
+
+// ---- the look of the player's Don (DonDownloads) ----
+// What it wears, when that is something else than `*version` says; it says so then. Part of the sign-in.
+int online_don(DonDress* out, int* version);
+// What the account wore when it last signed in here; 0 if that is not known, or not here. Reads files: not for the
+// game's thread, any other may ask.
+int online_last_don(const char* account, DonDress* out);
 
 #ifdef __cplusplus
 }

@@ -122,7 +122,7 @@ def stage_ending(skin_root: str, out_root: str) -> None:
 OTANIM_FILES = [
     "header/practice", "scene/practice", "header/dojo", "scene/dojo",
     "header/common_0", "scene/common_0", "clear/common_0", "footer/common_0",
-    "renda/common_0",
+    "crowd/common_0", "renda/common_0",
     "dancers/common_0_0", "dancers/common_0_1", "dancers/common_0_2",
     "dancers/common_0_3", "dancers/common_0_4",
 ]
@@ -232,6 +232,7 @@ def stage_stage_assets(stage_root: str, out_root: str) -> None:
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         repack_otanim(src, dst)
+    shutil.copyfile(os.path.join(stage_root, "catalog.json"), os.path.join(dst_root, "catalog.json"))
 
 
 def main() -> int:

@@ -3,6 +3,7 @@
 
 #include "lang.h"
 #include "songlib.h"
+#include "stage_downloads.h"
 #include "branch.h"
 #include "result_seq.h"
 #include "wheel.h"
@@ -265,6 +266,7 @@ typedef struct {
 
   // The menus' 3D Don (EntryDons, SongSelectScene.PlaceDons, ResultBoard.PlaceDon)
   int don_scene;         // OtpvDonScene it was placed for
+  int don_version;       // online_don's
   double don_ms;         // since it was placed
   int don_option_open;   // SelectPanelUp / SelectPanelDown follow the option panel
   int don_option_down;    // the panel was closed on purpose, not walked through to its end
@@ -334,6 +336,10 @@ typedef struct {
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
   int loading_step;      // of the play screen's pictures and stage: 0 to be begun with, -1 all there
   int loading_chart;     // those the chart itself needs have been asked for
+  StageAsk stage_ask;    // PlayRequest.ScenePresets: for the chart's own the first place is free
+  int stage_chosen;      // SceneSwitcher.PreparedStage: a restart keeps it
+  float stage_sec;       // how long its files have been waited for
+  int stage_said;        // and on the curtain
   int loading_over_play; // the curtain closes over the play screen (SceneSwitcher.SwitchPlayMode)
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
