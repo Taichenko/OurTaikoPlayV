@@ -28,6 +28,7 @@ static void count_texture(int w, int h, int sign) {
   __atomic_fetch_add(&g_stats.bytes, sign * bytes, __ATOMIC_RELAXED);
   __atomic_fetch_add(&g_stats.blocks, sign * ((bytes + 0x3FFFF) & ~0x3FFFFL), __ATOMIC_RELAXED);  // a memory block each, as vita2d has them
 }
+long gfx_soft_bytes(void) { return __atomic_load_n(&g_stats.bytes, __ATOMIC_RELAXED); }  // of all textures
 void gfx_soft_stats(const char* name) {
   long shaded = 0;
   for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i) shaded += g_layers[i];

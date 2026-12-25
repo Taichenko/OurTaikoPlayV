@@ -594,7 +594,12 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs, int front) {
     if (c.charts.empty()) continue;
     const size_t source = add(nullptr, c.genre, -1), first = folders.size();
     put(folders[source].folder.title, c.name);
-    for (const Listing& category : c.categories) add(category.names, category.genre, (int)source, category.preset);
+    folders[source].folder.server = server_number(c.id);
+    for (const Listing& category : c.categories) {
+      const size_t f = add(category.names, category.genre, (int)source, category.preset);
+      folders[f].folder.server = server_number(c.id);
+      if (is_id(category.id)) put(folders[f].folder.category, category.id);  // whole, or it would ask for another
+    }
     std::vector<std::pair<std::string, int>> places;  // of each id
     for (Chart& chart : c.charts) {
       const int at = out->song_count++;
@@ -620,6 +625,7 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs, int front) {
     for (const Listing& playlist : c.playlists) {
       const size_t f = add(playlist.names, playlist.genre, (int)source, playlist.preset);
       folders[f].folder.playlist = 1;
+      folders[f].folder.server = server_number(c.id);
       put(folders[f].folder.cover, playlist.cover.hash);
       for (const std::string& id : playlist.charts) {
         const auto found = std::lower_bound(places.begin(), places.end(), std::make_pair(id, 0));

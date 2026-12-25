@@ -14,6 +14,7 @@
 //   <frames> until <screen> <max>   waits on for OtpvScreen number <screen>
 //   <frames> song <ms>              waits on for the song to be there, or the play screen left
 //   <frames> ask                    Result's question about a chart comes up, which needs an account otherwise
+//   <frames> ghost [<score> <score>]   ghost_select.h's screen, which nothing leads to; with the scores, on its result
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
 //   <frames> line <port> <TLS port>  tries grpc_line.c on app/tests/grpc_server.py's ports of this very machine; its
 //                                   ca.pem is bench_grpc.pem beside bench.txt

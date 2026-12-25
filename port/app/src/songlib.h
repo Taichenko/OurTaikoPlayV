@@ -181,6 +181,8 @@ typedef struct {
   const char* text;            // an N_() instead of them: the game's own folder
   int genre;   // GenreFrame, 0 for none
   int parent;  // -1 for a source folder
+  int server;            // the OtpvSongEntry.server of an online source and of what is in it, 0 for the device's
+  char category[33];     // a catalog category's id, "" for everything else
   int playlist;          // its songs are listed in other folders of the source too
   char cover[65];        // and it may have a picture of its own: online_folder_cover's, "" without
   int search;            // a source's part of a search's results
