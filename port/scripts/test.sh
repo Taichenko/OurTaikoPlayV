@@ -5,7 +5,8 @@
 #   port/scripts/test.sh settings wheel  settings_test and wheel_test
 #
 # OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer,
-# OTPV_SANITIZE=thread with ThreadSanitizer.
+# OTPV_SANITIZE=thread with ThreadSanitizer. grpc_line_test needs OpenSSL's headers and libraries, which macOS has not;
+# OTPV_OPENSSL names where they are (what OpenSSL's own `make install` made: include, lib), else it is skipped there.
 # Logs and what the tests write are under build/tests.
 set -euo pipefail
 
@@ -71,6 +72,7 @@ has_net() { [[ $1 == online_test || $1 == stage_downloads_test ]]; }  # a site o
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
   name=$(basename "${source%.*}")
+  [[ $name != grpc_line_test ]] || { run_grpc; return; }
   dir=$out/$name.dir
   log=$out/$name.log
   args=$(arguments "$name") || { echo "skipped $name"; return 0; }
@@ -91,6 +93,28 @@ run() {
   rm -rf "$dir"; mkdir -p "$dir"
   # shellcheck disable=SC2086
   if "$out/$name" $args >> "$log" 2>&1; then echo "ok      $name"; else echo "FAILED  $name: $log"; tail -5 "$log"; return 1; fi
+}
+
+# The gRPC client is not the host game's, and has servers to talk to.
+run_grpc() {
+  local name=grpc_line_test h2=$src/third_party/nghttp2/lib dir=$out/grpc_line_test.dir log=$out/grpc_line_test.log ssl=() libraries=(-lssl -lcrypto) f why= objects=()
+  [[ -z ${OTPV_OPENSSL:-} ]] || ssl=("-I$OTPV_OPENSSL/include") libraries=("$OTPV_OPENSSL/lib/libssl.a" "$OTPV_OPENSSL/lib/libcrypto.a")
+  echo '#include <openssl/ssl.h>' | gcc ${ssl[@]+"${ssl[@]}"} -E - > /dev/null 2>&1 || why="no OpenSSL headers here (OTPV_OPENSSL=<prefix>)"
+  command -v openssl > /dev/null || why="no openssl to make certificates with"
+  [[ -z $why ]] || { echo "skipped $name: $why"; return 0; }
+  mkdir -p "$out/h2"
+  local h2_flags=(-DNGHTTP2_STATICLIB "-I$h2/includes") own=("${flags[@]}" ${ssl[@]+"${ssl[@]}"})
+  : > "$log"
+  for f in "$h2"/*.c; do
+    objects+=("$out/h2/$(basename "$f").o")
+    [[ ${objects[${#objects[@]}-1]} -nt $f ]] || gcc "${flags[@]}" "${h2_flags[@]}" -w -DHAVE_ARPA_INET_H -DHAVE_NETINET_IN_H -DHAVE_CLOCK_GETTIME \
+      -DHAVE_DECL_CLOCK_MONOTONIC=1 -c "$f" -o "$out/h2/$(basename "$f").o" >> "$log" 2>&1 || { echo "FAILED  $name (nghttp2): $log"; return 1; }
+  done
+  gcc "${own[@]}" "${h2_flags[@]}" -Wall -Wextra "$root/port/app/tests/$name.c" "$src/sock.c" "${objects[@]}" "${libraries[@]}" -lpthread -lm -o "$out/$name" >> "$log" 2>&1 &&
+    gcc -O2 ${ssl[@]+"${ssl[@]}"} "$root/port/app/tests/grpc_tls13_front.c" "${libraries[@]}" -lpthread -o "$out/grpc_tls13_front" >> "$log" 2>&1 ||
+    { echo "FAILED  $name (compile): $log"; return 1; }
+  rm -rf "$dir"; mkdir -p "$dir"
+  if "$root/port/app/tests/$name.sh" "$out/$name" "$out/grpc_tls13_front" "$dir" >> "$log" 2>&1; then echo "ok      $name"; else echo "FAILED  $name: $log"; tail -5 "$log"; return 1; fi
 }
 
 tests=()

@@ -130,6 +130,7 @@ add_executable(${PROJECT_NAME}
   src/touch_panel.c
   src/touch_vita.c
   src/bench_vita.c
+  src/bench_line.c
   src/songlib.cpp
   src/charset.cpp
   src/lyric_track.cpp
@@ -151,6 +152,14 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   $ENV{VITASDK}/arm-vita-eabi/include/freetype2
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja
 )
+
+# Live connections. An archive, so that the linker takes from it what somebody calls and nothing else.
+file(GLOB NGHTTP2_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/nghttp2/lib/*.c)
+set_source_files_properties(${NGHTTP2_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-ffunction-sections")
+add_library(grpc_line STATIC src/grpc_line.c src/sock.c ${NGHTTP2_SOURCES})
+target_include_directories(grpc_line PRIVATE src/third_party/nghttp2/lib/includes)
+target_compile_definitions(grpc_line PRIVATE NGHTTP2_STATICLIB
+  HAVE_ARPA_INET_H HAVE_NETINET_IN_H HAVE_CLOCK_GETTIME HAVE_DECL_CLOCK_MONOTONIC=1)
 
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
@@ -174,6 +183,7 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceGxmBeginScene)
 
 target_link_libraries(${PROJECT_NAME}
+  grpc_line
   curl
   ssl
   crypto
