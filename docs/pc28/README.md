@@ -3207,3 +3207,126 @@ remote_own_report(&t.own, inputs, input_count, progress_ms, now);
 
 76,204,749 字节，SHA-256 `125c89213983168fcad0dd2d6f962722c6ef36c9f169bee9820c6294deaf7331`，比第一批的总安装包多 3,540 字节。
 `eboot.bin` 3,678,369 字节，SHA-256 `c92e77a1fea2c284a322ff732ad542d476e83a9e3dab243f7d2abc38d00f3907`。
+
+## 第五十八轮：远程双人的会话（2026-12-25，macOS）
+
+远程双人的 R3：从进房间到离开，以及一局里双方的鼓点怎样来回。**没有入口，也没有画面或演奏调用它，玩家看不到变化**；正式包里没有这部分代码。
+
+### 上游依据
+
+| 规则 | 出处（`Assets/OurTaiko/Runtime/Remote/`） |
+| --- | --- |
+| 协议 1、规则 1；加入 20 秒、续接 5 秒、离开 2 秒、重试隔 0.5 秒、座位票 30 秒 | `RemoteSession.cs:51-62` |
+| 每一步做什么，何时放弃 | `RemoteSession.cs:324-344` |
+| 找服务器、取会话、打开连接，第一条消息 | `RemoteSession.cs:346-384` |
+| 断线：谁再试、换一次会话、哪些回答直接结束 | `RemoteSession.cs:386-437` |
+| 服务器的每种消息，房间状态，回来后补说 | `RemoteSession.cs:452-535` |
+| 选歌、设置、再来一局只在各自的阶段 | `RemoteSession.cs:202-253` |
+| 一局：准备、载入、答应开始、批次、结束、离开、补发 | `RemoteLink.cs:101-360` |
+| 每条最多 512 KB，`SERVER_FULL` | `RemoteTransport.cs:32-54` |
+| 问时间，6 秒没有消息算断线 | `LiveConnection.cs`，第五十一轮 |
+| 消息的字段 | `Proto/Duo.cs` 里的描述 |
+
+### 改动
+
+- 从联机演奏（第五十轮）抽出来共用的，原来的行为不变：`room_run.h/.cpp`（房间线程、三份快照、单写单读的环）、`room_services.h`（线程对外要用的函数）、`room_wire.h/.c`（消息的公共部分）；`site_rooms` 多了 `RoomSong` 和倒计时；`room_link` 多了可以从连接的线程里看消息的 `room_link_watched`。
+- `remote_wire.h/.c`：消息的编码和解码，不分配内存。
+- `remote_link.h/.cpp`：一首歌（`RemoteLink.cs`）。时间和批次用第五十一轮的 `remote_timing`、`remote_drum`、`remote_clock`。
+- `remote_session.h/.cpp`：状态机（`RemoteSession.cs`），不含线程、时钟和网络。
+- `remote.h/.cpp`：给画面和演奏用的接口。
+- `remote_drum` 多了 `remote_own_more`（只交新的敲击），`remote_timing` 多了两个不需要整局状态的换算，因为游戏线程手里只有快照。
+- 测试包脚本动作 `duel <端口> <房间号>`。
+
+**线程之间**：游戏线程看到的是快照；对方的鼓点放在一块只在末尾追加的内存里，换大块时旧的留到游戏看过新快照才释放。自己的鼓点走 2,048 下的环，放不下的下一帧再交。游戏线程不加锁、不等网络。
+
+**换连接的次序**，照第五十一轮：旧连接的线程先结束，然后 `remote_clock_forget`、`remote_pings_make`，再开新连接，所以时钟始终只有一个线程写。回来的第一份房间状态到了以后，先 `remote_own_resumed`，再用 `remote_own_again` 补发，然后才有新的批次。
+
+### R4（演奏）怎样调用
+
+1. 每帧开头 `s = remote_look()`，再用 `remote_take` 取完事件。`s` 到下一次 `remote_look` 之前有效，不要留着里面的指针。
+2. 收到 `REMOTE_LOAD`（或 `s->has_match` 且 `s->play.round` 变了）就开始载入，记下 `round`。两边的设置在 `s->play.seats`，自己的座位是 `s->play.seat`，`there` 为 0 的座位没有人。
+3. 歌和自己的谱面好了：`remote_prepared(音频摘要, 翻转的音符, 个数)`。`flipped_known` 以后按 `flipped` 做对方的谱面，算出两边的摘要：`remote_loaded(1P, 2P, 提前秒数)`。失败用 `remote_load_failed`。
+4. `has_start` 以后：`remote_answer_start(remote_in_time(s, grpc_now(), 提前秒数))`。歌曲时刻是 `remote_song_ms(s, grpc_now(), chart.offset_ms)`。
+5. 每帧，自己的座位判定完以后：
+
+```c
+remote_report(inputs, input_count, progress_ms);     /* 到现在为止的全部敲击 */
+remote_follow(s, round, &playout, grpc_now());       /* 代替第五十一轮的 remote_timing_follow */
+remote_playout_frame(&playout, song_ms);             /* 往下照第五十一轮「怎样接」 */
+```
+
+6. 打完：`remote_finish(&stats, final_ms)`，返回 0 就下一帧连同 `remote_report` 再来一次。中途离开：`remote_leave_play()`，房间还在。
+7. `play.voided`：服务器取消了这一局，停止演奏。`play.over` 而没有 `voided`：连接没了，自己的一局照常打完。成绩里的比赛编号用 `play.match`，空的就不写。
+8. `stats.crown` 由调用的一方算好；上游从 `PlayResult` 推出。
+
+### R5（房间画面）怎样调用
+
+- `remote_signed_in()` 决定能不能进；`remote_quick_match()`、`remote_create_private()`、`remote_join(号码)`，返回 0 就是还有一个会话没有结束。
+- 按 `s->status`、`s->room.phase` 决定画面；`s->rooms` 变了才需要重画。对方是 `remote_partner(s)`，倒计时 `remote_left_ms(s, grpc_now())`，-1 表示没有。
+- 选歌：`remote_is_chooser(s)` 时 `remote_pick_song(歌)`，`s->picking` 期间等回答；回答不行时来 `REMOTE_NOTICE`。房间的歌用 `remote_song` 取，交给 `online_prepare`。
+- 设置：`remote_setup_for` 选出自己座位的那一段，`remote_set_setup(&setup, 准备好没有)`，每次改动都再发。结果：`remote_again(1)`。
+- 离开：`remote_leave()`，最多等 2 秒，画面看 `REMOTE_OUT` 和 `s->code`；结束以后 `remote_forget()`。退出游戏时 `online_stop` 会收尾。
+- 加入的那一次调用要建线程，Vita3K 里用了 34 毫秒，放在换场后面。
+
+### 固定成本
+
+| 项目 | 不在会话 | 在会话 | 来源 |
+| --- | --- | --- | --- |
+| 线程 | 0 | 2：房间线程、连接线程 | 数代码；主机测试也数过，离开后回到原来的个数 |
+| 线程栈 | 0 | 2 × 512 KB | 数代码 |
+| 自己的锁和条件变量 | 0 | 0 | 数代码 |
+| 系统为线程用的对象 | 0 | 每个线程 1 个事件标志、最多 2 个信号量 | 数 VitaSDK 的 pthread 源码（第四十六轮） |
+| 堆，进了房间 | 0 | 110,992 字节（明文连接） | Vita3K 实测，前后相减 |
+| 堆，三首歌里最多 | 0 | 406,128 字节（明文连接） | 同上，每帧看一次 |
+
+一份快照 4,056 字节，共三份；鼓点的环 32,776 字节。一首歌一开始为双方各留 4,096 下（64 KB），打得更多再加倍。真实服务器用 TLS，堆会更多，没有量过。
+
+### 与上游不同
+
+- 会话在自己的线程里跑，游戏看快照；上游在主线程里跑。
+- 网站请求 15 秒算超时，上游 60 秒。断线后要换新会话时，房间线程会等它，等完再看有没有超过期限。
+- 换账号或登出时离开房间。
+- 续接用的凭证超过 255 字节就当没有，断线即结束，日志里写明。
+- 1,024 批没有得到应答时先不再发（第五十一轮）。
+- 只连 `https`，明文只准连本机。
+
+**没有做，留给后面**：`RemoteSession.Takes`（目录里的 `remoteScoreMatchVersion`，移植版还不读），交成绩时带比赛编号（R4）；拿座位票加入（`SeatAt`，世界模式）只在会话里做了，`remote.h` 没有给出。
+
+### 验证
+
+**上游测试**：`RemoteSessionTests` 的 22 项全部照搬，在 `remote_session_test`，同名。里面没有搬或换了查法的断言：
+
+| 断言 | 原因 |
+| --- | --- |
+| `ARoomIsComeBackToWithoutTheRound` 里的 `RemoteFlow.ViewOf` | 是选哪个画面，属于 R5 |
+| `BothSeatsLoad…` 里 `Match.Seats[…].Options.Flipped` | 移植版的状态只有对方的翻转列表，自己的在游戏手里；对方的查了 |
+| `WhatALossHeldBack…` 里 `Delay.Measured` 的三个数 | 这个列表没有露出来，改查它决定的延迟；数值本身第五十一轮逐位对照过 |
+| `TheEndIsSaid…` 里由 `PlayResult` 推出皇冠 | 移植版由调用的一方给，查的是原样送到 |
+
+**另加**
+
+- 编解码与官方 protobuf 6.33.6 对照（`remote_wire_check.py`）：`.proto` 与上游 `Duo.cs` 里的描述一致；随机消息两个方向各 100,000 条，0 条不同。`remote_wire_test` 1,940 项，每条消息在每个位置截断和改坏。
+- `remote_session_test`（1,533,540 项）：等人、选歌、设置、载入、开始、演奏、结果，每个阶段断线再回来；会话失效、被封、暂时查不了；`LOAD_FAILED`、`AUDIO_MISMATCH`、`CHART_MISMATCH`、`LOAD_TIMEOUT`、`START_VOIDED`；对方离开；坏消息。
+- 同一个测试里，两个会话在一个假房间里对打：150 个房间、300 首歌，断线 615 次，309 批重发，批次有颠倒、重复和迟到；双方从 `remote_playout_take` 取到的每一下都与对方的记录相同。
+- `remote_test`（1,145 项）：两个线程全速，对方 20,000 下、自己 9,000 下，每首歌换 9 条连接；任何时刻结束 300 次。
+- `remote_server_test`：真的 TCP 和 TLS，两个进程经 `grpc_server.py` 的房间对打。快速配对那一对连接不断被切断，打 4 首；用房间号的那一对依次遇到载入失败、摘要不一致、来不及开始、中途离开，共 6 首。每一下都与对方的相同。另有满员、没有这个房间、版本过新、会话失效、登出、任何时刻退出。
+- 有关的 12 个测试（以上几个，加上时间、播出、联机演奏、`grpc_line_test`、`online_test`）在 AddressSanitizer 和 ThreadSanitizer 下都通过，没有报告。
+- 故意改错 7 处：不补发、收早一轮的房间状态、没对好时就说载入完成、续接时不说收到哪一批、没回到房间就发批次，都查得出来。另外两处（提前释放游戏还在看的内存、换连接时不清掉旧的询问）起初查不出来，补了测试以后才行。
+- Vita3K，测试包，没有账号的空存储卡，经本机的假服务器与主机上的进程打 3 首，两边每一下都对。游戏线程一帧里全部调用平均 19 到 28 微秒，最多 1,321 微秒（电脑负载约 15 到 17）。离开用了 24 毫秒。
+- `test.sh` 整套：64 项通过（含 `strings.py`），5 项照旧跳过，没有失败。
+- 两条回归基线不变：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
+
+写测试时改掉的都是测试自己的错：一处读了无效的内存，几处等待的条件或时刻写错。
+
+### 没有验证
+
+- **真机上的一切**。
+- **真实的远程服务器**：没有打开过流，没有用过任何账号，这一轮也没有发过 GET。假服务器是照 `duo.proto` 的说明写的，真实服务器的先后次序可能不同。
+- 与真实的上游客户端对打；真实的无线网络；Vita 上用 TLS 连房间。
+- 画面、声音、判定：都还没有接。
+
+### 安装包
+
+76,783,703 字节，SHA-256 `dfd2b3aaa85ea71efdeffb96caa783f39d1b9b7a1abc7f30cb8db169aef6bc97`。
+`eboot.bin` 3,727,323 字节，SHA-256 `8f87ce2b6909ecbfe4c4a5d2b8fc4ab6ff28272db24e795a006b51f0b3c926e1`。
+由 80fcf44 的源码在 macOS 上产出，之后只改了文档。同一台电脑上从起点 0604aa0 打的包是 76,783,093 字节，`eboot.bin` 3,726,639 字节：多 610 和 684 字节，来自 `online.cpp` 退出时能收尾两种房间；ELF 里没有会话和 nghttp2 的符号。
