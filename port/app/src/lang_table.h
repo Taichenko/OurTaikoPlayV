@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 463
-static const char* const otpv_texts[463][3] = {
+#define OTPV_TEXTS 464
+static const char* const otpv_texts[464][3] = {
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d ％以上", "%d%% or more", "%d ％以上"},
     {"%s  ·  方向键调整，○ 确定，× 取消", "%s  ·  D-pad changes, ○ keeps, × cancels", "%s  ·  方向キーで変更、○ で決定、× で取り消し"},
@@ -366,6 +366,7 @@ static const char* const otpv_texts[463][3] = {
     {"网络错误", "network error", "ネットワークエラー"},
     {"联网功能没有启动。", "Online features did not start.", "オンライン機能を起動できませんでした。"},
     {"背景", "Background", "背景"},
+    {"背景 %s", "Backdrop %s", "背景 %s"},
     {"背景图片", "Background Picture", "背景画像"},
     {"自动", "Auto", "オート"},
     {"自动演奏", "Auto Play", "オート演奏"},

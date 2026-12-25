@@ -176,6 +176,7 @@ int main(int argc, char** argv) {
   skin_set_root(skin_dir);
   don3d_set_root(skin_dir);
   stage_set_root(argc > 4 ? argv[4] : "ref/OurTaikoPlay/Assets/OurTaiko/Resources/Stage");
+  if (getenv("OTPV_DATA")) stage_library_start(getenv("OTPV_DATA"));  // a player's Stage folder and the fetched files are in it
   char fpath[600];
   snprintf(fpath, sizeof fpath, "%s/ui.ttf", font_dir);
   gfx_font_load(GFX_FONT_UI, fpath);

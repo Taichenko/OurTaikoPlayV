@@ -13,6 +13,7 @@ file,完成,done,完了,Menu/loading.complete,
 ,无法解码音频,Could not decode the audio,音源をデコードできませんでした,Menu/loading.audioDecodeFailed,
 ,等待中,waiting,待機中,Menu/loading.waiting,
 ,谱面 %s　音频 %s,Chart %s　Audio %s,譜面 %s　音源 %s,,Menu/loading.chartFile and audioFile
+,背景 %s,Backdrop %s,背景 %s,Menu/loading.stageFile,
 ,正在准备谱面…,Preparing the chart…,譜面を準備中…,Menu/loading.preparing,
 ,正在加载音频…,Loading audio…,音源を読み込み中…,Menu/loading.audio,
 ,%s 的登录已过期，请重新登录。,%s's sign-in has expired. Sign in again.,%s のログインが切れました。もう一度ログインしてください。,,Menu/login.expired

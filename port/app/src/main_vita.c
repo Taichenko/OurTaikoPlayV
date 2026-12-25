@@ -161,6 +161,7 @@ static void play_menu_music(void) {
 
 // The accounts kept on the memory card are sealed for this console.
 static void start_online(void) {
+  stage_library_start(DATA_ROOT);
   SceKernelOpenPsId id;
   char secret[2 * sizeof id.id + 1];
   online_set_line(g_game.settings.server_line);

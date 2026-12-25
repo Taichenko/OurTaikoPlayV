@@ -177,9 +177,59 @@ static const char* const PLAY_PICTURES[] = {
     "rank_result_anim/s86.png"};
 #define PLAY_PICTURE_COUNT ((int)(sizeof PLAY_PICTURES / sizeof *PLAY_PICTURES))
 
-static void begin_stage(const OtpvGame* g) {
-  stage_use_preset(g->dan_mode ? "dojo" : g->practice_mode ? "practice" : NULL);
+// PlayRequest.ScenePresets: the chart's SCENEPRESET, then those of the folders it was opened from.
+static void ask_stage(OtpvGame* g, const char* own) {
+  g->stage_ask.mode = g->dan_mode ? STAGE_DAN : g->practice_mode ? STAGE_PRACTICE : STAGE_SINGLE;
+  snprintf(g->stage_ask.presets[0], sizeof g->stage_ask.presets[0], "%s", own);
+  if (!g->stage_ask.count) g->stage_ask.count = 1;
+}
+
+// SongLoadingScene.PrepareStage: 1 while the backdrop is being chosen and fetched, 0 once its files can be read, and
+// -1 when start_song is to choose it.
+static int stage_comes(OtpvGame* g) {
+  if (g->stage_chosen) return 0;
+  if (pictures_are_at_once()) return -1;
+  if (!stage_choosing()) {
+    const char* own = "";  // the dojo's and practice's own do not ask
+    if (!g->dan_mode && !g->practice_mode) {
+      if (g->loading_files || !song_ahead_ready()) return 1;
+      if (!song_ahead_chart()) return -1;
+      own = song_ahead_chart()->preset;
+    }
+    ask_stage(g, own);
+    g->stage_sec = 0;
+    stage_choose_begin(&g->stage_ask);
+  }
+  StagePlan plan;
+  if (!stage_choose_done(&plan)) return 1;
+  stage_use(&plan);
   stage_prepare();
+  g->stage_chosen = 1;
+  return 0;
+}
+
+// What the curtain says of it, and what ends the wait: SongLoadingScene.stageSeconds, or the player.
+static void wait_for_stage(OtpvGame* g, float dt_sec, unsigned pressed) {
+  long long received = 0, expected = 0;
+  if (stage_choosing()) {
+    g->stage_sec += dt_sec;
+    if (g->stage_sec > 20.0f || (pressed & OTPV_BTN_CROSS)) stage_choose_give_up();
+    stage_choose_progress(&received, &expected);
+  }
+  if (expected > 0) {
+    char size[2][24], how_far[80], text[160];
+    for (int i = 0; i < 2; ++i) {
+      const long long bytes = i ? expected : received;
+      if (bytes >= 1024 * 1024) snprintf(size[i], sizeof size[i], "%.1f MB", (double)bytes / 1048576.0);
+      else snprintf(size[i], sizeof size[i], "%.0f KB", (double)bytes / 1024.0);
+    }
+    snprintf(how_far, sizeof how_far, "%d%% (%s/%s)", (int)(received * 100 / expected), size[0], size[1]);
+    snprintf(text, sizeof text, tr("背景 %s"), how_far);
+    curtain_status(text, 0);
+  } else if (g->stage_said) {
+    curtain_status("", 0);
+  }
+  g->stage_said = expected > 0;
 }
 
 static void play_picture(int i, char path[80]) {
@@ -198,7 +248,7 @@ int preload_play(OtpvGame* g) {
   if (g->loading_step == PRELOAD_DONE) return 0;
   if (g->loading_step == PRELOAD_BEGIN) {
     evict_select_pictures();
-    begin_stage(g);
+    stage_comes(g);
     for (int i = 0; i < PLAY_PICTURE_COUNT + 38; ++i) {  // the screen's list has most of them
       play_picture(i, path);
       skin_expect_too(path);
@@ -208,7 +258,8 @@ int preload_play(OtpvGame* g) {
   }
   int stage, pictures;
   do {
-    stage = stage_load_step();
+    stage = stage_comes(g);
+    stage = stage > 0 ? -1 : stage ? 0 : stage_load_step();
     pictures = skin_settle();
   } while ((stage > 0 || pictures > 1 || (pictures && skin_help())) && work_clock() - since < PRELOAD_US);
   if (stage || pictures) return 1;
@@ -560,7 +611,15 @@ void start_song(OtpvGame* g) {
     g->chart = read.chart;
   }
   g->has_chart = 1;
-  stage_use_preset(g->dan_mode ? "dojo" : g->practice_mode ? "practice" : NULL);
+  if (!g->stage_chosen) {
+    StagePlan plan;
+    const char* presets[STAGE_ASKED];
+    ask_stage(g, g->chart.preset);
+    for (int i = 0; i < g->stage_ask.count; ++i) presets[i] = g->stage_ask.presets[i];
+    stage_choose_here(presets, g->stage_ask.count, g->stage_ask.mode, &plan);
+    stage_use(&plan);
+    g->stage_chosen = 1;
+  }
   g->has_picture = stage_picture_show(&read.picture);
   lyrics_free(g->lyrics);
   g->lyrics = read.lyrics;
@@ -643,6 +702,12 @@ static void open_loading(OtpvGame* g, int files) {
   g->loading_step = 0;
   g->loading_error = -1;
   g->loading_files = files;
+  g->stage_chosen = g->stage_said = 0;
+  // SongSelectManager.ScenePresetsOf: the folders the board is in, the nearest first; a search lists songs out of
+  // theirs, and a change of the mode (SwitchPlayMode) asks for none.
+  g->stage_ask.count = 1;
+  for (int f = g->loading_over_play || g->searching ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
+    if (g->folders[f].preset[0]) memcpy(g->stage_ask.presets[g->stage_ask.count++], g->folders[f].preset, sizeof g->stage_ask.presets[0]);
   expect_screen(OTPV_SCREEN_LOADING);
   if (files) online_prepare(&g->songs[g->sel_song]);
 }
@@ -872,6 +937,7 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
   if (g->gauge > prev_points) g->gauge_cell_changed_ms = g->song_ms;
   else g->gauge_cell_changed_ms = -1e12;
   if (g->gauge < 10000.0) g->full_gauge_sec = 0;
+  stage_judged(kind == 3, g->cur_bpm);
   if (own_combo(g) > g->max_combo) g->max_combo = own_combo(g);
   if (g->combo > g->combo_top) g->combo_top = g->combo;
   if (add_score > 0) {
@@ -3344,6 +3410,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     const int shut = g->loading_timer >= CURTAIN_SEC;
     if (shut && g->loading_step == PRELOAD_BEGIN && !g->loading_files) read_song_ahead(g);
     int loading = shut && g->loading_error < 0 && preload_play(g);
+    if (shut && !g->loading_files) wait_for_stage(g, dt_sec, pressed);
     if (g->loading_error >= 0) {  // SongLoadingScene.errorSeconds, then back to the songs
       g->loading_error += dt_sec;
       if (g->loading_error >= 3.0f && g->loading_timer >= CURTAIN_SEC) switch_scene(g, OTPV_SCREEN_SELECT);
@@ -5401,7 +5468,7 @@ void render_play(const OtpvGame* g) {
     const double clear_points = (double)clear_cells(g) * 200.0;
     const int play_clear = g->gauge >= clear_points;
     const StageView view = {.now = g->real_ms / 1000.0, .song = g->song_ms / 1000.0, .running = g->song_running,
-                            .bpm = g->cur_bpm, .gauge_ratio = g->gauge / clear_points, .is_clear = play_clear,
+                            .bpm = g->cur_bpm, .gauge_ratio = g->gauge / clear_points, .is_clear = play_clear, .gauge_full = g->gauge >= 10000.0,
                             .clear_alpha = g->stage_clear_alpha, .header_shade = g->stage_shade};
     stage_draw(&view);
   }
