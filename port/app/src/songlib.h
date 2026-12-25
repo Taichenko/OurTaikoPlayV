@@ -243,6 +243,8 @@ int songlib_genre_frame(const char* genre);
 void songlib_set_course(OtpvCourseInfo* c, int course_id, double level, const char* key);
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out);
 void songlib_free_chart(OtpvLoadedChart* c);
+// The seconds of its music at which a note of any of its courses is struck, on every route, in no order. For free().
+int songlib_note_times(const OtpvSongEntry* entry, double** out);
 // NoteMoji.Assign, after the options changed the notes' kinds (PlayOptions.cs).
 void songlib_assign_moji(OtpvLoadedChart* c);
 

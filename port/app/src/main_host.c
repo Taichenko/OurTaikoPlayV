@@ -262,10 +262,16 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE);  // 演奏
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);
   press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_CIRCLE);
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_RIGHT);
-  EXPECT(game.settings.audio_offset_ms == -3 && game.settings.judge_offset_ms == 1);
+  EXPECT(game.settings.audio_offset_ms == -3 && game.settings.auto_offset && game.settings.judge_offset_ms == 1);
+  press(OTPV_BTN_UP);
   run(30);
   shot("settings_play.png");
+  press(OTPV_BTN_CIRCLE);
+  EXPECT(!game.settings.auto_offset);
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_DOWN);
   press(OTPV_BTN_CIRCLE);
   EXPECT(game.settings.judge_custom);
@@ -297,6 +303,15 @@ int main(int argc, char** argv) {
       shot("settings_language.png");
       press(OTPV_BTN_CROSS);
       run(20);
+    }
+    if (i == 1) {
+      for (int k = 0; k < VOLUMES; ++k) press(OTPV_BTN_DOWN);
+      EXPECT(game.settings.balance_loudness);
+      run(40);
+      shot("settings_balance.png");
+      press(OTPV_BTN_CIRCLE);
+      EXPECT(!game.settings.balance_loudness);
+      press(OTPV_BTN_CIRCLE);
     }
     if (i == 3) {
       for (int k = 0; k < 4; ++k) press(OTPV_BTN_DOWN);

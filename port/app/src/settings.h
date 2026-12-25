@@ -28,6 +28,7 @@ typedef struct {
   int version;          // always SETTINGS_VERSION once loaded
   int audio_offset_ms;  // A: moves the chart against the music. Below 0 earlier, above 0 later.
   int judge_offset_ms;  // B: moves the judgment alone, the same way.
+  int auto_offset;      // a chart is moved by how far it is off its music, under A (song_measure.h)
   int judge_custom;     // the three below for every course, and no score is kept
   int judge_ms[3];      // 良, 可, 不可: how far off a press may be
   int input_delay_ms;   // what a drum press waits before it is judged, heard and shown
@@ -36,6 +37,7 @@ typedef struct {
   int lyrics;           // display.lyrics
   int language;         // general.language: a Lang, or LANG_SYSTEM
   int volume[VOLUMES];  // percent
+  int balance_loudness; // every song about as loud as the others
   int server_line;      // ONLINE_LINE_*
   int speed, vanish, inverse, random, neiro;  // the options every song starts with
   int table_courses, table_scope;

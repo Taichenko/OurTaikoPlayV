@@ -6,6 +6,7 @@
 
 #include "audio.h"
 #include "bench_vita.h"
+#include "frames_vita.h"
 #include "log_vita.h"
 #include "threads_vita.h"
 
@@ -21,7 +22,8 @@ static int g_count;
 static int (*g_struck)(int x, int y);
 static int g_told;       // what g_struck returned, until it is taken
 static uint64_t g_told_us;
-static struct { int strikes, us, most_us; } g_ahead;  // of the frame that judges them
+static struct { int strikes, us, most_us; } g_ahead, g_judged;  // of the frame that judges them; and until it had
+static uint64_t g_taken_us;  // when the one at hand was seen, 0 without one
 
 // The panel reports 1920x1088; the design canvas sits 2 screen px lower.
 static int look(TouchSample* s) {
@@ -93,17 +95,32 @@ int touch_take(TouchSample* out, uint64_t now_us, int* struck) {
     ++g_ahead.strikes;
     g_ahead.us += us;
     if (us > g_ahead.most_us) g_ahead.most_us = us;
+    frames_touched(g_taken_us = g_told_us);
   }
   g_told = 0;
   sceKernelUnlockLwMutex(&g_lock, 1);
   return count;
 }
 
+void touch_judged(void) {
+  if (!g_taken_us) return;
+  const int us = (int)(sceKernelGetProcessTimeWide() - g_taken_us);
+  g_taken_us = 0;
+  ++g_judged.strikes;
+  g_judged.us += us;
+  if (us > g_judged.most_us) g_judged.most_us = us;
+}
+
 void touch_tell(void) {
-  int sounds, us, most_us;
+  int sounds, us, most_us, pictures, seen_us, most_seen_us;
   audio_hits_heard(&sounds, &us, &most_us);
+  frames_touches_shown(&pictures, &seen_us, &most_seen_us);
   if (g_ahead.strikes && sounds)
     log_line("touch drum: %d strikes seen %d us before their frame took them, %d at most; the sound began %d us after they were seen, %d at most",
              g_ahead.strikes, g_ahead.us / g_ahead.strikes, g_ahead.most_us, us / sounds, most_us);
+  if (g_judged.strikes && pictures)
+    log_line("touch drum: us after they were seen %d were judged %d, %d at most, and %d on the display %d, %d at most", g_judged.strikes,
+             g_judged.us / g_judged.strikes, g_judged.most_us, pictures, seen_us / pictures, most_seen_us);
   memset(&g_ahead, 0, sizeof g_ahead);
+  memset(&g_judged, 0, sizeof g_judged);
 }

@@ -24,6 +24,7 @@ enum {
   ID_SCHEME = 30,  // and the SCHEME_*
   ID_VOLUME = 40,  // and the VOLUME_* on top
   ID_KEY = 50,     // and the KEY_*
+  ID_AUTO_OFFSET = 56, ID_BALANCE,
   ID_SHOW = 60     // and the PAGE_*
 };
 
@@ -61,6 +62,8 @@ static int* place_of(OtpvSettings* s, int id) {
   switch (id) {
     case ID_AUDIO_OFFSET: return &s->audio_offset_ms;
     case ID_JUDGE_OFFSET: return &s->judge_offset_ms;
+    case ID_AUTO_OFFSET: return &s->auto_offset;
+    case ID_BALANCE: return &s->balance_loudness;
     case ID_JUDGE_CUSTOM: return &s->judge_custom;
     case ID_JUDGE_GOOD: case ID_JUDGE_OK: case ID_JUDGE_BAD: return &s->judge_ms[id - ID_JUDGE_GOOD];
     case ID_INPUT_DELAY: return &s->input_delay_ms;
@@ -155,6 +158,8 @@ static void build_play(SettingsOverlay* o, const OtpvSettings* s) {
   static const char* const WINDOWS[3] = {N_("良判定范围"), N_("可判定范围"), N_("不可判定范围")};
   static const int STANDARD[3] = {25, 75, 108};
   add_number(o, SETTING_NUMBER, ID_AUDIO_OFFSET, tr("偏移"), tr("偏移 A（音频）"), tr("相对音乐移动谱面。负数：提前；正数：推迟。"), -9999, 9999, 1, 0);
+  add(o, SETTING_TOGGLE, ID_AUTO_OFFSET, NULL, tr("自动校正谱面偏移"),
+      tr("加载时测量谱面与音乐的偏差，结果可靠时才移动谱面。偏移 A 仍在其上生效。"));
   add_number(o, SETTING_NUMBER, ID_JUDGE_OFFSET, NULL, tr("偏移 B（判定）"), tr("只移动判定范围。负数：提前；正数：推迟。"), -9999, 9999, 1, 0);
   add(o, SETTING_TOGGLE, ID_JUDGE_CUSTOM, NULL, tr("自定义判定范围"),
       tr("所有难度和模式都使用自定义的良/可/不可判定范围。关：各难度的标准范围。开启期间不保存也不上传成绩。"));
@@ -204,6 +209,8 @@ static void build_sound(SettingsOverlay* o) {
       N_("开始画面、选曲、连击和成绩画面的语音。0% 为静音。")};
   for (int i = 0; i < VOLUMES; ++i)
     add_number(o, SETTING_SLIDER, ID_VOLUME + i, i ? NULL : tr("音量"), trc(LABELS[i]), tr(TEXTS[i]), 0, 200, 5, 100);
+  add(o, SETTING_TOGGLE, ID_BALANCE, NULL, tr("统一歌曲音量"),
+      tr("让每首歌以相近的响度播放。关闭时，每首歌按文件允许的最大音量播放。"));
 }
 
 static int page_of(const SettingsOverlay* o) { return o->page < o->page_count ? o->pages[o->page] : -1; }

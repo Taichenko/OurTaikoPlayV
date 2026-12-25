@@ -23,6 +23,7 @@
 #include "pictures.h"
 #include "skin.h"
 #include "song_clock.h"
+#include "song_measure.h"
 #include "stage.h"
 #include "stick.h"
 #include "text.h"
@@ -38,8 +39,10 @@
 #define SONGS_DIR   "ux0:data/ourtaiko/songs"
 #define SCORES_PATH "ux0:data/ourtaiko/scores.bin"
 #define SETTINGS_PATH "ux0:data/ourtaiko/settings.txt"
+#define LEVELS_PATH "ux0:data/ourtaiko/audio_levels.bin"
 
 static OtpvGame g_game;
+static char g_song_path[256];  // what is played
 
 static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, double offset_ms,
                           OtpvSongEntry* song, int slot, int score, int crown, int rank) {
@@ -84,6 +87,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_song_ahead(ogg_path);
       break;
     case OTPV_ACT_START_SONG:
+      strncpy(g_song_path, ogg_path ? ogg_path : "", sizeof g_song_path - 1);
       audio_song_load(ogg_path, offset_ms, score);
       break;
     case OTPV_ACT_STOP_SONG:
@@ -154,12 +158,27 @@ static void play_menu_music(void) {
   if (g_game.preview_song != preview) {
     preview = g_game.preview_song;
     if (preview < 0) audio_preview_play(NULL, 0.0);
-    else audio_preview_play(g_game.preview_path, g_game.preview_start);
+    else {
+      const OtpvSongEntry* s = &g_game.songs[preview];
+      audio_preview_play(g_game.preview_path, g_game.preview_start);
+      // A server's excerpt is written over by the next song's; a song of the device is most likely the one played next.
+      const int excerpt = s->server && strstr(g_game.preview_path, "/preview");
+      song_measure_ask(&(MeasureAsk){.path = g_game.preview_path, .song = !s->server && g_game.settings.auto_offset ? s : NULL, .passing = excerpt}, 1);
+    }
   }
   if (g_game.music != music) {
     music = g_game.music;
     audio_music_play(MUSIC[music]);
   }
+}
+
+// NativeAudioSample.Balance: as loud as the settings have it, from when that is known.
+static void set_levels(void) {
+  AudioLevel song = audio_level_unmeasured(), preview = song;
+  song_measure_frame();
+  song_measure_level(g_song_path, &song);
+  if (g_game.preview_song >= 0) song_measure_level(g_game.preview_path, &preview);
+  audio_set_levels(audio_level_gain(song, g_game.settings.balance_loudness), audio_level_gain(preview, g_game.settings.balance_loudness));
 }
 
 // The accounts kept on the memory card are sealed for this console.
@@ -215,6 +234,7 @@ int main(void) {
   log_line("graphics are up");
   audio_init();
   audio_load_skin_sounds("app0:/data/sound");
+  song_measure_start(LEVELS_PATH, audio_measure_source());
   log_line("sound is up");
   gfx_font_load(GFX_FONT_UI, "app0:/data/fonts/ui.ttf");
   gfx_font_load(GFX_FONT_TITLE, "app0:/data/fonts/title.ttf");
@@ -271,19 +291,19 @@ int main(void) {
       const int fps10 = (int)((double)perf_frames * 10.0 / secs);
       const uint64_t n = (uint64_t)perf_frames;
       GfxVitaStats gfx;
-      int starved, late;
+      int starved, late, clipped;
       char clocks[80];
       gfx_vita_stats(&gfx);
-      audio_stats(&starved, &late);
+      audio_stats(&starved, &late, &clipped);
       frames_clocks(clocks, sizeof clocks);
       const struct mallinfo heap = mallinfo();  // its `arena` is what the C library holds of its 128 MB
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
-               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of %d | sound: starved %d late %d | %s",
+               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of %d | sound: starved %d late %d clipped %d | %s",
                fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
                (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
                gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(heap.uordblks / 1024),
-               (int)(heap.arena / 1024), starved, late, clocks);
+               (int)(heap.arena / 1024), starved, late, clipped, clocks);
       update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
       perf_frames = 0;
@@ -325,18 +345,20 @@ int main(void) {
     audio_set_volumes(g_game.settings.volume);
     audio_use_hit_sounds(g_game.opt_neiro);
     game_update(&g_game, dt, song_ms, clock_runs, edge);
+    touch_judged();
     const int drum = keyboard_up() ? 0 : game_drum_now(&g_game);
     if (g_drum && !drum) touch_tell();
     __atomic_store_n(&g_drum, drum, __ATOMIC_RELAXED);
     if (g_game.screen == OTPV_SCREEN_PLAY && g_game.song_running && !g_game.paused && !clock_runs) {
       // Until the music has begun half of the silence before it is there to meet it.
       const double pace = 1000.0 * g_game.song_rate;
-      const double at = g_game.song_ms / pace + g_game.played.audio_offset_ms / 1000.0;
+      const double at = g_game.song_ms / pace + game_audio_offset_ms(&g_game) / 1000.0;
       const double silence = g_game.chart.offset_ms / pace - at;
       song_clock_start(&clock, (double)told_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
       clock_runs = 1;
     }
     play_menu_music();
+    set_levels();
 
     // SongEnd.Fade: the play screen's ending plays over the music, which fades linearly to 0
     // over the clip's duration (PlayScene.UpdateEnding).
@@ -392,6 +414,7 @@ int main(void) {
   don3d_shutdown();
   text_free();
   gfx_vita_fini();
+  song_measure_stop();
   audio_fini();
   sceKernelExitProcess(0);
   return 0;

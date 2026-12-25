@@ -96,8 +96,15 @@ void audio_use_hit_sounds(int set);
 
 int audio_init(void);
 void audio_fini(void);
-// Since the start, for the log: buffers the music was not decoded in time for, and buffers that came too late.
-void audio_stats(int* starved, int* late);
+// Since the start, for the log: buffers the music was not decoded in time for, buffers that came too late, and samples
+// that were louder than there is room for.
+void audio_stats(int* starved, int* late, int* clipped);
+// What the song and the preview are played at for how loud they are (audio_level_gain), 1 as they are. A change is heard
+// over a while, but for music that has not begun.
+void audio_set_levels(float song, float preview);
+// Decodes the files that song_measure.h measures.
+struct MeasureSource;
+const struct MeasureSource* audio_measure_source(void);
 void audio_play_sfx(OtSfxKind kind);
 // SFX_DON or SFX_KA, from the touch panel's thread; 0 if they are not there yet.
 int audio_play_hit_now(int ka);

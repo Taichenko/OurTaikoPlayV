@@ -19,6 +19,7 @@
 #include "plate.h"
 #include "skin.h"
 #include "song_ahead.h"
+#include "song_measure.h"
 #include "stage.h"
 #include "stick.h"
 #include "text.h"
@@ -69,11 +70,14 @@ static void play_windows(const OtpvGame* g, double* good, double* ok, double* ba
   *bad *= g->song_rate;
 }
 
+// PlayScene.audioOffset, but for the song's own.
+double game_audio_offset_ms(const OtpvGame* g) { return g->played.audio_offset_ms + (double)g->measured_offset_ms; }
+
 // PlayScene.Start: two seconds, counted from when the curtain has opened (50 + 532 ms).
 // PlayScene.Begin: the countdown before the music, which starts once the curtain or the cover has opened.
 static double lead_in_ms(const OtpvGame* g) {
   const double judge = g->auto_play ? 0.0 : g->played.judge_offset_ms;
-  const double lead = fmax(2000.0, g->chart.offset_ms + 2000.0 - g->played.audio_offset_ms - fmin(0.0, judge));
+  const double lead = fmax(2000.0, g->chart.offset_ms + 2000.0 - game_audio_offset_ms(g) - fmin(0.0, judge));
   return g->dan_mode ? lead + DAN_BETWEEN_MS : lead;  // DanPlayScene.StartSong: after the doors
 }
 #define END_HOLD_SEC 2.0
@@ -661,9 +665,11 @@ void start_song(OtpvGame* g) {
   g->ending_duration = 0.0f;
   g->ending_crown = 0;
   g->played = g->settings;
+  g->measured_offset_ms = 0;
+  if (g->settings.auto_offset) song_measure_offset(s->ogg_path, &g->measured_offset_ms);
   g->options_played = 1;
   // PlayScene.ChartTime: offset A moves the chart against the music.
-  g->song_ms = g->chart.offset_ms - lead_in_ms(g) - g->played.audio_offset_ms;
+  g->song_ms = g->chart.offset_ms - lead_in_ms(g) - game_audio_offset_ms(g);
   g->end_timer = 0.0;
   g->last_beat_idx = -100;
   g->gogo_active = 0;
@@ -703,6 +709,15 @@ static void read_song_ahead(const OtpvGame* g) {
   const OtpvSongEntry* s = song_played(g);
   song_ahead_begin(s, slot_played(g), g->settings.lyrics, s->server ? g->online_lyrics : NULL, s->server ? g->online_background : NULL);
   emit((OtpvGame*)g, OTPV_ACT_SONG_AHEAD, s->ogg_path[0] ? s->ogg_path : NULL, 0, NULL, 0, 0, 0, 0);
+  song_measure_ask(&(MeasureAsk){.path = s->ogg_path, .song = g->settings.auto_offset ? s : NULL}, 1);
+}
+
+int wait_for_measure(OtpvGame* g, const char* path, uint32_t pressed) {
+  float ms;
+  if (!g->settings.auto_offset || g->measure_wait == 2) return 0;
+  if (song_measure_offset(path, &ms)) return 0;
+  g->measure_wait = pressed & OTPV_BTN_CROSS ? 2 : 1;
+  return g->measure_wait == 1;
 }
 
 // The curtain closes over the scene it leaves, and the song is loaded behind it. `files`: an online song's
@@ -713,6 +728,7 @@ static void open_loading(OtpvGame* g, int files) {
   g->loading_timer = 0.0f;
   g->loading_step = 0;
   g->loading_error = -1;
+  g->measure_wait = 0;
   g->loading_files = files;
   g->stage_chosen = g->stage_said = 0;
   // SongSelectManager.ScenePresetsOf: the folders the board is in, the nearest first; a search lists songs out of
@@ -759,7 +775,7 @@ OnlinePlay make_play(const OtpvGame* g, int crown) {
       .crown = crown, .adlib_good = g->adlib_good, .adlib_ok = g->adlib_ok, .mines = g->mines,
       .inputs = inputs,
       .input_count = g->input_count,
-      .audio_offset_ms = g->played.audio_offset_ms + judge, .visual_offset_ms = -judge,
+      .audio_offset_ms = (int)rint(game_audio_offset_ms(g)) + judge, .visual_offset_ms = -judge,
       .speed = g->opt_speed, .inverse = g->opt_inverse, .display = g->opt_display, .random = g->opt_random,
       .flipped = flipped, .flipped_count = flips};
 }
@@ -3210,7 +3226,7 @@ static void begin_attempt(OtpvGame* g) {
   practice_session(g, g->practice.at.target);
   g->practice.rewinding = 1;
   practice_rewind(&g->practice.at, playback_start(g), g->real_ms);
-  emit(g, OTPV_ACT_SEEK_SONG, NULL, playback_start(g) + g->played.audio_offset_ms * g->song_rate, NULL, 0,
+  emit(g, OTPV_ACT_SEEK_SONG, NULL, playback_start(g) + game_audio_offset_ms(g) * g->song_rate, NULL, 0,
        g->practice.at.speed, 0, 0);
 }
 
@@ -3503,6 +3519,11 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       }
     }
     if (!loading && g->loading_timer >= CURTAIN_SEC + 2.0f) {
+      if (wait_for_measure(g, song_played(g)->ogg_path, pressed)) {
+        curtain_status(tr("正在加载音频…"), 0);
+        return;
+      }
+      if (g->measure_wait) curtain_status("", 0);
       hide_scene(g);
       start_song(g);
       if (g->screen == OTPV_SCREEN_PLAY) {
@@ -3573,7 +3594,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 
   // Advance song clock
   double previous_ms = g->song_ms;
-  if (use_external_clock) g->song_ms = external_song_ms - g->played.audio_offset_ms * g->song_rate;
+  if (use_external_clock) g->song_ms = external_song_ms - game_audio_offset_ms(g) * g->song_rate;
   else g->song_ms += (double)dt_sec * 1000.0 * g->song_rate;
   run_lane_effects(g, (float)fmax(0, (g->song_ms-previous_ms)/1000.0), dt_sec);
   g->gogo_active = branch_gogo_at(&g->chart, g->song_ms, NULL);
@@ -6168,7 +6189,7 @@ void render_play(const OtpvGame* g) {
 
   player_tag(g, -44, 437, 1);
   // PlayScene.HeardTime: from the audio's start.
-  lyrics_draw(g->lyrics, (g->song_ms + g->played.audio_offset_ms * g->song_rate - g->chart.offset_ms) / 1000.0);
+  lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->chart.offset_ms) / 1000.0);
   draw_kusudama(g);
 
   ending_ahead(g);
