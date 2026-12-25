@@ -622,12 +622,23 @@ static void test_closing(void) {
   printf("ok closing: 60 lines, in the middle of anything; %.1f ms at most, no file left open\n", longest * 1000);
 }
 
+// A thread that was joined is still counted for a moment, where the machine is busy.
+static int threads_left(void) {
+  int least = threads();
+  for (int i = 0; i < 20; ++i) {
+    usleep(10000);
+    const int n = threads();
+    if (n < least) least = n;
+  }
+  return least;
+}
+
 // Used and closed 50 times, three lines at once: as many threads, files and bytes as before.
 static void test_again(void) {
   int threads_before = 0, files = 0, most_threads = 0;
   long bytes = 0, most = 0;
   for (int round = -2; round < 50; ++round) {
-    if (!round) threads_before = threads(), files = files_open(), bytes = atomic_load(&g_live);  // what OpenSSL keeps once it is used is there now
+    if (!round) threads_before = threads_left(), files = files_open(), bytes = atomic_load(&g_live);  // what OpenSSL keeps once it is used is there now
     GrpcLine* l[3];
     int s[3];
     for (int i = 0; i < 3; ++i) {
@@ -640,10 +651,11 @@ static void test_again(void) {
     if (atomic_load(&g_live) > most) most = atomic_load(&g_live);
     for (int i = 0; i < 3; ++i) grpc_line_close(l[i]);
   }
-  printf("50 times: threads %d, %d, %d after; files %d, %d after; bytes %ld, %ld at most, %ld after\n", threads_before, most_threads, threads(), files, files_open(),
+  const int threads_after = threads_left();
+  printf("50 times: threads %d, %d, %d after; files %d, %d after; bytes %ld, %ld at most, %ld after\n", threads_before, most_threads, threads_after, files, files_open(),
          bytes, most, atomic_load(&g_live));
   CHECK(files_open() == files && atomic_load(&g_live) == bytes);
-  CHECK(threads() == threads_before);
+  CHECK(threads_after == threads_before);
   printf("ok again: 50 times three lines at once, nothing of them left\n");
 }
 
