@@ -53,11 +53,12 @@ arguments() {
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
     dan_play_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
+    don_ahead_test) echo "$assets/skin" ;;
     loads_test) echo "$dir $assets/stage" ;;
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     title_test) echo "$dir $assets/skin $assets/fonts" ;;
-    dan_test | note_kinds_test | online_test | practice_test | press_time_test | result_test | scan_test | select_test | touch_test) echo "$dir" ;;
+    dan_test | note_kinds_test | online_test | practice_test | press_time_test | result_test | scan_test | scores_test | select_test | touch_test) echo "$dir" ;;
     settings_test) echo "$dir $assets/fonts" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;

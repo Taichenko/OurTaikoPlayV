@@ -18,9 +18,9 @@ void poses_prepare(void);  // its locks; before the network starts (threads_vita
 void poses_start(int n, void (*make)(int by, int place, const DonPose* pose), int ahead);
 void poses_stop(void);
 void poses_frame(void);  // once a frame
-// Where the pose is, for this frame; made here if nobody has. With `can_wait`, -1 while it is not there: it would
-// hold up the frame. `next` are those that come after it, the first first.
-int poses_get(const DonPose* pose, const DonPose* next, int nexts, int can_wait);
+// Where the pose is, for this frame; made here if nobody has, some 4 ms of the console's (-1: no place is free). `next`
+// are those that come after it, the first first.
+int poses_get(const DonPose* pose, const DonPose* next, int nexts);
 int poses_made(int by);  // so far
 
 #endif  // OTPV_DON_POSES_H

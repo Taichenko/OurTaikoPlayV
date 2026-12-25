@@ -99,23 +99,27 @@ static DonPrim g_prim[8];
 static GfxTexture* g_tex[3][3];  // [tint][kind]
 static int g_face_count = 12;
 
-// motion state (Chara3D)
-static int g_cur = DON_ANIM_NORMAL, g_requested = DON_ANIM_NORMAL, g_prev = DON_ANIM_NORMAL;
-static int g_looping = 1, g_holding = 0, g_frame = 0;
 // Chara3D.lastFrameMs of a motion that has just started: long ago, so its first update steps one frame.
 #define JUST_STARTED -1e9
-static double g_last_ms = JUST_STARTED, g_bpm = 120.0, g_beat = 0.0;
-static int g_beat_adv = 0;
-static int g_face = 0;
+// What the motion goes by (Chara3D, DonLaneDriver): all of it, so that a copy can be run ahead (coming).
+typedef struct {
+  int cur, requested, prev, looping, holding, frame, face, tint;
+  double last_ms, bpm, beat;
+  int beat_adv;
+  int gogo, clear, miss_streak, balloon, kusu;
+} DonState;
+static DonState g_don = {.cur = DON_ANIM_NORMAL, .requested = DON_ANIM_NORMAL, .prev = DON_ANIM_NORMAL, .looping = 1, .last_ms = JUST_STARTED, .bpm = 120.0};
+static double g_now_ms, g_step_ms = 1000.0 / 60.0;  // when it was updated, and how long after the time before
+static double g_gogo_in_ms = -1.0;                  // don3d_expect_gogo
+static int g_driven;                                // by a play, not a menu
 // Chara3D.SetTint (DonLaneDriver.Update): none, black at 0.35 for a miss streak, or the full
 // gauge's (125,110,5) at 0, which DonComposite.shader adds. The sheets are baked with each
 // (don_bake.py) since the shader works in linear light.
 enum { DON_TINT_NONE, DON_TINT_STREAK, DON_TINT_FULL };
-static int g_tint = DON_TINT_NONE;
 
 // driver state (DonLaneDriver)
-static int g_gogo = 0, g_full = 0, g_clear = 0, g_tint_streak = 0, g_tint_rainbow = 0;
-static int g_balloon = 0, g_balloon_idle = 0, g_kusu = 0;
+static int g_full = 0, g_tint_streak = 0, g_tint_rainbow = 0;
+static int g_balloon_idle = 0;
 static double g_balloon_last = -1e9;
 static int g_balloon_visible = 0;
 // Where the Don stands in the 1920x1080 layout, its draw scale and its turn (Chara3D.RotY, or
@@ -156,7 +160,7 @@ static float s_draw_uv[DON_MAX_DRAW_VERTS * 2];
 static int s_shown_ready = 0;
 static DonPose s_shown_pose;
 static float s_shown_fx, s_shown_fy;
-static int s_started = 0, s_late = 0;  // the poses; the last frame went without its own
+static int s_started = 0;  // the poses
 
 static uint32_t rd32(const unsigned char* p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -166,10 +170,10 @@ static int slot_of(int anim_id) {
   return (anim_id >= 0 && anim_id < 128) ? g_slot[anim_id] : -1;
 }
 
-static int restart_anim(void) {
+static int rest_anim(const DonState* s) {
   // DonLaneDriver.RestAnim
-  if (g_gogo) return DON_ANIM_SABI;
-  if (g_clear) return DON_ANIM_NORM_LOOP;
+  if (s->gogo) return DON_ANIM_SABI;
+  if (s->clear) return DON_ANIM_NORM_LOOP;
   return DON_ANIM_NORMAL;
 }
 
@@ -195,54 +199,72 @@ static int is_looping_anim(int anim, int slot) {
   return 0;
 }
 
-static void apply_frame_face(void) {
-  const int slot = slot_of(g_cur);
+static void apply_frame_face(DonState* s) {
+  const int slot = slot_of(s->cur);
   if (slot < 0) return;
   const DonMotion* m = &g_mot[slot];
-  int f = g_frame < m->frames ? g_frame : m->frames - 1;
-  const uint8_t face = m->faces[f];
-  if (face != 255) g_face = face;
+  const uint8_t face = m->faces[s->frame < m->frames ? s->frame : m->frames - 1];
+  if (face != 255) s->face = face;
 }
 
-void don3d_set_anim(int anim_id) {
+static void set_anim(DonState* s, int anim_id) {
   if (!don3d_ready()) return;
-  if (anim_id == DON_ANIM_ENTRY_IN) don3d_set_anim(DON_ANIM_ENTRY_LOOP);  // what it goes on to
-  int slot = slot_of(anim_id);
+  if (anim_id == DON_ANIM_ENTRY_IN) set_anim(s, DON_ANIM_ENTRY_LOOP);  // what it goes on to
+  const int slot = slot_of(anim_id);
   if (slot < 0) {
-    if (anim_id != DON_ANIM_NORMAL) don3d_set_anim(DON_ANIM_NORMAL);
+    if (anim_id != DON_ANIM_NORMAL) set_anim(s, DON_ANIM_NORMAL);
     return;
   }
   if (is_looping_anim(anim_id, slot)) {
-    g_looping = 1;
+    s->looping = 1;
   } else {
-    if (g_looping) g_prev = g_requested;
-    g_looping = 0;
+    if (s->looping) s->prev = s->requested;
+    s->looping = 0;
   }
-  g_cur = anim_id;
-  g_requested = anim_id;
-  g_frame = 0;
-  g_holding = 0;
-  g_last_ms = JUST_STARTED;
-  apply_frame_face();
+  s->cur = anim_id;
+  s->requested = anim_id;
+  s->frame = 0;
+  s->holding = 0;
+  s->last_ms = JUST_STARTED;
+  apply_frame_face(s);
 }
 
-int don3d_anim(void) { return g_cur; }
+void don3d_set_anim(int anim_id) { set_anim(&g_don, anim_id); }
 
-static void react(int anim_id) {
-  if (!g_balloon && !g_kusu) don3d_set_anim(anim_id);
+int don3d_anim(void) { return g_don.cur; }
+
+static void react(DonState* s, int anim_id) {
+  if (!s->balloon && !s->kusu) set_anim(s, anim_id);
 }
 
-void don3d_react(int anim_id) { react(anim_id); }
+void don3d_react(int anim_id) { react(&g_don, anim_id); }
 
-void don3d_set_bpm(double bpm) { g_bpm = fabs(bpm); }
+void don3d_set_bpm(double bpm) { g_don.bpm = fabs(bpm); }
 
-void don3d_set_beat(double beat) {
-  g_beat_adv = beat > g_beat;
-  g_beat = beat;
+static void set_beat(DonState* s, double beat) {
+  s->beat_adv = beat > s->beat;
+  s->beat = beat;
 }
 
-static double ms_per_beat_for(int anim, int kf) {
-  double mpb = 60000.0 / (g_bpm > 0.0 ? g_bpm : 120.0);
+void don3d_set_beat(double beat) { set_beat(&g_don, beat); }
+
+void don3d_expect_gogo(double in_ms) { g_gogo_in_ms = in_ms; }
+
+// DonLaneDriver.Update: GOGO TIME begins or ends.
+static void set_gogo(DonState* s, int on) {
+  s->gogo = on;
+  if (on) {
+    react(s, DON_ANIM_SABI);
+    react(s, DON_ANIM_SABI_START);
+  } else {
+    react(s, rest_anim(s));
+    if (s->miss_streak >= 6) react(s, DON_ANIM_MISS6);
+    else if (s->miss_streak > 0) react(s, DON_ANIM_MISS);
+  }
+}
+
+static double ms_per_beat_for(double bpm, int anim, int kf) {
+  double mpb = 60000.0 / (bpm > 0.0 ? bpm : 120.0);
   const int b = anim;
   const int beat_synced = b < 52 || kf <= 2;  // first 52 motions; later ones only if tiny
   if (!beat_synced) {
@@ -259,105 +281,107 @@ static double ms_per_beat_for(int anim, int kf) {
   return mpb;
 }
 
-void don3d_update(double now_ms) {
-  if (g_loaded != 1 || g_holding || g_bpm <= 0.0) return;
-  const int slot = slot_of(g_cur);
+// Chara3D.Update.
+static void update(DonState* s, double now_ms) {
+  if (s->holding || s->bpm <= 0.0) return;
+  const int slot = slot_of(s->cur);
   if (slot < 0) return;
   const int kf = g_mot[slot].frames;
   const int loop_frames = kf - 1;
-  const double ms_per_beat = ms_per_beat_for(g_cur, kf);
+  const double ms_per_beat = ms_per_beat_for(s->bpm, s->cur, kf);
   if (loop_frames <= 0) {
-    if (now_ms - g_last_ms >= ms_per_beat && !g_looping) {
-      g_last_ms = now_ms;
-      don3d_set_anim(g_prev);
-      g_looping = 1;
+    if (now_ms - s->last_ms >= ms_per_beat && !s->looping) {
+      s->last_ms = now_ms;
+      set_anim(s, s->prev);
+      s->looping = 1;
     }
     return;
   }
-  const int beat_synced = g_cur < 52 || kf <= 2;
-  if (g_looping && beat_synced && g_beat_adv) {
-    const double beats_per_loop = ms_per_beat * g_bpm / 60000.0;
-    double phase = fmod(g_beat, beats_per_loop);
+  const int beat_synced = s->cur < 52 || kf <= 2;
+  if (s->looping && beat_synced && s->beat_adv) {
+    const double beats_per_loop = ms_per_beat * s->bpm / 60000.0;
+    double phase = fmod(s->beat, beats_per_loop);
     if (phase < 0.0) phase += beats_per_loop;
     int frame = (int)(phase / beats_per_loop * (double)loop_frames);
     if (frame > loop_frames - 1) frame = loop_frames - 1;
-    g_last_ms = now_ms;
-    if (frame != g_frame) {
-      g_frame = frame;
-      apply_frame_face();
+    s->last_ms = now_ms;
+    if (frame != s->frame) {
+      s->frame = frame;
+      apply_frame_face(s);
     }
   } else {
     const double ms_per_frame = ms_per_beat / (double)loop_frames;
-    int steps = (int)((now_ms - g_last_ms) / ms_per_frame);
+    int steps = (int)((now_ms - s->last_ms) / ms_per_frame);
     if (steps > loop_frames * 2) {
       steps = 1;
-      g_last_ms = now_ms - ms_per_frame;
+      s->last_ms = now_ms - ms_per_frame;
     }
     for (int i = 0; i < steps; ++i) {
-      g_last_ms += ms_per_frame;
-      g_frame = (g_frame + 1) % loop_frames;
-      if (!g_looping && g_frame == loop_frames - 1) {
-        don3d_set_anim(g_prev);
-        g_looping = 1;
+      s->last_ms += ms_per_frame;
+      s->frame = (s->frame + 1) % loop_frames;
+      if (!s->looping && s->frame == loop_frames - 1) {
+        set_anim(s, s->prev);
+        s->looping = 1;
         break;
       }
     }
-    if (steps > 0) apply_frame_face();
+    if (steps > 0) apply_frame_face(s);
   }
+}
+
+void don3d_update(double now_ms) {
+  if (g_loaded != 1) return;
+  const double step = now_ms - g_now_ms;
+  if (step > 12.0 && step < 22.0) g_step_ms = step;  // a refresh; not after a stall
+  g_now_ms = now_ms;
+  update(&g_don, now_ms);
 }
 
 void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_full,
                  int gauge_clear, int miss_streak, int balloon_visible, int kusu_active) {
   if (!don3d_ready()) return;
-  g_bpm = fabs(bpm);
+  DonState* const s = &g_don;
+  g_driven = 1;
+  s->bpm = fabs(bpm);
+  s->miss_streak = miss_streak;
   g_balloon_visible = balloon_visible;
-  don3d_set_beat(beat);
-  if (gogo != g_gogo) {
-    g_gogo = gogo;
-    if (gogo) {
-      react(DON_ANIM_SABI);
-      react(DON_ANIM_SABI_START);
-    } else {
-      react(restart_anim());
-      if (miss_streak >= 6) react(DON_ANIM_MISS6);
-      else if (miss_streak > 0) react(DON_ANIM_MISS);
-    }
-  }
-  if (gauge_full && !g_full) react(DON_ANIM_FULL_GAGE);
+  set_beat(s, beat);
+  if (gogo != s->gogo) set_gogo(s, gogo);
+  if (gauge_full && !g_full) react(s, DON_ANIM_FULL_GAGE);
   g_full = gauge_full;
   const int streak_now = miss_streak >= 6;
   if (streak_now != g_tint_streak || gauge_full != g_tint_rainbow) {
-    if (g_tint_streak && !streak_now) react(restart_anim());
+    if (g_tint_streak && !streak_now) react(s, rest_anim(s));
     g_tint_streak = streak_now;
     g_tint_rainbow = gauge_full;
-    g_tint = streak_now ? DON_TINT_STREAK : gauge_full ? DON_TINT_FULL : DON_TINT_NONE;
+    s->tint = streak_now ? DON_TINT_STREAK : gauge_full ? DON_TINT_FULL : DON_TINT_NONE;
   }
-  if (gauge_clear != g_clear) {
-    g_clear = gauge_clear;
+  if (gauge_clear != s->clear) {
+    s->clear = gauge_clear;
     if (!gogo) {
-      react(restart_anim());
-      react(gauge_clear ? DON_ANIM_NORM_UP : DON_ANIM_NORM_DOWN);
+      react(s, rest_anim(s));
+      react(s, gauge_clear ? DON_ANIM_NORM_UP : DON_ANIM_NORM_DOWN);
     }
   }
   // Balloon: an unpopped balloon whose time is over sulks; hits stopped for 400 ms wait.
-  if (g_balloon && !balloon_visible) {
-    g_balloon = 0;
-    react(restart_anim());
-    react(DON_ANIM_BALLOON_FAILURE);
+  if (s->balloon && !balloon_visible) {
+    s->balloon = 0;
+    react(s, rest_anim(s));
+    react(s, DON_ANIM_BALLOON_FAILURE);
   }
-  if (g_balloon && !g_balloon_idle && now_ms - g_balloon_last > 400.0) {
+  if (s->balloon && !g_balloon_idle && now_ms - g_balloon_last > 400.0) {
     g_balloon_idle = 1;
-    don3d_set_anim(DON_ANIM_BALLOON_NOBEAT);
+    set_anim(s, DON_ANIM_BALLOON_NOBEAT);
   }
-  if (g_kusu && !kusu_active) {
-    g_kusu = 0;
-    react(restart_anim());
-    react(DON_ANIM_KUSU_FAILURE);
+  if (s->kusu && !kusu_active) {
+    s->kusu = 0;
+    react(s, rest_anim(s));
+    react(s, DON_ANIM_KUSU_FAILURE);
   }
   // Player::chara_at_balloon: hold the balloon while it is hit, its counter is out, or the
   // balloon result motion plays.
-  const int holding = g_balloon || balloon_visible || g_cur == DON_ANIM_BALLOON_SUCCESS ||
-                      g_cur == DON_ANIM_BALLOON_FAILURE;
+  const int holding = s->balloon || balloon_visible || s->cur == DON_ANIM_BALLOON_SUCCESS ||
+                      s->cur == DON_ANIM_BALLOON_FAILURE;
   g_spot_x = holding ? DON_BALLOON_X : DON_HOME_X;
   g_spot_y = DON_LANE_TOP + (holding ? DON_BALLOON_Y : DON_HOME_Y);
   don3d_update(now_ms);
@@ -366,65 +390,63 @@ void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_ful
 void don3d_balloon_hit(double now_ms, int hits, int total, int popped) {
   if (!g_loaded) return;
   if (hits <= 0) return;
-  if (!g_balloon || g_balloon_idle) {
-    g_balloon = 1;
+  DonState* const s = &g_don;
+  if (!s->balloon || g_balloon_idle) {
+    s->balloon = 1;
     g_balloon_idle = 0;
-    don3d_set_anim(DON_ANIM_BALLOON_LOOP);
+    set_anim(s, DON_ANIM_BALLOON_LOOP);
   }
   g_balloon_last = now_ms;
   if (popped) {
-    g_balloon = 0;
-    don3d_set_anim(restart_anim());
-    don3d_set_anim(DON_ANIM_BALLOON_SUCCESS);
+    s->balloon = 0;
+    set_anim(s, rest_anim(s));
+    set_anim(s, DON_ANIM_BALLOON_SUCCESS);
   }
 }
 
 void don3d_kusu_hit(double now_ms, int broken) {
   (void)now_ms;
   if (!g_loaded) return;
-  if (!g_kusu) {
-    g_kusu = 1;
-    don3d_set_anim(DON_ANIM_KUSU_NOBEAT);
-    don3d_set_anim(DON_ANIM_KUSU_IN);
+  DonState* const s = &g_don;
+  if (!s->kusu) {
+    s->kusu = 1;
+    set_anim(s, DON_ANIM_KUSU_NOBEAT);
+    set_anim(s, DON_ANIM_KUSU_IN);
   } else {
-    don3d_set_anim(DON_ANIM_KUSU_LOOP);
+    set_anim(s, DON_ANIM_KUSU_LOOP);
   }
   if (broken) {
-    g_kusu = 0;
-    don3d_set_anim(restart_anim());
-    don3d_set_anim(DON_ANIM_KUSU_FAILURE);
+    s->kusu = 0;
+    set_anim(s, rest_anim(s));
+    set_anim(s, DON_ANIM_KUSU_FAILURE);
   }
 }
 
 void don3d_ending(int cleared, int bad) {
   if (!g_loaded) return;
-  g_balloon = g_balloon_idle = g_kusu = 0;
-  if (cleared && bad == 0) don3d_set_anim(DON_ANIM_FULL_COMBO);
+  DonState* const s = &g_don;
+  s->balloon = g_balloon_idle = s->kusu = 0;
+  if (cleared && bad == 0) set_anim(s, DON_ANIM_FULL_COMBO);
 }
 
 int don3d_holding_balloon(void) {
-  return g_balloon || g_balloon_visible || g_cur == DON_ANIM_BALLOON_SUCCESS ||
-         g_cur == DON_ANIM_BALLOON_FAILURE;
+  return g_don.balloon || g_balloon_visible || g_don.cur == DON_ANIM_BALLOON_SUCCESS ||
+         g_don.cur == DON_ANIM_BALLOON_FAILURE;
 }
 
 static void set_pose(float scale, float rot_y);
 
 void don3d_reset(void) {
-  g_cur = g_requested = g_prev = DON_ANIM_NORMAL;
-  g_looping = 1;
-  g_holding = 0;
-  g_frame = 0;
-  g_last_ms = JUST_STARTED;
-  g_gogo = g_full = g_clear = 0;
-  g_tint_streak = g_tint_rainbow = 0;
-  g_balloon = g_balloon_idle = 0;
-  g_kusu = 0;
+  g_don = (DonState){.cur = DON_ANIM_NORMAL, .requested = DON_ANIM_NORMAL, .prev = DON_ANIM_NORMAL, .looping = 1,
+                     .last_ms = JUST_STARTED, .bpm = g_don.bpm, .beat = g_don.beat, .beat_adv = g_don.beat_adv};
+  g_full = g_tint_streak = g_tint_rainbow = 0;
+  g_balloon_idle = 0;
   g_balloon_visible = 0;
   g_balloon_last = -1e9;
+  g_gogo_in_ms = -1.0;
+  g_driven = 0;
   g_spot_x = DON_HOME_X;
   g_spot_y = DON_LANE_TOP + DON_HOME_Y;
-  g_tint = DON_TINT_NONE;
-  g_face = 0;
   set_pose(1.0f, DON_SKIN_ROT_Y);
 }
 
@@ -441,9 +463,9 @@ void don3d_place(float x, float y, float scale, int anim_id) {
   don3d_reset();
   don3d_move(x, y);
   set_pose(scale, DON_ROT_Y);
-  g_bpm = 100.0;
-  g_beat_adv = 0;  // no chart: the motion runs on the clock
-  g_beat = -1e18;
+  g_don.bpm = 100.0;
+  g_don.beat_adv = 0;  // no chart: the motion runs on the clock
+  g_don.beat = -1e18;
   don3d_set_anim(anim_id);
 }
 
@@ -1023,10 +1045,11 @@ static void area_origin(float* x, float* y) {
   *y = (g_spot_y - DON_ANCHOR_Y) * 0.5f + 2.0f;
 }
 
-static DonPose pose_now(void) {
-  const int last = g_mot[slot_of(g_cur)].frames - 1;
-  return (DonPose){g_cur, g_frame < last ? g_frame : last, g_face, g_tint, g_scale, g_rot_y};
+static DonPose pose_of(const DonState* s) {
+  const int last = g_mot[slot_of(s->cur)].frames - 1;
+  return (DonPose){s->cur, s->frame < last ? s->frame : last, s->face, s->tint, g_scale, g_rot_y};
 }
+static DonPose pose_now(void) { return pose_of(&g_don); }
 
 static int same_pose(const DonPose* a, const DonPose* b) {
   return a->anim == b->anim && a->frame == b->frame && a->face == b->face && a->tint == b->tint && a->scale == b->scale && a->turn == b->turn;
@@ -1040,35 +1063,53 @@ static void make_pose(int by, int place, const DonPose* pose) {
   draw_model_outline(work, place);
 }
 
-// The poses that follow `pose` if nothing happens (don3d_update), and after them the first of each motion that
-// something may start. Returns how many.
-static int coming(DonPose pose, DonPose* out) {
-  enum { AHEAD = POSES_WANTED - 32 };
-  const DonPose now = pose;
-  int looping = g_looping, n = 0;
-  while (n < AHEAD) {
-    const DonMotion* m = &g_mot[slot_of(pose.anim)];
-    const int loop = m->frames - 1;
-    if (loop <= 0) break;
-    pose.frame = (pose.frame + 1) % loop;
-    if (!looping && pose.frame == loop - 1) {
-      looping = 1;
-      pose.anim = slot_of(g_prev) >= 0 ? g_prev : DON_ANIM_NORMAL;
-      pose.frame = 0;
-      m = &g_mot[slot_of(pose.anim)];
-    }
-    if (m->faces[pose.frame] != 255) pose.face = m->faces[pose.frame];
-    if (same_pose(&pose, &now)) break;
-    out[n++] = pose;
+static int add_pose(DonPose* out, int n, const DonState* s) {
+  const DonPose pose = pose_of(s);
+  for (int i = n; i-- > 0;)
+    if (same_pose(&out[i], &pose)) return n;
+  if (n < POSES_WANTED) out[n++] = pose;
+  return n;
+}
+
+// Runs the state on by a refresh, `at` ms after the last update.
+static void run_on(DonState* s, double at, double* gogo_in) {
+  if (s->beat_adv) set_beat(s, s->beat + s->bpm * g_step_ms / 60000.0);
+  if (*gogo_in >= 0.0 && at >= *gogo_in) {
+    set_gogo(s, !s->gogo);
+    *gogo_in = -1.0;
   }
-  for (int i = 0; i < g_nmot && n < POSES_WANTED; ++i) {
-    if (is_looping_anim(g_mot[i].anim_id, i) || g_mot[i].anim_id >= 128 || g_mot[i].frames < 3) continue;
-    out[n] = now;
-    out[n].anim = g_mot[i].anim_id;
-    out[n].frame = 1;
-    for (int f = 0; f < 2; ++f)
-      if (g_mot[i].faces[f] != 255) out[n].face = g_mot[i].faces[f];
-    ++n;
+  update(s, g_now_ms + at);
+}
+
+// The poses that the next refreshes show if nothing happens but what the chart says (don3d_expect_gogo), by the very
+// code that will choose them: a motion of a beat steps two to six frames a refresh, and those between are never
+// seen. Among them the first two of each motion that something may start at any time. Returns how many.
+static int coming(DonPose* out) {
+  enum { SOON = 6, AHEAD = 40 };  // refreshes: before those that only may come, and in all
+  static const unsigned char PLAY[] = {DON_ANIM_MISS, DON_ANIM_MISS6, DON_ANIM_COMBO, DON_ANIM_FULL_GAGE, DON_ANIM_NORM_UP, DON_ANIM_NORM_DOWN,
+                                       DON_ANIM_BALLOON_LOOP, DON_ANIM_BALLOON_SUCCESS, DON_ANIM_BALLOON_FAILURE, DON_ANIM_KUSU_IN,
+                                       DON_ANIM_KUSU_LOOP, DON_ANIM_KUSU_FAILURE, DON_ANIM_FULL_COMBO};
+  static const unsigned char MENU[] = {DON_ANIM_SELECT_PANEL_UP, DON_ANIM_SELECT_PANEL_DOWN};
+  const unsigned char* const may = g_driven ? PLAY : MENU;
+  const int mays = g_driven ? (int)sizeof PLAY : (int)sizeof MENU;
+  DonState s = g_don;
+  double gogo_in = g_gogo_in_ms;
+  int n = 0;
+  for (int i = 1; i <= AHEAD; ++i) {
+    run_on(&s, i * g_step_ms, &gogo_in);
+    n = add_pose(out, n, &s);
+    for (int k = 0; i == SOON && k < mays; ++k) {
+      if (slot_of(may[k]) < 0 || (may[k] == DON_ANIM_MISS6 && s.miss_streak != 5)) continue;
+      DonState then = g_don;
+      double never = -1.0;
+      set_anim(&then, may[k]);
+      if (may[k] == DON_ANIM_FULL_GAGE) then.tint = DON_TINT_FULL;
+      if (may[k] == DON_ANIM_MISS6) then.tint = DON_TINT_STREAK;
+      for (int j = 1; j <= 2; ++j) {
+        run_on(&then, j * g_step_ms, &never);
+        n = add_pose(out, n, &then);
+      }
+    }
   }
   return n;
 }
@@ -1098,7 +1139,7 @@ static void draw_painter(float dx, float alpha) {
         ++n;
       }
     }
-    if (n > 0) gfx_solid_tris(s_draw_xy, n, outline_color(g_tint) & (tint | 0xFFFFFFu));
+    if (n > 0) gfx_solid_tris(s_draw_xy, n, outline_color(g_don.tint) & (tint | 0xFFFFFFu));
   }
 
   // Main pass: all primitives in one far-to-near list (Chara3D draws them under one depth
@@ -1129,7 +1170,7 @@ static void draw_painter(float dx, float alpha) {
   while (i < s_tri_n) {
     const int pi = s_tris[i].prim;
     const DonPrim* p = &g_prim[pi];
-    const GfxTexture* tex = g_tex[g_tint][p->kind];
+    const GfxTexture* tex = g_tex[g_don.tint][p->kind];
     if (!tex) { ++i; continue; }
     const float tw = (float)gfx_texture_width(tex), th = (float)gfx_texture_height(tex);
     gfx_set_blend(GFX_BLEND_ALPHA);
@@ -1144,7 +1185,7 @@ static void draw_painter(float dx, float alpha) {
         if (p->kind == 2) {
           // The face plane keeps its 0..1 UVs, offset to the motion's face cell.
           s_draw_uv[2 * n] = v->u * tw;
-          s_draw_uv[2 * n + 1] = (v->v + (float)g_face) / fcount * th;
+          s_draw_uv[2 * n + 1] = (v->v + (float)g_don.face) / fcount * th;
         } else {
           // glTF texture wrap is REPEAT: the facehip sheet's V runs -1..0 and the body's
           // edges sit a hair outside 0..1; wrap them like the source textures do.
@@ -1160,7 +1201,7 @@ static void draw_painter(float dx, float alpha) {
 }
 
 void don3d_prepare(void) {
-  if (!s_shown || !don3d_ready() || !gfx_model_ready() || slot_of(g_cur) < 0) return;
+  if (!s_shown || !don3d_ready() || !gfx_model_ready() || slot_of(g_don.cur) < 0) return;
   if (!s_started) {
 #ifdef __vita__
     poses_start(gfx_model_poses(), make_pose, 1);
@@ -1178,9 +1219,11 @@ void don3d_prepare(void) {
   const int there = s_shown_ready && s_shown_fx == fx && s_shown_fy == fy;
   if (there && same_pose(&s_shown_pose, &pose)) return;
   DonPose next[POSES_WANTED];
-  // One that nobody could know of may come a frame late, once, rather than hold up the frame.
-  const int place = poses_get(&pose, next, coming(pose, next), there && !s_late);
-  s_late = place < 0;
+  // While it leaps over from the title its scale is another each frame: none made ahead would be right.
+  static float scale;
+  const int steady = scale == g_scale;
+  scale = g_scale;
+  const int place = poses_get(&pose, next, steady ? coming(next) : 0);
   if (place < 0) return;
   gfx_model_draw(place, DON_RIM * g_scale, fx, fy);
   s_shown_ready = 1;
@@ -1191,9 +1234,9 @@ void don3d_prepare(void) {
 
 void don3d_pose(int anim_id, int frame) {
   if (!don3d_ready() || slot_of(anim_id) < 0) return;
-  g_cur = g_requested = anim_id;
-  g_frame = frame;
-  apply_frame_face();
+  g_don.cur = g_don.requested = anim_id;
+  g_don.frame = frame;
+  apply_frame_face(&g_don);
 }
 
 int don3d_frames(int anim_id) {

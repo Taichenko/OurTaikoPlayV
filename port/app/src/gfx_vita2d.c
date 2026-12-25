@@ -598,7 +598,10 @@ static const uint8_t k_quad[6] = {0, 1, 2, 0, 2, 3};
 // ---------------------------------------------------------------- textures' memory
 // The GPU may still read a texture that is given back: its memory goes FREE_AFTER frames later.
 #define FREE_AFTER (RINGS + 1)
-#define MORE_BYTES (8u << 20)      // a further block, of the main memory
+// The main memory's part is taken once, before the first frame, and kept: the play screen needs it in any case, and
+// on the console the frames in which 8 MB more were taken were 130 to 195 ms long.
+#define MAIN_BYTES (32u << 20)
+#define MORE_BYTES (8u << 20)      // a further block, should that not do
 #define KEEP_CDRAM (3u << 20)      // for the system's dialogs
 typedef struct Freed {
   struct Freed* next;
@@ -609,11 +612,15 @@ static Freed* g_freed;
 static int g_drawing;
 static pthread_mutex_t g_heap_lock = PTHREAD_MUTEX_INITIALIZER;  // over gpu_heap: the helpers take from it as well
 static SceUID g_block_uids[16];
+static uint32_t g_block_sizes[16];
 static int g_block_count, g_refused;
+static int g_blocks_kept;  // those from the start
+static uint32_t g_main_bytes;  // of the main memory, at the start and since
 static uint32_t g_short;  // what a helper found no room for
 
 static int heap_block(SceKernelMemBlockType type, uint32_t size) {
   void* base = NULL;
+  const uint64_t since = sceKernelGetProcessTimeWide();
   if (g_block_count == (int)(sizeof g_block_uids / sizeof *g_block_uids)) return 0;
   const int was = work_on(WORK_WAIT);
   const SceUID uid = sceKernelAllocMemBlock("otpv_textures", type, size, NULL);
@@ -624,7 +631,12 @@ static int heap_block(SceKernelMemBlockType type, uint32_t size) {
     const int added = gpu_heap_add(base, size);
     pthread_mutex_unlock(&g_heap_lock);
     if (added) {
+      g_block_sizes[g_block_count] = size;
       g_block_uids[g_block_count++] = uid;
+      const int in_main = type != SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW;
+      if (in_main) g_main_bytes += size;
+      log_line("textures: %u KB of the %s memory took %d ms%s", (unsigned)(size / 1024), in_main ? "main" : "video",
+               (int)((sceKernelGetProcessTimeWide() - since) / 1000), g_blocks_kept ? ", between frames" : "");
       return 1;
     }
     sceGxmUnmapMemory(base);
@@ -633,7 +645,8 @@ static int heap_block(SceKernelMemBlockType type, uint32_t size) {
   return 0;
 }
 
-// All of the video memory that is left, in one block.
+// All of the video memory that is left, in one block, and one of the main memory: the GPU reads that as well, uncached,
+// so that it sees what was written.
 static void heap_init(void) {
   SceKernelFreeMemorySizeInfo left = {0};
   left.size = (int)sizeof left;
@@ -641,6 +654,8 @@ static void heap_init(void) {
   if (sceKernelGetFreeMemorySize(&left) >= 0 && left.size_cdram > 0 && (uint32_t)left.size_cdram < size) size = (uint32_t)left.size_cdram;
   size = size > KEEP_CDRAM ? (size - KEEP_CDRAM) & ~(256u * 1024 - 1) : 0;
   while (size >= 4u << 20 && !heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, size)) size -= 1u << 20;
+  for (size = MAIN_BYTES; size >= MORE_BYTES && !heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, size);) size -= MORE_BYTES;
+  g_blocks_kept = g_block_count;
 }
 
 static void free_older_than(unsigned age) {
@@ -655,10 +670,11 @@ static void free_older_than(unsigned age) {
     free(f);
     gave = 1;
   }
-  // The main memory goes back to whoever needs it, with one block kept for the next screen.
-  for (void* base; gave && g_block_count > 2 && (base = gpu_heap_drop());) {
+  // What was more than that goes back to whoever needs it.
+  for (void* base; gave && g_block_count > g_blocks_kept && (base = gpu_heap_drop());) {
     sceGxmUnmapMemory(base);
     sceKernelFreeMemBlock(g_block_uids[--g_block_count]);
+    g_main_bytes -= g_block_sizes[g_block_count];
   }
   pthread_mutex_unlock(&g_heap_lock);
 }
@@ -683,10 +699,14 @@ static int free_now(void) {
   return 1;
 }
 
-// Of what is free, `spare` bytes stay.
+// Of what is free, `spare` bytes stay, in one piece: 5 MB in crumbs had no room for a picture of 4.
 static GpuPiece* heap_piece(uint32_t size, uint32_t spare) {
   pthread_mutex_lock(&g_heap_lock);
   GpuPiece* p = gpu_heap_size() - gpu_heap_used() >= size + spare ? gpu_heap_take(size) : NULL;
+  if (p && spare && gpu_heap_largest() < spare) {
+    gpu_heap_give(p);
+    p = NULL;
+  }
   pthread_mutex_unlock(&g_heap_lock);
   return p;
 }
@@ -695,11 +715,10 @@ static GpuPiece* heap_piece(uint32_t size, uint32_t spare) {
 // itself would take it longer than the whole frame.
 #define AHEAD_SPARE (5u << 20)  // another sheet of characters, a song's cover
 #define AHEAD_WAIT_MS 60
-#define AHEAD_BLOCKS 4  // what the play screen takes in any case; the system and the network need the rest
 static GpuPiece* heap_piece_ahead(uint32_t size) {
   for (int ms = 0;; ms += 4) {
     GpuPiece* p = heap_piece(size, AHEAD_SPARE);
-    if (p || ms >= AHEAD_WAIT_MS || size > MORE_BYTES || (g_block_count >= AHEAD_BLOCKS && !g_freed)) return p;
+    if (p || ms >= AHEAD_WAIT_MS || (g_main_bytes >= MAIN_BYTES && !g_freed) || size > MORE_BYTES) return p;
     __atomic_store_n(&g_short, size, __ATOMIC_RELAXED);
     sceKernelDelayThread(4000);
   }
@@ -711,7 +730,7 @@ static void heap_widen(void) {  // once what was given back is not enough
   pthread_mutex_lock(&g_heap_lock);
   const int room = gpu_heap_largest() >= size && gpu_heap_size() - gpu_heap_used() >= size + AHEAD_SPARE;
   pthread_mutex_unlock(&g_heap_lock);
-  if (!room && g_block_count < AHEAD_BLOCKS) heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, MORE_BYTES);
+  if (!room && g_main_bytes < MAIN_BYTES) heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, MORE_BYTES);
 }
 
 static GpuPiece* heap_take(uint32_t size) {
@@ -719,7 +738,8 @@ static GpuPiece* heap_take(uint32_t size) {
   if (p) return p;
   // What earlier frames gave back may be enough: a scene drops its pictures and takes the next one's at once.
   if (free_now() && (p = heap_piece(size, 0))) return p;
-  // Not enough video memory: the GPU reads the main memory as well, uncached, so that it sees what was written.
+  log_line("textures: a piece of %u KB more: %u of %u KB in use, %u KB the largest that is free", (unsigned)(size / 1024),
+           (unsigned)(gpu_heap_used() / 1024), (unsigned)(gpu_heap_size() / 1024), (unsigned)(gpu_heap_largest() / 1024));
   const uint32_t block = size > MORE_BYTES ? (size + 0xFFFFF) & ~0xFFFFFu : MORE_BYTES;
   if (heap_block(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, block) && (p = heap_piece(size, 0))) return p;
   if (!g_refused++) log_line("textures: no room for %u KB, %u of %u KB in use", (unsigned)(size / 1024), (unsigned)(gpu_heap_used() / 1024), (unsigned)(gpu_heap_size() / 1024));

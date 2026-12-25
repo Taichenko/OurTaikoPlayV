@@ -20,6 +20,7 @@
 #include "lang.h"
 #include "log_vita.h"
 #include "online.h"
+#include "pictures.h"
 #include "skin.h"
 #include "song_clock.h"
 #include "stage.h"
@@ -98,6 +99,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_SAVE_SCORE:
       songlib_save_score(SCORES_PATH, song, slot, score, crown, rank,
                          g_game.saved_counts);
+      pictures_run(songlib_write_scores, NULL);
       break;
     case OTPV_ACT_TYPE_KEYWORD:
       if (g_game.login.open) {

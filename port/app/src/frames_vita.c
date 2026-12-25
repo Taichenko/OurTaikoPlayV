@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "don_poses.h"
 #include "gfx.h"
 #include "log_vita.h"
 #include "pace.h"
@@ -111,6 +112,7 @@ static struct {
   int repeats, repeats_most, repeats_unseen, uneven;  // refreshes without a new picture; steps told unlike shown
   int way, way_most;           // refreshes from the buttons to the picture
   int else_most;               // us of the CPU beside the three parts
+  int poses[2];                // the Don's when this screen began: made in their own frame, and before
   uint64_t begun, told, last, cpu_us, gpu_us;
 } g_here;
 static int g_screen = -1;
@@ -124,6 +126,8 @@ static void tell(const char* what) {
            (int)(g_here.gpu_us / (unsigned)n), g_here.gpu_most, g_here.slowest[0], g_here.slowest[1], g_here.slowest[2], g_here.slowest[3],
            g_here.slowest[4], g_here.slowest_unseen);
   const int way10 = g_here.way * 10 / n;
+  log_line("screen %d: %d of the Don's poses made in their own frame, %d before", g_screen, poses_made(0) - g_here.poses[0],
+           poses_made(1) - g_here.poses[1]);
   log_line("screen %d on the display: %d refreshes repeated a picture, %d in a row at most, and %d behind the cover; %d steps told "
            "unlike shown | %d.%d refreshes from the buttons to the picture, %d at most | us beside the CPU's three parts, %d at most",
            g_screen, g_here.repeats, g_here.repeats_most, g_here.repeats_unseen, g_here.uneven, way10 / 10, way10 % 10, g_here.way_most,
@@ -189,6 +193,7 @@ static void count(unsigned n, int shown) {
     memset(&g_here, 0, sizeof g_here);
     g_screen = f->screen;
     g_here.begun = g_here.told = f->done;
+    for (int by = 0; by < 2; ++by) g_here.poses[by] = poses_made(by);
   }
   g_gpu_us += (gpu - g_gpu_us) / 8;
   g_here.last = f->done;

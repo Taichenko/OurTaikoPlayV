@@ -244,8 +244,12 @@ void songlib_free_chart(OtpvLoadedChart* c);
 void songlib_assign_moji(OtpvLoadedChart* c);
 
 void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count);
+// The best is raised at once; its files, on the memory card, are for songlib_write_scores.
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
                         int score, int crown, int rank, const int counts[4]);
+// Writes what was saved, on any thread; nothing if there is nothing. songlib_load_scores does so first.
+void songlib_write_scores(void* unused);
+void songlib_prepare(void);  // its lock; before the network starts (threads_vita.h)
 
 #ifdef __cplusplus
 }

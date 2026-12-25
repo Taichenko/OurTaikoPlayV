@@ -693,10 +693,28 @@ void free_play(OnlinePlay* play) {
   play->flipped = NULL;
 }
 
+// A play that goes up is first written to the memory card, whole: another thread's.
+typedef struct {
+  OtpvSongEntry song;  // the library may move
+  OnlinePlay play;
+} Submission;
+static Submission* s_submission;
+static void submit_waiting(void* unused) {
+  (void)unused;
+  Submission* s = __atomic_exchange_n(&s_submission, NULL, __ATOMIC_ACQ_REL);
+  if (!s) return;
+  online_submit(&s->song, &s->play);
+  free_play(&s->play);
+  free(s);
+}
 static void submit_play(OtpvGame* g, int crown) {
-  OnlinePlay play = make_play(g, crown);
-  online_submit(&g->songs[g->sel_song], &play);
-  free_play(&play);
+  submit_waiting(NULL);  // the play before, had its thread not come to it
+  Submission* s = (Submission*)malloc(sizeof *s);
+  if (!s) return;
+  s->song = g->songs[g->sel_song];
+  s->play = make_play(g, crown);
+  __atomic_store_n(&s_submission, s, __ATOMIC_RELEASE);
+  pictures_run(submit_waiting, NULL);
 }
 
 static void finish_song(OtpvGame* g) {
@@ -1268,6 +1286,7 @@ static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_pa
                        OtpvCallbacks cb) {
   memset(g, 0, sizeof *g);
   sync_make(&s_save.lock, NULL);  // before the network starts
+  songlib_prepare();
   g->cb = cb;
   if (songs_dir) snprintf(g->songs_dir, sizeof g->songs_dir, "%s", songs_dir);
   if (scores_path) snprintf(g->scores_path, sizeof g->scores_path, "%s", scores_path);
@@ -1339,6 +1358,8 @@ void game_fini(OtpvGame* g) {
   dan_free(g);
   pictures_stop();
   save_waiting(NULL);  // what its thread has not come to
+  submit_waiting(NULL);
+  songlib_write_scores(NULL);
   plate_free();
   clear_review(g);
   practice_free(&g->practice.at);
@@ -1363,7 +1384,7 @@ void game_fini(OtpvGame* g) {
 }
 
 // SongScores.Get: the servers' songs show the account's bests, or the device's own without them.
-static int show_bests(OtpvGame* g) {
+static int bests_shown(OtpvGame* g) {
   const int version = online_bests_version();
   if (!g->online || version == g->bests_version) return 0;
   g->bests_version = version;
@@ -1379,8 +1400,14 @@ static int show_bests(OtpvGame* g) {
   return 1;
 }
 
+static int show_bests(OtpvGame* g) {
+  const int was = work_on(WORK_LISTS), done = bests_shown(g);
+  work_on(was);
+  return done;
+}
+
 // The servers' lists go after the device's own songs, whose places stay.
-static int take_online_library(OtpvGame* g) {
+static int library_taken(OtpvGame* g) {
   OnlineLibrary* library = online_take_library();
   if (!library) return 0;
   int count = library->song_count, folders = library->folder_count;
@@ -1416,6 +1443,12 @@ static int take_online_library(OtpvGame* g) {
   g->bests_version = -1;
   show_bests(g);
   return 1;
+}
+
+static int take_online_library(OtpvGame* g) {
+  const int was = work_on(WORK_LISTS), done = library_taken(g);
+  work_on(was);
+  return done;
 }
 
 static int course_index(const OtpvSongEntry* s, int id) {
@@ -2366,7 +2399,9 @@ static void animate_select(OtpvGame* g, float dt_sec) {
   g->table_alpha = move_towards(g->table_alpha, same ? 1.0f : 0.0f, step);
   if (g->table_alpha <= 0 && !same) {
     g->table_folder = folder;
+    const int was = work_on(WORK_LISTS);
     if (folder >= 0) count_scores(g, folder);
+    work_on(was);
   }
   // SongBestScoreView
   song = focus->kind == WHEEL_SONG ? focus->song : -1;
@@ -2383,6 +2418,8 @@ static void drive_play_don(OtpvGame* g) {
   // Until the song's clock starts there is no beat, and the motion runs at Chara3D's own 100.
   const double don_beat = g->song_running ? branch_beat_at(&g->chart, g->song_ms) : -1e18;
   const double clear_points = (double)clear_cells(g) * 200.0;
+  const double gogo_in = g->song_running ? branch_gogo_changes_in(&g->chart, g->song_ms) : -1.0;
+  don3d_expect_gogo(gogo_in < 0.0 ? -1.0 : gogo_in / g->song_rate);
   don3d_drive(g->real_ms, g->song_running ? g->cur_bpm : 100.0, don_beat, g->gogo_active, g->gauge >= 10000.0,
               g->gauge >= clear_points, g->miss_streak,
               (g->is_balloon_active || g->balloon_pop_timer > 0.0f) ? 1 : 0,

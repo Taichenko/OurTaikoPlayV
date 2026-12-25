@@ -1,5 +1,7 @@
 #include "songlib.h"
 
+#include <pthread.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -13,6 +15,7 @@
 #include "tja.hpp"
 #include "asset_io.h"
 #include "charset.h"
+#include "threads_vita.h"
 #include "work.h"
 
 #ifdef __vita__
@@ -597,6 +600,53 @@ std::vector<CountRec> read_counts(const char* scores) {
   return recs;
 }
 
+struct Saved {
+  std::string path;
+  ScoreRec score;
+  bool counted;
+  CountRec counts;
+};
+std::vector<Saved> g_saved;  // in memory, not yet in the files
+pthread_mutex_t g_saved_lock = PTHREAD_MUTEX_INITIALIZER;    // over it, for a moment only: the game takes it
+pthread_mutex_t g_writing_lock = PTHREAD_MUTEX_INITIALIZER;  // over the files
+
+// Reads the records there are and writes them again with this one, under another name first.
+void write_saved(const Saved& made) {
+  const char* const path = made.path.c_str();
+  std::vector<ScoreRec> recs;
+  if (FILE* f = std::fopen(path, "rb")) {
+    uint32_t magic = 0;
+    if (std::fread(&magic, 4, 1, f) == 1 && magic == 0x5650544Fu) {
+      ScoreRec r;
+      while (std::fread(&r, sizeof r, 1, f) == 1) recs.push_back(r);
+    }
+    std::fclose(f);
+  }
+  bool updated = false;
+  for (ScoreRec& r : recs)
+    if (!updated && r.key == made.score.key) { r = made.score; updated = true; }
+  if (!updated) recs.push_back(made.score);
+  const std::string tmp = made.path + ".tmp";
+  FILE* wf = std::fopen(tmp.c_str(), "wb");
+  if (!wf) return;
+  const uint32_t magic = 0x5650544Fu;
+  std::fwrite(&magic, 4, 1, wf);
+  for (const ScoreRec& r : recs) std::fwrite(&r, sizeof r, 1, wf);
+  std::fclose(wf);
+  std::remove(path);
+  std::rename(tmp.c_str(), path);
+  if (!made.counted) return;
+  std::vector<CountRec> kept = read_counts(path);
+  bool found = false;
+  for (CountRec& r : kept)
+    if (r.key == made.counts.key) { r = made.counts; found = true; }
+  if (!found) kept.push_back(made.counts);
+  if (FILE* cf = std::fopen(counts_path(path).c_str(), "wb")) {
+    std::fwrite(kept.data(), sizeof(CountRec), kept.size(), cf);
+    std::fclose(cf);
+  }
+}
+
 void files_under(const std::string& dir, const char* suffix, int depth, std::vector<std::string>* out) {
   std::vector<std::string> dirs, files;
   list_dir(dir, &dirs, &files, suffix);
@@ -918,7 +968,17 @@ void songlib_free_chart(OtpvLoadedChart* c) {
   std::memset(c, 0, sizeof *c);
 }
 
+void songlib_prepare(void) {
+  static bool made;
+  if (!made) {
+    sync_make(&g_saved_lock, nullptr);
+    sync_make(&g_writing_lock, nullptr);
+  }
+  made = true;
+}
+
 void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
+  songlib_write_scores(nullptr);
   if (!path || !*path) return;
   FILE* f = std::fopen(path, "rb");
   if (!f) return;
@@ -933,9 +993,15 @@ void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
   std::fclose(f);
   std::unordered_map<uint64_t, CountRec> counts;
   for (const CountRec& r : read_counts(path)) counts[r.key] = r;
+  if (scores.empty() && counts.empty()) return;
+  // The servers have thousands of songs, few of them played: a bit for each key says at once that there is nothing.
+  std::vector<bool> any(1 << 16);
+  for (const auto& s : scores) any[s.first & 0xFFFF] = true;
+  for (const auto& n : counts) any[n.first & 0xFFFF] = true;
   for (int i = 0; i < count; ++i)
     for (int c = 0; c < songs[i].num_courses; ++c) {
       OtpvCourseInfo& ci = songs[i].courses[c];
+      if (!any[ci.score_key & 0xFFFF]) continue;
       const auto s = scores.find(ci.score_key);
       if (s != scores.end()) {
         ci.best_score = s->second.score;
@@ -951,7 +1017,6 @@ void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
 
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
                         int score, int crown, int rank, const int counts[4]) {
-  const struct Work { int was = work_on(WORK_FILES); ~Work() { work_on(was); } } work;
   if (!entry || course_slot < 0 || course_slot >= entry->num_courses) return;
   OtpvCourseInfo& ci = entry->courses[course_slot];
   // ScoreStore: the counts are the best score's own.
@@ -964,51 +1029,22 @@ void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
   if (crown > ci.best_crown) ci.best_crown = crown;
   if (rank > ci.best_rank) ci.best_rank = rank;
   if (!path || !*path) return;
+  Saved made = {path, {ci.score_key, ci.best_score, ci.best_crown, ci.best_rank, 0}, higher && counts, {ci.score_key, {}}};
+  if (made.counted) std::memcpy(made.counts.counts, counts, sizeof made.counts.counts);
+  pthread_mutex_lock(&g_saved_lock);
+  g_saved.push_back(made);
+  pthread_mutex_unlock(&g_saved_lock);
+}
 
-  // Read existing records, update in memory, rewrite atomically.
-  std::vector<ScoreRec> recs;
-  FILE* f = std::fopen(path, "rb");
-  if (f) {
-    uint32_t magic = 0;
-    if (std::fread(&magic, 4, 1, f) == 1 && magic == 0x5650544Fu) {
-      ScoreRec r;
-      while (std::fread(&r, sizeof r, 1, f) == 1) recs.push_back(r);
-    }
-    std::fclose(f);
-  }
-  bool updated = false;
-  for (auto& r : recs) {
-    if (r.key == ci.score_key) {
-      r.score = ci.best_score;
-      r.crown = ci.best_crown;
-      r.rank = ci.best_rank;
-      updated = true;
-      break;
-    }
-  }
-  if (!updated) {
-    recs.push_back(ScoreRec{ci.score_key, ci.best_score, ci.best_crown, ci.best_rank, 0});
-  }
-  std::string tmp = std::string(path) + ".tmp";
-  FILE* wf = std::fopen(tmp.c_str(), "wb");
-  if (!wf) return;
-  uint32_t magic = 0x5650544Fu;
-  std::fwrite(&magic, 4, 1, wf);
-  for (const auto& r : recs) std::fwrite(&r, sizeof r, 1, wf);
-  std::fclose(wf);
-  std::remove(path);
-  std::rename(tmp.c_str(), path);
-  if (!higher || !counts) return;
-  std::vector<CountRec> kept = read_counts(path);
-  CountRec mine = {ci.score_key, {counts[0], counts[1], counts[2], counts[3]}};
-  bool found = false;
-  for (CountRec& r : kept)
-    if (r.key == mine.key) { r = mine; found = true; }
-  if (!found) kept.push_back(mine);
-  if (FILE* cf = std::fopen(counts_path(path).c_str(), "wb")) {
-    std::fwrite(kept.data(), sizeof(CountRec), kept.size(), cf);
-    std::fclose(cf);
-  }
+void songlib_write_scores(void*) {
+  const struct Work { int was = work_on(WORK_FILES); ~Work() { work_on(was); } } work;
+  pthread_mutex_lock(&g_writing_lock);  // who reads them next waits for it, and has all
+  std::vector<Saved> now;
+  pthread_mutex_lock(&g_saved_lock);
+  now.swap(g_saved);
+  pthread_mutex_unlock(&g_saved_lock);
+  for (const Saved& s : now) write_saved(s);
+  pthread_mutex_unlock(&g_writing_lock);
 }
 
 }  // extern "C"

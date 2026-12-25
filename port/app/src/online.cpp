@@ -2562,14 +2562,28 @@ int online_found_dan(char** text) {
   return g.dan_state;
 }
 
+// Which of 65,536 bits stands for a song.
+static uint32_t song_bit(const char* song, size_t length, int server) {
+  uint32_t h = 2166136261u ^ (uint32_t)server;
+  for (size_t i = 0; i < length; ++i) h = (h ^ (unsigned char)song[i]) * 16777619u;
+  return (h ^ h >> 16) & 0xFFFF;
+}
+
 int online_bests(OtpvSongEntry* songs, int count) {
   Lock lock(g.mutex);
   if (!g.bests_ready) return 0;
+  // Of the servers' thousands of songs few were played: no key and no search for each course of the others.
+  std::vector<bool> played(1 << 16);
+  for (const auto& b : g.bests) {
+    const size_t from = b.first.find('|') + 1, to = b.first.rfind('|', b.first.rfind('|') - 1);
+    played[song_bit(b.first.data() + from, to - from, atoi(b.first.c_str()))] = true;
+  }
   for (int i = 0; i < count; ++i) {
     if (!songs[i].server) continue;
+    const bool any = played[song_bit(songs[i].online_id, strlen(songs[i].online_id), songs[i].server)];
     for (int k = 0; k < songs[i].num_courses; ++k) {
       OtpvCourseInfo* c = &songs[i].courses[k];
-      const auto found = g.bests.empty() ? g.bests.end() : g.bests.find(best_key(songs[i].server, songs[i].online_id, c->course_id, c->side));
+      const auto found = !any ? g.bests.end() : g.bests.find(best_key(songs[i].server, songs[i].online_id, c->course_id, c->side));
       const Best best = found == g.bests.end() ? Best() : found->second;
       c->best_score = best.score;
       c->best_crown = best.crown;

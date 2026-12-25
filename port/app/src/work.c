@@ -56,7 +56,7 @@ int work_count(int kind) { return g_done[kind].count; }
 size_t work_bytes(int kind) { return g_done[kind].bytes; }
 
 const char* work_told(void) {
-  static const char* const NAMES[WORK_KINDS] = {"", "files", "decoding", "textures", "glyphs", "chart", "model", "freeing", "waiting"};
+  static const char* const NAMES[WORK_KINDS] = {"", "files", "decoding", "textures", "glyphs", "chart", "model", "freeing", "waiting", "songs and scores"};
   static char text[240];
   int n = 0;
   text[0] = 0;

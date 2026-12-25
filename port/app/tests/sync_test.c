@@ -31,7 +31,7 @@ int main(void) {
   for (int i = 0; i < 200; ++i) {
     const DonPose pose = {1, i % 20, 0, 0, 1.0f, 0.0f}, next = {1, (i + 1) % 20, 0, 0, 1.0f, 0.0f};
     poses_frame();
-    here += poses_get(&pose, &next, 1, i % 2) >= 0;
+    here += poses_get(&pose, &next, 1) >= 0;
     usleep(1000);
   }
   poses_stop();

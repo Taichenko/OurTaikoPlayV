@@ -20,6 +20,7 @@
 #include "mp3_file.h"
 #include "settings.h"
 #include "threads_vita.h"
+#include "work.h"
 
 #define AUDIO_SR 48000
 #define AUDIO_BUFSAMPLES 512
@@ -1037,7 +1038,9 @@ void audio_use_hit_sounds(int set) {
 int audio_sfx_playing(OtSfxKind kind) { return g_sfx_asked[kind] != g_sfx_done[kind]; }
 
 static void set_song(Stream* s) {
+  const int was = work_on(WORK_WAIT);
   sceKernelLockMutex(g_mtx, 1, NULL);
+  work_on(WORK_FILES);
   Stream* old = g_song;
   g_song_length = s ? stream_length(s) : 0.0;
   ring_lock();
@@ -1048,6 +1051,7 @@ static void set_song(Stream* s) {
   ring_unlock();
   sceKernelUnlockMutex(g_mtx, 1);
   stream_close(old);
+  work_on(was);
 }
 
 // Where the song goes on. The file itself stands there already, and g_mtx is held.

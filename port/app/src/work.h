@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-enum { WORK_ELSE, WORK_FILES, WORK_DECODE, WORK_TEXTURES, WORK_GLYPHS, WORK_CHART, WORK_MODEL, WORK_FREE, WORK_WAIT, WORK_KINDS };
+enum { WORK_ELSE, WORK_FILES, WORK_DECODE, WORK_TEXTURES, WORK_GLYPHS, WORK_CHART, WORK_MODEL, WORK_FREE, WORK_WAIT, WORK_LISTS, WORK_KINDS };
 
 uint64_t work_clock(void);  // microseconds
 void work_frame(void);  // a frame begins, on the thread that is to be counted
