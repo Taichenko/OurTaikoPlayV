@@ -83,6 +83,7 @@ void title_begin(OtpvGame* g, void (*also)(void)) {
   skin_get(POSTER);   // nothing is shown before it is here
   skin_want(PEOPLE);  // first; and Entry's are asked for before anything moves
   expect_screen(OTPV_SCREEN_ENTRY);
+  pictures_prepare();
   s_opening.game = g;
   s_opening.also = also;
   s_opening.through = 0;

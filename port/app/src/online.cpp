@@ -136,12 +136,23 @@ thread_local Waiter waiter = WAIT_WORK;
 
 class Wake {
  public:
+  // Before the first request, which may leave no semaphores (threads_vita.h).
+  void make() {
+    for (int i = 0; i < WAITERS; ++i)
+      if (!made_[i]) made_[i] = sync_make(nullptr, each_[i].native_handle());
+  }
   void notify_all() {
     for (std::condition_variable& c : each_) c.notify_one();
   }
   // Until something was asked for or it is time to look again, but for no longer than that.
   void nap(Lock& lock, std::chrono::milliseconds most) {
-    each_[waiter].wait_for(lock, std::min(most, std::chrono::milliseconds(500)));
+    if (made_[waiter]) {
+      each_[waiter].wait_for(lock, std::min(most, std::chrono::milliseconds(500)));
+      return;
+    }
+    lock.unlock();
+    usleep(SYNC_LOOK_US);
+    lock.lock();
   }
   // Until `done`, or for so long; returns whether it is done.
   template <class Done> bool wait_for(Lock& lock, std::chrono::milliseconds most, Done done) {
@@ -159,6 +170,7 @@ class Wake {
 
  private:
   std::condition_variable each_[WAITERS];
+  bool made_[WAITERS] = {};
 };
 
 struct State {
@@ -2180,7 +2192,11 @@ void begin_login(State::LoginJob job, int state) {
 extern "C" {
 
 int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret) {
-  if (g.started || !data_dir || !net_start(ca_file ? ca_file : "")) return 0;
+  if (g.started || !data_dir) return 0;
+  sync_make(g.mutex.native_handle(), nullptr);
+  sync_make(g.publishing.native_handle(), nullptr);
+  g.wake.make();
+  if (!net_start(ca_file ? ca_file : "")) return 0;
   g.seed = seed_dir ? seed_dir : "";
   plates.set = PlateSet();
   plates.whole.clear();

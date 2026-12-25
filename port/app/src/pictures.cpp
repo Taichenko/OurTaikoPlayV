@@ -145,7 +145,7 @@ void* thread_main(void*) {
     for (Entry* e : g_entries)
       if (e->state == Entry::WANTED && (!next || e->used > next->used)) next = e;
     if (!next) {
-      g_wake.wait(lock);
+      sync_wait(g_wake.native_handle(), g_mutex.native_handle());
       continue;
     }
     next->state = Entry::READING;  // and so it is not let go of
@@ -186,6 +186,12 @@ void let_go(Entry* e) {
 }  // namespace
 
 extern "C" {
+
+void pictures_prepare(void) {
+  static bool made;
+  if (!made) sync_make(g_mutex.native_handle(), g_wake.native_handle());
+  made = true;
+}
 
 GfxTexture* pictures_get(const char* path, int side, int disc) {
   if (!path || !*path) return nullptr;

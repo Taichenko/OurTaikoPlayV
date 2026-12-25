@@ -240,7 +240,7 @@ static void* make_all(void* arg) {
     for (int i = 0; i < JOBS; ++i)
       if (g_jobs[i].state == ASKED && (next < 0 || (int)(g_jobs[i].turn - g_jobs[next].turn) < 0)) next = i;
     if (next < 0) {
-      pthread_cond_wait(&g_wake, &g_lock);
+      sync_wait(&g_wake, &g_lock);
       continue;
     }
     const uint32_t c = g_jobs[next].c, how = g_jobs[next].how;
@@ -257,6 +257,8 @@ static void* make_all(void* arg) {
 
 void text_start_thread(void) {
   if (g_threaded) return;
+  static int made;
+  if (!made++) sync_make(&g_lock, &g_wake);
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 128 * 1024);

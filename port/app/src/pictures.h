@@ -9,6 +9,7 @@
 extern "C" {
 #endif
 
+void pictures_prepare(void);  // its locks; before the network starts (threads_vita.h)
 // The file's picture, its longer side at most `side` pixels, or as a disc of that width out of its middle.
 // NULL while it is on its way, or when there is none that can be shown; ask again every frame.
 GfxTexture* pictures_get(const char* path, int side, int disc);

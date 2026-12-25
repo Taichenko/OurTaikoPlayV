@@ -655,6 +655,7 @@ static int make_textures(void) {
 void don3d_set_root(const char* skin_root) {
   if (!skin_root) skin_root = "";
   snprintf(g_root, sizeof g_root, "%s", skin_root);
+  poses_prepare();
 }
 
 static int s_shown = 1;

@@ -13,6 +13,7 @@ typedef struct {
 // The GPU is this many frames behind at most: so long a pose stays what it is after it was shown.
 #define POSES_KEEP 5
 
+void poses_prepare(void);  // its locks; before the network starts (threads_vita.h)
 // Room for `n` poses. `make` makes one in a place, by == 1 on the second thread, which there is if `ahead`.
 void poses_start(int n, void (*make)(int by, int place, const DonPose* pose), int ahead);
 void poses_stop(void);

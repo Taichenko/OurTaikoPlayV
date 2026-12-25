@@ -60,7 +60,7 @@ const uint32_t* gfx_soft_pixels(void) { return (const uint32_t*)g_fb; }
 void gfx_soft_clear(uint32_t color) {
   g_stats.draws = g_stats.corners = 0;
   g_stats.pixels = 0;
-  gfx_cover_made = 0;
+  __atomic_store_n(&gfx_cover_made, 0, __ATOMIC_RELAXED);
   memset(g_layers, 0, sizeof g_layers);
   g_whole = 0;
   for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)

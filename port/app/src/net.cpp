@@ -135,6 +135,7 @@ extern "C" struct hostent* __wrap_gethostbyname(const char* name) {
 bool net_start(const std::string& ca_file) {
   g_ca_file = ca_file;
 #ifdef __vita__
+  { std::lock_guard<std::mutex> lock(g_trusted_mutex); }  // made now (threads_vita.h)
 #ifdef OTPV_BENCH
   if (FILE* file = fopen("ux0:data/ourtaiko/bench_proxy.txt", "r")) {
     char line[256] = "";

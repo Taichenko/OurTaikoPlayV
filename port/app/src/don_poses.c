@@ -81,7 +81,7 @@ static void* ahead(void* arg) {
       if ((place = take(1, &pose)) < 0) break;
     }
     if (place < 0) {
-      pthread_cond_wait(&g_work, &g_lock);
+      sync_wait(&g_work, &g_lock);
       continue;
     }
     g_places[place].wanted = g_now;
@@ -92,8 +92,16 @@ static void* ahead(void* arg) {
   return NULL;
 }
 
+void poses_prepare(void) {
+  static int made;
+  if (made++) return;
+  sync_make(&g_lock, &g_work);
+  sync_make(NULL, &g_done);
+}
+
 void poses_start(int n, void (*make_one)(int by, int place, const DonPose* pose), int with_thread) {
   poses_stop();
+  poses_prepare();
   memset(g_places, 0, sizeof g_places);
   g_count = n < POSES_MOST ? n : POSES_MOST;
   g_make = make_one;
@@ -131,7 +139,7 @@ int poses_get(const DonPose* pose, const DonPose* next, int nexts, int can_wait)
   can_wait = can_wait && g_ahead;
   int place;
   // The place may have gone to another pose by the time a wait is over.
-  while ((place = find(pose)) >= 0 && g_places[place].state == MAKING && !can_wait) pthread_cond_wait(&g_done, &g_lock);
+  while ((place = find(pose)) >= 0 && g_places[place].state == MAKING && !can_wait) sync_wait(&g_done, &g_lock);
   if (place >= 0 && g_places[place].state == MAKING) place = -1;
   else if (place < 0 && !can_wait && (place = take(0, pose)) >= 0) make(0, place, pose);
   if (place >= 0) g_places[place].used = g_places[place].shown = g_now;

@@ -206,7 +206,7 @@ static void* ahead_main(void* arg) {
       if (next < 0 || a->wanted > g_ahead[next].wanted || (a->wanted == g_ahead[next].wanted && (int)(a->turn - g_ahead[next].turn) < 0)) next = i;
     }
     if (next < 0) {
-      pthread_cond_wait(asked, &g_lock);
+      sync_wait(asked, &g_lock);
       continue;
     }
     Ahead* a = &g_ahead[next];
@@ -225,6 +225,11 @@ static void* ahead_main(void* arg) {
 
 static int ahead_start(void) {
   if (g_thread_count || pictures_are_at_once()) return g_thread_count;
+  static int made;
+  if (!made++) {
+    sync_make(&g_lock, &g_decoded);
+    for (int i = 0; i < THREADS; ++i) sync_make(NULL, &g_asked[i]);
+  }
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 128 * 1024);
@@ -430,7 +435,7 @@ GfxTexture* skin_get(const char* rel) {
     if (i >= 0) {
       if (g_ahead[i].state == ASKED) take(&g_ahead[i]);  // no thread has come to it: it is quicker here
       else {
-        while (g_ahead[i].state == DECODING) pthread_cond_wait(&g_decoded, &g_lock);
+        while (g_ahead[i].state == DECODING) sync_wait(&g_decoded, &g_lock);
         got = take(&g_ahead[i]);
       }
     }
