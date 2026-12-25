@@ -131,6 +131,9 @@ add_executable(${PROJECT_NAME}
   src/settings_overlay.c
   src/pad_diagram.c
   src/prompts.c
+  src/plates.c
+  src/room_parts.c
+  src/room_gallery.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c

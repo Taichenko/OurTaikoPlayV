@@ -13,6 +13,8 @@
 #include <time.h>
 #include <vita2d.h>
 
+#include "lang.h"
+#include "room_gallery.h"
 #include "work.h"
 
 static FILE* g_script;
@@ -22,6 +24,7 @@ static int g_wait, g_have, g_still;
 static int g_in_ms;  // g_wait counts us of the game's time, not frames
 static uint64_t g_frame_at;
 static struct { int left, frames; float x, y, dx, dy; } g_drag;
+static int g_gallery;
 
 // How long the Cortex-A9 takes for the same loops is known from its cycle counts, so what they take
 // here says how many times faster this CPU is.
@@ -105,7 +108,17 @@ int bench_finger(int* x, int* y) {
 
 int bench_still(void) { return g_still > 0 && g_still--; }
 
-uint32_t bench_input(OtpvGame* g, uint32_t* held) {
+int bench_draw(void) {
+  static int whole;
+  if (!g_gallery) return 0;
+  const int ready = room_parts_ready();
+  if (ready != whole) sceClibPrintf("OTPV_BENCH gallery: the pictures are %s\n", ready ? "there" : "on their way");
+  whole = ready;
+  room_gallery_draw();
+  return 1;
+}
+
+static uint32_t follow(OtpvGame* g, uint32_t* held) {
   const uint64_t now = sceKernelGetProcessTimeWide();
   const int passed = g_frame_at && now - g_frame_at < 50000 ? (int)(now - g_frame_at) : 50000;  // as main_vita.c's dt
   g_frame_at = now;
@@ -140,6 +153,17 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
   if (!strcmp(g_act, "press")) {
     down = buttons(g_args);
     *held |= down;
+  } else if (!strcmp(g_act, "touch") && g_gallery) {
+    int x = 0, y = 0;
+    sscanf(g_args, "%d %d", &x, &y);
+    room_gallery_tap(x, y);
+  } else if (!strcmp(g_act, "gallery")) {
+    int page = 0, state = 0;
+    char lang[8] = "";
+    g_gallery = sscanf(g_args, "%d %d %7s", &page, &state, lang) >= 1 && page >= 0 && page < GALLERY_PAGES;
+    for (Lang l = LANG_EN; l < LANGUAGES; ++l)
+      if (!strncmp(lang, (const char* const[]){"en", "ja", "zh"}[l], 2)) lang_set(l);
+    if (g_gallery) room_gallery_open((GalleryPage)page, state);  // some of its texts are put together here
   } else if (!strcmp(g_act, "touch")) {
     float x = 0, y = 0, x2 = 0, y2 = 0;
     int frames = 1;
@@ -178,6 +202,13 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
   }
   next_line();
   return down;
+}
+
+uint32_t bench_input(OtpvGame* g, uint32_t* held) {
+  const uint32_t down = follow(g, held);
+  if (!g_gallery) return down;
+  room_gallery_update(1.0f / 60, down);
+  return 0;
 }
 
 static struct { int n, us; } g_spent[BENCH_KINDS];
