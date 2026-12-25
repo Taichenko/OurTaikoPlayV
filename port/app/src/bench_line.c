@@ -354,6 +354,7 @@ void bench_duel(const char* args) {
 
 static struct {
   int on, told, round;
+  int by_script;  // through the screens
   char song[40];
   DuelPlayer player;
   // How far apart three clocks were over a song, in ms: the lane's and the music's from where the session has the song.
@@ -402,7 +403,26 @@ static void remote_clocks(const OtpvGame* g) {
                   (int)(r->delay_sec * 1000));
 }
 
+void bench_duo(OtpvGame* g, const char* args) {
+  int port = 0;
+  if (sscanf(args, "%d", &port) != 1) return;
+  static const RoomServices SITE = {.find = duel_find, .session = room_session, .stays = duel_stays, .signed_in = room_signed_in};
+  snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);
+  remote_use(&SITE);
+  s_remote.by_script = 1;
+  game_open_remote(g);
+}
+
+void bench_plate(OtpvGame* g, const char* key) {
+  const Plates* const ui = g->screen == OTPV_SCREEN_RESULT ? &g->remote.result : &g->remote.screen.ui;
+  const int i = plates_find(ui, key);
+  if (i < 0 || !ui->plates[i].enabled) { sceClibPrintf("OTPV_BENCH unexpected: no plate %s to press\n", key); return; }
+  game_pointer(g, OTPV_POINTER_DOWN, (int)ui->plates[i].x, (int)ui->plates[i].y);
+  game_pointer(g, OTPV_POINTER_UP, (int)ui->plates[i].x, (int)ui->plates[i].y);
+}
+
 uint32_t bench_remote_frame(OtpvGame* g) {
+  if (s_remote.by_script) return g->screen == OTPV_SCREEN_PLAY ? duel_strikes(g, 1) : 0;
   if (!s_remote.on) return 0;
   const int free = g->screen == OTPV_SCREEN_SELECT && !g->cover;
   if (!remote_play_on()) {
