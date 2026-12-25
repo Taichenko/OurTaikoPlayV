@@ -18,8 +18,11 @@ struct SecondSeat {
   const DonDress* dress;     // what their Don wears; NULL: DonLook.Default of its lane
   int own_below;             // PlayerLane.Place: the player's own lane is the lower one
 
-  // Both charts are of the song at hand (g->sel_song): a course of its list, and a side as songlib_load_side has it, or
-  // -1 for the chart that a play alone has. The player's course is seats[0].sel_course.
+  // The song both play when it is not the one chosen on the wheel (g->sel_song), whose lists need not have it: a server's,
+  // whose files are written into it here. NULL: the wheel's.
+  OtpvSongEntry* song;
+  // Both charts are of that song: a course of its list, and a side as songlib_load_side has it, or -1 for the chart that a
+  // play alone has. The player's course is seats[0].sel_course.
   int course, side, own_side;
 
   int shares;   // PlayMode.JoinsSeats: a kusudama of both charts is one ball that both strike; else each pops their own,

@@ -305,7 +305,11 @@ int preload_play(OtpvGame* g) {
   return 0;
 }
 
-static OtpvSongEntry* song_played(const OtpvGame* g) { return g->dan_mode ? dan_song_entry(g) : &g->songs[g->sel_song]; }
+OtpvSongEntry* song_played(const OtpvGame* g) {
+  if (g->dan_mode) return dan_song_entry(g);
+  if (g->second && g->second->song) return g->second->song;
+  return g->song_count > 0 ? &g->songs[g->sel_song] : NULL;
+}
 static int slot_played(const OtpvGame* g, const OtpvSeat* seat) { return g->dan_mode ? dan_song_slot(g) : seat->sel_course; }
 // PlaySession.Combo: the song's own, where 段位道場's lane shows it with what it came with.
 static int own_combo(const OtpvSeat* seat) { return seat->combo - seat->combo_carried; }
@@ -688,7 +692,7 @@ static void seat_second(OtpvGame* g, const OtpvLoadedChart* chart) {
 
 void start_song(OtpvGame* g) {
   OtpvSeat* const seat = &g->seats[0];
-  if (g->song_count <= 0 && !g->dan_mode) return;
+  if (!song_played(g)) return;
   const int next = g->dan_mode && g->dan->song > 0;  // on the lane as the song before left it
   const int was = work_on(WORK_CHART);
   evict_select_pictures();
@@ -781,7 +785,7 @@ void start_song(OtpvGame* g) {
 
 // The next piece of the song's curtain; 0 once it is all there, -1 while a thread still reads it.
 static int load_curtain(const OtpvGame* g, int wait) {
-  const OtpvSongEntry* song = &g->songs[g->sel_song];
+  const OtpvSongEntry* song = song_played(g);
   return curtain_load(song->title, visible_subtitle(song->subtitle), wait);
 }
 
@@ -816,12 +820,13 @@ static void open_loading(OtpvGame* g, int files) {
   g->loading_files = files;
   g->stage_chosen = g->stage_said = 0;
   // SongSelectManager.ScenePresetsOf: the folders the board is in, the nearest first; a search lists songs out of
-  // theirs, and a change of the mode (SwitchPlayMode) asks for none.
+  // theirs, and a change of the mode (SwitchPlayMode) and a song that is none of the wheel's (PlayRequest.GhostBattle)
+  // ask for none.
   g->stage_ask.count = 1;
-  for (int f = g->loading_over_play || g->searching ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
+  for (int f = g->loading_over_play || g->searching || (g->second && g->second->song) ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
     if (g->folders[f].preset[0]) memcpy(g->stage_ask.presets[g->stage_ask.count++], g->folders[f].preset, sizeof g->stage_ask.presets[0]);
   expect_screen(OTPV_SCREEN_LOADING);
-  if (files) online_prepare(&g->songs[g->sel_song]);
+  if (files) online_prepare(song_played(g));
 }
 
 static int clear_cells(const OtpvGame* g, const OtpvSeat* seat) {
@@ -855,7 +860,7 @@ OnlinePlay make_play(const OtpvGame* g, const OtpvSeat* seat, int crown) {
   OnlineInput* inputs = flipped && seat->input_count <= ONLINE_MAX_INPUTS ? (OnlineInput*)malloc(sizeof *inputs * (size_t)(seat->input_count + 1)) : NULL;
   if (inputs && seat->input_count) memcpy(inputs, seat->inputs, sizeof *inputs * (size_t)seat->input_count);
   return (OnlinePlay){
-      .course = c->course_id, .good = seat->good, .ok = seat->ok, .bad = seat->bad, .rolls = seat->rolls, .max_combo = seat->max_combo,
+      .course = c->course_id, .side = g->second && g->second->own_side > 0 && !seat->recorded ? g->second->own_side : 0, .good = seat->good, .ok = seat->ok, .bad = seat->bad, .rolls = seat->rolls, .max_combo = seat->max_combo,
       .crown = crown, .adlib_good = seat->adlib_good, .adlib_ok = seat->adlib_ok, .mines = seat->mines,
       .inputs = inputs,
       .input_count = seat->input_count,
@@ -889,7 +894,7 @@ static void submit_play(OtpvGame* g, OtpvSeat* seat, int crown) {
   submit_waiting(NULL);  // the play before, had its thread not come to it
   Submission* s = (Submission*)malloc(sizeof *s);
   if (!s) return;
-  s->song = g->songs[g->sel_song];
+  s->song = *song_played(g);
   s->play = make_play(g, seat, crown);
   __atomic_store_n(&s_submission, s, __ATOMIC_RELEASE);
   pictures_run(submit_waiting, NULL);
@@ -902,16 +907,40 @@ static void take_result(const OtpvGame* g, OtpvSeat* seat) {
   seat->res_rank = score_rank_from_kiwami(seat->score, seat->kiwami_threshold);
 }
 
+static int course_index(const OtpvSongEntry* s, int id) {
+  for (int i = 0; i < s->num_courses; ++i)
+    if (s->courses[i].course_id == id) return i;
+  return -1;
+}
+
+// Where the device keeps the best of the play at hand, and shows it: the song on the lists, whichever copy was played.
+// NULL when they have no such song, or another side of the course (OtpvCourseInfo.side), whose notes are others.
+static OtpvSongEntry* song_kept(const OtpvGame* g, const OtpvSeat* seat, int* slot) {
+  *slot = seat->sel_course;
+  OtpvSongEntry* kept = song_played(g);
+  if (g->second && g->second->song) {
+    const OtpvSongEntry* const played = kept;
+    kept = NULL;
+    for (int i = g->local_songs; i < g->song_count && !kept; ++i)
+      if (g->songs[i].server == played->server && !strcmp(g->songs[i].online_id, played->online_id)) kept = &g->songs[i];
+    *slot = kept ? course_index(kept, seat->chart.course_id) : -1;
+    if (*slot >= 0 && kept->courses[*slot].side != g->second->own_side) *slot = -1;
+  }
+  return kept && *slot >= 0 && *slot < kept->num_courses ? kept : NULL;
+}
+
 // A seat's play into the records and onto its board. 1: a server has it as a record.
 static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   take_result(g, seat);
   // OurTaikoPlay: an AUTO play is not a player record; it must not touch the best score.
   // ResultSequence.HighScore: the plate drops in only for a recordable improvement
   // (ScoreDifference > 0), showing the difference, not the new best.
-  int prev_best = 0;
-  if (g->song_count > 0 && seat->sel_course >= 0 &&
-      seat->sel_course < g->songs[g->sel_song].num_courses)
-    prev_best = g->songs[g->sel_song].courses[seat->sel_course].best_score;
+  int slot = -1;
+  OtpvSongEntry* const played = song_played(g);
+  OtpvSongEntry* const kept = seat->recorded ? NULL : song_kept(g, seat, &slot);
+  int prev_best = kept ? kept->courses[slot].best_score : 0;
+  // The lists have an account's bests once the wheel has shown them, and of one side only.
+  if (!seat->recorded && g->second && g->second->song && online_has_bests()) prev_best = online_best_score(played, seat->chart.course_id, g->second->own_side);
   const int recordable = !seat->auto_used && !seat->played.judge_custom && !seat->recorded;  // PlayResult.IsRecordable
   seat->res_high_diff = (recordable && seat->score > prev_best) ? seat->score - prev_best : 0;
   // PlayResult.StoredCrown: a full combo is kept even when the gauge failed; the screen shows none.
@@ -919,14 +948,13 @@ static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   const int stored = full_combo ? (seat->ok == 0 ? 3 : 2) : seat->res_crown;
   // An account's bests come from its server, once that has the play; until they are here, and for a guest,
   // the device's own are shown.
-  const int online = g->songs[g->sel_song].server;
+  const int online = played ? played->server : 0;
   if (recordable && online) submit_play(g, seat, stored);
   const int counts[4] = {seat->good, seat->ok, seat->bad, seat->rolls};
   if (!is_second(g, seat)) memcpy(g->saved_counts, counts, sizeof counts);
-  if (recordable && !(online && online_has_bests())) {
-    note_best(g, &g->songs[g->sel_song]);
-    emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, &g->songs[g->sel_song], seat->sel_course,
-         seat->score, stored, seat->res_rank);
+  if (recordable && kept && !(online && online_has_bests())) {
+    note_best(g, kept);
+    emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, kept, slot, seat->score, stored, seat->res_rank);
   }
   seat->res_success_at = -1;
   seat->res_page_dir = 1;
@@ -961,7 +989,7 @@ static void finish_song(OtpvGame* g) {
   // ResultScene.PrepareRating: whether the player has due on the chart is asked right away.
   g->rating.open = 0;
   g->rating_due = due;
-  if (g->rating_due) online_ask_vote(&g->songs[g->sel_song]);
+  if (g->rating_due) online_ask_vote(song_played(g));
   skin_evict("game/");
 }
 
@@ -1772,12 +1800,6 @@ int take_online_library(OtpvGame* g) {
   const int was = work_on(WORK_LISTS), done = library_taken(g);
   work_on(was);
   return done;
-}
-
-static int course_index(const OtpvSongEntry* s, int id) {
-  for (int i = 0; i < s->num_courses; ++i)
-    if (s->courses[i].course_id == id) return i;
-  return -1;
 }
 
 // DifficultyCursor.VisibleCourses: Oni and Ura share the fourth column.
@@ -2948,7 +2970,7 @@ static void leave_result(OtpvGame* g) {
   // ResultScene.Leave: a record on an online chart its player has not voted on is asked about, once.
   if (g->rating_due && online_my_vote() == 0) {
     g->rating_due = 0;
-    rating_open(&g->rating, g->songs[g->sel_song].title);
+    rating_open(&g->rating, song_played(g)->title);
     g->rating_at = g->res_ms;
     return;
   }
@@ -2958,7 +2980,7 @@ static void leave_result(OtpvGame* g) {
 static void result_rated(OtpvGame* g, int vote) {
   if (vote == RATING_NONE) return;
   g->rating.open = 0;
-  if (vote) online_vote(&g->songs[g->sel_song], vote);
+  if (vote) online_vote(song_played(g), vote);
   leave_result(g);
 }
 
@@ -3834,7 +3856,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       curtain_status(files.status, files.state < 0);
       if (files.state < 0) g->loading_error = 0;
       if (files.state <= 0) return;
-      OtpvSongEntry* song = &g->songs[g->sel_song];
+      OtpvSongEntry* song = song_played(g);
       snprintf(song->tja_path, sizeof song->tja_path, "%s", files.tja_path);
       snprintf(song->ogg_path, sizeof song->ogg_path, "%s", files.ogg_path);
       song->offset_sec = files.offset_sec;
@@ -7258,8 +7280,7 @@ static void render_result(const OtpvGame* g) {
   if (g->cover == 2 && g->cover_t < 0) draw_result_timing_page(g, seat, 0, 1);
   draw_result_background(g, clear, 1);
   if (cover >= 1.0f) return;
-  if (g->song_count > 0)
-    sel_text_fit(960, 82, 56, 1730, WHITE, 1, g->songs[g->sel_song].title);
+  if (song_played(g)) sel_text_fit(960, 82, 56, 1730, WHITE, 1, song_played(g)->title);
 
   // ResultAnalysisView.DrawPages: CubicOut over 0.16 s and 65 px
   const float left = 1.0f - fminf(1.0f, fmaxf(0.0f, seat->res_page_t)), ease = 1.0f - left * left * left;
@@ -7311,7 +7332,7 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
   } else if (part) {
   } else if (screen == OTPV_SCREEN_RESULT && g->rating_due) {
     static RatingPrompt rating;
-    rating_open(&rating, g->songs[g->sel_song].title);
+    rating_open(&rating, song_played(g)->title);
     rating_draw(&rating);
   } else if (screen == OTPV_SCREEN_SELECT && g->song_count) {
     static SearchPanel search;
@@ -7335,7 +7356,7 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     static PauseMenu menu;
     menu = g->pause;
     menu.practice = g->practice_mode;
-    menu.song = g->songs[g->sel_song].title;
+    menu.song = song_played(g)->title;
     pause_menu_open(&menu);
     menu.alpha = 1;
     for (int i = 1; i <= 2; ++i) {
