@@ -91,6 +91,7 @@ add_executable(${PROJECT_NAME}
   src/dan_play.c
   src/dan_result.c
   src/song_clock.c
+  src/audio_pace.c
   src/practice.c
   src/pause_menu.c
   src/about.c
