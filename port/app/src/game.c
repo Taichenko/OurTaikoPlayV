@@ -355,18 +355,49 @@ void preload_for_chart(const OtpvGame* g, const OtpvSeat* seat) { chart_pictures
 // middle of an animation costs that animation frames. A `%d` stands for 0 up to the number after it.
 typedef struct { const char* path; int count; } Pictures;
 
-static void load_pictures(const Pictures* p, int n) {
+static void each_picture(const Pictures* p, int n, void (*of)(const char* rel)) {
   char path[96];
   for (int i = 0; i < n; ++i) {
     const char* cell = strstr(p[i].path, "%d");
-    if (!cell) skin_get(p[i].path);
+    if (!cell) of(p[i].path);
     for (int k = 0; cell && k < p[i].count; ++k) {
       snprintf(path, sizeof path, "%.*s%d%s", (int)(cell - p[i].path), p[i].path, k, cell + 2);
-      skin_get(path);
+      of(path);
     }
   }
 }
+static void load_pictures(const Pictures* p, int n) { each_picture(p, n, get_picture); }
 #define LOAD_PICTURES(list) load_pictures(list, (int)(sizeof list / sizeof *list))
+
+// Of a result with two boards, beside what one has.
+static const Pictures BOTH[] = {
+    {"result/background/footer_2p/%d.png", 2}, {"result/score/overlay/1.png", 0}, {"result/bottom/chara_0/1.png", 0},
+    {"game/gauge/2p_unfilled.png", 0}, {"game/gauge/2p_bar.png", 0}, {"result/crown/message/4.png", 0},
+    {"result/crown/message/5.png", 0}, {"result/crown/message/6.png", 0}, {"result/crown/message/7.png", 0}};
+static const char* const CROWNS[3][2] = {
+    {"result/crown/crown_clear.png", "result/crown/shine_clear.png"}, {"result/crown/crown_fc.png", "result/crown/shine_fc.png"},
+    {"result/crown/crown_dfc.png", "result/crown/shine_dfc.png"}};
+
+// screens.txt has a single play's; these are decoded while the last notes' screen still fades.
+static int crown_of(const OtpvGame* g, const OtpvSeat* seat);
+static const char* option_badge_path(const OtpvSeat* seat, int row);
+static void expect_boards(const OtpvGame* g) {
+  if (board_count(g) < 2) return;
+  each_picture(BOTH, (int)(sizeof BOTH / sizeof *BOTH), skin_expect_too);
+  skin_expect_too("result/score/mod_sanbai.png");
+  skin_expect_too("result/score/high_score.png");
+  skin_expect_too("result/score/high_score_num.png");
+  for (int b = 0; b < 2; ++b) {
+    const OtpvSeat* const seat = &g->seats[b];
+    const int crown = crown_of(g, seat);
+    char rank[48];
+    snprintf(rank, sizeof rank, "game/rank_result_anim/s%d.png", 72 + 2 * seat->play_rank);
+    if (seat->play_rank > 0) skin_expect_too(rank);
+    for (int i = 0; i < 2 && crown >= 1 && crown <= 3; ++i) skin_expect_too(CROWNS[crown - 1][i]);
+    for (int row = 1; row <= 4; ++row)
+      if (option_badge_path(seat, row)) skin_expect_too(option_badge_path(seat, row));
+  }
+}
 
 static void preload_scene(const OtpvGame* g) {
   static const Pictures ENTRY[] = {
@@ -401,10 +432,6 @@ static void preload_scene(const OtpvGame* g) {
       {"result/gauge/clear_dark_ja.png", 0}, {"game/rank_result_anim/s36.png", 0}, {"game/rank_result_anim/s46.png", 0},
       {"result/crown/message/%d.png", 4}};
   static const Pictures ALONE[] = {{"result/background/footer_1p.png", 0}};
-  static const Pictures BOTH[] = {
-      {"result/background/footer_2p/%d.png", 2}, {"result/score/overlay/1.png", 0}, {"result/bottom/chara_0/1.png", 0},
-      {"game/gauge/2p_unfilled.png", 0}, {"game/gauge/2p_bar.png", 0}, {"result/crown/message/4.png", 0},
-      {"result/crown/message/5.png", 0}, {"result/crown/message/6.png", 0}, {"result/crown/message/7.png", 0}};
   static const Pictures DAN_SELECT[] = {
       {"song_select/dan_transition/background.png", 0}, {"dan_select/global/bg.png", 0}, {"dan_select/box/folder/%d.png", 7},
       {"dan_select/box/cursor.png", 0}, {"dan_select/yellow_box/total_notes_bg.png", 0}, {"dan_select/yellow_box/frame/%d.png", 7},
@@ -451,9 +478,6 @@ static void preload_scene(const OtpvGame* g) {
                  : seat->chart.course_id < 3 ? "result/gauge/rainbow_normal.png"
                                              : "result/gauge/rainbow_hard.png");
       }
-      static const char* const CROWNS[3][2] = {
-          {"result/crown/crown_clear.png", "result/crown/shine_clear.png"}, {"result/crown/crown_fc.png", "result/crown/shine_fc.png"},
-          {"result/crown/crown_dfc.png", "result/crown/shine_dfc.png"}};
       for (int i = 0; i < 2 && seat->res_crown >= 1 && seat->res_crown <= 3; ++i) skin_get(CROWNS[seat->res_crown - 1][i]);
     }
   }
@@ -2098,6 +2122,7 @@ void switch_scene(OtpvGame* g, OtpvScreen to) {
   if (g->cover == 1) return;
   expect_screen(to);
   if (to == OTPV_SCREEN_PLAY && !g->dan_mode) read_song_ahead(g);  // again
+  if (to == OTPV_SCREEN_RESULT) expect_boards(g);
   if (to == OTPV_SCREEN_SELECT) {  // the list has only the first genre's
     char path[64];
     strip_path(g->strip, path);
@@ -6855,6 +6880,7 @@ static void render_loading(const OtpvGame* g) {
     work_at("what comes later");
     draw_ahead_of_time(g, g->screen, 0);
   }
+  if (g->loading_over_ghost == 2) return;  // its pictures are still being read
   work_at("the curtain");
   curtain_draw(g->loading_timer, 0);
 }
