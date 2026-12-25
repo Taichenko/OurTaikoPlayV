@@ -175,6 +175,11 @@ static void put_page(const std::string& url, const std::string& data) {
   pages[url] = data;
 }
 
+static void put_file(const std::string& url, const std::string& data) {
+  std::lock_guard<std::mutex> lock(site_mutex);
+  files[url] = data;
+}
+
 static std::string chart(const std::string& id, const char* title, const char* category, const std::string& audio, const char* type = "audio/ogg") {
   const std::string tja = std::string("TITLE:") + title + "\nBPM:240\nWAVE:x.ogg\nOFFSET:-9\nCOURSE:Oni\nLEVEL:7\n#START P1\n1010,\n2020,\n#END\n#START P2\n3,\n#END\n"
                           "COURSE:Easy\nLEVEL:2\n#START\n1,\n#END\n";
@@ -443,6 +448,45 @@ static void lists_race(const std::string& dir, const std::string& seed) {
   }
   online_free_library(mine);
   online_stop();
+}
+
+// Other players' pictures: one after the other, never waited for, and a song's files go before them.
+static void portraits(const OtpvSongEntry& song) {
+  const std::string A = "https://pics.test/a.webp", B = "https://pics.test/b.png", NONE = "https://pics.test/none";
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    files[A] = "picture a", files[B] = "picture b";
+  }
+  char path[600] = "";
+  const auto all = [&](const std::string& url, int want) { return wait_until([&] { return online_picture(url.c_str(), path, sizeof path) == want; }); };
+  CHECK(online_picture("", path, sizeof path) == -1);
+  hold_ms = 300;
+  const auto from = std::chrono::steady_clock::now();
+  CHECK(!online_picture(A.c_str(), path, sizeof path) && !online_picture(B.c_str(), path, sizeof path) && !online_picture(A.c_str(), path, sizeof path));
+  CHECK(std::chrono::steady_clock::now() - from < std::chrono::milliseconds(100));
+  usleep(50000);
+  // a song is chosen meanwhile: what is on its way is broken off, and comes after it
+  OnlinePrepare p;
+
+  online_preview(&song);
+  hold_ms = 0;
+  CHECK(all(A, 1) && !access(path, R_OK));
+  const std::string first = path;
+  CHECK(all(B, 1) && first != path && times_asked("GET " + B) == 1);
+  CHECK(all(NONE, -1) && all("http://pics.test/a.webp", -1));
+  const int asked = times_asked("GET " + NONE);
+  for (int i = 0; i < 20; ++i) CHECK(online_picture(NONE.c_str(), path, sizeof path) == -1);
+  usleep(50000);
+  CHECK(times_asked("GET " + NONE) == asked && !times_asked("GET http://pics.test"));  // for good, until the game starts again
+  // a song that is about to be played breaks them all off; who still wants one asks again
+  const std::string late = "https://pics.test/late";
+  put_file(late, "picture c");
+  hold_ms = 300;
+  CHECK(!online_picture(late.c_str(), path, sizeof path));
+  usleep(20000);
+  online_prepare(&song);
+  hold_ms = 0;
+  CHECK(wait_until([&] { online_prepare_state(&p); return p.state != 0; }) && all(late, 1));
 }
 
 int main(int argc, char** argv) {
@@ -813,6 +857,7 @@ int main(int argc, char** argv) {
 
   // the next run: the kept lists and accounts, sealed
   online_free_library(lib);
+  portraits(one);
   online_stop();
   f = fopen((dir + "/online/account.dat").c_str(), "rb");
   CHECK(f != nullptr);

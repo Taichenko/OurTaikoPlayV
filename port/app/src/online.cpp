@@ -225,7 +225,7 @@ struct State {
   std::vector<std::pair<OtpvSongEntry, int>> votes;
   std::vector<std::string> logouts;  // tokens nobody uses any more
   OtpvSongEntry prepare_song, vote_song, preview_song, cover_song;
-  std::atomic<bool> prepare_cancel{false}, preview_cancel{false}, cover_cancel{false}, plate_cancel{false}, login_cancel{false};
+  std::atomic<bool> prepare_cancel{false}, preview_cancel{false}, cover_cancel{false}, picture_cancel{false}, plate_cancel{false}, login_cancel{false};
 
   std::vector<Upload> uploads;         // of every account, the oldest first
   std::chrono::steady_clock::time_point upload_at, bests_at;  // not before
@@ -256,6 +256,8 @@ struct State {
   unsigned excerpt_turn = 0;           // the last Excerpt.used
   std::map<std::string, Resource> folder_covers;  // the playlists' pictures, by hash
   std::string cover_folder;                       // the one asked for, instead of cover_song's
+  std::map<std::string, std::string> pictures;    // online_picture's files by address, "" for one that is not to be had
+  std::vector<std::string> pictures_wanted;       // the first is at hand
   std::map<std::string, std::string> covers;  // by song or by a playlist's hash, "" for one that has none
   OnlinePlate plate;
   int plate_version = 0;
@@ -2371,10 +2373,22 @@ void* song_main(void*) {
   NetClient net;
   for (;;) {
     Lock lock(g.mutex);
-    g.wake.wait(lock, [] { return g.stop || g.preview_wanted || g.cover_wanted; });
+    g.wake.wait(lock, [] { return g.stop || g.preview_wanted || g.cover_wanted || !g.pictures_wanted.empty(); });
     // The game asks for both in one frame, for the cover first; what is heard goes before it.
     g.wake.wait_for(lock, std::chrono::milliseconds(50), [] { return g.stop || g.preview_wanted; });
     if (g.stop) return nullptr;
+    if (!g.preview_wanted && !g.cover_wanted) {
+      if (g.pictures_wanted.empty()) continue;  // taken back in that while
+      const std::string url = g.pictures_wanted.front();
+      g.picture_cancel = false;
+      lock.unlock();
+      const std::string path = avatar(net, url, g.picture_cancel);
+      lock.lock();
+      if (g.picture_cancel && path.empty()) continue;  // again after what goes before it
+      g.pictures_wanted.erase(std::remove(g.pictures_wanted.begin(), g.pictures_wanted.end(), url), g.pictures_wanted.end());
+      g.pictures[url] = path;
+      continue;
+    }
     const bool sound = g.preview_wanted;
     (sound ? g.preview_wanted : g.cover_wanted) = false;
     (sound ? g.preview_cancel : g.cover_cancel) = false;
@@ -2558,7 +2572,9 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   g.bests.clear();
   g.own_lists.clear();
   g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = g.stages_wanted = false;
-  g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
+  g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.picture_cancel = g.plate_cancel = g.login_cancel = false;
+  g.pictures.clear();
+  g.pictures_wanted.clear();
   g.plate_wanted = true;
   g.plate_busy = false;
   g.starting = State::LINE;
@@ -2582,7 +2598,7 @@ void online_stop(void) {
   if (!g.started) return;
   {
     Lock lock(g.mutex);
-    g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = true;
+    g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.picture_cancel = g.plate_cancel = g.login_cancel = true;
     g.wake.notify_all();
   }
   stage_choose_stop();
@@ -2709,6 +2725,8 @@ void online_prepare(const OtpvSongEntry* song) {
   Lock lock(g.mutex);
   g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
   g.preview_wanted = g.cover_wanted = false;
+  g.picture_cancel = true;  // whoever still wants one asks again
+  g.pictures_wanted.clear();
   g.cover_song.online_id[0] = 0;
   g.cover_folder.clear();
   memset(&g.prepare, 0, sizeof g.prepare);
@@ -2745,6 +2763,7 @@ void online_preview(const OtpvSongEntry* song) {
   Excerpt* here = song ? find_excerpt(id) : nullptr;
   if (here) here->used = ++g.excerpt_turn;
   g.preview_wanted = song && !here;
+  if (g.preview_wanted) g.picture_cancel = true;
   if (song) g.preview_song = *song;
   else memset(&g.preview_song, 0, sizeof g.preview_song);
   if (g.preview_wanted) g.wake.notify_all();
@@ -2771,7 +2790,7 @@ int online_cover(const OtpvSongEntry* song, char* path, int size) {
   g.cover_song = *song;
   g.cover_folder.clear();
   g.cover_cancel = true;  // of the one before
-  g.cover_wanted = true;
+  g.cover_wanted = g.picture_cancel = true;
   g.wake.notify_all();
   return 0;
 }
@@ -2789,7 +2808,21 @@ int online_folder_cover(const OtpvFolder* folder, char* path, int size) {
   g.cover_folder = folder->cover;
   g.cover_song.online_id[0] = 0;
   g.cover_cancel = true;
-  g.cover_wanted = true;
+  g.cover_wanted = g.picture_cancel = true;
+  g.wake.notify_all();
+  return 0;
+}
+
+int online_picture(const char* url, char* path, int size) {
+  if (!g.started || !url[0]) return -1;
+  Lock lock(g.mutex);
+  const auto known = g.pictures.find(url);
+  if (known != g.pictures.end()) {
+    snprintf(path, (size_t)size, "%s", known->second.c_str());
+    return known->second.empty() ? -1 : 1;
+  }
+  if (std::find(g.pictures_wanted.begin(), g.pictures_wanted.end(), url) != g.pictures_wanted.end()) return 0;
+  g.pictures_wanted.push_back(url);
   g.wake.notify_all();
   return 0;
 }
