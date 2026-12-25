@@ -33,7 +33,8 @@ struct SecondSeat {
 
   void* of;  // the mode's own, for the functions. All of them but `play` may be NULL
   // A chart was just read, as it is written: sets the options it is played with (seat->opt_*, auto_play), of the
-  // player's seat (`second` 0) and of theirs. The player's own come back with the next song that is chosen. 1: it has turned the notes' colours as well (replay_apply); 0: they are turned by the options.
+  // player's seat (`second` 0) and of theirs. The player's own come back with the next song that is chosen.
+  // 1: it has turned the notes' colours as well (replay_apply); 0: they are turned by the options.
   int (*prepare)(void* of, OtpvSeat* seat, int second);
   void (*begin)(void* of, OtpvGame* g, OtpvSeat* seat);  // a play begins, for the first time or again
   // Once a frame, and on under the ending: strikes what is due (strike_at) and takes the seat to where it has got
