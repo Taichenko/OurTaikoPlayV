@@ -16,6 +16,7 @@ void touch_start(int (*struck)(int x, int y));
 // Into `out`, which has room for TOUCH_TAKEN: the samples since the last call in which fingers came or went, and the
 // panel as it is now; their age is as of `now_us`. Returns how many.
 int touch_take(TouchSample* out, uint64_t now_us, int* struck);
-void touch_tell(void);  // into the log: what the thread did for the drum since the last time
+void touch_judged(void);  // the game has judged what touch_take gave it
+void touch_tell(void);  // into the log: how long the drum's strokes took to be heard, judged and seen since the last time
 
 #endif  // OTPV_TOUCH_VITA_H

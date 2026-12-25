@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 466
-static const char* const otpv_texts[466][3] = {
+#define OTPV_TEXTS 470
+static const char* const otpv_texts[470][3] = {
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d ％以上", "%d%% or more", "%d ％以上"},
     {"%s  ·  方向键调整，○ 确定，× 取消", "%s  ·  D-pad changes, ○ keeps, × cancels", "%s  ·  方向キーで変更、○ で決定、× で取り消し"},
@@ -126,6 +126,7 @@ static const char* const otpv_texts[466][3] = {
     {"刷新歌曲列表", "Refresh Song List", "曲リストを更新"},
     {"刷新登录", "Refresh Login", "ログインを更新"},
     {"加入时登录；这里可以退出登录", "Players sign in when they join; sign a seat out here", "ログインは参加するときに行います。ここではログアウトできます"},
+    {"加载时测量谱面与音乐的偏差，结果可靠时才移动谱面。偏移 A 仍在其上生效。", "Measure each song's chart against its music while it loads, and move the chart when the measurement is sure. Offset A still applies on top.", "読み込み時に譜面と曲のずれを測り、確かな結果のときだけ譜面を動かします。オフセット A はその上にかかります。"},
     {"努力达成所有课题！", "and aim to pass every exam!", "お題の合格を目指そう！"},
     {"十段", "十段", "十段"},
     {"十级", "十級", "十級"},
@@ -362,6 +363,7 @@ static const char* const otpv_texts[466][3] = {
     {"练习模式", "Practice Mode", "練習モード"},
     {"练习设定", "Practice Setup", "練習設定"},
     {"细贝先生", "Mr. Hosogai", "細貝さん"},
+    {"统一歌曲音量", "Even Out Song Volume", "曲の音量をそろえる"},
     {"统计范围", "Counted Songs", "集計する範囲"},
     {"统计难度", "Counted Difficulty", "集計するむずかしさ"},
     {"继续", "Resume", "つづける"},
@@ -371,6 +373,7 @@ static const char* const otpv_texts[466][3] = {
     {"背景 %s", "Backdrop %s", "背景 %s"},
     {"背景图片", "Background Picture", "背景画像"},
     {"自动", "Auto", "オート"},
+    {"自动校正谱面偏移", "Auto Chart Offset", "譜面オフセット自動補正"},
     {"自动演奏", "Auto Play", "オート演奏"},
     {"自动演奏不提供偏移建议", "No suggestion for Auto play", "オート演奏では提案しません"},
     {"自动演奏不统计手动偏差", "Auto play records no timing", "オート演奏ではタイミングを記録しません"},
@@ -398,6 +401,7 @@ static const char* const otpv_texts[466][3] = {
     {"触屏鼓大小", "Drumpad Size", "タッチ太鼓の大きさ"},
     {"触屏鼓布局", "Drumpad Layout", "タッチ太鼓の配置"},
     {"触屏鼓的大小。100% 是原始大小，以鼓心为中心放大或缩小。", "How large the touch drum is. 100% is the original size; the drum grows and shrinks from its centre.", "タッチ太鼓の大きさです。100% が元の大きさで、太鼓の中心から拡大・縮小します。"},
+    {"让每首歌以相近的响度播放。关闭时，每首歌按文件允许的最大音量播放。", "Plays every song at a similar loudness. Off: each song plays as loud as its file allows.", "どの曲も同じくらいの大きさで再生します。オフ：曲ごとにファイルの最大音量で再生します。"},
     {"设置", "Settings", "設定"},
     {"设置没有保存，请检查存储卡。", "The settings were not saved. Check the memory card.", "設定を保存できませんでした。メモリーカードを確認してください。"},
     {"语言", "Language", "言語"},

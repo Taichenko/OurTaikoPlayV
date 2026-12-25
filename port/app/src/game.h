@@ -341,6 +341,7 @@ typedef struct {
   float stage_sec;       // how long its files have been waited for
   int stage_said;        // and on the curtain
   int loading_over_play; // the curtain closes over the play screen (SceneSwitcher.SwitchPlayMode)
+  int measure_wait;      // for the chart's offset (song_measure.h): 1 the curtain says so, 2 given up
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
   float intro_curtain_t; // SongTransition opening half over the play scene
@@ -446,6 +447,7 @@ typedef struct {
   double offset_sum;
   int offset_count;
   OtpvSettings played;       // the offsets this play ran with
+  float measured_offset_ms;  // SongDefinition.measuredOffsetMs: under offset A, and no part of the settings
   TimingCalibration calibration;
   int calibration_failed[2];  // the setting could not be saved
   float hit_offsets[4096];
@@ -517,6 +519,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
 // Call before game_render, outside the frame's GPU scene: draws what has a target of its own.
 void game_prepare(const OtpvGame* g);
 int game_unseen(const OtpvGame* g);  // the cover is shut in front of what is drawn
+double game_audio_offset_ms(const OtpvGame* g);  // how much later than its own times the chart is on the music
 int game_still(const OtpvGame* g);   // that, or nothing that is shown moves
 void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.

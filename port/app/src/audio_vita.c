@@ -17,41 +17,22 @@
 #include <vorbis/vorbisfile.h>
 
 #include "log_vita.h"
+#include "mixer.h"
 #include "mp3_file.h"
 #include "settings.h"
+#include "song_measure.h"
 #include "threads_vita.h"
 #include "work.h"
 
-#define AUDIO_SR 48000
+#define AUDIO_SR MIX_RATE
 // A sound begins with the next buffer, and that is heard once the one before has been: one and a half of them after it
 // was asked for on average, 8 ms.
-#define AUDIO_BUFSAMPLES 256
-#define MAX_VOICES 12
+#define AUDIO_BUFSAMPLES MIX_FRAMES
 #define SFX_QUEUE 32
-#define MENU_MUSIC_GAIN 0.8f  // the AudioSource volume saved in the menu scenes
 
-typedef struct {
-  int16_t* data;
-  int len;
-  int voice;  // one voice speaks at a time: a new one cuts the last short
-  int loop;
-  int group;  // VOLUME_*
-} SfxSample;
-
-typedef struct {
-  int active;
-  const int16_t* data;
-  int len;
-  int pos;
-  float gain;
-  int kind;
-} Voice;
-
-static SfxSample g_sfx[SFX_KINDS];
-static volatile float g_volume[VOLUMES] = {1, 1, 1, 1, 1, 1};  // of each group, the whole's in it
-static Voice g_voices[MAX_VOICES];
+static Mixer g_mix;  // its voices are the sound thread's alone
 static volatile int g_sfx_queue[SFX_QUEUE];  // a kind to play, or ~kind to stop it
-static volatile uint32_t g_sfx_asked[SFX_KINDS], g_sfx_done[SFX_KINDS];
+static volatile uint32_t g_sfx_asked[SFX_KINDS];
 static volatile uint32_t g_hit_at_us;  // when the last of them was
 static struct { int count, us, most_us; } g_heard;
 static volatile uint32_t g_hits_now[2];  // of SFX_DON and SFX_KA, asked for beside the queue, which is the game's thread's
@@ -72,6 +53,7 @@ static double g_song_rate = 1.0;           // its pace: practice's speed
 static volatile uint64_t g_song_silence;   // samples before the music
 static volatile uint32_t g_song_turn_of = 0;  // counts the places it was put on: a buffer made for the last is not counted
 static volatile float g_song_fade = 1.0f;
+static volatile float g_song_level = 1.0f, g_preview_level = 1.0f;  // what their loudness has them played at
 static int g_has_bgm = 0;
 
 static SceUID g_thread = -1;
@@ -153,7 +135,7 @@ static void synth_hits(void) {
       if (s > 1.0) s = 1.0; if (s < -1.0) s = -1.0;
       d[i] = (int16_t)(s * 26000.0);
     }
-    g_sfx[SFX_DON].data = d; g_sfx[SFX_DON].len = len;
+    g_mix.sounds[SFX_DON].data = d; g_mix.sounds[SFX_DON].len = len;
   }
   // Big Don: deeper & fuller
   {
@@ -170,7 +152,7 @@ static void synth_hits(void) {
       if (s > 1.0) s = 1.0; if (s < -1.0) s = -1.0;
       d[i] = (int16_t)(s * 29000.0);
     }
-    g_sfx[SFX_BIG_DON].data = d; g_sfx[SFX_BIG_DON].len = len;
+    g_mix.sounds[SFX_BIG_DON].data = d; g_mix.sounds[SFX_BIG_DON].len = len;
   }
   // Ka: wooden rim clack (high woody partials + tight snap)
   {
@@ -187,7 +169,7 @@ static void synth_hits(void) {
       if (s > 1.0) s = 1.0; if (s < -1.0) s = -1.0;
       d[i] = (int16_t)(s * 23000.0);
     }
-    g_sfx[SFX_KA].data = d; g_sfx[SFX_KA].len = len;
+    g_mix.sounds[SFX_KA].data = d; g_mix.sounds[SFX_KA].len = len;
   }
   // Big Ka
   {
@@ -204,7 +186,7 @@ static void synth_hits(void) {
       if (s > 1.0) s = 1.0; if (s < -1.0) s = -1.0;
       d[i] = (int16_t)(s * 26000.0);
     }
-    g_sfx[SFX_BIG_KA].data = d; g_sfx[SFX_BIG_KA].len = len;
+    g_mix.sounds[SFX_BIG_KA].data = d; g_mix.sounds[SFX_BIG_KA].len = len;
   }
   // Balloon pop
   {
@@ -217,7 +199,7 @@ static void synth_hits(void) {
       if (s > 1.0) s = 1.0; if (s < -1.0) s = -1.0;
       d[i] = (int16_t)(s * 25000.0);
     }
-    g_sfx[SFX_BALLOON].data = d; g_sfx[SFX_BALLOON].len = len;
+    g_mix.sounds[SFX_BALLOON].data = d; g_mix.sounds[SFX_BALLOON].len = len;
   }
   // Menu move (short wooden pip)
   {
@@ -228,7 +210,7 @@ static void synth_hits(void) {
       double s = sin(2.0 * 3.14159265 * 980.0 * t) * exp(-t * 75.0) * 0.65;
       d[i] = (int16_t)(s * 18000.0);
     }
-    g_sfx[SFX_MENU_MOVE].data = d; g_sfx[SFX_MENU_MOVE].len = len;
+    g_mix.sounds[SFX_MENU_MOVE].data = d; g_mix.sounds[SFX_MENU_MOVE].len = len;
   }
   // Menu confirm (bright two-tone chime)
   {
@@ -240,7 +222,7 @@ static void synth_hits(void) {
       double s = sin(2.0 * 3.14159265 * freq * t) * exp(-t * 14.0) * 0.7;
       d[i] = (int16_t)(s * 19000.0);
     }
-    g_sfx[SFX_MENU_OK].data = d; g_sfx[SFX_MENU_OK].len = len;
+    g_mix.sounds[SFX_MENU_OK].data = d; g_mix.sounds[SFX_MENU_OK].len = len;
   }
 }
 
@@ -254,7 +236,7 @@ static void synth_ticks(void) {
       double s = sin(2.0 * 3.14159265 * 880.0 * t) * exp(-t * 110.0) * 0.4;
       d[i] = (int16_t)(s * 12000.0);
     }
-    g_sfx[SFX_TICK].data = d; g_sfx[SFX_TICK].len = len;
+    g_mix.sounds[SFX_TICK].data = d; g_mix.sounds[SFX_TICK].len = len;
   }
   // Metronome tick (downbeat)
   {
@@ -265,15 +247,15 @@ static void synth_ticks(void) {
       double s = sin(2.0 * 3.14159265 * 1320.0 * t) * exp(-t * 95.0) * 0.55;
       d[i] = (int16_t)(s * 14000.0);
     }
-    g_sfx[SFX_TICK_BAR].data = d; g_sfx[SFX_TICK_BAR].len = len;
+    g_mix.sounds[SFX_TICK_BAR].data = d; g_mix.sounds[SFX_TICK_BAR].len = len;
   }
 }
 
 static void free_all_sfx(void) {
   for (int i = 0; i < SFX_KINDS; ++i) {
-    free(g_sfx[i].data);
-    g_sfx[i].data = NULL;
-    g_sfx[i].len = 0;
+    free(g_mix.sounds[i].data);
+    g_mix.sounds[i].data = NULL;
+    g_mix.sounds[i].len = 0;
   }
 }
 
@@ -502,15 +484,6 @@ static int ring_take(Ring* r, int16_t (*out)[2], int n) {
   return k;
 }
 
-// Adds `n` frames from the buffer's `first` on, their volume running from `from` to `to` over the whole buffer.
-static void mix(const int16_t (*in)[2], int n, int first, int32_t* left, int32_t* right, float from, float to) {
-  for (int i = 0; i < n; ++i) {
-    const float gain = 0.72f * (from + (to - from) * (float)(first + i) / AUDIO_BUFSAMPLES);
-    left[first + i] += (int32_t)(in[i][0] * gain);
-    right[first + i] += (int32_t)(in[i][1] * gain);
-  }
-}
-
 // SongPreview.Loop: the preview's volume now; it starts again where its end is reached.
 static float preview_volume(Stream* s, double start) {
   if (g_preview_restart >= 0 && g_preview_restart < AUDIO_SR) {
@@ -661,28 +634,32 @@ static int decode_thread(SceSize args, void* argp) {
 static void mix_menu_music(int32_t* left, int32_t* right) {
   int16_t in[AUDIO_BUFSAMPLES][2];
   int n = 0;
-  static float track = 1, bgm = 1;  // the volumes the last buffer ended with
-  float from = MENU_MUSIC_GAIN, to = MENU_MUSIC_GAIN;
+  static float track = 1, bgm = 1, level = 1;  // the volumes the last buffer ended with
+  static uint32_t heard;                       // the preview it was of
+  float from = 1, to = 1;
   ring_lock();
   if (g_menu[MENU_PREVIEW].stream && g_menu[MENU_PREVIEW].have == g_menu[MENU_PREVIEW].generation &&
       g_menu[MENU_PREVIEW].ring.wrote >= 8 * PIECE) {
     n = ring_take(&g_menu[MENU_PREVIEW].ring, in, AUDIO_BUFSAMPLES);
-    from *= track;
-    to *= track = g_volume[VOLUME_TRACK];
+    if (heard != g_menu[MENU_PREVIEW].have) level = g_preview_level;
+    heard = g_menu[MENU_PREVIEW].have;
+    from = track * level;
+    level = mixer_glide(level, g_preview_level);
+    to = (track = g_mix.volume[VOLUME_TRACK]) * level;
   } else if (g_menu[MENU_MUSIC].stream && g_menu[MENU_MUSIC].have == g_menu[MENU_MUSIC].generation &&
              g_menu[MENU_MUSIC].ring.wrote >= 8 * PIECE) {
     from = g_music_gain;
-    to = g_music_gain = MENU_MUSIC_GAIN * g_music_volume;
+    to = g_music_gain = g_music_volume;
     n = ring_take(&g_menu[MENU_MUSIC].ring, in, AUDIO_BUFSAMPLES);
     from *= bgm;
-    to *= bgm = g_volume[VOLUME_BGM];
+    to *= bgm = g_mix.volume[VOLUME_BGM];
   } else {
     ring_unlock();
     return;
   }
   ring_unlock();
   if (n < AUDIO_BUFSAMPLES) ++g_starved;
-  mix((const int16_t (*)[2])in, n, 0, left, right, from, to);
+  mixer_music((const int16_t (*)[2])in, n, 0, left, right, from, to);
 }
 
 // Closes and opens the menus' streams.
@@ -726,7 +703,7 @@ static int open_thread(SceSize args, void* argp) {
           g_preview_gain = 1.0f;
           g_preview_restart = -1;
         } else {
-          g_music_gain = MENU_MUSIC_GAIN * g_music_volume;
+          g_music_gain = g_music_volume;
         }
       }
       ring_unlock();
@@ -789,43 +766,8 @@ void audio_preview_play(const char* ogg_path, double start_sec) {
   menu_stream_play(MENU_PREVIEW, ogg_path, start_sec);
 }
 
-static void end_voice(Voice* v) {
-  if (!v->active) return;
-  v->active = 0;
-  ++g_sfx_done[v->kind];
-}
-
-static void stop_kind(int kind) {
-  for (int i = 0; i < MAX_VOICES; ++i)
-    if (g_voices[i].kind == kind) end_voice(&g_voices[i]);
-}
-
-static void spawn_voice(int kind) {
-  if (!g_sfx[kind].data) {
-    ++g_sfx_done[kind];
-    return;
-  }
-  if (g_sfx[kind].voice)
-    for (int i = 0; i < MAX_VOICES; ++i)
-      if (g_voices[i].active && g_sfx[g_voices[i].kind].voice) end_voice(&g_voices[i]);
-  int slot = -1;
-  int furthest = -1;
-  for (int i = 0; i < MAX_VOICES; ++i) {
-    if (!g_voices[i].active) { slot = i; break; }
-    if (g_voices[i].pos > furthest) { furthest = g_voices[i].pos; slot = i; }
-  }
-  if (slot < 0) slot = 0;
-  end_voice(&g_voices[slot]);
-  g_voices[slot].kind = kind;
-  g_voices[slot].active = 1;
-  g_voices[slot].data = g_sfx[kind].data;
-  g_voices[slot].len = g_sfx[kind].len;
-  g_voices[slot].pos = 0;
-  g_voices[slot].gain = (kind == SFX_TICK || kind == SFX_TICK_BAR) ? 0.65f : 0.90f;
-}
-
 // The drum's sounds of another set: read by a thread of its own, put in place by the one that plays them.
-static SfxSample g_new_hits[2];
+static MixSound g_new_hits[2];
 static volatile int g_hits_wanted = 0, g_hits_read = 0, g_hits_there = 0, g_hits_swap = 0;  // sets; and whether to swap
 static uint32_t g_hits_missed = 0;  // SFX_DON, SFX_KA: asked for while they were not there, bits
 static SceUID g_hits_thread = -1, g_hits_sema = -1;
@@ -834,11 +776,7 @@ static void swap_hits(void) {
   if (!g_hits_swap) return;
   for (int i = 0; i < 2; ++i) {
     if (!g_new_hits[i].data) continue;
-    stop_kind(SFX_DON + i);
-    int16_t* const old = g_sfx[SFX_DON + i].data;
-    g_sfx[SFX_DON + i].data = g_new_hits[i].data;
-    g_sfx[SFX_DON + i].len = g_new_hits[i].len;
-    g_new_hits[i].data = old;  // the other thread's to free
+    g_new_hits[i].data = mixer_swap(&g_mix, SFX_DON + i, g_new_hits[i].data, g_new_hits[i].len);  // the other thread's to free
   }
   g_hits_there = g_hits_read;
   __sync_synchronize();
@@ -852,6 +790,7 @@ static int audio_thread(SceSize args, void* argp) {
   static int16_t outs[4][AUDIO_BUFSAMPLES * 2] __attribute__((aligned(64)));
   uint64_t before = 0;
   uint32_t hits[2] = {0, 0};
+  float level = 1;  // the song's
   for (unsigned turn = 0; g_running; ++turn) {
     int16_t* out = outs[turn % 4];
     swap_hits();
@@ -859,15 +798,15 @@ static int audio_thread(SceSize args, void* argp) {
     while (g_sfx_tail != g_sfx_head) {
       int k = g_sfx_queue[g_sfx_tail % SFX_QUEUE];
       g_sfx_tail++;
-      if (k < 0) stop_kind(~k);
-      else spawn_voice(k);
+      if (k < 0) mixer_stop(&g_mix, ~k);
+      else mixer_play(&g_mix, k);
     }
 
     int hit = 0;
     for (int i = 0; i < 2; ++i)
       while (hits[i] != g_hits_now[i]) {
         ++hits[i];
-        spawn_voice(SFX_DON + i);
+        mixer_play(&g_mix, SFX_DON + i);
         hit = 1;
       }
     const uint32_t hit_at_us = g_hit_at_us;
@@ -896,37 +835,17 @@ static int audio_thread(SceSize args, void* argp) {
           ++g_starved;
         }
       }
+      // Its loudness may be known only now: before the first of the music at once, and then over a while.
+      if (g_song_samples <= g_song_silence) level = g_song_level;
       ring_unlock();
-      const float volume = g_song_fade * g_volume[VOLUME_TRACK];
-      mix((const int16_t (*)[2])in, n, first, mixL, mixR, volume, volume);
+      const float volume = g_song_fade * g_mix.volume[VOLUME_TRACK], before_it = level;
+      level = mixer_glide(level, g_song_level);
+      mixer_music((const int16_t (*)[2])in, n, first, mixL, mixR, volume * before_it, volume * level);
     }
     mix_menu_music(mixL, mixR);
 
-    // Active SFX voices
-    for (int v = 0; v < MAX_VOICES; ++v) {
-      if (!g_voices[v].active) continue;
-      const float gain = g_voices[v].gain * g_volume[g_sfx[g_voices[v].kind].group];
-      for (int i = 0; i < AUDIO_BUFSAMPLES; ++i) {
-        if (g_voices[v].pos >= g_voices[v].len) {
-          if (!g_sfx[g_voices[v].kind].loop) {
-            end_voice(&g_voices[v]);
-            break;
-          }
-          g_voices[v].pos = 0;
-        }
-        int32_t s = (int32_t)((float)g_voices[v].data[g_voices[v].pos++] * gain);
-        mixL[i] += s;
-        mixR[i] += s;
-      }
-    }
-
-    for (int i = 0; i < AUDIO_BUFSAMPLES; ++i) {
-      int32_t l = mixL[i], r = mixR[i];
-      if (l > 32767) l = 32767; if (l < -32768) l = -32768;
-      if (r > 32767) r = 32767; if (r < -32768) r = -32768;
-      out[i * 2 + 0] = (int16_t)l;
-      out[i * 2 + 1] = (int16_t)r;
-    }
+    mixer_sounds(&g_mix, mixL, mixR);
+    mixer_out(&g_mix, mixL, mixR, out);
 
     if (g_port >= 0) {
       sceAudioOutOutput(g_port, out);
@@ -959,8 +878,8 @@ static int audio_thread(SceSize args, void* argp) {
 }
 
 int audio_init(void) {
+  mixer_init(&g_mix);
   synth_ticks();
-  memset(g_voices, 0, sizeof g_voices);
   g_mtx = sceKernelCreateMutex("otpv_audio_mtx", 0, 0, NULL);
   g_ring_mtx = sceKernelCreateMutex("otpv_ring_mtx", 0, 0, NULL);
   g_port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, AUDIO_BUFSAMPLES, AUDIO_SR,
@@ -970,7 +889,7 @@ int audio_init(void) {
   SceAudiodecInitParam mp3;
   memset(&mp3, 0, sizeof mp3);
   mp3.mp3.size = sizeof mp3.mp3;
-  mp3.mp3.totalStreams = 4;  // the song, the preview, and the next of each before the last is closed
+  mp3.mp3.totalStreams = 5;  // the song, the preview, the next of each before the last is closed, and the one measured
   const int error = sceAudiodecInitLibrary(SCE_AUDIODEC_TYPE_MP3, &mp3);
   if (error < 0) sceClibPrintf("OTPV no MP3 decoding: %08x\n", error);
   g_running = 1;
@@ -1055,7 +974,7 @@ void audio_stop_sfx(OtSfxKind kind) { enqueue(~(int)kind); }
 
 void audio_set_volumes(const int* percent) {
   for (int i = 0; i < VOLUMES; ++i)
-    g_volume[i] = (float)percent[VOLUME_MASTER] * (i == VOLUME_MASTER ? 1.0f : (float)percent[i] / 100.0f) / 100.0f;
+    g_mix.volume[i] = (float)percent[VOLUME_MASTER] * (i == VOLUME_MASTER ? 1.0f : (float)percent[i] / 100.0f) / 100.0f;
 }
 
 void audio_use_hit_sounds(int set) {
@@ -1071,7 +990,7 @@ void audio_use_hit_sounds(int set) {
   }
 }
 
-int audio_sfx_playing(OtSfxKind kind) { return g_sfx_asked[kind] != g_sfx_done[kind]; }
+int audio_sfx_playing(OtSfxKind kind) { return g_sfx_asked[kind] != g_mix.done[kind]; }
 
 static void set_song(Stream* s) {
   const int was = work_on(WORK_WAIT);
@@ -1190,9 +1109,38 @@ int audio_song_over(void) {
   return !g_song || audio_song_time_ms() >= g_song_offset_ms + 1000.0 * g_song_length;
 }
 
-void audio_stats(int* starved, int* late) {
+void audio_stats(int* starved, int* late, int* clipped) {
   *starved = g_starved;
   *late = g_late;
+  *clipped = (int)g_mix.clipped;
+}
+
+void audio_set_levels(float song, float preview) {
+  g_song_level = song;
+  g_preview_level = preview;
+}
+
+// ---------------------------------------------------------------- a file to be measured (song_measure.h)
+static void* measure_open(const char* path, int* rate, int* channels) {
+  Stream* s = stream_open(path);
+  if (s) *rate = s->rate, *channels = s->channels;
+  return s;
+}
+static int measure_read(void* stream, const int16_t** samples) {
+  Stream* s = (Stream*)stream;
+  if (!stream_fill(s)) return 0;
+  *samples = s->buf + s->pos * s->channels;
+  return s->frames - s->pos;
+}
+static void measure_close(void* stream) { stream_close((Stream*)stream); }
+static uint64_t measure_spent_us(void) {
+  SceKernelThreadInfo me = {0};
+  me.size = sizeof me;
+  return sceKernelGetThreadInfo(sceKernelGetThreadId(), &me) < 0 ? 0 : me.runClocks;
+}
+const MeasureSource* audio_measure_source(void) {
+  static const MeasureSource SOURCE = {measure_open, measure_read, measure_close, measure_spent_us, log_line};
+  return &SOURCE;
 }
 
 int audio_song_has_bgm(void) {
@@ -1344,14 +1292,14 @@ static void load_skin_sounds(int from, int to) {
     snprintf(path, sizeof path, "%s/%s", g_sounds_dir, SKIN_SOUNDS[i].file);
     int len = 0;
     int16_t* d = NULL;
-    const SfxSample* last = i > from && !strcmp(SKIN_SOUNDS[i].file, SKIN_SOUNDS[i - 1].file) ? &g_sfx[SKIN_SOUNDS[i - 1].kind] : NULL;
+    const MixSound* last = i > from && !strcmp(SKIN_SOUNDS[i].file, SKIN_SOUNDS[i - 1].file) ? &g_mix.sounds[SKIN_SOUNDS[i - 1].kind] : NULL;
     if (last && last->data && (d = (int16_t*)malloc((size_t)last->len * sizeof *d))) memcpy(d, last->data, (size_t)(len = last->len) * sizeof *d);
     else d = decode_ogg_mono(path, &len);
     if (!d || len <= 0) {
       free(d);
       continue;
     }
-    SfxSample* sample = &g_sfx[SKIN_SOUNDS[i].kind];
+    MixSound* sample = &g_mix.sounds[SKIN_SOUNDS[i].kind];
     int16_t* old = sample->data;  // only the start's sounds replace one, and nothing plays yet
     sample->len = len;
     sample->voice = (SKIN_SOUNDS[i].flags & IS_VOICE) != 0;
@@ -1365,7 +1313,7 @@ static void load_skin_sounds(int from, int to) {
 static int hits_thread(SceSize args, void* argp) {
   (void)args; (void)argp;
   load_skin_sounds(SOUNDS_AT_ONCE, SOUNDS_AT_START);
-  if (!g_sfx[SFX_DON].data || !g_sfx[SFX_KA].data || !g_sfx[SFX_BALLOON].data) synth_hits();
+  if (!g_mix.sounds[SFX_DON].data || !g_mix.sounds[SFX_KA].data || !g_mix.sounds[SFX_BALLOON].data) synth_hits();
   while (sceKernelWaitSema(g_hits_sema, 1, NULL) >= 0 && g_running) {
     while (g_running && g_hits_wanted != g_hits_there) {
       static const char* const FILES[2] = {"don.ogg", "ka.ogg"};
@@ -1399,11 +1347,11 @@ void audio_load_skin_sounds(const char* sounds_dir) {
   snprintf(g_sounds_dir, sizeof g_sounds_dir, "%s", sounds_dir);
   for (int i = 0; i < SKIN_SOUND_COUNT; ++i) {
     const int kind = SKIN_SOUNDS[i].kind;
-    g_sfx[kind].group = kind <= SFX_BIG_KA || kind == SFX_ADLIB ? VOLUME_DRUM
+    g_mix.sounds[kind].group = kind <= SFX_BIG_KA || kind == SFX_ADLIB ? VOLUME_DRUM
                         : SKIN_SOUNDS[i].flags & IS_VOICE || (kind >= SFX_COMBO_50 && kind <= SFX_ENDING_DONDERFUL) ? VOLUME_VOICE
                                                                                                                       : VOLUME_EFFECTS;
   }
-  g_sfx[SFX_TICK].group = g_sfx[SFX_TICK_BAR].group = VOLUME_EFFECTS;
+  g_mix.sounds[SFX_TICK].group = g_mix.sounds[SFX_TICK_BAR].group = VOLUME_EFFECTS;
   load_skin_sounds(0, SOUNDS_AT_ONCE);
   g_load_thread = sceKernelCreateThread("otpv_sounds", load_thread, PRIORITY_COVERS + 5, 0x20000, 0, CORE_HELPERS, NULL);
   if (g_load_thread >= 0) sceKernelStartThread(g_load_thread, 0, NULL);

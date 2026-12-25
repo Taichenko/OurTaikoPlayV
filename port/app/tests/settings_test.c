@@ -38,10 +38,13 @@ static void kept(void) {
   settings_load(&a, path);
   want("a file from before keeps its three", a.audio_offset_ms == -12 && a.judge_offset_ms == 7 && !a.lyrics, 1);
   want("what it lacks is as usual", a.volume[VOLUME_MASTER] == 100 && a.neiro == 0 && a.judge_ms[2] == 108, 1);
+  want("songs are evened out, charts are not moved", a.balance_loudness == 1 && a.auto_offset == 0, 1);
   want("what is out of range is not", a.speed, 40);
   want("a button does one thing", a.keys[KEY_PAUSE], 0);
   a.neiro = NEIRO_MUTE;
   a.hidden_pages = 5;
+  a.balance_loudness = 0;
+  a.auto_offset = 1;
   settings_set_judge(&a, 0, 90);
   want("saved", settings_save(&a, path), 1);
   settings_load(&b, path);
@@ -158,18 +161,18 @@ static void navigate(void) {
     settings_overlay_input(&o, &s, 0, 0, 0);
     want("a held key goes on by itself", steps >= 8 && steps <= 14 && s.audio_offset_ms == steps + 1, 1);
   }
-  const int rows = o.row_count;
+  const int rows = o.row_count, moved = s.audio_offset_ms;
+  key(OTPV_BTN_DOWN);
+  want("under it the automatic one", (key(OTPV_BTN_CIRCLE) & SETTINGS_CHANGED) && s.auto_offset && s.audio_offset_ms == moved, 1);
   key(OTPV_BTN_DOWN);
   key(OTPV_BTN_DOWN);
   key(OTPV_BTN_CIRCLE);
   want("the custom windows bring their rows", o.row_count == rows + 3 && s.judge_custom, 1);
-  want("the focus stays on its row", o.row, 2);
+  want("the focus stays on its row", o.row, 3);
   key(OTPV_BTN_LEFT);
   want("left turns it off", !s.judge_custom && o.row_count == rows, 1);
   want("off already", key(OTPV_BTN_LEFT), 0);
-  key(OTPV_BTN_UP);
-  key(OTPV_BTN_UP);
-  key(OTPV_BTN_UP);
+  for (int i = 0; i < 4; ++i) key(OTPV_BTN_UP);
   want("past the first row is the rail", o.zone, ZONE_RAIL);
 
   go(PAGE_SOUND);
@@ -178,6 +181,8 @@ static void navigate(void) {
   key(OTPV_BTN_DOWN);
   key(OTPV_BTN_DOWN);
   want("the voice's too", key(OTPV_BTN_RIGHT) == (SETTINGS_CHANGED | SETTINGS_SPEECH) && s.volume[VOLUME_VOICE] == 105, 1);
+  key(OTPV_BTN_DOWN);
+  want("and the last evens songs out", (key(OTPV_BTN_CIRCLE) & SETTINGS_CHANGED) && !s.balance_loudness && o.row == o.row_count - 1, 1);
 
   go(PAGE_PERSONAL);
   key(OTPV_BTN_CIRCLE);

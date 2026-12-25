@@ -13,6 +13,7 @@
 #include "game_parts.h"
 #include "online.h"
 #include "skin.h"
+#include "song_measure.h"
 
 #define FRAME_MS (1000.0 / 60.0)
 #define CLOSE_MS 300.0
@@ -49,6 +50,7 @@ void dan_begin(OtpvGame* g, int over_play) {
   d->load_over_play = over_play;
   d->load_song = d->load_files = d->load_closed = 0;
   d->load_failed_at = -1;
+  g->measure_wait = 0;
   d->load_status[0] = 0;
   d->load_picture = 0;
   d->open_sec = -1;
@@ -211,10 +213,23 @@ void dan_update_loading(OtpvGame* g, float dt_sec, uint32_t pressed) {
     if (!fetch_song(d, i, pressed)) return;
     d->has_chart[i] = songlib_load_chart(&d->course->songs[i].song, d->course->songs[i].slot, &d->charts[i]);
     if (!d->has_chart[i]) fail(d, tr("无法加载谱面"));
-    ++d->load_song;
+    if (++d->load_song == d->course->song_count) {
+      MeasureAsk asks[DAN_SONGS];
+      for (int k = 0; k < d->load_song; ++k) {
+        const OtpvSongEntry* s = &d->course->songs[k].song;
+        asks[k] = (MeasureAsk){.path = s->ogg_path, .song = g->settings.auto_offset ? s : NULL};
+      }
+      song_measure_ask(asks, d->load_song);
+    }
     return;
   }
   if (loading || d->load_ms < CLOSE_MS + LEAST_MS) return;
+  for (int i = 0; i < d->course->song_count; ++i)
+    if (wait_for_measure(g, d->course->songs[i].song.ogg_path, pressed)) {
+      snprintf(d->load_status, sizeof d->load_status, "%s", tr("正在加载音频…"));
+      return;
+    }
+  d->load_status[0] = 0;
   start_play(g);
 }
 

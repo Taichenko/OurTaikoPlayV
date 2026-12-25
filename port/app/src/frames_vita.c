@@ -98,12 +98,15 @@ typedef struct {
   int ran_us;                  // the thread's own, of the frame's time
   unsigned preempted, began;   // times; and the refresh in which it was begun
   uint64_t done, told_us;
+  uint64_t touched_us;         // when the stroke it shows was seen, 0 without one
 } Frame;
 static Frame g_frames[KEPT];
 static unsigned g_handed, g_counted, g_began;
 static uint64_t g_told_us, g_last;
 static Pace g_pace;
 static int g_gpu_us;           // what it usually takes
+static uint64_t g_touched_us;  // the frame at hand's
+static struct { int count, us, most_us; } g_touches;
 
 static struct {
   int frames, late, late_unseen;
@@ -212,6 +215,13 @@ static void count(unsigned n, int shown) {
   g_here.cpu_us += (unsigned)cpu;
   g_here.gpu_us += (unsigned)gpu;
   int repeats = 0;
+  if (shown && f->touched_us) {
+    const PaceDisplay d = display_read();
+    const int us = (int)((double)(int64_t)(d.blank_us - f->touched_us) + (int)(g_shown[n % KEPT].at - d.blank) * PACE_REFRESH_US);
+    ++g_touches.count;
+    g_touches.us += us;
+    if (us > g_touches.most_us) g_touches.most_us = us;
+  }
   if (shown && n > 1) {
     const int came = (int)(g_shown[n % KEPT].at - g_shown[(n - 1) % KEPT].at), way = (int)(g_shown[n % KEPT].at - f->began);
     repeats = came > 1 ? came - 1 : 0;
@@ -245,6 +255,15 @@ static void count(unsigned n, int shown) {
   tell("so far,");
 }
 
+void frames_touched(uint64_t seen_us) { g_touched_us = seen_us; }
+
+void frames_touches_shown(int* count, int* us, int* most_us) {
+  *count = g_touches.count;
+  *us = g_touches.us;
+  *most_us = g_touches.most_us;
+  memset(&g_touches, 0, sizeof g_touches);
+}
+
 uint64_t frames_begin(uint64_t now_us) {
   g_began = (unsigned)sceDisplayGetVcount();
   const PaceDisplay d = display_read();
@@ -260,7 +279,8 @@ void frames_done(int screen, int unseen, const int us[FRAME_PARTS]) {
   Frame* f = &g_frames[++g_handed % KEPT];
   *f = (Frame){.screen = screen, .unseen = unseen, .whole = g_last ? (int)(now - g_last) : 0, .fence_us = gfx_vita_fence_us(),
                .ran_us = (int)(me.runClocks - was.runClocks), .preempted = me.threadPreemptCount - was.threadPreemptCount,
-               .began = g_began, .done = now, .told_us = g_told_us};
+               .began = g_began, .done = now, .told_us = g_told_us, .touched_us = g_touched_us};
+  g_touched_us = 0;
   memcpy(f->us, us, sizeof f->us);
   was = me;
   g_last = now;

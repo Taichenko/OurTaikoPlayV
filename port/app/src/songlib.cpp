@@ -792,15 +792,36 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
   return lib.count;
 }
 
+static std::string chart_text(const OtpvSongEntry* entry) {
+  if (entry->builtin_idx >= 0 && entry->builtin_idx < NUM_BUILTINS) return BUILTINS[entry->builtin_idx];
+  return entry->tja_path[0] ? read_text(entry->tja_path) : std::string();
+}
+
+// TjaNoteTimes.OfSong
+int songlib_note_times(const OtpvSongEntry* entry, double** out) {
+  *out = nullptr;
+  const std::string text = chart_text(entry);
+  if (text.empty()) return 0;
+  const ot::tja::ParseResult r = ot::tja::parse(text);
+  if (!r.ok) return 0;
+  const double offset_sec = entry->server ? entry->offset_sec : r.song.offset_sec;
+  std::vector<double> times;
+  const auto add = [&](const ot::tja::CourseChart& c) {
+    for (const ot::tja::Note& n : c.notes)
+      if (n.kind != ot::tja::NoteKind::Mine && n.kind != ot::tja::NoteKind::LongEnd && n.kind != ot::tja::NoteKind::None)
+        times.push_back(n.time_ms / 1000.0 - offset_sec);
+  };
+  for (const auto& c : r.song.courses) if (!c.side) add(c);
+  if (times.empty() && !r.song.courses.empty()) add(r.song.courses[0]);
+  int count = 0;
+  copy_all(times, out, &count, [](double t, double& d) { d = t; });
+  return count;
+}
+
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out) {
   const struct Work { int was = work_on(WORK_CHART); ~Work() { work_on(was); } } work;
   if (!entry || !out || course_slot < 0 || course_slot >= entry->num_courses) return 0;
-  std::string text;
-  if (entry->builtin_idx >= 0 && entry->builtin_idx < NUM_BUILTINS) {
-    text = BUILTINS[entry->builtin_idx];
-  } else if (entry->tja_path[0]) {
-    text = read_text(entry->tja_path);
-  }
+  const std::string text = chart_text(entry);
   if (text.empty()) return 0;
 
   ot::tja::ParseResult r = ot::tja::parse(text);
