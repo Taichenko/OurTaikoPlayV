@@ -332,7 +332,7 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
   for (const auto* c : sorted) {
     if (nc >= OTPV_MAX_COURSES) break;
     OtpvCourseInfo& ci = e->courses[nc++];
-    const std::string key = records + "|" + ot::tja::course_name(c->course);
+    const std::string key = records + "|" + ot::tja::course_name(c->records);
     songlib_set_course(&ci, (int)c->course, c->level, key.c_str());
     ci.total_hittable = c->don + c->ka + c->big_don + c->big_ka + c->kadon;
     ci.has_branch = c->has_branch ? 1 : 0;

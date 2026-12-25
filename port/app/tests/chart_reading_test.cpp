@@ -74,6 +74,19 @@ static void comments() {
        "1011,\n#BRANCHSTART p,-5,72.5\n#E\n3011,\n#M\n1111,\n#BRANCHEND\n1,");
 }
 
+static void courses() {
+  const auto as = [](const char* written, const char* plain) {
+    same(written, song("1,", std::string("BPM:120\nCOURSE:") + written + "\nLEVEL:8\n"), song("1,", std::string("BPM:120\nCOURSE:") + plain + "\nLEVEL:8\n"));
+  };
+  as("Ura", "Edit");
+  as("ura", "Edit");
+  as("Edit_x", "Edit");
+  as("Easy_2_3", "Easy");
+  as("4", "Edit");
+  as("1_x", "Normal");
+  as("Oni_2", "Oni");
+}
+
 static std::string crs(std::string text, const char* with) {
   for (std::size_t at = 0; (at = text.find('\n', at)) != std::string::npos; at += strlen(with)) text.replace(at, 1, with);
   return text;
@@ -130,6 +143,16 @@ static void names(const std::string& dir) {
   records("a title with a comment", f.key(3), "Own /* 1 */|Oni");
   records("a title", Found(dir, song("1,", "TITLE: Own //x\nCOURSE:Oni\n")).key(3), "Own|Oni");
   records("no title", Found(dir, song("1,", "COURSE:Oni\n")).key(3), "Untitled|Oni");
+  const auto both = [](const char* first, const char* second) {
+    return "TITLE:Own\nCOURSE:" + std::string(first) + "\n#START\n1,\n#END\nCOURSE:" + second + "\n#START\n2,\n#END\n";
+  };
+  // What once was Oni's keeps those records.
+  records("Ura alone", Found(dir, song("1,", "TITLE:Own\nCOURSE:Ura\n")).key(4), "Own|Oni");
+  records("Edit alone", Found(dir, song("1,", "TITLE:Own\nCOURSE:Edit\n")).key(4), "Own|Edit");
+  records("Oni before Ura", Found(dir, both("Oni", "Ura")).key(3), "Own|Oni");
+  records("Ura after Oni", Found(dir, both("Oni", "Ura")).key(4), "Own|Edit");
+  records("Ura before Oni", Found(dir, both("Ura", "Oni")).key(4), "Own|Oni");
+  records("Oni after Ura", Found(dir, both("Ura", "Oni")).key(3), "Own|Edit");
   records("a title with a wide space", Found(dir, song("1,", "TITLE:Own\u3000\nCOURSE:Oni\n")).key(3), "Own\u3000|Oni");
   records("a file of lone CRs", Found(dir, crs(song("1,", "TITLE:Own\nCOURSE:Oni\n"), "\r")).key(3), "Own|Oni");
   const std::string longer(200, 'x');
@@ -150,6 +173,7 @@ static void damaged() {
 int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : ".";
   comments();
+  courses();
   blocks();
   names(dir + "/names");
   damaged();

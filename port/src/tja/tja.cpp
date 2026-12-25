@@ -194,8 +194,20 @@ NoteKind kind_of(char c) {
   }
 }
 
+// SongInfo.DifficultyOf: a name or a number, up to a _. One that is none is Oni here; upstream does not list the song.
 Course course_of(const std::string& v) {
-  const std::string u = upper(trim(v));
+  const std::string u = upper(v.substr(0, v.find('_')));
+  int number = 0;
+  if (whole_int(u, &number) && number >= 0 && number < 5) return (Course)number;
+  if (u == "EASY") return Course::Easy;
+  if (u == "NORMAL") return Course::Normal;
+  if (u == "HARD") return Course::Hard;
+  if (u == "EDIT" || u == "URA" || u == "URAO") return Course::Edit;
+  return Course::Oni;
+}
+
+// What COURSE was before it was read as upstream reads it, for CourseChart.records.
+Course course_of_records(const std::string& u) {
   if (u == "EASY" || u == "0") return Course::Easy;
   if (u == "NORMAL" || u == "1") return Course::Normal;
   if (u == "HARD" || u == "2") return Course::Hard;
@@ -396,7 +408,7 @@ struct Parser {
   std::vector<std::string>* warnings = nullptr;
 
   // Headers in force for the next #START.
-  Course course = Course::Oni;
+  Course course = Course::Oni, records = Course::Oni;
   double level = 0.0;
   int start_mode = 0;
   bool seen_course = false;
@@ -751,6 +763,7 @@ struct Parser {
     course_index = (int)song->courses.size() - 1;
     CourseChart* c = chart();
     c->course = course;
+    c->records = records;
     c->level = level;
     c->bpm = song->bpm > 0.0 ? song->bpm : 120.0;
     c->side = player == "P1" ? 1 : player == "P2" ? 2 : 0;
@@ -1019,6 +1032,7 @@ struct Parser {
     const std::string &key = l.key, &val = l.value;
     if (key == "COURSE") {
       course = course_of(val);
+      records = course_of_records(upper(val));
       if (exact) exact->course = val, exact->has_level = false;
       level = 0.0;
       start_mode = 0;
@@ -1101,10 +1115,28 @@ struct Parser {
     pending.push_back(l.text);  // applied where it stands when the measure is flushed
   }
 
+  // The records of a block stay where they have been. The one that once stood for a course keeps that name; where the
+  // name now is another's too, that one takes the name this one leaves.
+  void settle_records() {
+    CourseChart* once[5] = {};
+    for (CourseChart& c : song->courses) {
+      CourseChart*& had = once[(int)c.records];
+      if (!had || c.side < had->side) had = &c;
+    }
+    for (CourseChart& c : song->courses) c.records = c.course;
+    for (int old = 0; old < 5; ++old) {
+      if (!once[old] || (int)once[old]->course == old) continue;
+      for (CourseChart& c : song->courses)
+        if ((int)c.course == old) c.records = once[old]->course;
+      once[old]->records = (Course)old;
+    }
+  }
+
   // SeatBlocks.Reads("p1") for one player: a course's single block, else its 1P one. The first
   // block of a course and side counts.
   void finish() {
     if (exact) return;
+    settle_records();
     std::vector<CourseChart> kept;
     for (int side = 0; side < 3; ++side) {
       for (CourseChart& c : song->courses) {
