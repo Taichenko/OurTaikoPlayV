@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "game_parts.h"
+#include "ghost_select.h"
 #include "remote_drum.h"
 #include "replay.h"
 #include "second_seat.h"
@@ -152,6 +153,22 @@ void second_demo(OtpvGame* g, SecondDemo kind, int own_below, int course) {
     s.seat.ends = ends_remote;
   }
   play_with(g, &s.seat);
+}
+
+int battle_demo(OtpvGame* g) {
+  OtpvLoadedChart chart;
+  if (g->screen != OTPV_SCREEN_GHOST_SELECT || !g->song_count || !g->songs[0].num_courses) return 0;
+  const int slot = g->songs[0].num_courses - 1;
+  GhostMatch* const match = (GhostMatch*)calloc(1, sizeof *match);
+  if (!match || !songlib_load_chart(&g->songs[0], slot, &chart)) {
+    free(match);
+    return 0;
+  }
+  *match = (GhostMatch){.record = make_record(&chart), .song = g->songs[0], .course = chart.course_id, .side = -1, .nickname = "Ghost"};
+  songlib_free_chart(&chart);
+  if (ghost_battle_begin(g, match)) return 1;
+  ghost_match_free(match);
+  return 0;
 }
 
 #endif
