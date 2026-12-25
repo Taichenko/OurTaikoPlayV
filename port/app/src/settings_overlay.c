@@ -1478,8 +1478,8 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
   s_alpha = o->open ? eased : 1.0f - eased;
   if (s_alpha <= 0.0f) return;
   s_grown = o->open ? 0.975f + 0.025f * eased : 1.0f - 0.015f * eased;
-  gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, faded(OTPV_RGBA(7, 12, 24, 158)));
-  box(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 36, OTPV_RGBA(13, 20, 36, 240));
+  panel_shaded_box(faded(OTPV_RGBA(7, 12, 24, 158)), at_x(PANEL_X), at_y(PANEL_Y), PANEL_W * s_grown, PANEL_H * s_grown, 36 * s_grown,
+                   faded(OTPV_RGBA(13, 20, 36, 240)));
   text_moving(left > 0 ? 2 : 0);
   draw_header(o);
   draw_rail(o);

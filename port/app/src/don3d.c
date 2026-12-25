@@ -549,7 +549,7 @@ static int make_sets(void) {
 #endif
 
 // The sheets' pixels, from don3d_read to the textures.
-static struct { uint32_t* px; int w, h; } s_sheets[3][3];
+static struct { uint32_t* px; int w, h, opaque; } s_sheets[3][3];
 static void drop_sheets(void) {
   for (int i = 0; i < 9; ++i) free(s_sheets[i / 3][i % 3].px);
   memset(s_sheets, 0, sizeof s_sheets);
@@ -628,6 +628,9 @@ static int read_files(void) {
         fprintf(stderr, "don3d: missing texture %s\n", path);
         return 0;
       }
+      uint32_t all = 0xFFFFFFFFu;
+      for (int k = 0; k < s_sheets[t][i].w * s_sheets[t][i].h; ++k) all &= s_sheets[t][i].px[k];
+      s_sheets[t][i].opaque = all >> 24 == 255;
     }
   }
   printf("don3d: read %d joints, %d motions, %d prims, %d vertices (bin %u KB)\n", g_joints,
@@ -641,8 +644,10 @@ void don3d_read(void) {
 
 static int make_textures(void) {
   g_loaded = -1;
-  for (int i = 0; i < 9; ++i)
+  for (int i = 0; i < 9; ++i) {
     if (!(g_tex[i / 3][i % 3] = gfx_texture_create(s_sheets[i / 3][i % 3].px, s_sheets[i / 3][i % 3].w, s_sheets[i / 3][i % 3].h))) break;
+    if (s_sheets[i / 3][i % 3].opaque) gfx_texture_opaque(g_tex[i / 3][i % 3]);
+  }
   drop_sheets();
   if (!g_tex[2][2]) return 0;
   const int fh = gfx_texture_height(g_tex[0][2]);

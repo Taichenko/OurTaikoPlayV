@@ -45,6 +45,7 @@ float sel_text_width(float size, const char* s);
 
 // SettingsShapes: a box from its top left, and its outline (14/64 of the radius thick).
 void panel_box(float x, float y, float w, float h, float radius, uint32_t color);
+void panel_shaded_box(uint32_t shade, float x, float y, float w, float h, float radius, uint32_t color);  // gfx_shaded_box
 void panel_rim(float x, float y, float w, float h, float radius, uint32_t color);
 // An ellipse about (cx, cy), and its outline.
 void panel_dot(float cx, float cy, float w, float h, uint32_t color);

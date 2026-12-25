@@ -9,6 +9,10 @@
 
 #define CORNER_STEPS 10
 
+void panel_shaded_box(uint32_t shade, float x, float y, float w, float h, float radius, uint32_t color) {
+  gfx_shaded_box(shade, DSX(x), DSY(y), DSW(w), DSH(h), DSW(radius), color);
+}
+
 void panel_box(float x, float y, float w, float h, float radius, uint32_t color) {
   gfx_round_rect(DSX(x), DSY(y), DSW(w), DSH(h), DSW(radius), color);
 }
@@ -88,8 +92,8 @@ void panel_stroke(float x, float y, float length, float thick, float degrees, ui
 
 void panel_glass(float x, float y, float w, float h, float alpha) {
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, with_alpha(OTPV_RGBA(3, 5, 13, 87), alpha));
-  // Glass.shader: the blurred screen under nine tenths of the tint. The tint alone at that share goes over
-  // the picture, whose own share makes the two together as opaque as `alpha`.
+  // Glass.shader: the blurred screen under nine tenths of the tint, which the picture has already. Once it is there
+  // to the full, nothing of what is behind it has to be drawn.
   const GfxTexture* behind = gfx_glass();
   if (behind) {
     enum { POINTS = 4 * (CORNER_STEPS + 1) };
@@ -111,9 +115,10 @@ void panel_glass(float x, float y, float w, float h, float alpha) {
         uv[6 * i + j] = tri[j] * (j & 1 ? kv : ku);
       }
     }
-    gfx_texture_draw_tris(behind, xy, uv, 3 * POINTS, white_a(0.1f * alpha / (1.0f - 0.9f * alpha)));
+    gfx_texture_draw_tris(behind, xy, uv, 3 * POINTS, white_a(alpha));
+  } else {
+    panel_box(x, y, w, h, GLASS_CORNER, with_alpha(GFX_GLASS_TINT, alpha));
   }
-  panel_box(x, y, w, h, GLASS_CORNER, with_alpha(OTPV_RGBA(20, 26, 43, 230), alpha));
   panel_rim(x, y, w, h, GLASS_CORNER, with_alpha(GLASS_RIM, alpha));
 }
 
