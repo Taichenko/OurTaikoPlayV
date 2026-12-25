@@ -98,6 +98,10 @@ add_executable(${PROJECT_NAME}
   src/plate.c
   src/stage.c
   src/don3d.c
+  src/don_model.c
+  src/don_look.c
+  src/don_outfit.cpp
+  src/glb.cpp
   src/branch.c
   src/wheel.c
   src/result_seq.c

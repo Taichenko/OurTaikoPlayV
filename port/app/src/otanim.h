@@ -23,6 +23,10 @@ Otanim* otanim_load_clips(const char* dir, const char* name, const char* const* 
 // A NULL name is the file's first clip.
 #define OTANIM_CLIPS 8
 Otanim* otanim_open(const char* path, const char* const* clips, int n);
+// A file from the site (a puchichara): one that does not hold what it says, or more than fits here, is NULL. What it
+// has none of has no frames (otanim_clip_frames), but the first clip asked for is the file's first one then.
+// `other` is the value, 0..255 each, that its second picture has for one of the first: for otanim_draw_other.
+Otanim* otanim_open_site(const char* path, const char* const* clips, int n, const uint8_t other[3][256]);
 int otanim_make_texture(Otanim* a);  // now rather than then; 0: it cannot be had
 // The same by the thread that opened it, once otanim_cover is not asked any more: where there is room.
 void otanim_make_ahead(Otanim* a);
@@ -40,7 +44,10 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
 // (x0, y0, x1, y1), which do not overlap.
 void otanim_draw_clip(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w,
                       float area_h, float alpha, float shade, const float (*cuts)[4], int ncuts);
+void otanim_draw_other(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w, float area_h, float alpha);
+void otanim_view(const Otanim* a, float* w, float* h);
 int otanim_clip_frames(const Otanim* a, int clip);
+int otanim_clip_loop(const Otanim* a, int clip);  // the frame it goes back to at its end, -1: it does not
 float otanim_clip_fps(const Otanim* a, int clip);
 // Whether it is drawn for a view of 0, 0, w, h.
 int otanim_fits(const Otanim* a, float w, float h);

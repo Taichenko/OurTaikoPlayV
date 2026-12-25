@@ -53,10 +53,10 @@ pthread_t g_thread;
 bool g_running, g_stop, g_at_once;
 unsigned g_clock;
 
-bool decode(const unsigned char* data, size_t size, Picture* out) {
-  if (webp_is(data, size)) return webp_decode(data, size, SOURCE_LIMIT, out);
+bool decode(const unsigned char* data, size_t size, Picture* out, int most = SOURCE_LIMIT) {
+  if (webp_is(data, size)) return webp_decode(data, size, most, out);
   int w = 0, h = 0, channels = 0;
-  if (!stbi_info_from_memory(data, (int)size, &w, &h, &channels) || w > SOURCE_LIMIT || h > SOURCE_LIMIT) return false;
+  if (!stbi_info_from_memory(data, (int)size, &w, &h, &channels) || w > most || h > most) return false;
   unsigned char* px = stbi_load_from_memory(data, (int)size, &w, &h, &channels, 4);
   if (!px) return false;
   out->w = w;
@@ -235,10 +235,12 @@ GfxTexture* pictures_get(const char* path, int side, int disc) {
 void pictures_at_once(void) { g_at_once = true; }
 int pictures_are_at_once(void) { return g_at_once; }
 
-uint32_t* pictures_decode(const void* data, int size, int* w, int* h) {
+uint32_t* pictures_decode(const void* data, int size, int* w, int* h) { return pictures_decode_within(data, size, SOURCE_LIMIT, w, h); }
+
+uint32_t* pictures_decode_within(const void* data, int size, int most, int* w, int* h) {
   Picture picture;
   const struct Work { int was = work_on(WORK_DECODE); ~Work() { work_on(was); } } work;
-  if (size <= 0 || !decode((const unsigned char*)data, (size_t)size, &picture) || picture.px.empty()) return nullptr;
+  if (size <= 0 || !decode((const unsigned char*)data, (size_t)size, &picture, most) || picture.px.empty()) return nullptr;
   uint32_t* px = (uint32_t*)malloc(picture.px.size() * 4);
   if (!px) return nullptr;
   memcpy(px, picture.px.data(), picture.px.size() * 4);
