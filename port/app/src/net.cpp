@@ -127,6 +127,8 @@ void net_log(const char* line) {
 }
 
 #ifdef __vita__
+extern "C" X509_STORE* net_trusted(void) { return trusted(); }
+
 // curl takes any answer but 0 for "this is an IP address" when it checks a certificate's name. The
 // console answers 0 to a host name, Vita3K an error. (CMakeLists.txt: --wrap=inet_pton)
 extern "C" int __real_inet_pton(int family, const char* text, void* address);

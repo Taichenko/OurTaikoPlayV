@@ -15,6 +15,8 @@
 //   <frames> song <ms>              waits on for the song to be there, or the play screen left
 //   <frames> ask                    Result's question about a chart comes up, which needs an account otherwise
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
+//   <frames> line <port> <TLS port>  tries grpc_line.c on app/tests/grpc_server.py's ports of this very machine; its
+//                                   ca.pem is bench_grpc.pem beside bench.txt
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H
 #define OTPV_BENCH_VITA_H
@@ -25,6 +27,7 @@
 
 #ifdef OTPV_BENCH
 void bench_start(const char* data_dir);
+void bench_line(const char* args);  // bench_line.c
 uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the OTPV_BTN_* that go down in this frame
 int bench_finger(int* x, int* y);  // its id while there is one, 0 without
 int bench_still(void);  // whether this frame takes no time

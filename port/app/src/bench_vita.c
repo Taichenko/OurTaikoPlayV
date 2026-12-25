@@ -171,6 +171,8 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     g->rating_at = g->res_ms;
   } else if (!strcmp(g_act, "note")) {
     sceClibPrintf("OTPV_BENCH %s\n", g_args);
+  } else if (!strcmp(g_act, "line")) {
+    bench_line(g_args);
   } else if (!strcmp(g_act, "quit")) {
     sceKernelExitProcess(0);
   }
