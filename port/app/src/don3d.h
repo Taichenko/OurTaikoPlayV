@@ -70,6 +70,8 @@ void don3d_update(double now_ms);
 // state through to the Don's motions, tint and step positions, then advances the motion.
 void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_full, int gauge_clear,
                  int miss_streak, int balloon_visible, int kusu_active);
+// How long until the chart begins or ends GOGO TIME, under 0 for never: that motion is made ready before.
+void don3d_expect_gogo(double in_ms);
 void don3d_balloon_hit(double now_ms, int hits, int total, int popped);
 void don3d_kusu_hit(double now_ms, int broken);
 // DonLaneDriver.OnEnding: a cleared play without a bad cheers.

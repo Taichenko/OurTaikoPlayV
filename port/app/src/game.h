@@ -76,6 +76,7 @@ typedef enum {
   OTPV_ACT_SFX_OK,
   OTPV_ACT_SFX_TICK,
   OTPV_ACT_SFX_TICK_BAR,
+  OTPV_ACT_SONG_AHEAD,  // its file is wanted soon
   OTPV_ACT_START_SONG,
   OTPV_ACT_STOP_SONG,
   OTPV_ACT_PAUSE_SONG,
@@ -327,8 +328,12 @@ typedef struct {
   int opt_neiro;         // 音色: a set of drum sounds, NEIRO_MUTE for none
   int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
   float opt_nudge_timer; // counts down from 0.25s
+  float hidden_sec;      // how long the scene has been made ready behind the shut cover, -1 once it is whole
+  int hidden_frames;     // and drawn
+  int settling;          // the threads may still have some of its pictures
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
-  int loading_step;      // how many of the play screen's pictures are in, -1 once all are
+  int loading_step;      // of the play screen's pictures and stage: 0 to be begun with, -1 all there
+  int loading_chart;     // those the chart itself needs have been asked for
   int loading_over_play; // the curtain closes over the play screen (SceneSwitcher.SwitchPlayMode)
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
@@ -339,6 +344,7 @@ typedef struct {
   float ending_duration;
   int ending_crown;
   double song_ms;
+  double late_ms;        // of the console's time: how far a press now is behind the time the frame is told (pace.h)
   double real_ms;        // GameTimeline.FrameTime: goes on under the pause menu
   float frame_sec;       // the last frame's length
   double paused_ms;      // how long the menu has been up: what only the lane shows catches up after it
@@ -475,6 +481,10 @@ typedef struct {
   struct { double due_ms; int faces; } presses[32];
   int press_count;
   int pad_faces;  // and above the bits which of them was first
+  double touch_age_ms, pad_age_ms;  // how long ago the finger being told of came down, and the first in pad_faces
+  double press_age_ms;   // while a press is judged: that much before the frame's own time
+  double advanced_ms;    // play_now_ms of the frame before
+  int pad_sounded;       // the first finger's sound is under way already: 1 don, 2 ka
   double pad_at_ms[2];  // real_ms at which each side was struck: it squeezes
   // FpsCounter
   int fps_frames, fps;  // -1 before the first count
@@ -500,12 +510,18 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
                  uint32_t pressed_mask);
 // Call before game_render, outside the frame's GPU scene: draws what has a target of its own.
 void game_prepare(const OtpvGame* g);
+int game_unseen(const OtpvGame* g);  // the cover is shut in front of what is drawn
+int game_still(const OtpvGame* g);   // that, or nothing that is shown moves
 void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.
 void game_count_frame(OtpvGame* g, float sec);
 // The front touch panel, in design px (touch_panel.h). Every finger that comes down goes to the drum first:
-// 1 when that took it, and it is no pointer.
+// 1 when that took it, and it is no pointer. AUTO has no drum.
 int game_touch_drum(OtpvGame* g, int design_x, int design_y);
+// For another thread, which has the drum sound before the frame that judges the finger: what it is now, 0 where a finger
+// strikes nothing or not at once; and what a finger there sounds like: 1 don, 2 ka, 0 nothing. That goes into pad_sounded.
+int game_drum_now(const OtpvGame* g);
+int game_drum_sound(int drum, int design_x, int design_y);
 typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);
 // The keyboard OTPV_ACT_TYPE_KEYWORD asked for is gone; NULL when it was cancelled.

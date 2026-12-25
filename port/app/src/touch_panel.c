@@ -50,6 +50,7 @@ void touch_panel_read(TouchPanel* p, OtpvGame* g, const TouchSample* samples, in
     const TouchSample* s = &samples[k];
     const TouchPanel before = *p;
     p->count = s->count;
+    g->touch_age_ms = s->age_ms;
     for (int i = 0; i < s->count; ++i) {
       int known = 0;
       while (known < before.count && before.finger[known].id != s->finger[i].id) ++known;

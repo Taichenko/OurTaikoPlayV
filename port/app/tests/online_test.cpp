@@ -40,6 +40,7 @@ static std::atomic<int> login_status{200}, hold_ms{0}, break_files{0}, score_sta
 static std::atomic<bool> dan_silent{true};
 static std::vector<std::string> dan_keys;
 static std::atomic<bool> stars_hang{false};
+static std::atomic<int> lines_begun{0};  // how often a line was being asked which files are the player's
 static std::string sent_key, login_body, begun;  // the last: the url now being asked for
 static std::vector<std::string> sent_keys;
 static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b');
@@ -58,6 +59,7 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
     std::lock_guard<std::mutex> lock(site_mutex);
     begun = r.url;
   }
+  lines_begun += r.url.find("/distribution/source") != std::string::npos;
   const auto given_up = [&] { return cancel && !(r.keep_on && r.keep_on(0)); };
   for (int waited = 0; waited < hold_ms && !given_up(); ++waited) usleep(1000);
   while (stars_hang && starts(r.url, "https://api.github.com/") && !given_up()) usleep(1000);
@@ -697,6 +699,37 @@ int main(int argc, char** argv) {
   expired = false;
   CHECK(lists_asked() && online_connected());  // else it asks again in half a minute, and the game has no servers
 
+  // The site is out of reach as the game starts and there soon after: who sits down brings the lists, not the next
+  // try half a minute later. Once online_starting is through, that wait has begun.
+  auto start_without_site = [&] {
+    online_stop();
+    down = true;
+    CHECK(online_start(dir.c_str(), seed.c_str(), "", "device secret"));
+    CHECK(wait_until([&] { return !online_starting(doing, sizeof doing); }) && !online_connected());
+  };
+  start_without_site();
+  down = false;
+  online_password("tester", "right \"one\"");
+  CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }) && !online_connected());
+  online_sign_in(0);
+  CHECK(wait_until([] { return online_connected() != 0; }, 3000));
+  start_without_site();
+  down = false;
+  online_use_guest();
+  CHECK(wait_until([] { return online_connected() != 0; }, 3000));
+  // Sitting down while a try is under way that still fails: another one after 5 s, and not at once.
+  start_without_site();
+  const int lines = lines_begun, tries = times_asked("GET " + CATALOG);
+  hold_ms = 60000;
+  online_use_guest();
+  CHECK(wait_until([&] { return lines_begun > lines; }));
+  online_use_guest();
+  hold_ms = 0;
+  CHECK(wait_until([&] { return times_asked("GET " + CATALOG) == tries + 1; }));
+  down = false;
+  CHECK(!wait_until([] { return online_connected() != 0; }, 1000));
+  CHECK(wait_until([] { return online_connected() != 0; }, 9000) && times_asked("GET " + CATALOG) == tries + 2);
+
   // a guest's play is nobody's
   CHECK(!online_submit(&one, &play));
 
@@ -754,7 +787,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE, 80);
   for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
-  CHECK(game.screen == OTPV_SCREEN_LOADING);
+  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.chart.note_count == 4);
   // four presses the record has, and the play goes up from the result
   CHECK(files_in(dir + "/online/scores", ".json") == 0);
@@ -782,7 +815,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE, 80);
   for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
-  CHECK(game.screen == OTPV_SCREEN_LOADING);
+  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.loading_error >= 0; }) && !strcmp(curtain_status_text(), "无法解码音频"));
   if (failures) printf("song=%s status=%s\n", game.songs[game.sel_song].online_id, curtain_status_text());
   for (int i = 0; i < 400 && game.screen != OTPV_SCREEN_SELECT; ++i) press(0);

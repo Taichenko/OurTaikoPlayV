@@ -55,6 +55,8 @@ int branch_display_at(const OtpvLoadedChart* c, double ms);
 // PlaySession.GogoStateAt: whether GOGO is on, and in `start_ms` (may be NULL) when it last started, also once
 // it is over; far in the past when it never has.
 int branch_gogo_at(const OtpvLoadedChart* c, double ms, double* start_ms);
+// How long after `ms` that changes, on the routes played; under 0 if it does not any more.
+double branch_gogo_changes_in(const OtpvLoadedChart* c, double ms);
 double branch_bpm_at(const OtpvLoadedChart* c, double ms);
 double branch_beat_at(const OtpvLoadedChart* c, double ms);
 // LaneAlpha.At on the routes played: 0..1.

@@ -99,6 +99,10 @@ void audio_fini(void);
 // Since the start, for the log: buffers the music was not decoded in time for, and buffers that came too late.
 void audio_stats(int* starved, int* late);
 void audio_play_sfx(OtSfxKind kind);
+// SFX_DON or SFX_KA, from the touch panel's thread; 0 if they are not there yet.
+int audio_play_hit_now(int ka);
+// How many of those began since the last call, the time that took them together, and the longest of them.
+void audio_hits_heard(int* count, int* us, int* most_us);
 void audio_stop_sfx(OtSfxKind kind);
 // Whether the sound was asked for and has not ended (nor been cut short) yet.
 int audio_sfx_playing(OtSfxKind kind);
@@ -106,6 +110,8 @@ int audio_sfx_playing(OtSfxKind kind);
 // balloon_pop.ogg, ...) and loads the rest in the background. Call after audio_init().
 void audio_load_skin_sounds(const char* sounds_dir);
 
+// Has the file opened on another thread meanwhile, for the audio_song_load that follows.
+void audio_song_ahead(const char* ogg_path);
 // Starts/stops song BGM from an .ogg path (NULL/missing -> silent/metronome mode).
 int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms);
 void audio_song_stop(void);

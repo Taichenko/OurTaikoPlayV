@@ -14,7 +14,9 @@ void expect_screen(OtpvScreen to);
 void switch_scene(OtpvGame* g, OtpvScreen to);  // under the cover
 void read_library(OtpvGame* g);                   // the device's songs, on any thread while nothing uses them
 void open_library(OtpvGame* g);                   // afterwards, on the game's own
-void draw_entry_ahead(const OtpvGame* g);         // asks for the characters Entry will show, under what is drawn next
+// Asks for the pictures and characters Entry will show, a part (from 0) at a time, under what is drawn next.
+#define ENTRY_AHEAD_PARTS 5
+void draw_entry_ahead(const OtpvGame* g, int part);
 void start_song(OtpvGame* g);
 void set_rules(OtpvGame* g);                      // of g->chart
 int score_rank_from_kiwami(int score, int kiwami);
@@ -31,6 +33,8 @@ void run_options(OtpvGame* g, float dt_sec);
 void option_input(OtpvGame* g, uint32_t pressed);
 void option_tap(OtpvGame* g, int x, int y);
 void draw_option_panel(const OtpvGame* g);
+// Where the song is for what a player's presses decide.
+double play_now_ms(const OtpvGame* g);
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
 OnlinePlay make_play(const OtpvGame* g, int crown);
 void free_play(OnlinePlay* play);

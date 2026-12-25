@@ -3,6 +3,7 @@
 //   branch_test <empty folder for a chart> [<skin> <stage> <fonts> <folder for pictures>]
 // The cases and the values wanted are upstream's: Tests/Finished/EditMode/BranchTests.cs,
 // Tests/Finished/PlayMode/BranchLaneFlowTests.cs and TJAParser's LaneAlphaTests.cs.
+#include "pictures.h"
 #include "play_test.h"
 #include "ui_font.h"
 
@@ -77,6 +78,7 @@ static void pictures(const char* out) {
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
+  pictures_at_once();  // nothing of it is left to a thread
 
   printf("RoutesShareStartAndRestoreTiming, EachRouteReadsItsOwnBalloonList\n");
   const char* timing = "7008,\n#BRANCHSTART p,50,80\n#N\n#BPMCHANGE 240\n#SCROLL 2\n#MEASURE 3/4\n#DELAY 0.25\n"

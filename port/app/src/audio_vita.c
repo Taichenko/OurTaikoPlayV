@@ -20,9 +20,12 @@
 #include "mp3_file.h"
 #include "settings.h"
 #include "threads_vita.h"
+#include "work.h"
 
 #define AUDIO_SR 48000
-#define AUDIO_BUFSAMPLES 512
+// A sound begins with the next buffer, and that is heard once the one before has been: one and a half of them after it
+// was asked for on average, 8 ms.
+#define AUDIO_BUFSAMPLES 256
 #define MAX_VOICES 12
 #define SFX_QUEUE 32
 #define MENU_MUSIC_GAIN 0.8f  // the AudioSource volume saved in the menu scenes
@@ -49,6 +52,9 @@ static volatile float g_volume[VOLUMES] = {1, 1, 1, 1, 1, 1};  // of each group,
 static Voice g_voices[MAX_VOICES];
 static volatile int g_sfx_queue[SFX_QUEUE];  // a kind to play, or ~kind to stop it
 static volatile uint32_t g_sfx_asked[SFX_KINDS], g_sfx_done[SFX_KINDS];
+static volatile uint32_t g_hit_at_us;  // when the last of them was
+static struct { int count, us, most_us; } g_heard;
+static volatile uint32_t g_hits_now[2];  // of SFX_DON and SFX_KA, asked for beside the queue, which is the game's thread's
 static volatile uint32_t g_sfx_head = 0, g_sfx_tail = 0;
 
 static volatile int g_running = 0;
@@ -92,7 +98,7 @@ typedef struct {
 // Music that is decoded already, at AUDIO_SR and at the pace it is played at. The decoder's thread writes it,
 // the one that is heard reads it.
 #define RING 32768  // frames: 0.68 s
-#define PIECE AUDIO_BUFSAMPLES
+#define PIECE 512  // what is decoded at once
 typedef struct {
   int16_t data[RING][2];
   uint32_t wrote, read;
@@ -119,6 +125,8 @@ static volatile float g_music_volume = 1.0f;
 static float g_music_gain;
 static float g_preview_gain;            // these two are the decoder's
 static int64_t g_preview_restart = -1;  // samples since the preview last started again, -1 before that
+// The next song's file, opened before it is loaded; under the rings' lock.
+static struct { char path[512]; unsigned asked, have; Stream* stream; } g_song_ahead;
 static SceUID g_decode_thread = -1, g_open_thread = -1, g_open_sema = -1, g_load_thread = -1;
 static char g_sounds_dir[256];
 
@@ -725,8 +733,44 @@ static int open_thread(SceSize args, void* argp) {
       sceKernelUnlockMutex(g_mtx, 1);
       if (!wanted) stream_close(s);
     }
+    char path[sizeof g_song_ahead.path];
+    ring_lock();
+    const unsigned asked = g_song_ahead.asked;
+    const int next = asked != g_song_ahead.have;
+    Stream* before = next ? g_song_ahead.stream : NULL;
+    if (next) g_song_ahead.stream = NULL;
+    snprintf(path, sizeof path, "%s", g_song_ahead.path);
+    ring_unlock();
+    if (!next) continue;
+    stream_close(before);
+    Stream* s = path[0] ? stream_open(path) : NULL;
+    ring_lock();
+    g_song_ahead.stream = s;
+    g_song_ahead.have = asked;
+    ring_unlock();
   }
   return 0;
+}
+
+void audio_song_ahead(const char* ogg_path) {
+  ring_lock();
+  ++g_song_ahead.asked;
+  snprintf(g_song_ahead.path, sizeof g_song_ahead.path, "%s", ogg_path ? ogg_path : "");
+  ring_unlock();
+  sceKernelSignalSema(g_open_sema, 1);
+}
+
+// It, when it is this file; what else was opened goes.
+static Stream* take_song_ahead(const char* path) {
+  if (g_open_thread < 0 || !g_song_ahead.path[0]) return NULL;
+  while (__atomic_load_n(&g_song_ahead.have, __ATOMIC_ACQUIRE) != g_song_ahead.asked) sceKernelDelayThread(1000);
+  Stream* s = g_song_ahead.stream;
+  g_song_ahead.stream = NULL;
+  const int same = !strcmp(g_song_ahead.path, path);
+  g_song_ahead.path[0] = 0;
+  if (same) return s;
+  stream_close(s);
+  return NULL;
 }
 
 // It is not heard from now on; the rest is the other thread's.
@@ -807,6 +851,7 @@ static int audio_thread(SceSize args, void* argp) {
   // sound into the same one is heard as a crackle, all the time.
   static int16_t outs[4][AUDIO_BUFSAMPLES * 2] __attribute__((aligned(64)));
   uint64_t before = 0;
+  uint32_t hits[2] = {0, 0};
   for (unsigned turn = 0; g_running; ++turn) {
     int16_t* out = outs[turn % 4];
     swap_hits();
@@ -817,6 +862,15 @@ static int audio_thread(SceSize args, void* argp) {
       if (k < 0) stop_kind(~k);
       else spawn_voice(k);
     }
+
+    int hit = 0;
+    for (int i = 0; i < 2; ++i)
+      while (hits[i] != g_hits_now[i]) {
+        ++hits[i];
+        spawn_voice(SFX_DON + i);
+        hit = 1;
+      }
+    const uint32_t hit_at_us = g_hit_at_us;
 
     int32_t mixL[AUDIO_BUFSAMPLES];
     int32_t mixR[AUDIO_BUFSAMPLES];
@@ -877,12 +931,18 @@ static int audio_thread(SceSize args, void* argp) {
     if (g_port >= 0) {
       sceAudioOutOutput(g_port, out);
     } else {
-      sceKernelDelayThread(10666);
+      sceKernelDelayThread(1000000 * AUDIO_BUFSAMPLES / AUDIO_SR);
     }
 
     const uint64_t now = sceKernelGetProcessTimeWide();
     if (before && now - before > 1500000ull * AUDIO_BUFSAMPLES / AUDIO_SR) ++g_late;
     before = now;
+    if (hit) {  // the console plays from the buffer from here on
+      const int us = (int)((uint32_t)now - hit_at_us);
+      ++g_heard.count;
+      g_heard.us += us;
+      if (us > g_heard.most_us) g_heard.most_us = us;
+    }
 
     if (song_runs) {
       ring_lock();
@@ -942,6 +1002,8 @@ void audio_fini(void) {
   }
   stream_close(g_song);
   g_song = NULL;
+  stream_close(g_song_ahead.stream);
+  g_song_ahead.stream = NULL;
   for (int i = 0; i < MENU_STREAMS; ++i) {
     stream_close(g_menu[i].stream);
     g_menu[i].stream = NULL;
@@ -970,8 +1032,23 @@ void audio_play_sfx(OtSfxKind kind) {
     g_hits_missed |= 1u << kind;
     return;
   }
-  ++g_sfx_asked[kind];
-  if (!enqueue((int)kind)) --g_sfx_asked[kind];
+  __atomic_add_fetch(&g_sfx_asked[kind], 1, __ATOMIC_RELAXED);
+  if (!enqueue((int)kind)) __atomic_sub_fetch(&g_sfx_asked[kind], 1, __ATOMIC_RELAXED);
+}
+
+int audio_play_hit_now(int ka) {
+  if (g_hits_wanted != g_hits_there) return 0;  // the game's own call waits for them
+  __atomic_add_fetch(&g_sfx_asked[SFX_DON + ka], 1, __ATOMIC_RELAXED);
+  g_hit_at_us = (uint32_t)sceKernelGetProcessTimeWide();
+  __atomic_add_fetch(&g_hits_now[ka], 1, __ATOMIC_RELEASE);
+  return 1;
+}
+
+void audio_hits_heard(int* count, int* us, int* most_us) {
+  *count = g_heard.count;
+  *us = g_heard.us;
+  *most_us = g_heard.most_us;
+  memset(&g_heard, 0, sizeof g_heard);
 }
 
 void audio_stop_sfx(OtSfxKind kind) { enqueue(~(int)kind); }
@@ -997,7 +1074,9 @@ void audio_use_hit_sounds(int set) {
 int audio_sfx_playing(OtSfxKind kind) { return g_sfx_asked[kind] != g_sfx_done[kind]; }
 
 static void set_song(Stream* s) {
+  const int was = work_on(WORK_WAIT);
   sceKernelLockMutex(g_mtx, 1, NULL);
+  work_on(WORK_FILES);
   Stream* old = g_song;
   g_song_length = s ? stream_length(s) : 0.0;
   ring_lock();
@@ -1008,6 +1087,7 @@ static void set_song(Stream* s) {
   ring_unlock();
   sceKernelUnlockMutex(g_mtx, 1);
   stream_close(old);
+  work_on(was);
 }
 
 // Where the song goes on. The file itself stands there already, and g_mtx is held.
@@ -1049,7 +1129,8 @@ int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms) {
 #ifdef OTPV_BENCH
   if (ogg_path) bench_mp3(ogg_path);
 #endif
-  set_song(ogg_path && *ogg_path ? stream_open(ogg_path) : NULL);
+  Stream* s = take_song_ahead(ogg_path ? ogg_path : "");
+  set_song(s || !ogg_path || !*ogg_path ? s : stream_open(ogg_path));
   sceKernelLockMutex(g_mtx, 1, NULL);
   if (g_song) stream_seek(g_song, 0.0);  // the decoder may have begun
   g_song_offset_ms = start_offset_ms;

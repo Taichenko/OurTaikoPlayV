@@ -1,4 +1,5 @@
 #include "pictures.h"
+#include "gfx_cover.h"
 
 #include <pthread.h>
 
@@ -17,6 +18,7 @@
 #include "asset_io.h"
 #include "threads_vita.h"
 #include "webp.h"
+#include "work.h"
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -144,7 +146,7 @@ void* thread_main(void*) {
     for (Entry* e : g_entries)
       if (e->state == Entry::WANTED && (!next || e->used > next->used)) next = e;
     if (!next) {
-      g_wake.wait(lock);
+      sync_wait(g_wake.native_handle(), g_mutex.native_handle());
       continue;
     }
     next->state = Entry::READING;  // and so it is not let go of
@@ -157,9 +159,11 @@ void* thread_main(void*) {
       made = make(path, side, disc, &picture);
     } catch (const std::bad_alloc&) {  // too large for what is left
     }
+    GfxTexture* const texture = made ? gfx_texture_ahead(picture.px.data(), picture.w, picture.h) : nullptr;
     lock.lock();
-    next->picture = std::move(picture);
-    next->state = made ? Entry::READ : Entry::NONE;
+    if (texture) next->texture = texture;
+    else next->picture = std::move(picture);
+    next->state = texture ? Entry::SHOWN : made ? Entry::READ : Entry::NONE;
   }
   return nullptr;
 }
@@ -185,6 +189,12 @@ void let_go(Entry* e) {
 }  // namespace
 
 extern "C" {
+
+void pictures_prepare(void) {
+  static bool made;
+  if (!made) sync_make(g_mutex.native_handle(), g_wake.native_handle());
+  made = true;
+}
 
 GfxTexture* pictures_get(const char* path, int side, int disc) {
   if (!path || !*path) return nullptr;
@@ -227,18 +237,20 @@ int pictures_are_at_once(void) { return g_at_once; }
 
 uint32_t* pictures_decode(const void* data, int size, int* w, int* h) {
   Picture picture;
+  const struct Work { int was = work_on(WORK_DECODE); ~Work() { work_on(was); } } work;
   if (size <= 0 || !decode((const unsigned char*)data, (size_t)size, &picture) || picture.px.empty()) return nullptr;
   uint32_t* px = (uint32_t*)malloc(picture.px.size() * 4);
   if (!px) return nullptr;
   memcpy(px, picture.px.data(), picture.px.size() * 4);
   *w = picture.w;
   *h = picture.h;
+  work_did(WORK_DECODE, picture.px.size() * 4);
   return px;
 }
 
 int pictures_is_webp(const void* data, int size) { return size > 0 && webp_is((const unsigned char*)data, (size_t)size); }
 
-GfxTexture* pictures_webp(const char* path) {
+uint32_t* pictures_webp(const char* path, int* w, int* h) {
   Picture picture;
   FILE* f = fopen(path, "rb");
   unsigned char head[16];
@@ -247,7 +259,11 @@ GfxTexture* pictures_webp(const char* path) {
   if (!webp || !decode(std::string(path), &picture) || picture.px.empty()) return nullptr;
   const int by = std::min(picture.w / OTPV_SCREEN_W, picture.h / 540);
   if (by >= 2) picture = shrunk(picture, 0, 0, picture.w / by * by, picture.h / by * by, picture.w / by, picture.h / by);
-  return gfx_texture_create(picture.px.data(), picture.w, picture.h);
+  uint32_t* px = (uint32_t*)malloc(picture.px.size() * 4);
+  if (px) memcpy(px, picture.px.data(), picture.px.size() * 4);
+  *w = picture.w;
+  *h = picture.h;
+  return px;
 }
 
 void pictures_run(void (*job)(void*), void* arg) {

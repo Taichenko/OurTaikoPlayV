@@ -12,6 +12,7 @@
 
 #include "audio.h"
 #include "bench_vita.h"
+#include "frames_vita.h"
 #include "game.h"
 #include "game_parts.h"
 #include "gfx.h"
@@ -19,6 +20,7 @@
 #include "lang.h"
 #include "log_vita.h"
 #include "online.h"
+#include "pictures.h"
 #include "skin.h"
 #include "song_clock.h"
 #include "stage.h"
@@ -27,6 +29,7 @@
 #include "threads_vita.h"
 #include "touch_panel.h"
 #include "touch_vita.h"
+#include "work.h"
 #include "ui_font.h"
 #include "don3d.h"
 
@@ -75,6 +78,9 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_SFX_TICK_BAR:
       if (!audio_song_has_bgm()) audio_play_sfx(SFX_TICK_BAR);
       break;
+    case OTPV_ACT_SONG_AHEAD:
+      audio_song_ahead(ogg_path);
+      break;
     case OTPV_ACT_START_SONG:
       audio_song_load(ogg_path, offset_ms, score);
       break;
@@ -93,6 +99,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_SAVE_SCORE:
       songlib_save_score(SCORES_PATH, song, slot, score, crown, rank,
                          g_game.saved_counts);
+      pictures_run(songlib_write_scores, NULL);
       break;
     case OTPV_ACT_TYPE_KEYWORD:
       if (g_game.login.open) {
@@ -164,17 +171,28 @@ static void start_online(void) {
 }
 
 // The front panel's fingers since the last frame. While the keyboard is up, or as it goes, they are not the game's.
-static void read_touch(int ours) {
+static void read_touch(int ours, uint64_t now_us) {
   static TouchPanel panel;
   TouchSample samples[TOUCH_TAKEN];
-  touch_panel_read(&panel, &g_game, samples, touch_take(samples), ours);
+  int sounded;
+  const int count = touch_take(samples, now_us, &sounded);
+  g_game.pad_sounded = ours ? sounded : 0;
+  touch_panel_read(&panel, &g_game, samples, count, ours);
+}
+
+// The touch drum sounds as the finger comes down, on the panel's thread, and not with the frame that judges it.
+static int g_drum;  // game_drum_now
+static int drum_struck(int x, int y) {
+  const int sound = game_drum_sound(__atomic_load_n(&g_drum, __ATOMIC_RELAXED), x, y);
+  return sound && audio_play_hit_now(sound == 2) ? sound : 0;
 }
 
 int main(void) {
-  scePowerSetArmClockFrequency(444);
+  // The console's usual clocks, also where something had set others.
+  scePowerSetArmClockFrequency(333);
   scePowerSetBusClockFrequency(222);
-  scePowerSetGpuClockFrequency(222);
-  scePowerSetGpuXbarClockFrequency(166);
+  scePowerSetGpuClockFrequency(111);
+  scePowerSetGpuXbarClockFrequency(111);
 
   sceIoMkdir(DATA_ROOT, 0777);
   sceIoMkdir(SONGS_DIR, 0777);
@@ -186,7 +204,7 @@ int main(void) {
 
   lang_set_system(lang_of_console(keyboard_init()));
   sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-  touch_start();
+  touch_start(drum_struck);
   skin_set_root("app0:/data/skin");
   expect_screen(OTPV_SCREEN_TITLE);
   gfx_vita_init();
@@ -209,6 +227,7 @@ int main(void) {
   bench_start(DATA_ROOT);
   uint32_t prev_btn = 0;
   uint64_t prev_us = sceKernelGetProcessTimeWide();
+  uint64_t told_us = prev_us, handed_us = prev_us;
   uint64_t perf_t0 = prev_us;
   int perf_frames = 0;
   // CPU time of a frame's three parts: the game's rules, skinning and submitting the 3D Don, and
@@ -225,10 +244,17 @@ int main(void) {
     }
 
     const uint64_t now_us = sceKernelGetProcessTimeWide();
-    float dt = (float)(now_us - prev_us) / 1000000.0f;
+    game_count_frame(&g_game, (float)(now_us - prev_us) / 1000000.0f);
     prev_us = now_us;
+    // The game goes by the time that the frame is told, which is even where the clock is not; presses are judged by the
+    // clock's own, as they are read now.
+    const uint64_t told_before = told_us;
+    told_us = frames_begin(now_us);
+    float dt = (float)(told_us - told_before) / 1000000.0f;
+    g_game.late_ms = (double)(int64_t)(now_us - told_us) / 1000.0;
 
-    // Frame budget probe, into log.txt (and an emulator's own) every 2 s.
+    // Frame budget probe, into log.txt (and an emulator's own) every 2 s. The heap is a block of 128 MB from the
+    // start (VitaSDK's usual), so "free KB" does not show how full it is.
     ++perf_frames;
     if (now_us - perf_t0 >= 2000000ULL) {
       const double secs = (double)(now_us - perf_t0) / 1000000.0;
@@ -239,20 +265,23 @@ int main(void) {
       const uint64_t n = (uint64_t)perf_frames;
       GfxVitaStats gfx;
       int starved, late;
+      char clocks[80];
       gfx_vita_stats(&gfx);
       audio_stats(&starved, &late);
+      frames_clocks(clocks, sizeof clocks);
+      const struct mallinfo heap = mallinfo();  // its `arena` is what the C library holds of its 128 MB
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
-               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d | sound: starved %d late %d",
+               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of %d | sound: starved %d late %d | %s",
                fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
                (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
-               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(mallinfo().uordblks / 1024), starved, late);
+               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(heap.uordblks / 1024),
+               (int)(heap.arena / 1024), starved, late, clocks);
       update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
       perf_frames = 0;
     }
-    if (dt < 0.0f) dt = 0.0166667f;
-    game_count_frame(&g_game, dt);
+    const uint64_t input_us = sceKernelGetProcessTimeWide();
     if (dt > 0.05f) dt = 0.05f;
     if (bench_still()) dt = 0;
 
@@ -263,7 +292,7 @@ int main(void) {
       game_typed(&g_game, typed);
       keyboard_forget();
     }
-    read_touch(!typing && !keyboard_up());
+    read_touch(!typing && !keyboard_up(), now_us);
     if (keyboard_up()) edge = 0;
     edge |= bench_input(&g_game, &prev_btn);
 
@@ -271,7 +300,8 @@ int main(void) {
     g_game.held = prev_btn;
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     const uint64_t frame_us = sceKernelGetProcessTimeWide();
-    // SongClock.cs; it is told where the music was when the frame's time was taken.
+    work_frame();
+    // SongClock.cs; it is told where the music is at the frame's time.
     static SongClock clock;
     static int clock_runs = 0;
     double song_ms = 0;
@@ -279,19 +309,22 @@ int main(void) {
     if (!use_audio_clk) clock_runs = 0;
     else if (clock_runs) {
       // It runs on the console's time: the song's, by how fast practice plays it.
-      const double heard = audio_song_time_ms() / rate - (double)(sceKernelGetProcessTimeWide() - now_us) / 1000.0;
-      song_ms = 1000.0 * rate * song_clock_tick(&clock, (double)now_us / 1e6, heard / 1000.0);
+      const double heard = audio_song_time_ms() / rate - (double)(int64_t)(sceKernelGetProcessTimeWide() - told_us) / 1000.0;
+      song_ms = 1000.0 * rate * song_clock_tick(&clock, (double)told_us / 1e6, heard / 1000.0);
     }
     g_game.music_over = audio_song_over();
     audio_set_volumes(g_game.settings.volume);
     audio_use_hit_sounds(g_game.opt_neiro);
     game_update(&g_game, dt, song_ms, clock_runs, edge);
+    const int drum = keyboard_up() ? 0 : game_drum_now(&g_game);
+    if (g_drum && !drum) touch_tell();
+    __atomic_store_n(&g_drum, drum, __ATOMIC_RELAXED);
     if (g_game.screen == OTPV_SCREEN_PLAY && g_game.song_running && !g_game.paused && !clock_runs) {
       // Until the music has begun half of the silence before it is there to meet it.
       const double pace = 1000.0 * g_game.song_rate;
       const double at = g_game.song_ms / pace + g_game.played.audio_offset_ms / 1000.0;
       const double silence = g_game.chart.offset_ms / pace - at;
-      song_clock_start(&clock, (double)now_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
+      song_clock_start(&clock, (double)told_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
       clock_runs = 1;
     }
     play_menu_music();
@@ -321,18 +354,24 @@ int main(void) {
     if (done_us - frame_us > worst_us) worst_us = done_us - frame_us;
     const char* last_picture;
     const int pictures = skin_unexpected(&last_picture);
-    if (done_us - frame_us > 100000)
-      log_line("a long frame, screen %d: update %d ms, don %d, render %d; %d pictures not read ahead%s%s", (int)g_game.screen,
-               (int)((prepare_us - frame_us) / 1000), (int)((draw_us - prepare_us) / 1000), (int)((done_us - draw_us) / 1000),
-               pictures, pictures ? ", such as " : "", pictures ? last_picture : "");
+    static int long_frames;  // that many are told of
+    if (done_us - frame_us > (game_still(&g_game) ? 100000 : 30000) && long_frames++ < 300)
+      log_line("a long frame, screen %d%s: update %d ms, don %d, render %d; %d pictures not read ahead%s%s; %s", (int)g_game.screen,
+               game_still(&g_game) ? ", behind the cover" : "", (int)((prepare_us - frame_us) / 1000), (int)((draw_us - prepare_us) / 1000),
+               (int)((done_us - draw_us) / 1000), pictures, pictures ? ", such as " : "", pictures ? last_picture : "", work_told());
 #ifdef OTPV_BENCH
     if (pictures) sceClibPrintf("OTPV_BENCH unexpected %d on screen %d, %s\n", pictures, (int)g_game.screen, last_picture);
 #endif
 #ifdef OTPV_BENCH
-    bench_slow((int)g_game.screen, g_game.select_phase, (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
+    bench_slow((int)g_game.screen + 100 * game_unseen(&g_game), g_game.select_phase, (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
 #endif
     gfx_vita_end();
     bench_frame_done();
+    const int swap_us = gfx_vita_swap_us(), top_us = (int)(input_us - handed_us);
+    handed_us = sceKernelGetProcessTimeWide();
+    frames_done((int)g_game.screen, game_unseen(&g_game),
+                (int[FRAME_PARTS]){top_us, (int)(frame_us - input_us), (int)(prepare_us - frame_us), (int)(draw_us - prepare_us),
+                                   (int)(done_us - draw_us), (int)(handed_us - done_us) - swap_us, swap_us});
   }
 
   game_fini(&g_game);

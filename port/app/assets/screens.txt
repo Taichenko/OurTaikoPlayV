@@ -565,6 +565,7 @@ dan_play game/dan_info/exam_sub_down80.png
 dan_play game/dan_info/exam_sub_max.png
 dan_play dan_select/yellow_box/yellow_box_center.png
 dan_play global/overlay/touch_drum.png
+dan_play select_nijiiro/mod_auto.png
 dan_result dan_result/background/dan_result_p1_bg.png
 dan_result dan_result/shoudan/bg_g.png
 dan_result dan_result/background/result_2_bg.png

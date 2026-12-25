@@ -9,14 +9,10 @@
 #ifdef OTPV_BENCH
 #include <psp2/kernel/clib.h>
 #endif
-#ifdef __vita__
-#include <psp2/kernel/processmgr.h>
-#else
-#include <time.h>
-#endif
 #include "gfx.h"
 #include "threads_vita.h"
 #include "ui_font.h"
+#include "work.h"
 
 // TextMesh Pro's mobile SDF shader with the UI faces' materials (UiFonts/*SDF Outline.mat): both the
 // letter's edge and the outline's are 1 / 0.7071 pixels soft, of which two at 1920x1080 make one here:
@@ -178,18 +174,26 @@ typedef struct {
   int w, h, left, top;
 } Made;
 
-// `reader`: 0 on the game's thread, 1 on the other.
-static void make(int reader, uint32_t c, uint32_t how, Made* out) {
+// `reader`: 0 on the game's thread, 1 on the other. 0: that thread has to read the outline first.
+static int make(int reader, uint32_t c, uint32_t how, Made* out) {
   const int outlined = how & 1, fy = how >> 1 & 3, fx = how >> 3 & 3, face = how >> 24 & 3, number = LOOK_OF(how);
   const Look* look = number ? &g_looks[number] : NULL;
   const float px = (float)(how >> 5 & 0x7FFF) / 16, outline = look ? look->width : outlined ? OUTLINE_EM * px : 0;
   GfxGlyph g;
   memset(out, 0, sizeof *out);
-  if (gfx_glyph(reader, face, c, px, (float)fx / 4, (float)fy / 4, &g) && g.cover) {
+  const int read = gfx_glyph(reader, face, c, px, (float)fx / 4, (float)fy / 4, &g);
+  if (read > 0 && g.cover) {
     const int m = (int)ceilf(outline + 1.5f);
     *out = (Made){paint(&g, outline, outlined || outline > 0, look, m), g.w + 2 * m, g.h + 2 * m, g.left - m, g.top - m};
   }
   free(g.cover);
+  return read >= 0;
+}
+
+// The sheet holds anything where nothing has been written, and pictures are read half a pixel beyond their edges.
+static void clear(int x, int y, int w, int h) {
+  static const uint32_t none[SHEET];
+  if (w > 0 && h > 0) gfx_texture_write(g_sheets[g_sheet], x, y, w, h, none);
 }
 
 // Puts it into the sheet; without room it is lost, and there is some from the next frame on.
@@ -197,23 +201,27 @@ static int put(Picture* to, uint32_t c, uint32_t how, const Made* made) {
   if (g_full || !g_sheets[g_sheet]) return 0;
   Picture p = {.c = c, .how = how, .state = HERE, .sheet = (uint8_t)g_sheet};
   if (made->rgba) {
-    if (g_x + made->w > SHEET) {
+    if (g_x + made->w + 2 > SHEET) {
       g_x = 0;
       g_y += g_row;
       g_row = 0;
     }
-    if (g_y + made->h > SHEET || made->w > SHEET) {
+    if (g_y + made->h + 2 > SHEET || made->w + 2 > SHEET) {
       g_full = 1;
       return 0;
     }
-    gfx_texture_write(g_sheets[g_sheet], g_x, g_y, made->w, made->h, made->rgba);
-    p.x = (int16_t)g_x;
-    p.y = (int16_t)g_y;
+    clear(g_x, g_y, made->w + 2, 1);
+    clear(g_x, g_y + 1, 1, made->h);
+    clear(g_x + made->w + 1, g_y + 1, 1, made->h);
+    clear(g_x, g_y + made->h + 1, made->w + 2, 1);
+    gfx_texture_write(g_sheets[g_sheet], g_x + 1, g_y + 1, made->w, made->h, made->rgba);
+    p.x = (int16_t)(g_x + 1);
+    p.y = (int16_t)(g_y + 1);
     p.w = (int16_t)made->w;
     p.h = (int16_t)made->h;
     p.left = (int16_t)made->left;
     p.top = (int16_t)made->top;
-    g_x += made->w + 1;
+    g_x += made->w + 1;  // the next one's edge is this one's
     if (made->h + 1 > g_row) g_row = made->h + 1;
   }
   if (!to->how && ++g_count > PICTURES * 3 / 4) g_full = 1;
@@ -222,7 +230,7 @@ static int put(Picture* to, uint32_t c, uint32_t how, const Made* made) {
 }
 
 // ---------------------------------------------------------------- made on a thread
-enum { FREE, ASKED, DONE };
+enum { FREE, ASKED, MAKING, DONE };
 #define JOBS 640
 static struct { int state; unsigned turn; uint32_t c, how; Made made; } g_jobs[JOBS];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -234,16 +242,25 @@ static unsigned g_turn;
 static void* make_all(void* arg) {
   (void)arg;
   thread_be(PRIORITY_GLYPHS, CORE_HELPERS);
+  int face = 0;
+  gfx_font_open(face++);
   pthread_mutex_lock(&g_lock);
   while (!g_stop) {
     int next = -1;
     for (int i = 0; i < JOBS; ++i)
       if (g_jobs[i].state == ASKED && (next < 0 || (int)(g_jobs[i].turn - g_jobs[next].turn) < 0)) next = i;
+    if (next < 0 && face < GFX_FONT_FACES) {
+      pthread_mutex_unlock(&g_lock);
+      gfx_font_open(face++);
+      pthread_mutex_lock(&g_lock);
+      continue;
+    }
     if (next < 0) {
-      pthread_cond_wait(&g_wake, &g_lock);
+      sync_wait(&g_wake, &g_lock);
       continue;
     }
     const uint32_t c = g_jobs[next].c, how = g_jobs[next].how;
+    g_jobs[next].state = MAKING;
     pthread_mutex_unlock(&g_lock);
     Made made;
     make(1, c, how, &made);
@@ -257,13 +274,18 @@ static void* make_all(void* arg) {
 
 void text_start_thread(void) {
   if (g_threaded) return;
+  static int made;
+  if (!made++) sync_make(&g_lock, &g_wake);
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 128 * 1024);
   g_stop = 0;
   g_threaded = pthread_create(&g_thread, &attr, make_all, NULL) == 0;
+  if (g_threaded) gfx_font_no_card();
   pthread_attr_destroy(&attr);
 }
+
+int text_ready(int face) { return !g_threaded || gfx_font_ready(face); }
 
 static int ask(Picture* p, uint32_t c, uint32_t how) {
   if (p->how && p->asked) return 1;
@@ -292,6 +314,21 @@ static int ask(Picture* p, uint32_t c, uint32_t how) {
   return 1;
 }
 
+// The game's thread makes one itself that it has asked for. 0: the other is about to be through with it.
+static int take_back(Picture* p) {
+  int mine = 1;
+  pthread_mutex_lock(&g_lock);
+  for (int i = 0; i < JOBS; ++i) {
+    if (g_jobs[i].state == FREE || g_jobs[i].c != p->c || g_jobs[i].how != p->how) continue;
+    if (g_jobs[i].state == ASKED) g_jobs[i].state = FREE;
+    else mine = 0;
+    break;
+  }
+  pthread_mutex_unlock(&g_lock);
+  if (mine) p->asked = 0;
+  return mine;
+}
+
 static void take_made(void) {
   pthread_mutex_lock(&g_lock);
   for (int i = 0; i < JOBS; ++i) {
@@ -311,14 +348,11 @@ static void take_made(void) {
 static int g_spent, g_most;
 void text_hurry(int most) { g_most = most; }
 
-static int64_t now_us(void) {
-#ifdef __vita__
-  return (int64_t)sceKernelGetProcessTimeWide();
-#else
-  struct timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
-#endif
+static int g_missing;
+int text_missing(void) {
+  const int n = g_missing;
+  g_missing = 0;
+  return n;
 }
 
 static const Picture* picture(uint32_t c, uint32_t how) {
@@ -328,15 +362,26 @@ static const Picture* picture(uint32_t c, uint32_t how) {
     return p;
   }
   if (g_full || !g_sheets[g_sheet]) return NULL;
+  if (g_threaded && g_most && g_spent >= 2 * g_most) {
+    ask(p, c, how);
+    return NULL;
+  }
+  if (p->how && p->asked && !take_back(p)) return NULL;
 #ifdef OTPV_BENCH
   const uint64_t since = bench_us();
 #endif
   Made made;
-  const int64_t begun = now_us();
-  make(0, c, how, &made);
-  const int asked = p->asked, there = put(p, c, how, &made);
-  g_spent += (int)(now_us() - begun);
-  p->asked = (uint8_t)asked;
+  const int was = work_on(WORK_GLYPHS);
+  const uint64_t begun = work_clock();
+  if (!make(0, c, how, &made)) {
+    work_on(was);
+    if (g_threaded) ask(p, c, how);
+    return NULL;
+  }
+  const int there = put(p, c, how, &made);
+  g_spent += (int)(work_clock() - begun);
+  work_did(WORK_GLYPHS, (size_t)(made.w * made.h) * 4);
+  work_on(was);
   free(made.rgba);
 #ifdef OTPV_BENCH
   bench_spent(BENCH_GLYPH, since);
@@ -477,9 +522,15 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     still = 0;
   if (still) base = floorf(base * 4 + 0.5f) / 4;
   // Enough of this frame has gone: the thread makes the rest, and the text shows as soon as it is whole.
-  if (g_threaded && !g_only_asked && g_most && g_spent >= g_most && !all_there(face, size, x, base, px, spacing, outline, !still, 1, utf8)) return;
-#ifdef OTPV_BENCH
+  // Not of a number, which changes: it is finished in any case, and shows what there is of it.
+  const int number = !utf8[strspn(utf8, "0123456789+-,.:%/ ")];
+  if (!number && g_threaded && !g_only_asked && g_most && g_spent >= g_most && !all_there(face, size, x, base, px, spacing, outline, !still, 1, utf8)) {
+    ++g_missing;
+    return;
+  }
   const char* const whole = utf8;
+  const float from = x;
+#ifdef OTPV_BENCH
   const int made = bench_count(BENCH_GLYPH);
 #endif
   while (*utf8 && n[0] < 256 && n[1] < 256) {
@@ -492,7 +543,14 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
       x += advance(face, c) * px + spacing;
       continue;
     }
-    const Picture* p = picture(c, how);
+    const Picture* p = NULL;
+    if (number || !g_threaded || !g_most || g_spent < g_most || place_of(c, how)->state == HERE) p = picture(c, how);
+    if (!p && g_threaded && !number) {  // the same amid a text
+      all_there(face, size, from, base, px, spacing, outline, !still, 1, whole);
+      ++g_missing;
+      return;
+    }
+    g_missing += !p;
     if (p && p->w)
       pieces[p->sheet][n[p->sheet]++] = (GfxPiece){p->x, p->y, p->w, p->h, ox + (float)p->left * scale, oy + (float)p->top * scale, (float)p->w * scale, (float)p->h * scale};
     x += advance(face, c) * px + spacing;
@@ -576,6 +634,7 @@ void text_put(const TextPut* t) {
   float x, y;
   const uint32_t how = how_put(t, &x, &y), tint = (uint32_t)(clamp01(t->alpha) * 255 + 0.5f) << 24 | 0xFFFFFFu;
   const Picture* p = picture(t->c, how);
+  if (!p) ++g_missing;
   if (!p || !p->w) return;
   if (g_put_count && (g_put_sheet != p->sheet || g_put_tint != tint || g_put_count == 256 || t->slant != 0)) text_put_end();
   GfxPiece piece = {p->x, p->y, p->w, p->h, x + (float)p->left * t->stretch, y + (float)p->top, (float)p->w * t->stretch, p->h};

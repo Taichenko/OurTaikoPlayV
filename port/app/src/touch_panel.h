@@ -10,6 +10,7 @@
 typedef struct {
   int count;
   struct { int id, x, y; } finger[TOUCH_FINGERS];  // design px; a finger keeps its id until it is lifted
+  double age_ms;                                   // how long before the frame's presses are read it was taken
 } TouchSample;
 
 typedef struct {

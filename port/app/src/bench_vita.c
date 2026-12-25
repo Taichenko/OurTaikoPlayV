@@ -6,11 +6,14 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <vita2d.h>
+
+#include "work.h"
 
 static FILE* g_script;
 static char g_dir[128], g_shot[64];
@@ -87,6 +90,19 @@ static uint32_t buttons(const char* names) {
   return out;
 }
 
+// Asked from the panel's thread: on a beat of its own, down for half of it.
+static struct { int x, y, times, every_us; uint64_t from; } g_finger;
+static volatile int g_fingers;  // the script's lines so far
+int bench_finger(int* x, int* y) {
+  if (!g_fingers) return 0;
+  const uint64_t us = sceKernelGetProcessTimeWide() - g_finger.from;
+  const int turn = (int)(us / (uint64_t)g_finger.every_us);
+  if (turn >= g_finger.times || us % (uint64_t)g_finger.every_us > (uint64_t)g_finger.every_us / 2) return 0;
+  *x = g_finger.x;
+  *y = g_finger.y;
+  return 1 + turn % 100;
+}
+
 int bench_still(void) { return g_still > 0 && g_still--; }
 
 uint32_t bench_input(OtpvGame* g, uint32_t* held) {
@@ -134,10 +150,20 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     g_drag.y = y;
     g_drag.dx = (x2 - x) / (float)frames;
     g_drag.dy = (y2 - y) / (float)frames;
+  } else if (!strcmp(g_act, "finger")) {
+    g_fingers = 0;
+    if (sscanf(g_args, "%d %d %d %d", &g_finger.x, &g_finger.y, &g_finger.times, &g_finger.every_us) == 4) {
+      g_finger.every_us *= 1000;
+      g_finger.from = now;
+      __sync_synchronize();
+      g_fingers = 1;
+    }
   } else if (!strcmp(g_act, "shot")) {
     snprintf(g_shot, sizeof g_shot, "%.60s", g_args);
     sceClibPrintf("OTPV_BENCH at sel_ms=%d closing_us=%d opening_us=%d %s\n", (int)g->sel_ms, (int)(g->loading_timer * 1e6f),
                   g->intro_curtain ? (int)(g->intro_curtain_t * 1e6f) : -1, g_shot);
+  } else if (!strcmp(g_act, "stall")) {
+    sceKernelDelayThread((SceUInt)atoi(g_args) * 1000);
   } else if (!strcmp(g_act, "still")) {
     g_still = atoi(g_args);
   } else if (!strcmp(g_act, "note")) {
@@ -165,6 +191,13 @@ void bench_slow(int screen, int phase, int update_us, int don_us, int render_us)
     sceClibPrintf("OTPV_SLOW screen=%d phase=%d update_us=%d don_us=%d render_us=%d glyphs=%d/%d pictures=%d/%d textures=%d/%d\n",
                   screen, phase, update_us, don_us, render_us, g_spent[0].n, g_spent[0].us, g_spent[1].n, g_spent[1].us,
                   g_spent[2].n, g_spent[2].us);
+  // What does not depend on whose CPU it is, or on how often it has run this before.
+  size_t bytes = 0;
+  for (int i = 0; i < WORK_KINDS; ++i) bytes += work_bytes(i);
+  if (bytes > 65536 || update_us + don_us + render_us > 5000)
+    sceClibPrintf("OTPV_WORK screen=%d us=%d/%d/%d files=%d/%u decode=%d/%u textures=%d/%u glyphs=%d/%u | %s\n", screen, update_us, don_us, render_us,
+                  work_count(WORK_FILES), (unsigned)work_bytes(WORK_FILES), work_count(WORK_DECODE), (unsigned)work_bytes(WORK_DECODE),
+                  work_count(WORK_TEXTURES), (unsigned)work_bytes(WORK_TEXTURES), work_count(WORK_GLYPHS), (unsigned)work_bytes(WORK_GLYPHS), work_told());
   memset(g_spent, 0, sizeof g_spent);
 }
 
