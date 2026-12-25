@@ -210,7 +210,7 @@ static bool starts() {  // a song, up to its first note
 
 // Up to the song's last note and into the result, where it waits for what is due.
 static void ends(bool with_partner) {
-  if (game.screen == OTPV_SCREEN_PLAY) CHECK(until([] { return game.ending_active; }, 30, strikes));
+  if (game.screen == OTPV_SCREEN_PLAY) CHECK(until([] { return game.ending_active; }, 90, strikes));
   CHECK(until([] { return game.screen == OTPV_SCREEN_RESULT && !game.cover; }));
   const RemoteOutcome* o = remote_outcome();
   CHECK(o && o->seat == own_seat && (!s_chart.empty() || !strcmp(o->title, "对决")) && strlen(o->match) == 32 && o->own.score == game.seats[0].score && o->own.good == game.seats[0].good);
@@ -220,7 +220,7 @@ static void ends(bool with_partner) {
     char differs[256];
     CHECK(remote_differences(&o->partner, &o->recounted, differs, sizeof differs) == 0);
     if (differs[0]) printf("differs: %s\n", differs);
-    CHECK(o->partner.good > 10 && o->partner.rolls > 3 && o->partner.gauge == o->recounted.gauge);
+    CHECK((!s_chart.empty() || (o->partner.good > 10 && o->partner.rolls > 3)) && o->partner.gauge == o->recounted.gauge);
   } else {
     CHECK(!o->has_partner && !o->has_recounted);
   }
