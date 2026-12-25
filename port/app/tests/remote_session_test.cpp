@@ -1108,6 +1108,7 @@ static void TheGameReadsWhileTheDrumGrows() {
     }
   }
   CHECK(!held.play.partner.count && held.play.partner.inputs);
+  w.session->seen(held.arrays);  // the game still has the state it began with
   volatile double sum = held.play.partner.inputs[0].ms;  // AddressSanitizer: still there
   (void)sum;
   w.session->seen(w.state().arrays);

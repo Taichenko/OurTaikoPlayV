@@ -34,6 +34,7 @@ struct Server {
   Bytes taken;
   bool open = false, broken = false;
   int seed = 1;
+  double next = 0;
   std::vector<Bytes> batches;  // the player's, whole and in their order
   std::vector<OnlineInput> heard;
   double final_ms = 0;
@@ -83,7 +84,8 @@ struct Server {
     }
   }
   void work() {  // a little of the partner's drum
-    if (room.phase != REMOTE_PLAYING || inbox.size() > 4) return;
+    if (room.phase != REMOTE_PLAYING || grpc_now() < next) return;
+    next = grpc_now() + 0.001;  // so that the drum grows while the game looks at it
     if (passed < THEIRS / 100) inbox.push_back(batch(++passed));
     else if (passed == THEIRS / 100) ++passed, inbox.push_back(duo_partner_finish(MATCH, THEIRS / 100, 5000, field(1, 77)));
     if (chance(25) == 0) broken = true;
@@ -129,6 +131,7 @@ static void begin(int phase) {
   delete server;
   server = new Server;
   DuoMember partner;
+  for (int i = 0; i < 500; ++i) partner.flipped.push_back(i);
   partner.seat = 2, partner.id = "ka", partner.name = "Ka", partner.has_setup = 1, partner.setup = DuoSetup().bytes();
   server->room.members.push_back(partner);
   server->room.members[0].has_setup = 1, server->room.members[0].setup = DuoSetup().bytes();
@@ -157,6 +160,11 @@ static void a_song() {
   for (const double by = grpc_now() + 60; grpc_now() < by; ++frames) {
     s = remote_look();
     if (!remote_follow(s, 2, &playout, s->play.zero_at + song_ms / 1000)) break;
+    if (frames < 400 && frames % 8 == 0) {  // a slow frame: what this state points to has to be there after it
+      usleep(15000);
+      for (int i = 0; i < s->play.partner.count; ++i) wrong += s->play.partner.inputs[i].ms != theirs(i).ms;
+      for (int i = 0; i < s->play.flipped_count; ++i) wrong += s->play.flipped[i] != i;
+    }
     while ((int)played.size() < OWN && own((int)played.size()).ms <= song_ms) played.push_back(own((int)played.size()));
     if (!finished) {
       remote_report(played.data(), (int)played.size(), song_ms);
