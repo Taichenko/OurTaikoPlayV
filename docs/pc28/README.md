@@ -2743,7 +2743,7 @@ TJAParser v0.24.0 的 `Runtime/`：
 - `strings.py --check`：530 条，0 错。
 - 两条回归基线不变：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
 - Vita3K，`OTPV_BENCH` 版，`gallery` 动作：成员牌、图章、键盘、确认框、成员行都看得到，按键和 `touch` 都有反应（点 1、5、9，再走到「<」按下，剩 15）。截图 `round52/vita3k_parts.png`。
-  贴图占用从 29,286 KB 到 30,248 KB，多 962 KB，读自程序自己的日志；其中 347 KB 是演奏本来就用的难度图标。整个过程里主线程没有读文件，也没有解图（`OTPV_WORK` 每一行都是 `files=0/0 decode=0/0`）。模拟器的帧时间不作结论。
+  贴图占用从 29,286 KB 到 30,248 KB，多 962 KB，读自程序自己的日志；其中 347 KB 是演奏本来就用的难度图标。Entry 和陈列画面期间日志记下的 194 帧里，主线程都没有读文件或解图（`files=0/0 decode=0/0`）；日志只记超过 5 毫秒或 64 KB 的帧。模拟器的帧时间不作结论。
 
 其余截图是主机软件渲染的，不是上游的：`round52/host_*.png`。安装包由 b34ddab 的源码产出，之后只改了 `OTPV_BENCH` 版才编译的一处和文档。
 
