@@ -1087,6 +1087,14 @@ static void WhatTheServerMayAlsoDo() {
   const uint32_t before = w.session->watch().clock.last_id;
   w.lose(), w.pass(1);
   CHECK(w.session->watch().clock.last_id > before + 2);
+  // What the lost line was asked is not measured on the next one.
+  w.mute = true, w.pass(1.1);
+  const RemoteClock& clock = w.session->watch().clock;
+  const uint32_t unanswered = clock.last_id;
+  const int trips = clock.count;
+  w.lose();
+  w.push(duo_pong(unanswered, w.now * 1000));
+  CHECK(clock.count == trips && fabs(remote_clock_offset_ms(&clock) - AHEAD) < 1e-3);
 }
 
 // A partner who strikes more than there is room for at first: what the game holds stays good until it has looked again.
