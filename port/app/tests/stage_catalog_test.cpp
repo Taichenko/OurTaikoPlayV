@@ -241,13 +241,38 @@ static void library() {
   CHECK(loose() == 0);
   put_file(mine + "/header/loose.otanim", "header/dojo.otanim");
   CHECK(has(HEADER, "loose") && loose() > 0 && drawn(HEADER, "loose") == dojo);
+  // StageLibrary.PoolOf: what the player added is not in the draw of a room, whose others have not got it.
+  CHECK(pool_of(0) == c && pool_of(7)->sets[HEADER].size() == headers && pool_of(7) != c);
+  for (uint32_t seed = 1; seed < 200; ++seed) {
+    const Choice shared = c->choose({}, Mode::DOUBLE, draw_of(seed), has, pool_of(seed).get()), again = c->choose({}, Mode::DOUBLE, draw_of(seed), has, pool_of(seed).get());
+    CHECK(shared.parts == again.parts && shared.parts[HEADER] != "loose" && !shared.parts[HEADER].empty());
+  }
+  CHECK(c->choose({"mystage"}, Mode::SINGLE, draw_of(7), has, pool_of(7).get()).parts[HEADER] == "mine");  // but what a chart names it gets
   // A catalog that cannot be read leaves the game's own; put right, it is read again.
   put(catalog_file, "{ \"version\": 1, \"presets\": [] }");
   CHECK(catalog()->packs.size() == presets && !catalog()->pack("MYSTAGE") && catalog()->pack("DAN")->parts[SCENE] == "dojo");
   put(catalog_file, "{ \"version\": 1, \"presets\": { \"MYSTAGE\": {} } }");
   CHECK(catalog()->pack("MYSTAGE"));
   remove(catalog_file.c_str());
-  CHECK(!catalog()->pack("MYSTAGE"));
+  CHECK(!catalog()->pack("MYSTAGE") && pool_of(7) == catalog());
+}
+
+// StageDraw.Of(seed).Random().Next(1000), as .NET 8 answers: the first six and the sixtieth.
+static void seeds() {
+  static const struct { uint32_t seed; unsigned first[6], last; } SAID[] = {
+      {1u, {248, 110, 467, 771, 657, 432}, 488},          {2u, {771, 404, 165, 985, 109, 306}, 296},
+      {3u, {293, 697, 864, 198, 560, 180}, 104},          {70u, {296, 356, 697, 499, 810, 731}, 260},
+      {42u, {668, 140, 125, 522, 168, 262}, 628},         {2147483648u, {726, 817, 768, 558, 206, 558}, 679},
+      {3000000000u, {203, 633, 733, 228, 812, 258}, 392}, {4294967295u, {248, 110, 467, 771, 657, 432}, 488}};
+  for (const auto& one : SAID) {
+    const Catalog::Random random = draw_of(one.seed);
+    unsigned got = 0;
+    for (int i = 0; i < 60; ++i) {
+      got = random(1000);
+      if (i < 6) CHECK(got == one.first[i]);
+    }
+    CHECK(got == one.last);
+  }
 }
 
 int main(int argc, char** argv) {
@@ -257,6 +282,7 @@ int main(int argc, char** argv) {
   stage_set_root(argv[2]);
   stage_library_start(argv[1]);
   choosing();
+  seeds();
   reading();
   the_games();
   library();

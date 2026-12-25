@@ -212,7 +212,7 @@ const Pack* Catalog::asked(const std::vector<std::string>& presets, Mode mode) c
   return nullptr;
 }
 
-Choice Catalog::choose(const std::vector<std::string>& presets, Mode mode, const Random& random, const Has& has) const {
+Choice Catalog::choose(const std::vector<std::string>& presets, Mode mode, const Random& random, const Has& has, const Catalog* drawn) const {
   const Pack* from = mode == Mode::DAN ? pack("DAN") : mode == Mode::PRACTICE ? pack("PRACTICE") : nullptr;
   if (!from && mode != Mode::DAN) from = asked(presets, mode);
   // StageCatalog.Pick
@@ -224,7 +224,7 @@ Choice Catalog::choose(const std::vector<std::string>& presets, Mode mode, const
       net_log(("stage: the catalog has no set named '" + wanted + "'; one is drawn at random instead").c_str());
     }
     std::vector<const Set*> pool;
-    for (const Set& s : sets[part])
+    for (const Set& s : (drawn ? drawn : this)->sets[part])
       if (s.pooled && (!has || has(part, s.name))) pool.push_back(&s);
     return pool.empty() ? "" : pool[random(static_cast<unsigned>(pool.size()))]->name;
   };

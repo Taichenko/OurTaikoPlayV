@@ -178,7 +178,7 @@ static void stage(const char* root) {
   stage_shutdown();
   stage_set_root(root);
   StagePlan plan;
-  stage_choose_here(NULL, 0, STAGE_SINGLE, &plan);
+  stage_choose_here(NULL, 0, STAGE_SINGLE, 0, &plan);
   stage_use(&plan);
   stage_prepare();
   int steps = 0, left;
