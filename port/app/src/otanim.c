@@ -61,6 +61,9 @@ struct Otanim {
   int nclips;
   uint32_t* px;  // the picture until there is a texture of it (otanim_open's alone)
   GfxCover* cover;  // and what of it can be seen through
+  GfxTexture* other;  // otanim_open_site
+  uint32_t* other_px;
+  size_t room;  // that many bytes of clips may still come out of the file; 0: as many as there are
 };
 
 typedef struct {
@@ -105,6 +108,7 @@ static float rd_f32(Rd* r) {
   return f;
 }
 
+#define PARTS_MOST (16u << 20)  // inflated
 static int inflate_chunk(const unsigned char* in, size_t in_len, unsigned char** out, size_t* out_len) {
   z_stream s;
   memset(&s, 0, sizeof s);
@@ -117,6 +121,7 @@ static int inflate_chunk(const unsigned char* in, size_t in_len, unsigned char**
   size_t total = 0;
   for (;;) {
     if (total == cap) {
+      if (cap > PARTS_MOST) { free(buf); inflateEnd(&s); return 0; }
       cap *= 2;
       unsigned char* nb = (unsigned char*)realloc(buf, cap);
       if (!nb) { free(buf); inflateEnd(&s); return 0; }
@@ -222,6 +227,7 @@ typedef struct {
   z_stream z;
   FILE* f;
   size_t left;        // of the chunk, still in the file
+  size_t* room;       // Otanim.room, or NULL
   unsigned char* in;  // PACKED_BYTES
   int ended, err;
 } Unpack;
@@ -236,15 +242,19 @@ static void unpack_more(Unpack* u) {
 
 // The next `n` bytes, or as many as there are.
 static size_t unpack(Unpack* u, unsigned char* to, size_t n) {
+  if (u->room) {
+    if (*u->room <= n) u->err = 1;
+    else *u->room -= n;
+  }
   u->z.next_out = to;
-  u->z.avail_out = (uInt)n;
+  u->z.avail_out = u->err ? 0 : (uInt)n;
   while (u->z.avail_out && !u->ended && !u->err) {
     if (!u->z.avail_in && u->left) unpack_more(u);
     const int rc = inflate(&u->z, Z_NO_FLUSH);
     if (rc == Z_STREAM_END) u->ended = 1;
     else if (rc != Z_OK) u->err = 1;  // Z_BUF_ERROR too: the chunk is over and the clip is not
   }
-  return n - u->z.avail_out;
+  return u->err && !u->z.avail_out ? 0 : n - u->z.avail_out;
 }
 
 // Adds to a frame's draws what they are the difference from: the same parts in the previous frame,
@@ -271,11 +281,13 @@ static void resolve(unsigned char* frame, const unsigned char* before) {
   }
 }
 
+#define SITE_DRAWS 512u  // in a frame: resolve compares each with each
 static int parse_frames(OtClip* c, Unpack* u) {
   size_t size = BLOCK_LEAST, have = 0;  // of the last block; what it has from `at` on is not a whole frame
   unsigned char* at = NULL;
   for (uint32_t f = 0; f < c->frame_count;) {
     const size_t want = have < 2 ? 2 : 2 + (size_t)get16(at) * DRAW_BYTES;
+    if (u->room && want > 2 + SITE_DRAWS * DRAW_BYTES) return 0;
     if (have >= want) {
       c->frames[f] = at;
       if (f) resolve(at, c->frames[f - 1]);
@@ -299,7 +311,7 @@ static int parse_frames(OtClip* c, Unpack* u) {
 }
 
 // The clip in the `left` bytes that follow in the file, of which `head` has the first `have` already.
-static int parse_clip(OtClip* c, const unsigned char* head, size_t have, FILE* f, size_t left) {
+static int parse_clip(OtClip* c, const unsigned char* head, size_t have, FILE* f, size_t left, size_t* room) {
   Unpack u;
   memset(&u, 0, sizeof u);
   if (inflateInit2(&u.z, -15) != Z_OK) return 0;
@@ -307,6 +319,7 @@ static int parse_clip(OtClip* c, const unsigned char* head, size_t have, FILE* f
   u.z.avail_in = (uInt)have;
   u.f = f;
   u.left = left;
+  u.room = *room ? room : NULL;
   u.in = (unsigned char*)malloc(PACKED_BYTES);
   int ok = 0;
   unsigned char some[256];
@@ -325,7 +338,8 @@ static int parse_clip(OtClip* c, const unsigned char* head, size_t have, FILE* f
     c->frame_count = rd_u32(&r);
     c->loop_from = rd_u32(&r);
     // A frame is two bytes at least, and deflate makes no more than 1032 of one.
-    if (!r.err && c->frame_count && c->frame_count / 516 <= have + left && (uint64_t)c->frame_count * sizeof *c->frames <= SIZE_MAX / 2) {
+    if (!r.err && c->frame_count && c->frame_count / 516 <= have + left && (uint64_t)c->frame_count * sizeof *c->frames <= SIZE_MAX / 2 &&
+        (!u.room || c->frame_count <= *u.room / sizeof *c->frames)) {
       c->frames = (unsigned char**)malloc((size_t)c->frame_count * sizeof *c->frames);
       ok = c->frames && parse_frames(c, &u);
     }
@@ -520,6 +534,7 @@ typedef struct {
   int keep;      // holds on to the picture's pixels
   int picture;   // OTANIM_WHOLE: to be halved
   float scale;
+  size_t room;   // Otanim.room, of a file from the site
 } OpenAs;
 
 static Otanim* load(const char* path, const OpenAs* as) {
@@ -535,6 +550,10 @@ static Otanim* load(const char* path, const OpenAs* as) {
   if (!a || !a->clips) { free(a); fclose(f); return NULL; }
   a->vx0 = 0; a->vy0 = 0; a->vx1 = 1; a->vy1 = 1; a->unit = 1;
   a->nclips = as->names ? n : 0;
+  const size_t room = as->room;
+  a->room = room;
+  long first = 0;  // where the first clip's chunk is
+  uint32_t first_size = 0;
 
   // "OTAN", version, premultiplied flag; then chunks of a tag, a length and that many bytes. Of the
   // clips, which can be most of the file, only the start is read of those not asked for.
@@ -546,10 +565,14 @@ static Otanim* load(const char* path, const OpenAs* as) {
   if (fread(tag, 1, 8, f) != 8 || memcmp(tag, "OTAN", 4) != 0) r.err = 1;
   while (!r.err && fread(tag, 1, 8, f) == 8) {
     const uint32_t count = get32(tag + 4);
-    if (count > 64u * 1024u * 1024u) { r.err = 1; break; }
+    if (count > (room ? 8u : 64u) * 1024u * 1024u) { r.err = 1; break; }
     if (memcmp(tag, "CLIP", 4) == 0) {
       unsigned char head[512];
       int clip = 0;
+      if (!first) {
+        first = ftell(f);
+        first_size = count;
+      }
       const size_t have = fread(head, 1, count < sizeof head ? count : sizeof head, f);
       if (!as->names) {
         if ((clip = a->nclips) < n) ++a->nclips;
@@ -560,7 +583,7 @@ static Otanim* load(const char* path, const OpenAs* as) {
         if (fseek(f, (long)(count - have), SEEK_CUR) != 0) r.err = 1;
         continue;
       }
-      if (!parse_clip(&a->clips[clip], head, have, f, count - have)) r.err = 1;
+      if (!parse_clip(&a->clips[clip], head, have, f, count - have, &a->room)) r.err = 1;
       continue;
     }
     if (memcmp(tag, "TEXR", 4) == 0 && as->picture == OTANIM_WHOLE) {
@@ -578,12 +601,12 @@ static Otanim* load(const char* path, const OpenAs* as) {
       a->vy1 = rd_f32(&ir);
       a->unit = rd_f32(&ir);
     } else if (memcmp(tag, "TEXH", 4) == 0) {
-      if (!packed_begins(&picture, chunk, count)) r.err = 1;
+      if (room || !packed_begins(&picture, chunk, count)) r.err = 1;  // only this game packs one
     } else if (memcmp(tag, "TEXD", 4) == 0) {
       if (!packed_more(&picture, chunk, count)) r.err = 1;
     } else if (memcmp(tag, "TEXR", 4) == 0 && !a->tex && !a->px) {
       if (as->keep) {
-        a->px = pictures_decode(chunk, (int)count, &a->px_w, &a->px_h);
+        a->px = pictures_decode_within(chunk, (int)count, room ? 1024 : 4096, &a->px_w, &a->px_h);
       } else {
         a->tex = gfx_texture_load_mem(chunk, (int)count);
         if (a->tex) {
@@ -602,10 +625,16 @@ static Otanim* load(const char* path, const OpenAs* as) {
     chunk = NULL;
   }
   free(chunk);
+  if (room && !r.err && first && !a->clips[0].frames) {
+    unsigned char head[512];
+    const size_t have = first_size < sizeof head ? first_size : sizeof head;
+    if (fseek(f, first, SEEK_SET) || fread(head, 1, have, f) != have || !parse_clip(&a->clips[0], head, have, f, first_size - have, &a->room)) r.err = 1;
+  }
   fclose(f);
   if (picture.unpacking) inflateEnd(&picture.z);
-  for (int i = 0; i < a->nclips; ++i)
+  for (int i = 0; i < (room ? 1 : a->nclips); ++i)
     if (!a->clips[i].frames) r.err = 1;
+  if (!(fabsf(a->vx0) < 1e5f && fabsf(a->vy0) < 1e5f && fabsf(a->vx1) < 1e5f && fabsf(a->vy1) < 1e5f && fabsf(a->unit) < 1e3f)) r.err = 1;
   if (r.err || (!a->tex && !a->px) || !a->parts || !a->nclips) {
     fprintf(stderr, "otanim: failed to load %s (clip %s)\n", path, as->names && as->names[0] ? as->names[0] : "");
     otanim_free(a);
@@ -629,6 +658,21 @@ Otanim* otanim_open(const char* path, const char* const* clips, int n) {
   return n > 0 && n <= OTANIM_CLIPS ? load(path, &(OpenAs){.names = clips, .n = n, .keep = 1, .scale = 1}) : NULL;
 }
 
+Otanim* otanim_open_site(const char* path, const char* const* clips, int n, const uint8_t other[3][256]) {
+  Otanim* a = n > 0 && n <= OTANIM_CLIPS ? load(path, &(OpenAs){.names = clips, .n = n, .keep = 1, .scale = 1, .room = 4u << 20}) : NULL;
+  if (!a) return NULL;
+  const size_t count = (size_t)a->px_w * (size_t)a->px_h;
+  if (!(a->other_px = (uint32_t*)malloc(count * 4))) {
+    otanim_free(a);
+    return NULL;
+  }
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t c = a->px[i];
+    a->other_px[i] = OTPV_RGBA(other[0][c & 255], other[1][c >> 8 & 255], other[2][c >> 16 & 255], c >> 24);
+  }
+  return a;
+}
+
 Otanim* otanim_open_all(const char* path, int picture, float scale) {
   return load(path, &(OpenAs){.keep = 1, .picture = picture, .scale = scale});
 }
@@ -649,6 +693,8 @@ void otanim_free(Otanim* a) {
   }
   free(a->clips);
   free(a->px);
+  if (a->other) gfx_texture_free(a->other);
+  free(a->other_px);
   gfx_cover_free(a->cover);
   free(a);
 }
@@ -737,6 +783,29 @@ int otanim_make_texture(Otanim* a) {
     a->px = NULL;
   }
   return a->tex != NULL;
+}
+
+void otanim_draw_other(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w, float area_h, float alpha) {
+  if (!a->other && a->other_px) {
+    a->other = gfx_texture_create(a->other_px, a->px_w, a->px_h);
+    free(a->other_px);
+    a->other_px = NULL;
+  }
+  if (!a->other || !otanim_make_texture(a)) return;
+  GfxTexture* const first = a->tex;
+  a->tex = a->other;
+  otanim_draw_clip(a, clip, seconds, area_x, area_y, area_w, area_h, alpha, 1.0f, NULL, 0);
+  a->tex = first;
+}
+
+void otanim_view(const Otanim* a, float* w, float* h) {
+  *w = a->vx1 - a->vx0;
+  *h = a->vy1 - a->vy0;
+}
+
+int otanim_clip_loop(const Otanim* a, int clip) {
+  const OtClip* c = &a->clips[clip];
+  return !c->loops ? -1 : c->loop_from < c->frame_count ? (int)c->loop_from : 0;
 }
 
 float otanim_fps(const Otanim* a) { return a ? a->clips[0].fps : 0.0f; }

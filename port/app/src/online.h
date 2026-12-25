@@ -4,6 +4,7 @@
 #ifndef OTPV_ONLINE_H
 #define OTPV_ONLINE_H
 
+#include "don_outfit.h"
 #include "songlib.h"
 
 #ifdef __cplusplus
@@ -161,7 +162,7 @@ typedef enum {
 typedef struct {
   int state;
   OnlineAccount who;
-  char message[160];  // why it failed
+  char message[160];  // what a sign-in is doing, or why it failed
   char picture[256];  // the authorized account's, "" until it is here
 } OnlineLogin;
 
@@ -217,6 +218,13 @@ typedef struct {
 void online_language_changed(void);
 // What the player's plate is made of, when that is something else than `*version` says; it says so then.
 int online_plate(OnlinePlate* out, int* version);
+
+// ---- the look of the player's Don (DonDownloads) ----
+// What it wears, when that is something else than `*version` says; it says so then. Part of the sign-in.
+int online_don(DonDress* out, int* version);
+// What the account wore when it last signed in here; 0 if that is not known, or not here. Reads files: not for the
+// game's thread, any other may ask.
+int online_last_don(const char* account, DonDress* out);
 
 #ifdef __cplusplus
 }

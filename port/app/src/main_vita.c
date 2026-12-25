@@ -219,6 +219,9 @@ int main(void) {
   ui_font_load_table("app0:/data/fonts/faces.bin");
   stage_set_root("app0:/data/stage");
   don3d_set_root("app0:/data/skin");
+#ifdef OTPV_BENCH
+  don3d_guest_wears(DATA_ROOT "/bench-don.txt");
+#endif
 
   OtpvCallbacks cb = {on_game_action, NULL};
   text_start_thread();

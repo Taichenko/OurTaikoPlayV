@@ -11,6 +11,7 @@ static struct { DonPose pose; int state; unsigned used, shown, wanted; } g_place
 static int g_count, g_ahead, g_stop, g_made[2];
 static DonPose g_next[1 + POSES_WANTED];  // what is shown now, and what comes after it
 static int g_nexts;
+static int g_from;        // where in g_next the thread begins
 static unsigned g_asked;  // how many times g_next has changed
 static unsigned g_now = POSES_KEEP;
 static void (*g_make)(int by, int place, const DonPose* pose);
@@ -29,13 +30,14 @@ static int find(const DonPose* pose) {
 }
 
 // The place whose pose was not used for the longest time and which the GPU cannot be reading. The thread (`by` == 1)
-// leaves those that come next, too. -1: there is none.
+// leaves those that come next, too, and those that did a moment ago: of what may come some frames do not have each.
+// -1: there is none.
 static int take(int by, const DonPose* pose) {
   int best = -1;
   unsigned oldest = 0;
   for (int i = 0; i < g_count; ++i) {
     if (g_places[i].state == NONE) { best = i; break; }
-    if (g_places[i].state == MAKING || g_now - g_places[i].shown < POSES_KEEP || (by && g_places[i].wanted == g_now)) continue;
+    if (g_places[i].state == MAKING || g_now - g_places[i].shown < POSES_KEEP || (by && g_now - g_places[i].wanted < 4)) continue;
     const unsigned age = g_now - g_places[i].used;
     if (age >= oldest) {
       oldest = age + 1;
@@ -72,7 +74,7 @@ static void* ahead(void* arg) {
   while (!g_stop) {
     int place = -1;
     DonPose pose;
-    if (asked != g_asked || now != g_now) i = 0;
+    if (asked != g_asked || now != g_now) i = g_from;
     asked = g_asked;
     now = g_now;
     for (; i < g_nexts && place < 0; ++i) {
@@ -134,12 +136,52 @@ void poses_frame(void) {
   pthread_mutex_unlock(&g_lock);
 }
 
-int poses_get(const DonPose* pose, const DonPose* next, int nexts) {
+// With the lock.
+static void want(const DonPose* pose, const DonPose* next, int nexts) {
+  ++g_asked;
+  g_from = 0;
+  g_next[0] = *pose;  // the thread leaves this one where it is
+  // More than there are places for, beside those the GPU may read yet, and the thread would make each again and again
+  // in the place of another that is wanted as well.
+  const int room = g_count - POSES_KEEP - 2, most = room < POSES_WANTED ? room > 0 ? room : 0 : POSES_WANTED;
+  g_nexts = 1 + (nexts < most ? nexts : most);
+  memcpy(g_next + 1, next, (size_t)(g_nexts - 1) * sizeof *next);
+}
+
+int poses_ask(const DonPose* pose, const DonPose* next, int nexts) {
+  if (!g_ahead) return poses_get(pose, next, nexts);
+  pthread_mutex_lock(&g_lock);
+  want(pose, next, nexts);
+  int place = find(pose);
+  // By the time it is made another one is to be shown, and so on: rather the next, until the thread is ahead again.
+  g_from = place < 0 && g_nexts > 1;
+  if (place >= 0 && g_places[place].state == MAKING) place = -1;
+  if (place >= 0) g_places[place].used = g_places[place].shown = g_now;
+  pthread_cond_signal(&g_work);
+  pthread_mutex_unlock(&g_lock);
+  return place;
+}
+
+int poses_quiet(void) {
+  int busy = 0;
   pthread_mutex_lock(&g_lock);
   ++g_asked;
-  g_next[0] = *pose;  // the thread leaves this one where it is
-  g_nexts = 1 + (nexts < POSES_WANTED ? nexts : POSES_WANTED);
-  memcpy(g_next + 1, next, (size_t)(g_nexts - 1) * sizeof *next);
+  g_nexts = 0;
+  for (int i = 0; i < g_count; ++i) busy |= g_places[i].state == MAKING;
+  pthread_mutex_unlock(&g_lock);
+  return !busy;
+}
+
+void poses_again(int n) {
+  pthread_mutex_lock(&g_lock);
+  memset(g_places, 0, sizeof g_places);
+  g_count = n < POSES_MOST ? n : POSES_MOST;
+  pthread_mutex_unlock(&g_lock);
+}
+
+int poses_get(const DonPose* pose, const DonPose* next, int nexts) {
+  pthread_mutex_lock(&g_lock);
+  want(pose, next, nexts);
   int place;
   const int was = work_on(WORK_WAIT);
   // The place may have gone to another pose by the time a wait is over.

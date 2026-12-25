@@ -266,6 +266,7 @@ typedef struct {
 
   // The menus' 3D Don (EntryDons, SongSelectScene.PlaceDons, ResultBoard.PlaceDon)
   int don_scene;         // OtpvDonScene it was placed for
+  int don_version;       // online_don's
   double don_ms;         // since it was placed
   int don_option_open;   // SelectPanelUp / SelectPanelDown follow the option panel
   int don_option_down;    // the panel was closed on purpose, not walked through to its end

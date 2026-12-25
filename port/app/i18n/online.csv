@@ -26,6 +26,8 @@ file,完成,done,完了,Menu/loading.complete,
 ,正在将 1P 登录到 %s…,Signing 1P in to %s…,1P を %s にログイン中…,,Online/activity.signingIn
 ,已登录为 %s,signed in as %s,%s でログインしました,,Online/summary.signedInAs
 ,网络错误,network error,ネットワークエラー,,
+,正在准备 %s 的 3D 咚酱…,Getting %s's 3D Don…,%s の 3D どんちゃんを準備中…,,Online/activity.donLook
+,正在下载 %s 的 3D 咚酱… %s / %s MB,Downloading %s's 3D Don… %s / %s MB,%s の 3D どんちゃんをダウンロード中… %s / %s MB,,Online/activity.donDownload
 ,正在准备名牌…,Getting the nameplates…,ネームプレートを準備中…,Online/activity.nameplateArt,
 ,失败（没有网络）,failed (no network),失敗しました (ネットワークなし),,Online/error.failed
 ,1P 未登录。,1P is not signed in.,1P はログインしていません。,,Settings/status.seatNotSignedIn

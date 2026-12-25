@@ -145,19 +145,33 @@ int gfx_model_ready(void);
 // A pose is what the model consists of, where the GPU reads it: made once, on any thread, and drawn as often as is
 // wanted. How many there is room for (0: no target). One that was drawn must stay as it is for POSES_KEEP frames.
 int gfx_model_poses(void);
+// Room for poses of at most so many bytes (gfx_model_bytes; 0: the plain Don's) from now on, while the GPU has none of
+// the old ones to draw: how many there are.
+int gfx_model_room(unsigned bytes);
+unsigned gfx_model_bytes(int verts, int corners);  // of one part: textured, or a line's
+// And one place each for what does not move, made on demand for so many bytes and given back with 0: its number, or -1.
+// What was in it goes once the GPU is through with it.
+enum { GFX_MODEL_BACK, GFX_MODEL_STILL, GFX_MODEL_APART };
+int gfx_model_apart(int which, unsigned bytes);
 void gfx_model_pose(int pose);  // starts a new one in the place of an old
-// Bilinear. A sheet with power-of-two sides repeats, as the source's do; another one clamps.
+// Bilinear. A sheet with power-of-two sides repeats, as the source's do; another one clamps. `opaque`: these triangles
+// have nothing of it that is not.
 void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts,
-                        const uint16_t* idx, int nidx);
+                        const uint16_t* idx, int nidx, int opaque);
+// `faded`: each corner's u is how opaque it is there (0..1).
 void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
-                     uint32_t color);
-// Draws it, outside gfx_vita_begin/end as these are GPU scenes of their own, and makes the composite, one texel a
-// screen pixel: the footprint average, and the black rim out of 16 taps `thickness` target pixels out. (fx, fy) is
-// where in its first screen pixel the area begins (0..1).
-void gfx_model_draw(int pose, float thickness, float fx, float fy);
+                     uint32_t color, int faded);
+// Draws it, outside gfx_vita_begin/end as these are GPU scenes of their own and one a frame at most, and makes the
+// composite, one texel a screen pixel: the footprint average, and the black rim out of 16 taps `thickness` target
+// pixels out. (fx, fy) is where in its first screen pixel the area begins (0..1). `behind`: a pose that is not drawn
+// but hides what is behind it (DonModel.shader's masks), or -1. The composite is kept as one of these pictures: 0, or
+// one more that is taken from the textures' memory. 0: there is no room for it.
+#define GFX_MODEL_PICTURES 10
+int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx, float fy);
+void gfx_model_forget(int picture);  // not 0
 // Shows the composite with its first texel at screen (x, y), `scale` screen pixels to a texel, premultiplied,
 // faded by alpha.
-void gfx_model_show(float x, float y, float scale, float alpha);
+void gfx_model_show(int picture, float x, float y, float scale, float alpha);
 
 #ifdef __cplusplus
 }
