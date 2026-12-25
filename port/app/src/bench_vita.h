@@ -14,6 +14,8 @@
 //   <frames> until <screen> <max>   waits on for OtpvScreen number <screen>
 //   <frames> song <ms>              waits on for the song to be there, or the play screen left
 //   <frames> ask                    Result's question about a chart comes up, which needs an account otherwise
+//   <frames> gallery [<page> <state> <language>]   the rooms' parts instead of the game (room_gallery.h); without a page the
+//                                   game again. The presses and touches after it are theirs.
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
 //   <frames> line <port> <TLS port>  tries grpc_line.c on app/tests/grpc_server.py's ports of this very machine; its
 //                                   ca.pem is bench_grpc.pem beside bench.txt
@@ -31,6 +33,7 @@ void bench_line(const char* args);  // bench_line.c
 uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the OTPV_BTN_* that go down in this frame
 int bench_finger(int* x, int* y);  // its id while there is one, 0 without
 int bench_still(void);  // whether this frame takes no time
+int bench_draw(void);  // 1: something else is on the screen than the game
 void bench_frame_done(void);
 // What a slow frame's time went to: from bench_us() to now was spent on one more of `what`.
 enum { BENCH_GLYPH, BENCH_PICTURE, BENCH_TEXTURE, BENCH_KINDS };
@@ -43,6 +46,7 @@ static inline void bench_start(const char* data_dir) { (void)data_dir; }
 static inline uint32_t bench_input(OtpvGame* g, uint32_t* held) { (void)g; (void)held; return 0; }
 static inline int bench_finger(int* x, int* y) { (void)x; (void)y; return 0; }
 static inline int bench_still(void) { return 0; }
+static inline int bench_draw(void) { return 0; }
 static inline void bench_frame_done(void) {}
 #endif
 

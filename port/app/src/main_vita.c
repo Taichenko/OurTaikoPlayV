@@ -382,7 +382,7 @@ int main(void) {
     text_frame();
     work_at("the GPU's begin");
     gfx_vita_begin();
-    game_render(&g_game);
+    if (!bench_draw()) game_render(&g_game);
     const uint64_t done_us = sceKernelGetProcessTimeWide();
     update_us += prepare_us - frame_us;
     don_us += draw_us - prepare_us;

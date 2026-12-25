@@ -132,8 +132,10 @@ void panel_text_left(float x, float cy, float size, float max_w, uint32_t col, c
   sel_text_c(x + w * 0.5f, cy, size, col, 0, s);
 }
 
-int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, int outline, const char* s) {
-  const float pitch = size * 81.75f / 64.0f;  // PangWa SDF's line height
+#define LINE_PITCH (81.75f / 64.0f)  // PangWa SDF's line height
+
+static int wrap(int draws, float cx, float top, float size, float max_w, uint32_t col, int outline, const char* s) {
+  const float pitch = size * LINE_PITCH;
   char line[256];
   int used = 0, lines = 0;
   float width = 0;
@@ -151,7 +153,7 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
       const int within = by_words && (unsigned char)*s < 0x80 && *s != '\n' && *s != ' ' && space;  // a word: it goes on whole
       if (within) s -= used - space;
       line[within ? space : used] = 0;
-      sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, outline, line);
+      if (draws) sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, outline, line);
       ++lines;
       used = space = 0;
       width = 0;
@@ -167,11 +169,17 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
   }
   if (used) {
     line[used] = 0;
-    sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, outline, line);
+    if (draws) sel_text_c(cx, top + pitch * ((float)lines + 0.5f), size, col, outline, line);
     ++lines;
   }
   return lines;
 }
+
+int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, int outline, const char* s) {
+  return wrap(1, cx, top, size, max_w, col, outline, s);
+}
+
+float panel_text_height(float size, float max_w, const char* s) { return size * LINE_PITCH * (float)wrap(0, 0, 0, size, max_w, 0, 0, s); }
 
 void panel_qr(float left, float top, float size, const QrCode* qr, float alpha) {
   panel_box(left, top, size, size, 20, with_alpha(WHITE, alpha));
