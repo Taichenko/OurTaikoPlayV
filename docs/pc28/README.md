@@ -3287,9 +3287,6 @@ remote_own_report(&t.own, inputs, input_count, progress_ms, now);
 
 76,204,749 字节，SHA-256 `125c89213983168fcad0dd2d6f962722c6ef36c9f169bee9820c6294deaf7331`，比第一批的总安装包多 3,540 字节。
 `eboot.bin` 3,678,369 字节，SHA-256 `c92e77a1fea2c284a322ff732ad542d476e83a9e3dab243f7d2abc38d00f3907`。
-76,204,153 字节，SHA-256 `e247c4970542147c7cf63673090eb05cf6d1c42f3c69b8c3fed9df7dcb2bc10a`，比第一批总安装包多 2,944 字节。
-`eboot.bin` 3,677,071 字节，SHA-256 `e0b81005a8ac5a2746432cbe719fc4950084a8ed450a332055a937c6ec996b44`。
-在 macOS 上打的包。多出来的是 `online.cpp` 里的几个函数；联机画面接上以后，nghttp2 的 MIT 许可要一起放进包里。
 
 ## 第五十五轮：联机演奏的房间画面（2026-12-25，macOS）
 
