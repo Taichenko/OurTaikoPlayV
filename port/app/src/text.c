@@ -374,6 +374,7 @@ static const Picture* picture(uint32_t c, uint32_t how) {
   const int was = work_on(WORK_GLYPHS);
   const uint64_t begun = work_clock();
   if (!make(0, c, how, &made)) {
+    g_spent += (int)(work_clock() - begun);  // it tried
     work_on(was);
     if (g_threaded) ask(p, c, how);
     return NULL;

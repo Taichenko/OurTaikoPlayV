@@ -467,7 +467,7 @@ int skin_settle(void) {
   return left;
 }
 
-#define HELP_PIXELS (256 * 1024)  // some 20 ms of the console
+#define HELP_PIXELS (128 * 1024)  // some 10 ms of the console
 
 int skin_help(void) {
   if (!g_thread_count) return 0;

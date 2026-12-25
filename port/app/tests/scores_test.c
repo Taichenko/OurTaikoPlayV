@@ -40,6 +40,23 @@ static void same_everywhere(void) {
     }
 }
 
+// Over what they show already, from memory: the same as a library without any gets from the files.
+static OtpvScoreIndex g_index;
+static OtpvSongEntry* g_shown;
+static void shown_as_read(void) {
+  songlib_show_scores(g_shown, SONGS, &g_index);
+  for (int i = 0; i < SONGS; ++i) {
+    int any = 0;
+    for (int c = 0; c < COURSES; ++c) {
+      const OtpvCourseInfo *a = &g_shown[i].courses[c], *b = &g_read[i].courses[c];
+      assert(a->best_score == b->best_score && a->best_crown == b->best_crown && a->best_rank == b->best_rank && a->has_counts == b->has_counts);
+      assert(!memcmp(a->best_counts, b->best_counts, sizeof a->best_counts));
+      any |= b->best_score || b->best_crown || b->best_rank || b->has_counts;
+    }
+    assert(!any || g_index.scored[i]);
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   char path[600];
@@ -48,6 +65,14 @@ int main(int argc, char** argv) {
   g_songs = library();
   read_again(path);  // no file yet
   same_everywhere();
+  g_shown = library();
+  assert(songlib_index_scores(g_shown, SONGS, &g_index) && g_index.count == SONGS * COURSES);
+  for (int i = 1; i < g_index.count; ++i) assert(g_index.places[i - 1].key < g_index.places[i].key);
+  assert(!songlib_place(&g_index, 12345) && songlib_place(&g_index, key_of(7, 3))->song == 7 && songlib_place(&g_index, key_of(7, 3))->course == 3);
+  for (int c = 0; c < COURSES; ++c) g_shown[9].courses[c].best_score = 77;  // somebody else's
+  g_index.scored[9] = 1;
+  shown_as_read();
+  assert(!g_index.scored[9]);
 
   const int first[4] = {100, 5, 1, 30}, worse[4] = {90, 10, 6, 20}, better[4] = {106, 0, 0, 40};
   songlib_save_score(path, &g_songs[7], 3, 900000, 1, 5, first);
@@ -64,6 +89,7 @@ int main(int argc, char** argv) {
   songlib_write_scores(NULL);  // nothing is left
   read_again(path);
   same_everywhere();
+  shown_as_read();
 
   // Another thread writes while plays are saved and read.
   srand(1);
@@ -72,14 +98,28 @@ int main(int argc, char** argv) {
     songlib_save_score(path, &g_songs[rand() % SONGS], rand() % COURSES, 1 + rand() % 1000000, rand() % 4, rand() % 8, counts);
     pthread_t t;
     assert(!pthread_create(&t, NULL, writer, NULL));
+    if (round % 3 == 1) songlib_show_scores(g_shown, SONGS, &g_index);
     if (round % 3 == 0) {
       read_again(path);
       same_everywhere();
+      shown_as_read();
     }
     pthread_join(t, NULL);
   }
   read_again(path);
   same_everywhere();
+  shown_as_read();
+  // Two songs of the same key, and one more song than there is room for.
+  OtpvSongEntry twins[3] = {g_read[7], g_read[7], g_read[SONGS - 1]};
+  OtpvScoreIndex index;
+  assert(songlib_index_scores(twins, 3, &index));
+  memset(&twins[0].courses[3].best_score, 0, sizeof(int));
+  memset(&twins[1].courses[3].best_score, 0, sizeof(int));
+  songlib_show_scores(twins, 2, &index);
+  assert(twins[0].courses[3].best_score == g_read[7].courses[3].best_score && twins[1].courses[3].best_score == g_read[7].courses[3].best_score && !index.scored[2]);
+  songlib_free_index(&index);
+  songlib_free_index(&g_index);
+  free(g_shown);
   free(g_songs);
   free(g_read);
   return 0;

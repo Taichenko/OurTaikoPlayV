@@ -12,6 +12,7 @@ void emit(OtpvGame* g, OtpvActionType act, const char* ogg, double off, OtpvSong
 void sfx(OtpvGame* g, OtpvActionType act);
 void expect_screen(OtpvScreen to);
 void switch_scene(OtpvGame* g, OtpvScreen to);  // under the cover
+void note_best(OtpvGame* g, const OtpvSongEntry* song);  // the device is to keep one of it (OTPV_ACT_SAVE_SCORE)
 void read_library(OtpvGame* g);                   // the device's songs, on any thread while nothing uses them
 void open_library(OtpvGame* g);                   // afterwards, on the game's own
 // Asks for the pictures and characters Entry will show, a part (from 0) at a time, under what is drawn next.

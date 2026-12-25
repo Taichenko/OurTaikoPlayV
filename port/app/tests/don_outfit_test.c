@@ -426,6 +426,7 @@ int main(int argc, char** argv) {
   skin_set_root(argv[2]);
   don3d_set_root(argv[2]);
   don3d_reset();
+  don3d_read();
   CHECK(don3d_ready() && g_bones);
   if (failures) return 1;
   char path[600];
