@@ -5,8 +5,9 @@
 #   port/scripts/test.sh settings wheel  settings_test and wheel_test
 #
 # OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer,
-# OTPV_SANITIZE=thread with ThreadSanitizer. grpc_line_test needs OpenSSL's headers and libraries, which macOS has not;
-# OTPV_OPENSSL names where they are (what OpenSSL's own `make install` made: include, lib), else it is skipped there.
+# OTPV_SANITIZE=thread with ThreadSanitizer. grpc_line_test and multi_server_test need OpenSSL's headers and libraries,
+# which macOS has not; OTPV_OPENSSL names where they are (what OpenSSL's own `make install` made: include, lib), else
+# they are skipped there.
 # Logs and what the tests write are under build/tests.
 set -euo pipefail
 
@@ -60,19 +61,19 @@ arguments() {
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     modes_test | title_test) echo "$dir $assets/skin $assets/fonts" ;;
-    chart_reading_test | dan_test | note_kinds_test | online_test | practice_test | presence_test | press_time_test | result_test | scan_test | scores_test | select_test | song_measure_test | touch_test) echo "$dir" ;;
+    chart_reading_test | dan_test | note_kinds_test | online_test | practice_test | presence_test | press_time_test | result_test | scan_test | scores_test | select_test | site_rooms_test | song_measure_test | touch_test) echo "$dir" ;;
     settings_test) echo "$dir $assets/fonts" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;
   esac
 }
 
-has_net() { [[ $1 == online_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
+has_net() { [[ $1 == online_test || $1 == stage_downloads_test || $1 == presence_test || $1 == site_rooms_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
   name=$(basename "${source%.*}")
-  [[ $name != grpc_line_test ]] || { run_grpc; return; }
+  [[ $name != grpc_line_test && $name != multi_server_test ]] || { run_grpc "$name"; return; }
   dir=$out/$name.dir
   log=$out/$name.log
   args=$(arguments "$name") || { echo "skipped $name"; return 0; }
@@ -95,24 +96,41 @@ run() {
   if "$out/$name" $args >> "$log" 2>&1; then echo "ok      $name"; else echo "FAILED  $name: $log"; tail -5 "$log"; return 1; fi
 }
 
-# The gRPC client is not the host game's, and has servers to talk to.
-run_grpc() {
-  local name=grpc_line_test h2=$src/third_party/nghttp2/lib dir=$out/grpc_line_test.dir log=$out/grpc_line_test.log ssl=() libraries=(-lssl -lcrypto) f why= objects=()
-  [[ -z ${OTPV_OPENSSL:-} ]] || ssl=("-I$OTPV_OPENSSL/include") libraries=("$OTPV_OPENSSL/lib/libssl.a" "$OTPV_OPENSSL/lib/libcrypto.a")
-  echo '#include <openssl/ssl.h>' | gcc ${ssl[@]+"${ssl[@]}"} -E - > /dev/null 2>&1 || why="no OpenSSL headers here (OTPV_OPENSSL=<prefix>)"
-  command -v openssl > /dev/null || why="no openssl to make certificates with"
-  [[ -z $why ]] || { echo "skipped $name: $why"; return 0; }
+# The gRPC client is not the host game's, and has servers to talk to. What its tests are made with, or why there is none.
+ssl=() ssl_libraries=(-lssl -lcrypto) h2=$src/third_party/nghttp2/lib h2_objects=() no_grpc=
+h2_flags=(-DNGHTTP2_STATICLIB "-I$h2/includes")
+prepare_grpc() {
+  local f log=$out/nghttp2.log
+  [[ -z ${OTPV_OPENSSL:-} ]] || ssl=("-I$OTPV_OPENSSL/include") ssl_libraries=("$OTPV_OPENSSL/lib/libssl.a" "$OTPV_OPENSSL/lib/libcrypto.a")
+  echo '#include <openssl/ssl.h>' | gcc ${ssl[@]+"${ssl[@]}"} -E - > /dev/null 2>&1 || no_grpc="no OpenSSL headers here (OTPV_OPENSSL=<prefix>)"
+  command -v openssl > /dev/null || no_grpc="no openssl to make certificates with"
+  [[ -z $no_grpc ]] || return 0
   mkdir -p "$out/h2"
-  local h2_flags=(-DNGHTTP2_STATICLIB "-I$h2/includes") own=("${flags[@]}" ${ssl[@]+"${ssl[@]}"})
   : > "$log"
   for f in "$h2"/*.c; do
-    objects+=("$out/h2/$(basename "$f").o")
-    [[ ${objects[${#objects[@]}-1]} -nt $f ]] || gcc "${flags[@]}" "${h2_flags[@]}" -w -DHAVE_ARPA_INET_H -DHAVE_NETINET_IN_H -DHAVE_CLOCK_GETTIME \
-      -DHAVE_DECL_CLOCK_MONOTONIC=1 -c "$f" -o "$out/h2/$(basename "$f").o" >> "$log" 2>&1 || { echo "FAILED  $name (nghttp2): $log"; return 1; }
+    h2_objects+=("$out/h2/$(basename "$f").o")
+    [[ ${h2_objects[${#h2_objects[@]}-1]} -nt $f ]] || gcc "${flags[@]}" "${h2_flags[@]}" -w -DHAVE_ARPA_INET_H -DHAVE_NETINET_IN_H -DHAVE_CLOCK_GETTIME \
+      -DHAVE_DECL_CLOCK_MONOTONIC=1 -c "$f" -o "$out/h2/$(basename "$f").o" >> "$log" 2>&1 || { echo "FAILED  nghttp2: $log"; exit 1; }
   done
-  gcc "${own[@]}" "${h2_flags[@]}" -Wall -Wextra "$root/port/app/tests/$name.c" "$src/sock.c" "${objects[@]}" "${libraries[@]}" -lpthread -lm -o "$out/$name" >> "$log" 2>&1 &&
-    gcc -O2 ${ssl[@]+"${ssl[@]}"} "$root/port/app/tests/grpc_tls13_front.c" "${libraries[@]}" -lpthread -o "$out/grpc_tls13_front" >> "$log" 2>&1 ||
-    { echo "FAILED  $name (compile): $log"; return 1; }
+  gcc -O2 ${ssl[@]+"${ssl[@]}"} "$root/port/app/tests/grpc_tls13_front.c" "${ssl_libraries[@]}" -lpthread -o "$out/grpc_tls13_front" >> "$log" 2>&1 || { echo "FAILED  grpc_tls13_front: $log"; exit 1; }
+}
+
+run_grpc() {
+  local name=$1 dir=$out/$1.dir log=$out/$1.log own=("${flags[@]}" ${ssl[@]+"${ssl[@]}"} "${h2_flags[@]}" -Wall -Wextra) objects=() s
+  [[ -z $no_grpc ]] || { echo "skipped $name: $no_grpc"; return 0; }
+  : > "$log"
+  if [[ $name == multi_server_test ]]; then  # the game as on the console, but for net.cpp
+    for s in "${sources[@]}"; do [[ $s == */net_none.cpp || $s == */room_link_none.c ]] || objects+=("$out/obj/$(basename "$s").o"); done
+    compile "$src/net_crypto.cpp" "$out/obj/net_crypto.cpp.o" || { echo "FAILED  $name (net_crypto)"; return 1; }
+    objects+=("$out/obj/net_crypto.cpp.o")
+    for s in room_link grpc_line sock; do
+      gcc "${own[@]}" -c "$src/$s.c" -o "$out/h2/room_$s.o" >> "$log" 2>&1 || { echo "FAILED  $name ($s): $log"; return 1; }
+      objects+=("$out/h2/room_$s.o")
+    done
+    g++ -std=c++17 "${own[@]}" "$root/port/app/tests/$name.cpp" "${objects[@]}" "${h2_objects[@]}" "${ssl_libraries[@]}" -lz -lpthread -lm -o "$out/$name" >> "$log" 2>&1
+  else
+    gcc "${own[@]}" "$root/port/app/tests/$name.c" "$src/sock.c" "${h2_objects[@]}" "${ssl_libraries[@]}" -lpthread -lm -o "$out/$name" >> "$log" 2>&1
+  fi || { echo "FAILED  $name (compile): $log"; return 1; }
   rm -rf "$dir"; mkdir -p "$dir"
   if "$root/port/app/tests/$name.sh" "$out/$name" "$out/grpc_tls13_front" "$dir" >> "$log" 2>&1; then echo "ok      $name"; else echo "FAILED  $name: $log"; tail -5 "$log"; return 1; fi
 }
@@ -129,6 +147,7 @@ fi
 # The interface's texts are all in the tables.
 (($#)) || { limit; { python3 "$root/port/tools/strings.py" --check > "$out/strings.log" 2>&1 && echo "ok      strings.py" ||
   { echo "FAILED  strings.py: $out/strings.log"; tail -5 "$out/strings.log"; touch "$out/failed"; }; } & }
+for t in "${tests[@]}"; do [[ $t != */grpc_line_test.c && $t != */multi_server_test.cpp ]] || { prepare_grpc; break; }; done
 for t in "${tests[@]}"; do limit; { run "$t" || touch "$out/failed"; } & done
 wait
 [[ ! -e $out/failed ]]
