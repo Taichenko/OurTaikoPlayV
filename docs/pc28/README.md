@@ -3442,7 +3442,8 @@ remote_own_report(&t.own, inputs, input_count, progress_ms, now);
 - `room_screen_test` 660 项，`wheel_test` 108 项。
 - 主机画面 135 张与改动前逐字节相同。
 - 两条回归基线不变：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
-@SUITE@
+- `test.sh` 全套：63 项通过，5 项照旧跳过（`curtain`、`digits`、`don`、`skin`、`webp`），0 项失败。
+- AddressSanitizer（8 个相关测试）和 ThreadSanitizer（`multi`、`multi_server`、`room_select`、`room_screen`）没有报告。
 - Vita3K，测试包，没有账号的存储卡，本机的假房间服务器（`grpc_server.py`，房间号 10020、10021、10022）：选歌、取消、图章、时间到、搜索开着时被带走、抽选、触摸改选项和选难度、断线重连、准备好、加载被回绝后回大厅、离开。选曲画面 59.6–60.2 帧，没有记到长帧（电脑负载约 16），不能代表真机。
 - 这一趟查出一个问题并改好：按 ← 取消选择时，转盘也跟着转了一格。测试里原来没有「按住」，现在有了。
 
@@ -3458,4 +3459,8 @@ remote_own_report(&t.own, inputs, input_count, progress_ms, now);
 
 ### 安装包
 
-@PKG@
+正式版 76,788,783 字节，SHA-256 `b7de34e5e1a2d5fd841ec6fb9c4db45bcdc0384a43cf4f21d987c5318176d71b`。这一轮开始前（10ad071）同样打包是 76,788,412 字节，多 371 字节。
+`eboot.bin` 3,732,625 字节（之前 3,732,074），SHA-256 `c6633f9eb8513594bc87ea6cfa55bd5a050766e8ab7510c79b366718a9304839`。
+正式版的符号表里没有 `room_select`、`room_screen`、`keyboard_close`、nghttp2 和房间会话。
+测试包 77,324,202 字节，SHA-256 `0246b288a09b10c91e1e163e2e2dea44b40e532a5f8e4dc81599a85c87cd0309`。
+都在 macOS 上打的包；重新打包时 VPK 的 SHA 会变，`eboot.bin` 的不变。
