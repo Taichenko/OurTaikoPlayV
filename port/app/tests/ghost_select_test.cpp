@@ -287,7 +287,6 @@ static void open_shelf(const char* server, const char* category) {
 
 // ---------------------------------------------------------------- nothing leads here
 static void entry_has_none() {
-  CHECK(!ghost_battle_begin);
   while (game.cover) frame();
   for (int i = 0; i < 60; ++i) frame();
   press(OTPV_BTN_CIRCLE);
@@ -556,7 +555,7 @@ static void fingers() {
 
 // ---------------------------------------------------------------- a battle
 static GhostMatch* s_match;
-static int s_refuses;
+static int s_refuses = 1;
 static int take_match(OtpvGame*, GhostMatch* match) {
   if (s_refuses) return 0;
   s_match = match;
@@ -576,8 +575,9 @@ static void picking() {
   const Case CASES[] = {
       {"pick_outdated", {200, old}, tr("该记录之后歌曲已更新，请选择其他记录。")}, {"pick_unreadable", {200, odd}, tr("当前版本无法读取该记录。")},
       {"pick_gone", {404, "{}"}, tr("该记录已不可用。")},                         {"pick_timeout", {0, "", "NETWORK_TIMEOUT"}, other},
-      {"pick_no_battle", {200, record_of(first)}, tr("无法开始对战。")},  // there is none yet
+      {"pick_no_battle", {200, record_of(first)}, tr("无法开始对战。")},
   };
+  ghost_battle_begin = take_match;
   for (const Case& c : CASES) {
     put("fanmade/scores/g0/replay", c.answer);
     hang = true;
@@ -604,8 +604,6 @@ static void picking() {
   CHECK(status() == tr("其服务器已离线。"));
   shot("pick_offline");
 
-  ghost_battle_begin = take_match;
-  s_refuses = 1;
   press(OTPV_BTN_CIRCLE);
   CHECK(settle() && status() == tr("无法开始对战。") && !s_resume.set);
   s_refuses = 0;

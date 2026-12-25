@@ -843,6 +843,12 @@ static void open_loading(OtpvGame* g, int files) {
   if (files) online_prepare(song_played(g));
 }
 
+void loading_from_ghost(OtpvGame* g) {
+  g->practice_mode = g->dan_mode = g->loading_over_play = 0;
+  g->loading_over_ghost = 2;
+  open_loading(g, song_played(g)->server != 0);
+}
+
 static int clear_cells(const OtpvGame* g, const OtpvSeat* seat) {
   return g->dan_mode ? 50 : clear_cells_of(&seat->chart);  // SoulGauge.Dan
 }
@@ -2872,7 +2878,7 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
   OtpvSeat* const seat = &g->seats[0];
   const int scene = g->screen == OTPV_SCREEN_ENTRY ? (g->entry_joined ? OTPV_DON_ENTRY : g->login.open ? OTPV_DON_LOGIN : OTPV_DON_NONE)
                   : g->screen == OTPV_SCREEN_SELECT ||
-                            (g->screen == OTPV_SCREEN_LOADING && g->loading_timer < CURTAIN_SEC && !g->loading_over_play)
+                            (g->screen == OTPV_SCREEN_LOADING && g->loading_timer < CURTAIN_SEC && !g->loading_over_play && !g->loading_over_ghost)
                       ? OTPV_DON_SELECT
                   : g->screen == OTPV_SCREEN_DAN_SELECT || (g->screen == OTPV_SCREEN_DAN_LOADING && !g->dan->load_closed && !g->dan->load_over_play)
                       ? OTPV_DON_DAN_SELECT
@@ -3889,13 +3895,22 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 
   // ---------------------------------------------------------------- Song Loading Curtain
   if (g->screen == OTPV_SCREEN_LOADING) {
+    if (g->loading_over_ghost) ghost_select_update(g, dt_sec, 0);
+    if (g->loading_over_ghost == 2) {  // song select has the curtain ready before it leaves
+      if (load_curtain(g, 0)) return;
+      g->loading_over_ghost = 1;
+    }
     g->loading_timer += dt_sec;
+    if (g->loading_over_ghost && g->loading_timer >= CURTAIN_SEC) {
+      g->loading_over_ghost = 0;
+      ghost_select_leave(g);
+    }
     // The curtain closes over song select, SongLoadingScene keeps it shut for minimumSeconds = 2, the
     // play scene gets 50 ms more, then it opens over that.
     if (g->loading_timer < CURTAIN_SEC && g->loading_over_play) {
       g->real_ms += dt_sec * 1000.0;
       drive_play_don(g, seat);
-    } else if (g->loading_timer < CURTAIN_SEC) {
+    } else if (g->loading_timer < CURTAIN_SEC && !g->loading_over_ghost) {
       g->sel_ms += dt_sec * 1000.0;
       animate_select(g, dt_sec);
     }
@@ -6828,6 +6843,7 @@ static void render_loading(const OtpvGame* g) {
   // The closing half runs over song select; frame 55 stays while the song loads.
   if (!curtain_covers(g->loading_timer, 0)) {
     if (g->loading_over_play) render_play(g);
+    else if (g->loading_over_ghost) ghost_select_draw(g);
     else render_select(g);
   } else if (g->loading_timer >= CURTAIN_SEC && g->loading_timer < CURTAIN_SEC + 0.25f) {
     work_at("what comes later");

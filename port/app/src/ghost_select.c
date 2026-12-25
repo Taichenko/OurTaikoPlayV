@@ -13,6 +13,7 @@
 #include "curtain.h"
 #include "draw.h"
 #include "game_parts.h"
+#include "ghost_battle.h"
 #include "hints.h"
 #include "lang.h"
 #include "log_vita.h"
@@ -93,7 +94,7 @@ static struct State {
   char message[256];
 }* s;
 
-int (*ghost_battle_begin)(OtpvGame* g, GhostMatch* match);
+int (*ghost_battle_begin)(OtpvGame* g, GhostMatch* match) = ghost_battle;
 
 // Where the player was when a battle began, and what came of it.
 static struct {

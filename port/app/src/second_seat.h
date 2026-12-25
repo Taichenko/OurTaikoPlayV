@@ -33,6 +33,7 @@ struct SecondSeat {
   float fade;   // PlayerLane.PartnerFade: their notes fade out over so many design px before the judge; 0: not
   int stays;    // the play is neither stopped nor begun again: there is no button for it, and the keys do nothing
   int both;     // ResultScene.boards: the result shows both plays, the upper lane's on the left. Else the player's alone
+  const char* activity;  // PresenceTracker: the mode friends see; NULL: one player's
   OtpvScreen back;  // where the way out of the pause menu, of the result and of a song that cannot be read, leads
 
   void* of;  // the mode's own, for the functions. All of them but `play` may be NULL

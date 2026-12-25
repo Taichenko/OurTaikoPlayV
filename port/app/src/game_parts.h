@@ -33,6 +33,8 @@ void player_tag(const OtpvGame* g, float x, float y, float alpha);
 const char* visible_subtitle(const char* s);
 // PlayOptions' panel.
 void reset_options(OtpvGame* g, OtpvSeat* seat);
+// Out of the ghost screen into the play of g->second: the curtain closes over it.
+void loading_from_ghost(OtpvGame* g);
 void open_options(OtpvGame* g, OtpvSeat* seat);
 void close_options(OtpvSeat* seat);
 void run_options(OtpvSeat* seat, float dt_sec);

@@ -494,6 +494,7 @@ typedef struct {
   float stage_sec;       // how long its files have been waited for
   int stage_said;        // and on the curtain
   int loading_over_play; // the curtain closes over the play screen (SceneSwitcher.SwitchPlayMode)
+  int loading_over_ghost;  // the same over the ghost screen: 2 until the curtain can be drawn, 1 while it closes, else 0
   int measure_wait;      // for the chart's offset (song_measure.h): 1 the curtain says so, 2 given up
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
