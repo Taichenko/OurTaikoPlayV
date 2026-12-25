@@ -728,3 +728,17 @@ room multi/crown_clear.png
 room multi/crown_fc.png
 room multi/crown_dfc.png
 room result/score/max_combo_ja.png
+remote remote/remote_bg.png
+remote remote/remote_mark.png
+remote remote/remote_ring.png
+remote remote/remote_seat.png
+remote multi/panel.png
+remote multi/plate.png
+remote multi/focus.png
+remote multi/inset.png
+remote multi/bubble.png
+remote multi/open.png
+remote multi/lock.png
+remote multi/mark.png
+remote game/lane/lane_difficulty.png
+remote hints/buttons.png

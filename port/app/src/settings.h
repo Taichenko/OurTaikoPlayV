@@ -56,6 +56,7 @@ void settings_set_judge(OtpvSettings* s, int window, int ms);
 // KeyboardBindings.Set: takes the buttons from whatever else had them.
 void settings_set_key(OtpvSettings* s, int key, int buttons);
 int settings_default_key(int key);
+int option_step_speed(int value, int direction);  // of 流速, in tenths
 // A NULL path keeps them in memory only. A file of an earlier version is brought up to this one.
 void settings_load(OtpvSettings* s, const char* path);
 int settings_save(const OtpvSettings* s, const char* path);

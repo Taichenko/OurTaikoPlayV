@@ -20,7 +20,7 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_work = PTHREAD_COND_INITIALIZER, g_done = PTHREAD_COND_INITIALIZER;  // the thread's, the game's
 
 static int same(const DonPose* a, const DonPose* b) {
-  return a->frame == b->frame && a->anim == b->anim && a->face == b->face && a->tint == b->tint && a->scale == b->scale && a->turn == b->turn && a->who == b->who;
+  return a->frame == b->frame && a->anim == b->anim && a->face == b->face && a->tint == b->tint && a->scale == b->scale && a->turn == b->turn && a->who == b->who && a->mirror == b->mirror;
 }
 
 static int find(const DonPose* pose) {

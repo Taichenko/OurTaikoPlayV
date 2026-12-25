@@ -143,6 +143,7 @@ typedef struct {
   // Where it stands in the 1920x1080 layout, its draw scale and its turn (Chara3D.RotY, or SkinRotY during play).
   float spot_x, spot_y;
   float scale, rot_y;
+  int mirror;
   // A costume is not posed for each size of a leap (don3d_scale): its picture is shown larger or smaller, about the feet.
   float place_scale, shown_by;
   DonModel* model;  // what it wears
@@ -493,6 +494,12 @@ void don3d_reset(void) {
   don->spot_y = k_home[don->below][1];
   set_pose(1.0f, DON_SKIN_ROT_Y);
   don->place_scale = 1.0f;
+  don->mirror = 0;
+}
+
+void don3d_mirror(void) {
+  don->mirror = 1;
+  set_pose(don->scale, -DON_ROT_Y);
 }
 
 void don3d_move(float x, float y) {
@@ -957,6 +964,11 @@ static void times(const float a[12], const float b[12], float out[12]) {
     for (int c = 0; c < 4; ++c) out[4 * r + c] = a[4 * r] * b[c] + a[4 * r + 1] * b[4 + c] + a[4 * r + 2] * b[8 + c] + (c == 3 ? a[4 * r + 3] : 0.0f);
 }
 
+// The Don of 2P's side has motions of its own ("..._mirror" in animations.glb), which are 1P's seen in a glass: each
+// joint does what the one across from it does, in the order animations.glb has them.
+static const uint8_t ACROSS[] = {0, 1, 11, 12, 13, 14, 15, 16, 17, 18, 19, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+                                 20, 21, 31, 32, 33, 34, 35, 36, 37, 38, 39, 22, 23, 24, 25, 26, 27, 28, 29, 30};
+
 static void compute_pose(DonWork* work, const DonPose* pose) {
   const DonMotion* m = &g_mot[slot_of(pose->anim)];
   if (work->of.turn != pose->turn || !work->rot[4]) turn_to(work->rot, pose->turn);
@@ -970,11 +982,12 @@ static void compute_pose(DonWork* work, const DonPose* pose) {
   float joints[DON_MOST_JOINTS][12];
   for (int i = 0; i < model->njoint; ++i) {
     const DonJoint* joint = &model->joint[i];
-    const int k = joint->of;
+    const int mirror = pose->mirror && joint->of >= 0 && joint->of < (int)sizeof ACROSS, k = mirror ? ACROSS[joint->of] : joint->of;
     float M[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     for (int c = 0; k >= 0 && c < 12; ++c) {
       const float* mnst = &m->deq[(k * 12 + c) * 2];
       M[c] = mnst[0] + (float)q[k * 12 + c] * mnst[1];
+      if (mirror && (c < 4) != (c % 4 == 0)) M[c] = -M[c];
     }
     if (joint->moved) {
       float own[12];
@@ -1247,12 +1260,12 @@ static DonPose pose_of(const DonState* s) {
   const int frame = s->frame < last ? s->frame : last;
   int every = 1;  // so many frames of the motion go by in two refreshes
   if (s_few && last > 0) every = (int)ceil(2000.0 / 60.0 * last / ms_per_beat_for(s->bpm, s->cur, last + 1) - 0.05);
-  return (DonPose){s->cur, every > 1 ? frame - frame % every : frame, s->face, s->tint, don->scale, don->rot_y, (int)(don - s_dons)};
+  return (DonPose){s->cur, every > 1 ? frame - frame % every : frame, s->face, s->tint, don->scale, don->rot_y, (int)(don - s_dons), don->mirror};
 }
 static DonPose pose_now(void) { return pose_of(&don->state); }
 
 static int same_pose(const DonPose* a, const DonPose* b) {
-  return a->anim == b->anim && a->frame == b->frame && a->face == b->face && a->tint == b->tint && a->scale == b->scale && a->turn == b->turn && a->who == b->who;
+  return a->anim == b->anim && a->frame == b->frame && a->face == b->face && a->tint == b->tint && a->scale == b->scale && a->turn == b->turn && a->who == b->who && a->mirror == b->mirror;
 }
 
 static void pose_into(DonWork* work, int place, const DonPose* pose) {
@@ -1471,7 +1484,7 @@ static int draw_back(float fx, float fy, int steady) {
     don->back.ready = 0;
     don->back.place = gfx_model_apart(apart, pose_bytes(m));
     if (don->back.place < 0 || !make_one(&work, m)) return 0;
-    const DonPose pose = {.anim = DON_ANIM_NORMAL, .scale = don->scale, .turn = don->rot_y};
+    const DonPose pose = {.anim = DON_ANIM_NORMAL, .scale = don->scale, .turn = don->rot_y, .mirror = don->mirror};
     pose_into(&work, don->back.place, &pose);
     free_one(&work);
   }
@@ -1818,7 +1831,7 @@ static void draw_puchi(float dx, float alpha) {
   const DonOutfit* const o = don->dress.worn;
   if (!o || (!o->puchi.w && !o->puchi_anim) || alpha <= 0.0f) return;
   const float s = 1.5f * don->scale * don->shown_by, size = 150.0f * s * 0.5f;
-  const float cx = (don->spot_x + dx - 90.0f * s) * 0.5f;
+  const float cx = (don->spot_x + dx + (don->mirror ? 90.0f : -90.0f) * s) * 0.5f;
   float cy = (don->spot_y - 120.0f * s) * 0.5f + 2.0f;
   if (o->puchi_anim) {
     float w, h;
@@ -1831,10 +1844,10 @@ static void draw_puchi(float dx, float alpha) {
     double seconds = (don->puchi.ms - don->puchi.since) / 1000.0;
     // PuchiAnimGraphic.PlaySeconds: one that is not a loop begins again.
     if (otanim_clip_loop(o->puchi_anim, don->puchi.clip) < 0) seconds = n > 1 ? fmod(seconds, (n - 1) / (fps > 0 ? fps : 60.0)) : 0;
-    const float x = cx - w * fit * 0.5f, y = cy - h * fit * 0.5f;
+    const float way = don->mirror ? -1.0f : 1.0f, x = cx - way * w * fit * 0.5f, y = cy - h * fit * 0.5f;
     // The streak's black at 0.35 leaves 0.65 of the light, which is 211 of the values.
-    if (don->state.tint == DON_TINT_FULL) otanim_draw_other(o->puchi_anim, don->puchi.clip, seconds, x, y, w * fit, h * fit, alpha);
-    else otanim_draw_clip(o->puchi_anim, don->puchi.clip, seconds, x, y, w * fit, h * fit, alpha, don->state.tint == DON_TINT_STREAK ? 211.0f / 255.0f : 1.0f, NULL, 0);
+    if (don->state.tint == DON_TINT_FULL) otanim_draw_other(o->puchi_anim, don->puchi.clip, seconds, x, y, way * w * fit, h * fit, alpha);
+    else otanim_draw_clip(o->puchi_anim, don->puchi.clip, seconds, x, y, way * w * fit, h * fit, alpha, don->state.tint == DON_TINT_STREAK ? 211.0f / 255.0f : 1.0f, NULL, 0);
     return;
   }
   const double frame_ms = 850.0;  // whatever the tempo
@@ -1842,7 +1855,7 @@ static void draw_puchi(float dx, float alpha) {
   const int second = (int)fmod(ms / frame_ms, 2.0);
   cy += sinf((float)fmod(ms / frame_ms * M_PI, 2 * M_PI)) * 6.0f * s * 0.5f;
   const float h = (float)o->puchi.h * 0.5f;
-  const GfxPiece piece = {0, second ? h : 0, (float)o->puchi.w, h, cx - size * 0.5f, cy - size * 0.5f, size, size};
+  const GfxPiece piece = {don->mirror ? (float)o->puchi.w : 0, second ? h : 0, don->mirror ? -(float)o->puchi.w : (float)o->puchi.w, h, cx - size * 0.5f, cy - size * 0.5f, size, size};
   gfx_texture_draw_pieces(o->puchi.tex[don->state.tint], &piece, 1, OTPV_RGBA(255, 255, 255, (uint32_t)(alpha * 255.0f + 0.5f)));
 }
 

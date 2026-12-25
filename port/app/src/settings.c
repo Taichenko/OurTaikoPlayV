@@ -198,3 +198,17 @@ int calibration_apply(TimingCalibration* c, OtpvSettings* now, int which, const 
   else c->judge_applied = 1;
   return 1;
 }
+
+// PlayOptions.StepSpeed: 0.1 steps to 2.0, then 3.0 and 4.0, wrapping at both ends.
+int option_step_speed(int value, int direction) {
+  if (direction > 0) {
+    if (value >= 40) return 1;
+    if (value >= 30) return 40;
+    if (value >= 20) return 30;
+    return value + 1;
+  }
+  if (value <= 1) return 40;
+  if (value <= 20) return value - 1;
+  if (value <= 30) return 20;
+  return 30;
+}

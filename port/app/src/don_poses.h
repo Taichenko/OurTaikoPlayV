@@ -7,6 +7,7 @@ typedef struct {
   int anim, frame, face, tint;
   float scale, turn;
   int who;  // which Don's
+  int mirror;  // the motion the other way round: don3d_mirror
 } DonPose;
 
 #define POSES_MOST 256
