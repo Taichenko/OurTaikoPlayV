@@ -4,6 +4,7 @@
 
 #include "dan.h"
 #include "game.h"
+#include "hints.h"
 #include "lang.h"
 
 // ---- game.c ----
@@ -56,6 +57,35 @@ void advance_to(OtpvGame* g, OtpvSeat* seat, double ms, int silent);
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
 OnlinePlay make_play(const OtpvGame* g, const OtpvSeat* seat, int crown);
 void free_play(OnlinePlay* play);
+
+// ---- room_select.c, and what it moves of song select (room_select.h) ----
+#ifdef OTPV_ROOMS
+void room_select_enter(OtpvGame* g);     // the screen, from the room's
+void room_select_leave(OtpvGame* g);     // back to that
+// The room's song, put into g->songs when this game does not list it, or not as the room describes it: its place there, or
+// -1 and why. That place is behind the last song, and good until the next one or until the lists are renewed.
+int room_song(OtpvGame* g, const char** code);
+// Before the screen's own input; returns what of `pressed` is left for that.
+uint32_t room_select_update(OtpvGame* g, float dt_sec, uint32_t pressed);
+int room_select_tap(OtpvGame* g, int x, int y);  // 1: it was the room's
+int room_select_blocks(const OtpvGame* g);       // the wheel and the courses take nothing
+int room_select_confirm(OtpvGame* g);    // ○ on the wheel; 0: what it does anywhere else
+void room_select_ask_leave(OtpvGame* g);
+void room_select_decided(OtpvGame* g);   // the course, when the start voice is through
+
+void room_select_draw(const OtpvGame* g);
+void room_select_draw_ahead(int part);  // text.h's text_only_asked
+int room_select_hints(const OtpvGame* g, Hint out[HINTS_MAX]);
+const RoomPick* room_select_pick(const OtpvGame* g, const WheelBoard* b);  // whose board it is, NULL for none
+void room_select_draw_pick(const OtpvGame* g, const WheelBoard* b);
+const char* room_select_random_title(const OtpvGame* g, const WheelBoard* b);
+const char* room_select_random_line(const WheelBoard* b);
+
+void enter_select(OtpvGame* g, int song);
+void enter_courses(OtpvGame* g);                  // of the song in focus
+void show_library(OtpvGame* g);                   // on the wheel, every folder closed
+void renew_lists(OtpvGame* g);
+#endif
 
 // ---- title.c ----
 void title_begin(OtpvGame* g, void (*also)(void));

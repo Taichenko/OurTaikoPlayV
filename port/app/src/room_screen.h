@@ -11,8 +11,7 @@
 // of it room_screen_open(&r, 0), which begins with the round's ranking (room_result.h). room_call says when the room
 // wants the player somewhere else.
 //
-// No player comes here yet, as song select for a round is still to be made: only the host's build and a bench build have
-// any of it (OTPV_ROOMS). What is missing is said on the screen itself.
+// No player comes here yet: only the host's build and a bench build have any of it (OTPV_ROOMS).
 #ifndef OTPV_ROOM_SCREEN_H
 #define OTPV_ROOM_SCREEN_H
 
@@ -78,6 +77,8 @@ typedef struct {
   int shown_round;       // the last one whose ranking was seen (MultiSession.ShownResultRound)
   int reviewing;         // the last ranking is looked at once more
   int launched_round;    // the last one whose play was begun, or could not be (MultiSession.LaunchedRound)
+  int tells_stamps;      // on another screen that shows nobody: what comes is said in a toast (MultiDirector.OnStamp)
+  unsigned notices;      // how many came
   RoomWish wish;
 } RoomScreen;
 
@@ -87,6 +88,7 @@ int room_screen_ready(void);         // every frame while it is coming: 1 once i
 const char* room_screen_picture(int i);  // by number, NULL after the last
 void room_screen_open(RoomScreen* r, int visit);  // `visit`: from Entry, else back from a round
 void room_screen_close(RoomScreen* r);
+void room_screen_away(RoomScreen* r);    // to another screen of the round: what is drawn of the room there stays
 
 RoomWish room_screen_update(RoomScreen* r, float dt_sec, uint32_t pressed);
 RoomWish room_screen_tap(RoomScreen* r, int x, int y);
@@ -109,6 +111,7 @@ RoomCall room_call(const MultiState* s);
 int room_result_waits(const RoomScreen* r, const MultiState* s);
 void room_result_seen(RoomScreen* r, const MultiState* s);
 
+RoomPhase room_card_phase(int phase);    // of a MultiPhase, for the cards and the rows
 const char* room_phase_text(int phase);  // MultiDirector.PhaseText, of a MultiPhase
 void room_error_text(const char* code, char* out, size_t size);  // MultiText.Describe
 void room_say_error(RoomScreen* r, const char* code);  // the same, in a toast

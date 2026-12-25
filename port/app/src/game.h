@@ -18,6 +18,7 @@
 #include "practice.h"
 #include "title.h"
 #include "room_play.h"
+#include "room_select.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT, OTPV_MUSIC_DAN_SELECT, OTPV_MUSIC_DAN_RESULT } OtpvMusic;
 
@@ -161,6 +162,7 @@ typedef enum {
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
+  OTPV_ACT_TYPE_OVER,     // close it again: what it was for is gone. game_typed hears of it as of any other end
 } OtpvActionType;
 
 typedef struct {
@@ -409,6 +411,7 @@ typedef struct {
   int entry_auto_mode;
 #ifdef OTPV_ROOMS
   RoomScreen room;
+  RoomSelect room_select;
   RoomPlay round;      // of the room, from its launch until the rooms' screen is back
   int round_leave;     // the plate that leaves was tapped since the last frame
 #endif

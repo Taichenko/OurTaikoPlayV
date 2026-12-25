@@ -45,9 +45,10 @@ typedef struct {
   unsigned rooms;      // MultiState.rooms the cards were made of
 } RoomPlay;
 
-// TryLaunch: 1 when the room has a play for this player that was not begun yet, which `p` is then. When there is none
-// to be had the room and the player are told so. `listed` is multi_song's.
-int room_play_begin(RoomPlay* p, RoomScreen* r, const OtpvSongEntry* listed, int count);
+int room_play_due(const RoomScreen* r);  // the room has a play for this player that was not begun yet
+// TryLaunch, of the room's song, NULL for none and why (room_song): 1 when `p` is that play, else the room and the player
+// are told that there is none to be had.
+int room_play_begin(RoomPlay* p, RoomScreen* r, const OtpvSongEntry* song, const char* code);
 void room_play_failed(RoomPlay* p, const char* code);  // it could not be loaded
 void room_play_end(RoomPlay* p);
 

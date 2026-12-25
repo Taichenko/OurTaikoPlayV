@@ -185,15 +185,15 @@ void room_card_draw(const Plates* ui, const RoomMember* m, RoomPhase phase, floa
   }
 }
 
-#define ROSTER_W 340.0f
-static float roster_x(int right) { return right ? 1920 - 30 - ROSTER_W / 2 : 30 + ROSTER_W / 2; }
+#define ROSTER_W ROOM_ROSTER_WIDTH
+float room_roster_middle(int right) { return right ? 1920 - 30 - ROSTER_W / 2 : 30 + ROSTER_W / 2; }
 
 void room_roster_place(Plates* ui, int right) {
-  plates_text_button(ui, "stamps", ROSTER_W, 72, roster_x(right), 596, PLATE_VIOLET, tr("贴图（↑）"), 30, 1);
+  plates_text_button(ui, "stamps", ROSTER_W, 72, room_roster_middle(right), 596, PLATE_VIOLET, tr("贴图（△）"), 30, 1);
 }
 
 void room_roster_draw(const RoomMember* members, int count, RoomPhase phase, int right) {
-  const float H = 78, x = roster_x(right), left = x - ROSTER_W / 2;
+  const float H = 78, x = room_roster_middle(right), left = x - ROSTER_W / 2;
   for (int i = 0; i < count; ++i) {
     const RoomMember* m = &members[i];
     const float y = 160 + (float)i * 86;
@@ -268,6 +268,12 @@ void room_line_draw_at(LineStyle style, float x, float y, const char* text) {
   plate_panel(x, y, LINES[style].w, LINES[style].h, WHITE);
   const float up = style == LINE_INFO || style == LINE_MESSAGE ? 2 : 0;  // those two are PlateUi's labels
   plate_label_in(text, LINES[style].size, x, y - up, LINES[style].room, LINES[style].color, 1, 0);
+}
+
+void room_banner_draw(const char* text, int urgent) {
+  const float x = LINES[LINE_BANNER].x, y = LINES[LINE_BANNER].y;
+  plate_panel(x, y, LINES[LINE_BANNER].w, LINES[LINE_BANNER].h, WHITE);
+  plate_label_in(text, LINES[LINE_BANNER].size, x, y, LINES[LINE_BANNER].room, urgent ? OTPV_RGB(255, 115, 102) : WHITE, 1, 0);  // UrgentColor
 }
 
 void room_line_draw(LineStyle style, const char* text) { room_line_draw_at(style, LINES[style].x, LINES[style].y, text); }

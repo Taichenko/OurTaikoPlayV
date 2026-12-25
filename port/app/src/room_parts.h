@@ -57,9 +57,13 @@ float room_card_x(int slots, int i);
 void room_card_place_kick(Plates* ui, const RoomMember* m, float x, float y, float width);
 void room_card_draw(const Plates* ui, const RoomMember* m, RoomPhase phase, float x, float y, float width);  // m NULL: an open seat
 
-// The same people in rows beside song select. `right`: at that edge of the screen. The plate under them is "stamps".
+// The same people in rows beside song select. `right`: at that edge of the screen. The plate under them is "stamps", which △
+// presses too: upstream's key for it, up, moves the wheel here.
 void room_roster_place(Plates* ui, int right);
 void room_roster_draw(const RoomMember* members, int count, RoomPhase phase, int right);
+float room_roster_middle(int right);
+#define ROOM_ROSTER_WIDTH 340.0f
+#define ROOM_ROSTER_FOOT 632.0f  // of that plate
 
 // ---- stamps ----
 #define ROOM_STAMPS 16
@@ -83,6 +87,7 @@ typedef enum {
   LINE_STYLES
 } LineStyle;
 void room_line_draw(LineStyle style, const char* text);  // nothing for an empty one
+void room_banner_draw(const char* text, int urgent);     // LINE_BANNER, in red in a choice's last seconds
 void room_line_draw_at(LineStyle style, float x, float y, const char* text);
 // RemoteDirector's lines beside the wheel, 440 wide and as high as the text needs: the next one's `top` is returned.
 float room_line_draw_corner(LineStyle style, float top, const char* text);

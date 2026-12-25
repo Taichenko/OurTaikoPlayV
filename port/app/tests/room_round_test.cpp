@@ -8,11 +8,8 @@
 #include <string.h>
 #include <unistd.h>
 
-#include <atomic>
-#include <deque>
 #include <functional>
 #include <map>
-#include <mutex>
 #include <string>
 #include <vector>
 
@@ -37,7 +34,7 @@
 #include "../src/ui_font.h"
 #include "../src/grpc_line.h"
 #include "../src/stage.h"
-#include "multi_rooms.h"
+#include "room_desk.h"
 extern "C" {
 #include "../src/draw.h"
 #include "../src/game_parts.h"
@@ -84,82 +81,10 @@ int online_picture(const char* url, char* path, int size) {
 
 // ---------------------------------------------------------------- the server
 
-static struct {  // shared with the room's thread
-  std::mutex mutex;
-  std::deque<Bytes> inbox;
-  std::vector<Bytes> got, greeting;
-  std::string ends;
-  std::atomic<int> open{0};
-  std::atomic<bool> dead{false};  // nobody is reached
-  Bytes taken;
-} desk;
-
-static const MultiServices FAKE = {
-    [](void*, char* url, size_t size, int* protocol) {
-      snprintf(url, size, "http://room.test");
-      *protocol = 2;
-      return desk.dead ? "SERVER_UNREACHABLE" : "";
-    },
-    [](void*, int, char* session, size_t size) {
-      snprintf(session, size, "s");
-      return "";
-    },
-    [](void*) { return (int)!multi_giving_up(); },
-    [](void*, const char*, const char*) -> void* {
-      for (int i = 0; desk.dead && i < 1000 && !multi_giving_up(); ++i) usleep(1000);  // a server that does not answer
-      std::lock_guard<std::mutex> lock(desk.mutex);
-      desk.inbox.assign(desk.greeting.begin(), desk.greeting.end());
-      desk.ends = desk.dead ? "SERVER_UNREACHABLE" : "";
-      if (desk.dead) desk.inbox.clear();
-      ++desk.open;
-      return &desk;
-    },
-    [](void*, void*, const void* message, size_t size) {
-      std::lock_guard<std::mutex> lock(desk.mutex);
-      desk.got.emplace_back((const char*)message, size);
-      if (kind_of(desk.got.back()) == MULTI_SAY_LEAVE) desk.inbox.push_back(closed("LEFT"));
-    },
-    [](void*, void*, MultiHeard* out) {
-      std::lock_guard<std::mutex> lock(desk.mutex);
-      *out = {};
-      out->at = grpc_now();
-      if (!desk.inbox.empty()) {
-        desk.taken = desk.inbox.front();
-        desk.inbox.pop_front();
-        out->data = (const uint8_t*)desk.taken.data();
-        out->size = desk.taken.size();
-        return 1;
-      }
-      if (desk.ends.empty()) return 0;
-      out->ended = 1;
-      snprintf(out->code, sizeof out->code, "%s", desk.ends.c_str());
-      desk.ends.clear();
-      return 1;
-    },
-    [](void*, void*) { --desk.open; },
-    [](void*) { return grpc_now(); },
-    [](void*, const char*) {},
-    nullptr,
-    [] { return 1; }};
-
-static void push(const Bytes& m) {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  desk.inbox.push_back(m);
-}
-static void greet(std::vector<Bytes> with) {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  desk.greeting = std::move(with);
-}
-static void cut() {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  desk.inbox.clear();
-  desk.ends = "CONNECTION_LOST";
-}
 static std::vector<Bytes> s_told;  // whatever the room was told and was not asked about yet
 static int told(int kind, Bytes* last = nullptr) {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  s_told.insert(s_told.end(), desk.got.begin(), desk.got.end());
-  desk.got.clear();
+  const std::vector<Bytes> more = told();
+  s_told.insert(s_told.end(), more.begin(), more.end());
   int n = 0;
   for (size_t i = 0; i < s_told.size();) {
     if (kind_of(s_told[i]) != kind) { ++i; continue; }
@@ -212,8 +137,13 @@ static void turn(uint32_t pressed = 0, float dt = 1.f / 60) {
   game_update(&game, dt, 0, 0, pressed);
   if (s_draws && ++turns % s_draws == 0) draw();
 }
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+enum { WAIT_US = 4000 };  // what is waited for has threads of its own, and those are slow
+#else
+enum { WAIT_US = 200 };
+#endif
 static bool until(const std::function<bool()>& done, int frames = 4000, float dt = 1.f / 60) {
-  for (int i = 0; i < frames; ++i, usleep(200)) {
+  for (int i = 0; i < frames; ++i, usleep(WAIT_US)) {
     turn(0, dt);
     if (done()) return true;
   }
@@ -244,7 +174,7 @@ static const int NORMAL = 1, ONI = 3;
 struct Player {
   std::string id, name, avatar;
   int course = ONI;
-  bool connected = true, playing = true, loaded = false, finished = false, away = false, gone = false;
+  bool connected = true, playing = true, loaded = false, finished = false, away = false, gone = false, picked = false, ready = false;
 };
 struct Round {
   int phase = MULTI_LOBBY, number = 0;
@@ -262,7 +192,7 @@ struct Round {
       Bytes more = field(3, p.avatar);
       if (!p.connected) more += Bytes("\x28\x00", 2);  // which pb.h leaves out
       if (number) more += field(9, COURSES[p.course]);
-      more += field(11, (int)p.loaded) + field(12, (int)(p.playing && phase >= MULTI_LOADING)) + field(13, (int)p.finished) + field(14, (int)p.away);
+      more += field(11, (int)p.loaded) + field(12, (int)(p.playing && phase >= MULTI_LOADING)) + field(13, (int)p.finished) + field(14, (int)p.away) + field(6, (int)p.picked) + field(10, (int)p.ready);
       room.members.push_back({p.id, p.name, (int)i, more});
     }
     return room.bytes();
@@ -453,6 +383,138 @@ static void whole() {
   game.settings.judge_custom = 0, game.entry_auto_mode = 0;
 }
 
+// ---------------------------------------------------------------- from the lobby through song select and back
+
+// A folder of the site's with two songs; the room's, which the test's chart belongs to, only when it is `listed`.
+static void library(bool listed) {
+  static int lists[2];
+  songlib_free_search(game.songs, game.local_songs);
+  free(game.songs), free(game.local_lists);
+  game.local_lists = nullptr;
+  game.songs = (OtpvSongEntry*)calloc(3, sizeof(OtpvSongEntry));
+  game.local_songs = game.local_folders = 0;
+  game.song_count = 2, game.folder_count = 1;
+  memset(game.folders, 0, sizeof game.folders);
+  snprintf(game.folders[0].title, sizeof game.folders[0].title, "Fanmade");
+  game.folders[0].parent = -1, game.folders[0].genre = 1, game.folders[0].songs = lists, game.folders[0].song_count = 2;
+  for (int i = 0; i < 2; ++i) {
+    OtpvSongEntry& e = game.songs[i];
+    lists[i] = i;
+    snprintf(e.title, sizeof e.title, "Song %d", i);
+    snprintf(e.online_id, sizeof e.online_id, "%s", (i && listed ? CHART : std::string(32, (char)('8' + i))).c_str());
+    e.server = 1, e.genre_frame = 1, e.num_courses = 2;
+    e.courses[0].course_id = NORMAL, e.courses[0].level = 4;
+    e.courses[1].course_id = ONI, e.courses[1].level = 8, e.courses[1].best_score = 1000;
+  }
+  game.sel_song = 0;
+}
+static const WheelBoard* focus() { return wheel_focus(&game.wheel); }
+static void to(int kind, int song = -1) {
+  for (int i = 0; i <= game.wheel.count && (focus()->kind != kind || (song >= 0 && focus()->song != song)); ++i) {
+    turn(OTPV_BTN_RIGHT);
+    for (int k = 0; k < 12; ++k) turn();
+  }
+  for (int k = 0; k < 30; ++k) turn();
+  CHECK(focus()->kind == kind && (song < 0 || focus()->song == song));
+}
+static void to_ranking() {
+  for (int i = 0; i < 1200 && game.screen == OTPV_SCREEN_RESULT; ++i) turn(i % 30 ? 0 : OTPV_BTN_CIRCLE);
+  CHECK(until([] { return on(OTPV_SCREEN_ROOM); }) && game.room.view == ROOM_VIEW_RESULT);
+}
+static void through_select(bool listed) {
+  const RoomSelect& select = game.room_select;
+  Round r = five();
+  enter(r);
+  library(listed);
+  for (int number = 1; number <= 2; ++number) {
+    acts.clear();
+    saved_times = web.submitted = web.times = 0;
+    r.phase = MULTI_SONG_SELECT, r.number = number, r.left_ms = 60000, r.extra = "";
+    for (Player& p : r.players) p.picked = p.ready = p.away = p.finished = p.loaded = false, p.course = ONI;
+    CHECK(shows(r) && until([] { return on(OTPV_SCREEN_SELECT); }) && select.on && !in_round(&game));
+    // the second time the wheel is where it was, on the song that was played when the game has it
+    if (number == 1) to(WHEEL_FOLDER), turn(OTPV_BTN_CIRCLE);
+    for (int i = 0; i < 40; ++i) turn();
+    CHECK(game.wheel.open_count == 1 && (number == 1 || !listed || (focus()->kind == WHEEL_SONG && focus()->song == 1)));
+    to(WHEEL_SONG, listed ? 1 : 0);
+    turn(OTPV_BTN_CIRCLE);
+    CHECK(select.waiting && until([] { return told(MULTI_SAY_PICK_SONG) == 1; }));
+    for (Player& p : r.players) p.picked = true;
+    r.phase = MULTI_SONG_DRAW, r.left_ms = 6000, r.extra = song("fanmade", CHART, chart_json(CHART));
+    CHECK(shows(r) && until([&] { return select.drawing != 0; }));
+    r.phase = MULTI_COURSE, r.left_ms = 60000;
+    CHECK(shows(r) && until([&] { return select.courses && game.select_phase == 2 && game.sel_ms - game.wheel.chosen_at > 1000; }));
+    CHECK(game.sel_song == game.song_count && !strcmp(game.songs[game.sel_song].title, "房间歌") && game.songs[game.sel_song].courses[1].best_score == (!listed ? 0 : number == 1 ? 1000 : game.songs[1].courses[1].best_score));
+    // AUTO and practice on, and another speed: of these the round has the speed
+    OtpvSeat* const seat = &game.seats[0];
+    seat->diff_focus = -1;
+    turn(OTPV_BTN_CIRCLE);
+    CHECK(seat->option_open && seat->option_row == 0);
+    turn(OTPV_BTN_RIGHT);
+    CHECK(seat->auto_play);
+    turn(OTPV_BTN_DOWN), turn(OTPV_BTN_RIGHT);
+    const int speed = seat->opt_speed;
+    CHECK(speed != 10);
+    turn(OTPV_BTN_CROSS);
+    for (int i = 0; i < 30; ++i) turn();
+    game.practice_mode = 1;
+    seat->diff_focus = ONI;
+    turn(OTPV_BTN_CIRCLE);
+    game.voice_playing = 0;
+    CHECK(until([] { return told(MULTI_SAY_SET_READY) == 1; }) && select.waiting && seat->auto_play);
+    // the room has another course for the player than the cursor: that one counts
+    r.players[0].course = number == 1 ? ONI : NORMAL, r.players[0].ready = true;
+    CHECK(shows(r));
+    r.phase = MULTI_LOADING;
+    push(r.bytes());
+    bool roamed = false;
+    CHECK(until([&] { return roamed |= game.screen == OTPV_SCREEN_ROOM || game.cover_to == OTPV_SCREEN_ROOM && game.cover, game.screen == OTPV_SCREEN_LOADING; }) && !roamed);
+    CHECK(!game.round.over_room && web.asked == CHART && !told(MULTI_SAY_LOADED));
+    CHECK(until(waits) && !select.on && until([] { return told(MULTI_SAY_LOADED) == 1; }));
+    CHECK(!seat->auto_play && !game.practice_mode && seat->opt_speed == speed && seat->chart.course_id == r.players[0].course);
+    CHECK(!skin_cached("song_select/box/bar_song") && game.room.now->room.phase == MULTI_LOADING);
+    r = playing(r);
+    CHECK(!seat->auto_play && !seat->good);
+    play_through();
+    CHECK(seat->good == 24 && until([] { return told(MULTI_SAY_FINISH) == 1; }) && until([] { return on(OTPV_SCREEN_RESULT); }));
+    CHECK(until([] { return web.submitted == 1; }) && web.course == r.players[0].course && web.score_good == 24);
+    CHECK(saved_times == 1 && !strcmp(saved.online_id, CHART.c_str()) && saved.courses[saved_slot].course_id == r.players[0].course);
+    if (listed && number == 1) CHECK(seat->res_high_diff == seat->score - 1000);
+    r.phase = MULTI_RESULT, r.extra = ranked(number, r), r.left_ms = 20000;
+    for (Player& p : r.players) p.finished = p.away = true;
+    CHECK(shows(r));
+    to_ranking();
+    r.players[0].away = false;
+    r.phase = MULTI_LOBBY;
+    CHECK(shows(r) && press("ok") && game.room.view == ROOM_VIEW_ROOM);
+  }
+  // A course nobody can give, from song select: said there, and the player goes back to the room.
+  for (Player& p : r.players) p.picked = p.ready = p.away = p.finished = p.loaded = false;
+  r.phase = MULTI_SONG_SELECT, r.number = 3, r.extra = "";
+  CHECK(shows(r) && until([] { return on(OTPV_SCREEN_SELECT); }));
+  r.phase = MULTI_LOADING, r.players[0].course = 4, r.extra = song("fanmade", CHART, chart_json(CHART));
+  Bytes m;
+  CHECK(shows(r) && until([&] { return told(MULTI_SAY_LOADED, &m) == 1; }) && part_of(m, 2) == "COURSE_MISSING" && toast() == words("COURSE_MISSING"));
+  CHECK(until([] { return on(OTPV_SCREEN_ROOM); }) && !in_round(&game) && !select.on);
+  // Files that do not come, from there as well.
+  r.phase = MULTI_SONG_SELECT, r.number = 4, r.extra = "";
+  CHECK(shows(r) && until([] { return on(OTPV_SCREEN_SELECT); }));
+  web.files.state = -1;
+  r.phase = MULTI_LOADING, r.players[0].course = ONI, r.extra = song("fanmade", CHART, chart_json(CHART));
+  CHECK(shows(r) && until([&] { return told(MULTI_SAY_LOADED, &m) == 1; }) && part_of(m, 2) == "DOWNLOAD_FAILED");
+  CHECK(until([] { return on(OTPV_SCREEN_ROOM); }) && !select.on && !skin_cached("song_select/"));
+  // Out of the room, and song select is the ordinary one.
+  r.phase = MULTI_LOBBY;
+  CHECK(shows(r));
+  turn(OTPV_BTN_CROSS), turn(OTPV_BTN_CROSS);
+  CHECK(until([] { return game.room.view == ROOM_VIEW_MENU; }));
+  turn(OTPV_BTN_CROSS);
+  CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }) && game.sel_song < game.song_count);
+  for (const char* of : {"multi/", "song_select/", "result/", "game/", "global/rainbow_transition/"}) CHECK(!skin_cached(of));
+  switch_scene(&game, OTPV_SCREEN_SELECT);
+  CHECK(until([] { return on(OTPV_SCREEN_SELECT); }) && !select.on && !in_round(&game) && game.wheel.count > 0 && game.sel_song < game.song_count);
+}
+
 // ---------------------------------------------------------------- starts
 
 static void starts() {
@@ -548,7 +610,7 @@ static void breaks() {
   Round r = playing(until_waiting());
   greet({welcome(), r.bytes()});
   desk.dead = true;
-  cut();
+  cut("CONNECTION_LOST");
   CHECK(until([] { return game.room.now->status == MULTI_RECONNECTING; }) && !strcmp(toast(), tr("连接中断，正在重连…")));
   const double from = grpc_now(), song = game.song_ms;
   told(MULTI_SAY_STATUS);
@@ -568,7 +630,7 @@ static void breaks() {
   r = until_waiting();
   CHECK(until([] { return told(MULTI_SAY_LOADED) == 1; }));
   greet({welcome(), r.bytes()});
-  cut();
+  cut("CONNECTION_LOST");
   CHECK(until([] { return game.room.now->status == MULTI_RECONNECTING; }) && waits());
   CHECK(until([] { return told(MULTI_SAY_LOADED) == 1; }, 20000, 0.001f) && waits());
   r.phase = MULTI_PLAYING;
@@ -576,7 +638,7 @@ static void breaks() {
   // lost as the song ends: the score is said again, once
   greet({welcome(), r.bytes()});
   desk.dead = true;
-  cut();
+  cut("CONNECTION_LOST");
   CHECK(until([] { return game.room.now->status == MULTI_RECONNECTING; }));
   play_through();
   CHECK(!told(MULTI_SAY_FINISH));
@@ -714,7 +776,7 @@ static void standings() {
 // The library's own entry of the song keeps the best, whatever order its courses are in there.
 static void bests() {
   enter(five());
-  OtpvSongEntry* songs = (OtpvSongEntry*)malloc(sizeof(OtpvSongEntry) * (size_t)(game.song_count + 1));
+  OtpvSongEntry* songs = (OtpvSongEntry*)malloc(sizeof(OtpvSongEntry) * (size_t)(game.song_count + 2));
   memcpy(songs, game.songs, sizeof(OtpvSongEntry) * (size_t)game.song_count);
   OtpvSongEntry* mine = &songs[game.song_count];
   *mine = songs[0];
@@ -863,9 +925,14 @@ static void costs() {
   CHECK(until([] { return on(OTPV_SCREEN_ROOM); }));
   const long again = gfx_soft_bytes();
   printf("     back in the room %ld KB\n", again / 1024);
-  // round after round it stays there
+  // round after round it stays there, by way of song select too
   long third = 0;
-  for (int n = 2; n <= 4; ++n) {
+  for (int n = 2; n <= 5; ++n) {
+    if (n > 3) {
+      r.phase = MULTI_SONG_SELECT, r.number = n, r.extra = "";
+      CHECK(shows(r) && until([] { return on(OTPV_SCREEN_SELECT); }));
+      for (int i = 0; i < 60; ++i) turn();
+    }
     r = loading(r, n);
     CHECK(until(waits));
     r = playing(r);
@@ -873,9 +940,9 @@ static void costs() {
     CHECK(until([] { return on(OTPV_SCREEN_RESULT); }));
     for (int i = 0; i < 1200 && game.screen == OTPV_SCREEN_RESULT; ++i) turn(i % 30 ? 0 : OTPV_BTN_CIRCLE);
     CHECK(until([] { return on(OTPV_SCREEN_ROOM); }));
-    if (n == 3) third = gfx_soft_bytes();
+    if (n == 4) third = gfx_soft_bytes();
   }
-  printf("     and after four rounds %ld KB\n", gfx_soft_bytes() / 1024);
+  printf("     and after five rounds %ld KB\n", gfx_soft_bytes() / 1024);
   CHECK(labs(gfx_soft_bytes() - third) < 64 * 1024);
   turn(OTPV_BTN_CROSS), turn(OTPV_BTN_CROSS);
   CHECK(until([] { return game.room.view == ROOM_VIEW_MENU; }));
@@ -903,7 +970,7 @@ int main(int argc, char** argv) {
   game_init(&game, (s_dir + "/songs").c_str(), nullptr, nullptr, cb);
   game.screen = OTPV_SCREEN_ENTRY, game.cover = 0;
   const struct { const char* name; std::function<void()> run; } PARTS[] = {
-      {"whole", whole}, {"starts", starts}, {"failures", failures_to_load}, {"breaks", breaks}, {"ends", ends}, {"keys", [] { leaving(false); }}, {"fingers", [] { leaving(true); }},
+      {"whole", whole}, {"select", [] { through_select(true); }}, {"chance", [] { through_select(false); }}, {"starts", starts}, {"failures", failures_to_load}, {"breaks", breaks}, {"ends", ends}, {"keys", [] { leaving(false); }}, {"fingers", [] { leaving(true); }},
       {"single", single_play_pauses}, {"standings", standings}, {"bests", bests}, {"looks", looks}, {"costs", costs}};
   for (const auto& part : PARTS) {
     if (!only.empty() && only != part.name) continue;

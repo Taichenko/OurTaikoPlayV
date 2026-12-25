@@ -206,6 +206,11 @@ static void stamped(RoomScreen* r, const MultiEvent* e) {
   memcpy(at->id, e->who, sizeof at->id);
   at->stamp = e->stamp;
   at->left = ROOM_STAMP_SEC;
+  const MultiMember* who = r->tells_stamps ? multi_find(r->now, e->who) : NULL;
+  if (!who || !room_stamp_text(e->stamp)[0]) return;
+  char text[sizeof r->toast.text];
+  snprintf(text, sizeof text, TRC("room", "%s：%s"), plate_name(who->name), room_stamp_text(e->stamp));
+  room_toast_say(&r->toast, text);
 }
 
 // Their pictures: asked for now and then until each is here, or there is none.
@@ -259,7 +264,7 @@ void room_follow(RoomScreen* r, float dt_sec) {
   for (int i = 0; i < MULTI_MEMBERS; ++i) r->stamps[i].left = fmaxf(0, r->stamps[i].left - dt_sec);
   if (r->busy && s->status != MULTI_JOINING) joined(r);
   while (multi_take(&e)) {
-    if (e.kind == MULTI_NOTICE) room_say_error(r, e.code);
+    if (e.kind == MULTI_NOTICE) room_say_error(r, e.code), ++r->notices;
     else if (e.kind == MULTI_STAMP) stamped(r, &e);
   }
   if (r->in_session && s->status == MULTI_OUT) ended(r);
@@ -321,7 +326,7 @@ int room_members(const RoomScreen* r, const MultiState* s, RoomMember out[MULTI_
 
 // ---------------------------------------------------------------- what can be pressed
 
-static RoomPhase card_phase(int phase) {
+RoomPhase room_card_phase(int phase) {
   static const RoomPhase PHASES[] = {ROOM_RESULTS, ROOM_LOBBY, ROOM_PICKING, ROOM_DRAWN, ROOM_COURSES, ROOM_LOADING, ROOM_PLAYING, ROOM_RESULTS};
   return phase >= 0 && phase <= MULTI_RESULT ? PHASES[phase] : ROOM_RESULTS;  // which says nothing of anybody
 }
@@ -508,6 +513,11 @@ void room_screen_close(RoomScreen* r) {
   room_parts_free();
 }
 
+void room_screen_away(RoomScreen* r) {
+  r->up = r->stamps_open = 0;
+  for (int i = 0; i < OWN_PICTURES; ++i) skin_evict(PICTURES[i]);
+}
+
 // ---------------------------------------------------------------- drawing
 
 static void two_lines(const Plates* ui, const char* key, const char* title, float size, float y, const char* under, float small, float below, float room) {
@@ -534,11 +544,6 @@ static void draw_lobby(const RoomScreen* r) {
   two_lines(&r->ui, "start", tr("开始"), 48, 54, under, 24, 106, 420);
 }
 
-// What of a round this game has no screen for yet; in no language, as nobody plays such a build.
-static void draw_missing(const RoomScreen* r) {
-  if (room_call(r->now) == ROOM_CALL_CHOOSE) plate_label_in("TEST BUILD: the room goes to song select here (M3)", 28, 960, 836, 1500, PLATE_GOLD, 1, 0);
-}
-
 static void draw_room(const RoomScreen* r) {
   RoomMember who[MULTI_MEMBERS];
   char text[64];
@@ -560,7 +565,7 @@ static void draw_room(const RoomScreen* r) {
     plate_label(text, 56, 1700, 194, 0, 0, -1);
   }
   for (int i = 0; i < slots; ++i)
-    room_card_draw(&r->ui, i < n ? &who[i] : NULL, card_phase(room->phase), room_card_x(slots, i), ROOM_CARD_Y, room_card_width(slots));
+    room_card_draw(&r->ui, i < n ? &who[i] : NULL, room_card_phase(room->phase), room_card_x(slots, i), ROOM_CARD_Y, room_card_width(slots));
   if (r->stamps_open) {
     room_stamps_draw(&r->ui, STAMPS_IN_ROOM);
     return;
@@ -576,7 +581,6 @@ static void draw_room(const RoomScreen* r) {
     case MULTI_PLAYING: room_line_draw(LINE_INFO, tr("本局正在进行，请等待结束。")); break;
     default: room_line_draw(LINE_INFO, tr("即将回到大厅…")); break;
   }
-  draw_missing(r);
 }
 
 void room_screen_draw(const RoomScreen* r) {

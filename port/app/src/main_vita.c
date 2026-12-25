@@ -116,6 +116,9 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       }
       if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? tr("输入段位代码") : tr("歌曲搜索"), ogg_path, KEYBOARD_TEXT)) game_typed(&g_game, NULL);
       break;
+#ifdef OTPV_ROOMS
+    case OTPV_ACT_TYPE_OVER: keyboard_close(); break;
+#endif
     case OTPV_ACT_STOP_COUNT_LOOP:
       audio_stop_sfx(SFX_COUNT_LOOP);
       break;

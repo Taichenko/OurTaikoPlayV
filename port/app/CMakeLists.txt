@@ -136,6 +136,7 @@ add_executable(${PROJECT_NAME}
   src/room_gallery.c
   src/ghost_select.c
   src/room_screen.c
+  src/room_select.c
   src/room_play.c
   src/room_result.c
   src/login.c

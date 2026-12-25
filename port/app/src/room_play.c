@@ -20,12 +20,11 @@ const char* room_play_picture(int i) { return i >= 0 && i < (int)(sizeof PICTURE
 
 // ---------------------------------------------------------------- the round
 
-int room_play_begin(RoomPlay* p, RoomScreen* r, const OtpvSongEntry* listed, int count) {
+int room_play_due(const RoomScreen* r) { return room_call(r->now) == ROOM_CALL_LOAD && r->launched_round != r->now->room.round; }
+
+int room_play_begin(RoomPlay* p, RoomScreen* r, const OtpvSongEntry* song, const char* code) {
   const MultiState* s = r->now;
-  if (room_call(s) != ROOM_CALL_LOAD || r->launched_round == s->room.round) return 0;
   r->launched_round = s->room.round;
-  const char* code = "";
-  const OtpvSongEntry* song = multi_song(s, listed, count, &code);
   const int course = multi_me(s)->course;
   int slot = -1;
   for (int i = 0; song && i < song->num_courses && slot < 0; ++i)
