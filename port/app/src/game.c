@@ -2025,6 +2025,7 @@ static void enter_room(OtpvGame* g) {
     stage_shutdown();
     curtain_free();
     skin_evict("global/rainbow_transition/");  // which that leaves
+    skin_evict("song_select/");  // the result's page tabs are cut from one of these
     g->paused = 0;
     room_play_end(&g->round);
     if (g->room_select.on) room_select_leave(g);  // it could not be loaded

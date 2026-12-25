@@ -262,7 +262,10 @@ static void follow(OtpvGame* g) {
   const MultiMember* me = multi_me(g->room.now);
   const MultiRoom* room = room_of(g);
   const int over = doubt_over(g), next = s->round != room->round;
-  if (in_round(g) || room_play_due(&g->room)) return;  // the play begins from here (TryLaunch)
+  if (in_round(g) || room_play_due(&g->room)) {  // the play begins from here (TryLaunch)
+    close_panels(g);
+    return;
+  }
   if (!me || !choosing(room->phase)) {
     close_panels(g);
     switch_scene(g, OTPV_SCREEN_ROOM);

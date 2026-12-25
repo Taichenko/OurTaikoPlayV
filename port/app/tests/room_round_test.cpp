@@ -500,9 +500,11 @@ static void through_select(bool listed) {
   r.phase = MULTI_SONG_SELECT, r.number = 4, r.extra = "";
   CHECK(shows(r) && until([] { return on(OTPV_SCREEN_SELECT); }));
   web.files.state = -1;
+  to(WHEEL_SEARCH), turn(OTPV_BTN_CIRCLE);
+  CHECK(game.search.open);
   r.phase = MULTI_LOADING, r.players[0].course = ONI, r.extra = song("fanmade", CHART, chart_json(CHART));
   CHECK(shows(r) && until([&] { return told(MULTI_SAY_LOADED, &m) == 1; }) && part_of(m, 2) == "DOWNLOAD_FAILED");
-  CHECK(until([] { return on(OTPV_SCREEN_ROOM); }) && !select.on && !skin_cached("song_select/"));
+  CHECK(until([] { return on(OTPV_SCREEN_ROOM); }) && !select.on && !game.search.open && !skin_cached("song_select/"));
   // Out of the room, and song select is the ordinary one.
   r.phase = MULTI_LOBBY;
   CHECK(shows(r));
@@ -947,7 +949,7 @@ static void costs() {
   turn(OTPV_BTN_CROSS), turn(OTPV_BTN_CROSS);
   CHECK(until([] { return game.room.view == ROOM_VIEW_MENU; }));
   turn(OTPV_BTN_CROSS);
-  CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }) && !skin_cached("multi/") && !skin_cached("result/") && !skin_cached("game/"));
+  CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }) && !skin_cached("multi/") && !skin_cached("result/") && !skin_cached("song_select/") && !skin_cached("game/"));
 }
 
 int main(int argc, char** argv) {
