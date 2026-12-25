@@ -7,8 +7,8 @@
 
 It follows Runtime/*.cs line by line and shares nothing with port/src/tja. Fixtures/corpus.golden has a digest of
 everything upstream reads from 642 files, most of them made by ChartCorpus.cs, whose generator is here too: when all
-agree, this copy may speak for upstream where no .NET is at hand. Not all of those files are read alike by the port:
-docs/pc28/README.md, round 46, has the spellings.
+agree, this copy may speak for upstream where no .NET is at hand. The port reads all of them alike since
+round 47; docs/pc28/README.md has what differed, and what still does.
 """
 import hashlib, math, os, re, struct, subprocess, sys, tempfile
 from fractions import Fraction
