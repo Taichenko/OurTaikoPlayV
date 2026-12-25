@@ -960,7 +960,7 @@ static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms,
   const double prev_points = seat->gauge;
   if (kind == 1) {
     if (note_kind == OTPV_NOTE_ADLIB) seat->adlib_good++; else seat->good++;
-    g->seats[0].combo++;
+    seat->combo++;
     add_score = seat->base_good_score;
     seat->gauge = gauge_apply(seat->gauge, gauge_inc[0]);
     seat->offset_sum += offset_ms;
@@ -968,7 +968,7 @@ static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms,
     note_expression_capture(seat, &seat->chart.notes[note_idx]);
   } else if (kind == 2) {
     if (note_kind == OTPV_NOTE_ADLIB) seat->adlib_ok++; else seat->ok++;
-    g->seats[0].combo++;
+    seat->combo++;
     add_score = seat->base_ok_score;
     seat->gauge = gauge_apply(seat->gauge, gauge_inc[1]);
     seat->offset_sum += offset_ms;
