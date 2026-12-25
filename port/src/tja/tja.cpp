@@ -1074,7 +1074,7 @@ struct Parser {
         continue;
       }
       pending.emplace_back(1, ch);
-      ++pending_notes;
+      if (ch != '#') ++pending_notes;  // a # among the notes is a command without a name
     }
   }
 
