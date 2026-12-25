@@ -3456,7 +3456,7 @@ macOS 上打的包（Linux 构建机不在线）：76,747,198 字节，SHA-256 `
 - 文字检查：553 条，0 错。
 - 单人不变：135 张预览图里 93 张与改动前逐字节相同；不同的 42 张都是 Entry、登录和设置，因为 Entry 多了一块板；另外多出一张新图。只放一首歌的曲库结果相同。
 - 两条回归基线不变：`score=1005500 good=131 rolls=99 max_combo=131`；`score=1000230 good=77 max_combo=77`。
-- Vita3K（`OTPV_BENCH` 版，空的存储卡，游客）：Entry 的板子、服务器、对战、两块结算板、判定详情、结果板、返回 Entry，走完四遍。贴图最多 80,301 KB（上限 113,664 KB），没有一次被拒绝。
+- Vita3K（`OTPV_BENCH` 版，空的存储卡，游客）：Entry 的板子、服务器、对战、两块结算板、判定详情、结果板、返回 Entry，走完五遍，最后一遍是下面这个测试包。贴图最多 80,301 KB（上限 113,664 KB），没有一次被拒绝。
 
 截图：`round57/host_entry.png` 是主机软件渲染的；`round57/vita3k_result.png`、`round57/vita3k_outcome.png` 是 Vita3K 的窗口。都不是上游的截图。
 

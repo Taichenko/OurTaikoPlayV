@@ -35,7 +35,7 @@ typedef enum {
   OTPV_SCREEN_DAN_LOADING = 6,
   OTPV_SCREEN_DAN_RESULT = 7,
   OTPV_SCREEN_TITLE = 8,  // PresentedScene, the first one
-  OTPV_SCREEN_GHOST_SELECT = 9,  // ghost_select.h: nothing leads there yet
+  OTPV_SCREEN_GHOST_SELECT = 9,  // ghost_select.h
 } OtpvScreen;
 
 // Edge-triggered button mask for the current frame.
