@@ -32,6 +32,9 @@ void net_log(const char* line) {
 NetClient::NetClient() : handle_(nullptr) {}
 NetClient::~NetClient() { (void)handle_; }
 
+// What else a test's site has: 1 when it answered, the file's bytes in `body`.
+[[maybe_unused]] static std::function<bool(const NetRequest&, NetReply*)> site_more;
+
 static std::string session_of(char who) { return std::string(63, who) + site_session_end; }
 
 NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
@@ -59,7 +62,7 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
     out.status = trade_status;
     if (out.status == 200)
       out.body = "{\"accessToken\":\"" + session_of(r.bearer[0]) + "\",\"user\":{\"id\":\"" + std::string(32, r.bearer[0]) + "\",\"username\":\"u\",\"nickname\":\"N\"}}";
-  } else {
+  } else if (!site_more || !site_more(r, &out)) {
     out.status = 404;
     out.body = "{}";
   }
