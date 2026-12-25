@@ -107,6 +107,13 @@ static void test_blocks() {
     ask.together = c.together;
     assert(digest(c.file == 0 ? all : c.file == 1 ? sides : first, ask) == alone(c.plays));
   }
+  // A block asked for by its side has no other in its place.
+  for (int side = 0; side < 3; ++side) {
+    ChartDigestAsk ask;
+    ask.side = side;
+    assert(digest(all, ask) == alone(side == 0 ? "3000," : side == 1 ? "1000," : "2000,"));
+    assert(chart_digest(first, ask).ok == (side == 1) && chart_digest(sides, ask).ok == (side > 0));
+  }
   ChartDigestAsk easy;
   easy.course = 0;
   assert(!chart_digest(all, easy).ok && chart_digest(all, easy).refused == "no such block");
@@ -136,6 +143,17 @@ static void test_options() {
   assert(digest(tja, ask) != plain);
   ask.offset_sec = &same;
   assert(digest(tja, ask) == plain);
+  // An online chart's course and level are the server's (PlayableTja.cs), however the file writes them.
+  std::string ura = tja, edit = tja;
+  ura.replace(ura.find("COURSE:Oni"), 10, "COURSE:ura");
+  edit.replace(edit.find("COURSE:Oni"), 10, "COURSE:Edit");
+  const int nine_stars = 9;
+  ask.course = 4;
+  assert(digest(ura, ask) == digest(edit, ask));
+  ask.level = &nine_stars;
+  assert(digest(ura, ask) == digest(edit.replace(edit.find("LEVEL:8"), 7, "LEVEL:9"), {4}));
+  ask = {4};
+  assert(digest(ura, ask) != digest(edit, ask));
   // The level and the course are not in the hash, but in the digest.
   std::string nine = tja;
   nine.replace(nine.find("LEVEL:8"), 7, "LEVEL:9");

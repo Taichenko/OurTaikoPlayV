@@ -43,6 +43,7 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include "presence.h"
 #include "replay.h"
 #include "stage_downloads.h"
+#include "tja.hpp"
 
 namespace {
 
@@ -75,6 +76,17 @@ struct Record {
     long long id = 0;
     std::string hash;
   } blocks[OTPV_MAX_COURSES];
+  std::vector<OnlineBlock> sides;  // all there are, those among them; none in a file of an older version
+
+  // What a play's score names.
+  Block block_of(const OnlinePlay& play) const {
+    if (play.course < 0 || play.course >= OTPV_MAX_COURSES) return Block();
+    if (!play.side) return blocks[play.course];
+    Block found;
+    for (const OnlineBlock& b : sides)
+      if (b.course == play.course && b.side == play.side) found.id = b.id, found.hash = b.hash;
+    return found;
+  }
 };
 
 // A play that waits for its server (PendingScoreUpload): <key>.json in the folder "scores", or
@@ -373,8 +385,9 @@ struct Catalog {
 // Before "|" and the course's name: what a chart's scores are kept under, the account's as the device's.
 std::string score_name(const std::string& source, const std::string& song) { return "net:" + source + ":" + song; }
 
+const char* const COURSES[] = {"Easy", "Normal", "Hard", "Oni", "Edit"};
+
 int course_of(const std::string& name) {
-  static const char* const COURSES[] = {"Easy", "Normal", "Hard", "Oni", "Edit"};
   for (int i = 0; i < 5; ++i)
     if (name == COURSES[i]) return i;
   return -1;  // Tower, Dan
@@ -383,16 +396,33 @@ int course_of(const std::string& name) {
 // The keys of a LocalizedText for the interface's languages, by Lang.
 const char* const LANG_KEYS[LANGUAGES] = {"en", "ja", "zh"};
 
+int side_of_block(const Json& d) { return d["side"].text == "single" ? 0 : d["side"].text == "p1" ? 1 : 2; }
+
 // A chart's "difficulties" as courses: for one player a course's single chart, else its 1P one
 // (SeatBlocks.Reads).
 void choose_blocks(const Json& list, const Json* (&chosen)[OTPV_MAX_COURSES], int (&side_of)[OTPV_MAX_COURSES]) {
   for (const Json& d : list.items) {
-    const int course = course_of(d["course"].text);
-    const int side = d["side"].text == "single" ? 0 : d["side"].text == "p1" ? 1 : 2;
+    const int course = course_of(d["course"].text), side = side_of_block(d);
     if (course < 0 || (chosen[course] && side_of[course] <= side)) continue;
     chosen[course] = &d;
     side_of[course] = side;
   }
+}
+
+std::vector<OnlineBlock> read_blocks(const Json& list) {
+  std::vector<OnlineBlock> out;
+  for (const Json& d : list.items) {
+    OnlineBlock b = {};
+    b.course = course_of(d["course"].text);
+    b.side = side_of_block(d);
+    b.level = (int)d["level"].number;
+    b.id = (long long)d["id"].number;
+    put(b.hash, d["chartHash"].text);
+    bool twice = false;
+    for (const OnlineBlock& other : out) twice |= other.course == b.course && other.side == b.side;
+    if (b.course >= 0 && b.id > 0 && !twice) out.push_back(b);
+  }
+  return out;
 }
 
 void read_courses(const Json& list, const std::string& key, OtpvSongEntry* entry) {
@@ -1146,6 +1176,7 @@ bool read_record(const OtpvSongEntry& song, Record* out) {
     out->blocks[i].id = (long long)v["blocks"].items[(size_t)i]["id"].number;
     out->blocks[i].hash = v["blocks"].items[(size_t)i]["chartHash"].text;
   }
+  out->sides = read_blocks(v["sides"]);
   return true;
 }
 
@@ -1158,7 +1189,12 @@ void write_record(const OtpvSongEntry& song, const Record& r) {
   std::string blocks;
   for (const Record::Block& b : r.blocks)
     blocks += (blocks.empty() ? "{\"id\":" : ",{\"id\":") + std::to_string(b.id) + ",\"chartHash\":" + json_quote(b.hash) + "}";
-  write_file(record_path(song), std::string("{\"offset\":") + offset + ",\"blocks\":[" + blocks + "]" + ",\"tja\":" + part(r.tja) + ",\"audio\":" + part(r.audio) +
+  static const char* const SIDES[] = {"single", "p1", "p2"};
+  std::string sides;
+  for (const OnlineBlock& b : r.sides)
+    sides += (sides.empty() ? "{\"course\":\"" : ",{\"course\":\"") + std::string(COURSES[b.course]) + "\",\"side\":\"" + SIDES[b.side] + "\",\"id\":" +
+             std::to_string(b.id) + ",\"level\":" + std::to_string(b.level) + ",\"chartHash\":" + json_quote(b.hash) + "}";
+  write_file(record_path(song), std::string("{\"offset\":") + offset + ",\"blocks\":[" + blocks + "],\"sides\":[" + sides + "]" + ",\"tja\":" + part(r.tja) + ",\"audio\":" + part(r.audio) +
                                     (r.lyrics.hash.empty() ? "" : ",\"lyrics\":" + part(r.lyrics)) +
                                     (r.background.hash.empty() ? "" : ",\"background\":" + part(r.background)) + "}");
 }
@@ -1201,6 +1237,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
       r.blocks[i].id = (long long)(*chosen[i])["id"].number;
       r.blocks[i].hash = (*chosen[i])["chartHash"].text;
     }
+    r.sides = read_blocks(chart.json["difficulties"]);
     if (r.tja.hash.empty() || r.audio.hash.empty()) break;
     if (r.audio.hash != chart.json["audioHash"].text) continue;  // CHART_UPDATING
     if (r.audio.type != "audio/ogg" && r.audio.type != "audio/mpeg") {
@@ -2354,7 +2391,7 @@ void* song_main(void*) {
 // drops the whole replay for it, so only one whose catalog has "scoreReplayClientVersion" 1 is sent it. This is
 // settled as the play is queued: a body that changed between two tries would be another score to the server.
 std::string score_body(const Record& r, const OnlinePlay* play, bool client) {
-  std::string body = "{\"difficultyId\":" + std::to_string(r.blocks[play->course].id);
+  std::string body = "{\"difficultyId\":" + std::to_string(r.block_of(*play).id);
   auto number = [&](const char* name, int value) { body += std::string(",\"") + name + "\":" + std::to_string(value); };
   number("good", play->good);
   number("ok", play->ok);
@@ -2747,6 +2784,23 @@ void online_vote(const OtpvSongEntry* song, int value) {
   g.wake.notify_all();
 }
 
+int online_song_blocks(const OtpvSongEntry* song, OnlineBlock out[ONLINE_MAX_BLOCKS]) {
+  Record r;
+  if (!g.started || !song->server || !read_record(*song, &r)) return 0;
+  std::copy(r.sides.begin(), r.sides.end(), out);
+  return (int)r.sides.size();
+}
+
+const OnlineBlock* online_seat_block(const OnlineBlock* blocks, int count, int course, int seat, int together) {
+  unsigned sides = 0;
+  for (int i = 0; i < count; ++i)
+    if (blocks[i].course == course) sides |= 1u << blocks[i].side;
+  const int side = ot::tja::seat_side(sides, seat, together != 0);
+  for (int i = 0; i < count; ++i)
+    if (blocks[i].course == course && blocks[i].side == side) return &blocks[i];
+  return nullptr;
+}
+
 int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   if (!g.started || !song || !song->server || play->course < 0 || play->course >= OTPV_MAX_COURSES) return 0;
   const int server = song->server == 1 ? 1 : 2;
@@ -2758,14 +2812,14 @@ int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
     client = g.names_client[server];
   }
   Record r;
-  if (player.empty() || !read_record(*song, &r) || r.blocks[play->course].id <= 0) return 0;
+  if (player.empty() || !read_record(*song, &r) || r.block_of(*play).id <= 0) return 0;
   const std::string body = score_body(r, play, client) + "}";
   Upload u;
   // The key is the play's for good, so a play sent twice is still one score.
   u.key = upload_key(body);
   u.account = queue_account(song->server, player);
   u.song = song->online_id;
-  u.chart = r.blocks[play->course].hash;
+  u.chart = r.block_of(*play).hash;
   u.audio = r.audio.hash;
   u.server = server;
   return keep_upload(&u, body);
@@ -2786,9 +2840,9 @@ int online_submit_dan(int server, const char* course, int verdict, int count, co
     // OnlineClient.DanAttemptScore: the score as it goes up alone, and what else the server checks then.
     Record r;
     const OnlinePlay& play = plays[i];
-    const bool known = songs[i]->server == server && play.course >= 0 && play.course < OTPV_MAX_COURSES && read_record(*songs[i], &r) && r.blocks[play.course].id > 0;
+    const bool known = songs[i]->server == server && read_record(*songs[i], &r) && r.block_of(play).id > 0;
     body += i ? "," : "";
-    body += known ? score_body(r, &play, client) + ",\"chartHash\":" + json_quote(r.blocks[play.course].hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
+    body += known ? score_body(r, &play, client) + ",\"chartHash\":" + json_quote(r.block_of(play).hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
   }
   Upload u;
   u.key = upload_key(body);

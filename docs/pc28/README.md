@@ -2826,3 +2826,83 @@ TJAParser v0.24.0 的 `Runtime/`：
 
 76,305,126 字节，SHA-256 `413a7341b52de2ca84590c85ac6f99dfb1ecfa7bce42db0c5e97aed18139b2ae`，比第一批合并包（76,201,209）多 103,917 字节，其中 `pictures.pak` 压缩后多 94,353。
 `eboot.bin` 3,684,419 字节，SHA-256 `df4836e9cd604341d28a30d036d1e7c1e79b8f41ab0b466eef6b11601bb86341`，多 10,059 字节。
+## 第五十四轮：同一难度的 1P、2P 两侧谱面（2026-12-25，macOS）
+
+幽灵对战和远程双人要读指定的一侧。这一轮只做读取和对应关系，没有画面、按键或入口，也没有做同屏双人。单人演奏读到的谱面不变。
+
+### 上游依据
+
+| 规则 | 出处（`Assets/OurTaiko/Runtime/`） |
+| --- | --- |
+| 一个人时，1P 依次找单人、P1；2P 依次找单人、P2、P1 | `Core/SeatBlocks.cs:24-27` |
+| 两个人时，1P 依次找 P1、单人；2P 依次找 P2、单人、P1 | `Core/SeatBlocks.cs:20-23` |
+| 1P 从不退到 P2；一段也没有就是没有这个难度 | `Core/SeatBlocks.cs:34-39`、`Tests/Finished/EditMode/ChartSideTests.cs` |
+| 指名读一侧时只读那一侧，没有就报错，不退回别的 | `Core/SongDefinition.cs:121` |
+| 幽灵对战的两条轨都用录像那一段 | `Scenes/PlayRequest.cs:151-156`、`Play/GhostMode.cs:70` |
+| 远程双人每个座位用双方说好的那一段；自己这段按「两个人」的顺序选 | `Scenes/PlayRequest.cs:157-162`、`Remote/RemoteSession.cs:231-239` |
+| 在线谱面的 `COURSE`、`LEVEL`、`OFFSET` 用服务器列出的 | `Online/PlayableTja.cs:56-65` |
+| 成绩交给所打的那一段 | `Scenes/ResultScene.cs:245`、`Play/PlayScene.cs:645` |
+
+### 改动
+
+- `port/src/tja/tja.cpp`：`ParseOptions.sides` 打开时，每个难度的单人、P1、P2 各留一段；不打开时和从前一样只留单人演奏的那段。座位的选择顺序在 `seat_side`，只此一份。
+- `songlib.cpp`：新函数 `songlib_load_side(歌, 难度位置, 侧别, 谱面)`，侧别 0 单人、1 P1、2 P2，没有那一段就返回 0。`songlib_load_chart` 不变。
+- `chart_digest.cpp`：可以直接指定侧别（`side`），可以带上服务器列出的星数（`level`）。给了服务器的 `OFFSET` 就算在线谱面，难度名写标准的（`COURSE:ura` 写成 `Edit`），这样才和电脑版算出的 `d1:` 摘要相同。
+- `online.cpp`：下载歌曲时，把服务器列出的每一侧都记进这首歌的记录（多一项 `sides`，原来的 `blocks` 不变）。
+  `online_song_blocks` 取出它们，`online_seat_block` 按座位选。`OnlinePlay.side` 说明打的是哪一侧，成绩和 `chartHash` 就用那一侧的；是 0 时和从前一样。
+- `tja_dump --sides`、`tja_golden.py --served`：对照工具也能核对 P1、P2。
+
+`songlib_load_side`、`online_song_blocks`、`online_seat_block`、摘要的 `side` 和 `level` 现在只有测试在用，等幽灵和远程接上。
+
+### 幽灵和远程怎样取对应的一侧
+
+- **幽灵**：录像列表里的 `side`（0、1、2）直接交给 `songlib_load_side`，两条轨读同一段。返回 0 就是歌已经变了，照上游提示「REPLAY_OUTDATED」。交成绩时把同一个值写进 `OnlinePlay.side`。
+- **远程**：先 `online_prepare`，再 `online_song_blocks`，用 `online_seat_block(…, 自己的座位, 1)` 选出自己那段，把它的 `side`、`id`、`hash`、`level` 发给对方。对方那段用收到的 `side`。
+  两条轨各用 `songlib_load_side` 读一次，各算一次摘要；摘要的 `side`、`level`、`offset_sec` 都填上。只剩一个人时最后一个参数是 0。
+- 下载之前要列难度时：单人歌单里这个难度的 `side` 是 2，说明只有 P2 段，1P 不能选；其余 1P、2P 都能选。
+- `online_song_blocks`、`songlib_load_side` 和摘要都读存储卡或花时间，不要在主线程调用。
+- 旧版本下载过的歌没有记下各侧，返回 0 段；连上网再 `online_prepare` 一次就有了，谱面和音频不用重新下载。
+
+### 与上游不同
+
+- 只有 P2 段的难度，上游对 1P 不列出；移植版一直列出并能单人演奏，没有改。
+- 同一难度同一侧写了两次，上游整首歌都不列；移植版用第一段，没有改。
+- 段位指定了 `side`、而歌曲列表留的是另一侧时，移植版仍然说没有这个谱面，上游会用指定的那一段（`Scenes/DanCourseResolver.cs:64-65`）。这次要求段位不变，没有改。
+- 上游的可玩副本会把第一个 `COURSE:` 之前的 `#BMSCROLL`、`#HBSCROLL` 也带给每一段，移植版读原文件，不认它们。核对过的 211 首里没有因此不同的。
+
+### 缓存
+
+歌曲列表的条目没有变，`songs.cache` 的格式号没有动，从第一批总安装包更新后不会重新扫描。
+
+### 验证
+
+- `chart_sides_test`（新）：128 项全过。只有单人、只有 P1、只有 P2、三段都有、各种顺序、分歧谱面、缺 `#END`、同侧重复、每段自己的 `LEVEL` 和 `BALLOON`；指定侧别读到的，与那一段单独放在一个文件里读到的逐字节相同。
+- 单人演奏，改动前后比 `tja_dump --raw`：3,962 个文件（原来的 710 个，公开曲库的 150 首，由六种段落排列出的 3,102 个）全部逐字节相同。
+- 改动前后各扫描一遍这 3,962 个文件：列出的 3,938 首（含自带的歌），条目、成绩键、搜索文字、每个难度读出的谱面全部相同。
+- 与上游核对（`tja_upstream.py`）：5,306 个问题全部一致。
+- 公开曲库：新取 30 首有两侧的歌（公开 GET，每秒最多一次，谱面没有放进仓库），62 个难度两侧都有，两侧的内容都不同。连同前两轮的 181 首，共 767 段（单人 615、P1 76、P2 76）：
+  演奏用的读法算出的 `chartHash` 全部与服务器一致；另照 `PlayableTja.cs` 写了一遍电脑版的做法，两边摘要的原文也全部相同。
+- `online_test` 增加：下载后各侧的编号、星数、`chartHash`，按座位选择，P2 段的成绩交给 P2 的编号。
+- `test.sh` 整套：48 项通过，5 项照旧跳过，没有失败。有关的 8 项在 AddressSanitizer 和 ThreadSanitizer 下也通过；另有 1,200 个文件读三侧，AddressSanitizer 和 UBSan 没有报告。
+- 两条回归基线不变：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
+
+速度和内存（这台电脑，负载约 25，新旧交替各三次，取每次 30 遍里最快的；30 首歌的 99 个难度）：
+
+| | 99 次合计 | 读谱时最多占用 |
+| --- | --- | --- |
+| 单人，改动前 | 22.28 到 22.90 毫秒 | 1,070,304 字节 |
+| 单人，改动后 | 22.20 到 22.44 毫秒 | 1,070,304 字节 |
+| 指定 P1 或 P2 | 20.63 到 22.39 毫秒 | 1,070,304 字节 |
+
+单人演奏不多占内存，也没有变慢。两条轨要多留一份谱面，这些歌里最大的一份 304,208 字节；读第二侧要再读一次文件，约 0.2 毫秒。真机会慢得多，没有量过。
+
+### 没有验证
+
+- **真机上的一切**，Vita3K 这一轮也没有跑。
+- 与真实的电脑版客户端核对 `d1:` 摘要：没有做，上面是照源码写的对照。
+- 真实服务器收 P2 段的成绩：没有发过。
+
+### 安装包
+
+76,204,749 字节，SHA-256 `125c89213983168fcad0dd2d6f962722c6ef36c9f169bee9820c6294deaf7331`，比第一批的总安装包多 3,540 字节。
+`eboot.bin` 3,678,369 字节，SHA-256 `c92e77a1fea2c284a322ff732ad542d476e83a9e3dab243f7d2abc38d00f3907`。

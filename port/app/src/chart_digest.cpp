@@ -94,10 +94,12 @@ std::vector<const T*> by_number(const std::vector<T>& list) {
 }
 
 const CourseChart* block_of(const Song& song, const ChartDigestAsk& ask) {
-  static const int SIDES[2][2][3] = {{{0, 1, -1}, {0, 2, 1}}, {{1, 0, -1}, {2, 0, 1}}};  // CourseChart.side
-  for (int side : SIDES[ask.together][ask.seat])
-    for (const CourseChart& c : song.courses)
-      if ((int)c.course == ask.course && c.side == side) return &c;
+  unsigned sides = 0;
+  for (const CourseChart& c : song.courses)
+    if ((int)c.course == ask.course) sides |= 1u << c.side;
+  const int side = ask.side < 0 ? seat_side(sides, ask.seat, ask.together) : ask.side;
+  for (const CourseChart& c : song.courses)
+    if ((int)c.course == ask.course && c.side == side) return &c;
   return nullptr;
 }
 
@@ -230,7 +232,8 @@ ChartDigest chart_digest(const std::string& tja, const ChartDigestAsk& ask, std:
   w.flush();
   w.hashed = true;
 
-  w.s("course ").s(c->exact->course.c_str()).i((int)c->level).end();
+  // PlayableTja.Build writes an online chart's COURSE and LEVEL from the server's list.
+  w.s("course ").s(ask.offset_sec ? course_name(c->course) : c->exact->course.c_str()).i(ask.level ? *ask.level : (int)c->level).end();
   for (const Exact::Long& d : c->exact->longs) w.s("d ").s(d.score.c_str()).end();
   w.flush();
   out.ok = true;
