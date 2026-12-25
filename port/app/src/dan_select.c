@@ -64,7 +64,9 @@ static float ink_middle(int face, const char* s) {
     }
     GfxGlyph g;
     memset(&g, 0, sizeof g);
-    if (!gfx_glyph(0, face, c, 100, 0, 0, &g) || !g.cover) continue;
+    const int read = gfx_glyph(0, face, c, 100, 0, 0, &g);
+    if (read < 0) return 0;  // the thread that makes the characters reads it; nothing shows of the text before
+    if (!read || !g.cover) continue;
     if (-g.top > top) top = -g.top;
     if (-(g.top + g.h) < bottom) bottom = -(g.top + g.h);
     free(g.cover);

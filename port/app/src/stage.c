@@ -3,13 +3,16 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 #include "gfx.h"
+#include "gfx_cover.h"
 #include "otanim.h"
 #include "pictures.h"
 #include "threads_vita.h"
+#include "work.h"
 
 static char g_dir[256] = "";
 static GfxTexture* g_picture = NULL;  // the chart's BGIMAGE
@@ -19,13 +22,14 @@ static const char* g_preset = NULL;  // the preset PRACTICE or DAN, by its set: 
 // which the console needs a second or two for; the game's makes the textures.
 enum { PART_HEADER, PART_SCENE, PART_CLEAR, PART_DANCERS, PART_FOOTER = PART_DANCERS + 5, PART_RENDA, PARTS };
 static Otanim* g_parts[PARTS];
-static volatile int g_read;  // this many have been, or cannot be
+static int g_there[PARTS];   // whether it has been read, or cannot be
+static int g_next;           // the first that no thread has begun with
 static int g_made;           // and of these the game's thread has the texture
 static int g_header_layers = 1;     // its clips named normal and normal_*, back to front (StageBandView.AddLayers)
 static int g_header_has_clear = 0;  // the clip after them
-static pthread_t g_reader;
-static int g_reading = 0;    // the thread is
-static volatile int g_leave;
+static pthread_t g_readers[2];  // as many as there are cores for them: unpacking the clips is what the loading takes longest over
+static int g_reading = 0;    // so many threads are
+static int g_leave;
 #define g_header g_parts[PART_HEADER]
 #define g_scene g_parts[PART_SCENE]
 #define g_scene_clear_clip g_parts[PART_CLEAR]
@@ -218,36 +222,67 @@ void stage_set_root(const char* dir) {
 
 const char* stage_root(void) { return g_dir; }
 
-int stage_use_picture(const char* path) {
+void stage_picture_read(const char* path, StagePicture* out) {
+  memset(out, 0, sizeof *out);
+  if (!path || !*path) return;
+  out->px = gfx_picture_read(path, &out->w, &out->h);
+  if (!out->px) out->px = pictures_webp(path, &out->w, &out->h);
+  if (!out->px) {
+    fprintf(stderr, "stage: background picture %s cannot be shown\n", path);
+    return;
+  }
+  out->tex = gfx_texture_ahead(out->px, out->w, out->h);
+  if (!out->tex) return;
+  gfx_texture_cover(out->tex, gfx_cover_of(out->px, out->w, out->h, 0));
+  free(out->px);
+  out->px = NULL;
+}
+
+int stage_picture_show(StagePicture* p) {
   if (g_picture) gfx_texture_free(g_picture);
-  g_picture = path && *path ? gfx_picture_load(path) : NULL;
-  if (path && *path && !g_picture) g_picture = pictures_webp(path);
-  if (path && *path && !g_picture) fprintf(stderr, "stage: background picture %s cannot be shown\n", path);
+  if (p->px && (p->tex = gfx_texture_create(p->px, p->w, p->h))) gfx_texture_cover(p->tex, gfx_cover_of(p->px, p->w, p->h, 0));
+  g_picture = p->tex;
+  p->tex = NULL;
+  stage_picture_free(p);
   g_picture_on = 1;
   return g_picture != NULL;
+}
+
+void stage_picture_free(StagePicture* p) {
+  gfx_texture_free(p->tex);
+  free(p->px);
+  memset(p, 0, sizeof *p);
+}
+
+int stage_use_picture(const char* path) {
+  StagePicture p;
+  stage_picture_read(path, &p);
+  return stage_picture_show(&p);
 }
 
 void stage_show_picture(int on) { g_picture_on = on; }
 
 static void join_reader(void) {
-  if (g_reading) pthread_join(g_reader, NULL);
-  g_reading = 0;
+  while (g_reading) pthread_join(g_readers[--g_reading], NULL);
 }
 
 void stage_shutdown(void) {
-  g_leave = 1;
+  const int was = work_on(WORK_FREE);
+  __atomic_store_n(&g_leave, 1, __ATOMIC_RELAXED);
   join_reader();
   g_leave = 0;
   stage_use_picture(NULL);
   for (int i = 0; i < PARTS; ++i) {
     otanim_free(g_parts[i]);
     g_parts[i] = NULL;
+    g_there[i] = 0;
   }
-  g_read = g_made = 0;
+  g_next = g_made = 0;
   for (int i = 0; i < 5; ++i) g_dn_frames[i] = 0;
   g_dn_ready = 0;
   g_dn_members = 0;
   stage_restart();
+  work_on(was);
 }
 
 void stage_use_preset(const char* set) {
@@ -297,19 +332,20 @@ static Otanim* read_part(int part) {
 static void* reader_main(void* arg) {
   (void)arg;
   thread_be(PRIORITY_PICTURES, CORE_HELPERS);
-  while (g_read < PARTS && !g_leave) {
-    g_parts[g_read] = read_part(g_read);
-    __atomic_store_n(&g_read, g_read + 1, __ATOMIC_RELEASE);
+  for (int i; !__atomic_load_n(&g_leave, __ATOMIC_RELAXED) && (i = __atomic_fetch_add(&g_next, 1, __ATOMIC_RELAXED)) < PARTS;) {
+    g_parts[i] = read_part(i);
+    otanim_make_ahead(g_parts[i]);
+    __atomic_store_n(&g_there[i], 1, __ATOMIC_RELEASE);
   }
   return NULL;
 }
 
 void stage_prepare(void) {
-  if (!g_dir[0] || g_reading || g_read || pictures_are_at_once()) return;
+  if (!g_dir[0] || g_reading || g_next || g_made || pictures_are_at_once()) return;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 128 * 1024);
-  g_reading = pthread_create(&g_reader, &attr, reader_main, NULL) == 0;
+  while (g_reading < 2 && !pthread_create(&g_readers[g_reading], &attr, reader_main, NULL)) ++g_reading;
   pthread_attr_destroy(&attr);
 }
 
@@ -324,11 +360,11 @@ void stage_restart(void) {
 
 int stage_load_step(void) {
   if (!g_dir[0] || g_made == PARTS) return 0;
-  if (!g_reading && g_read == g_made) {
-    g_parts[g_read] = read_part(g_read);
-    ++g_read;
+  if (!g_reading && !g_there[g_made]) {
+    g_parts[g_made] = read_part(g_made);
+    g_there[g_made] = 1;
   }
-  if (__atomic_load_n(&g_read, __ATOMIC_ACQUIRE) == g_made) return -1;
+  if (!__atomic_load_n(&g_there[g_made], __ATOMIC_ACQUIRE)) return -1;
   if (g_parts[g_made]) otanim_make_texture(g_parts[g_made]);
   ++g_made;
   if (g_made == PART_FOOTER && !g_preset) dn_take_rigs();

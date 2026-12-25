@@ -754,7 +754,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE, 80);
   for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
-  CHECK(game.screen == OTPV_SCREEN_LOADING);
+  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.chart.note_count == 4);
   // four presses the record has, and the play goes up from the result
   CHECK(files_in(dir + "/online/scores", ".json") == 0);
@@ -782,7 +782,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE, 80);
   for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
-  CHECK(game.screen == OTPV_SCREEN_LOADING);
+  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.loading_error >= 0; }) && !strcmp(curtain_status_text(), "无法解码音频"));
   if (failures) printf("song=%s status=%s\n", game.songs[game.sel_song].online_id, curtain_status_text());
   for (int i = 0; i < 400 && game.screen != OTPV_SCREEN_SELECT; ++i) press(0);

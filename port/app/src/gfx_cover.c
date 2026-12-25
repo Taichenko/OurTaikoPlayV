@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "work.h"
+
 #ifdef __ARM_NEON
 #include <arm_neon.h>
 #endif
@@ -69,6 +71,7 @@ GfxCover* gfx_cover_of(const uint32_t* px, int w, int h, int sheet) {
   c->cw = cw;
   c->ch = ch;
   int plain = 1;
+  const int was = work_on(WORK_DECODE);
   for (int j = 0; j < ch; ++j) {
     const int y0 = j ? j * CELL - 1 : 0, y1 = (j + 1) * CELL + 1 < h ? (j + 1) * CELL + 1 : h;
     for (int i = 0; i < cw; ++i) {
@@ -80,6 +83,7 @@ GfxCover* gfx_cover_of(const uint32_t* px, int w, int h, int sheet) {
       c->cells[j * cw + i] = (uint8_t)is;
     }
   }
+  work_on(was);
   if (plain) {
     free(c);
     return NULL;

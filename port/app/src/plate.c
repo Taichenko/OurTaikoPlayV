@@ -141,6 +141,7 @@ static void read_worn(void* arg) {
     w->items[ONLINE_PLATE_SHAPE] = NULL;
   }
   free(cover);
+  for (int i = 0; i < ONLINE_PLATE_FILES; ++i) otanim_make_ahead(w->items[i]);
   __atomic_store_n(&w->ready, 1, __ATOMIC_RELEASE);
 }
 

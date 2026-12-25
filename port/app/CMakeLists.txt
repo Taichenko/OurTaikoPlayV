@@ -74,6 +74,8 @@ add_executable(${PROJECT_NAME}
   src/gfx_vita2d.c
   src/gfx_cover.c
   src/frames_vita.c
+  src/work.c
+  src/song_ahead.c
   src/don_poses.c
   src/audio_vita.c
   src/mp3_file.c

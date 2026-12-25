@@ -24,6 +24,8 @@ Otanim* otanim_load_clips(const char* dir, const char* name, const char* const* 
 #define OTANIM_CLIPS 8
 Otanim* otanim_open(const char* path, const char* const* clips, int n);
 int otanim_make_texture(Otanim* a);  // now rather than then; 0: it cannot be had
+// The same by the thread that opened it, once otanim_cover is not asked any more: where there is room.
+void otanim_make_ahead(Otanim* a);
 void otanim_free(Otanim* a);
 
 float otanim_fps(const Otanim* a);

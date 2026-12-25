@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "threads_vita.h"
+#include "work.h"
 
 enum { NONE, MAKING, MADE };
 static struct { DonPose pose; int state; unsigned used, shown, wanted; } g_places[POSES_MOST];
@@ -51,7 +52,10 @@ static int take(int by, const DonPose* pose) {
 // With the lock, which is let go meanwhile.
 static void make(int by, int place, const DonPose* pose) {
   pthread_mutex_unlock(&g_lock);
+  const int was = work_on(WORK_MODEL);
   g_make(by, place, pose);
+  work_did(WORK_MODEL, 0);
+  work_on(was);
   pthread_mutex_lock(&g_lock);
   g_places[place].state = MADE;
   g_places[place].used = g_now;
@@ -138,8 +142,10 @@ int poses_get(const DonPose* pose, const DonPose* next, int nexts, int can_wait)
   memcpy(g_next + 1, next, (size_t)(g_nexts - 1) * sizeof *next);
   can_wait = can_wait && g_ahead;
   int place;
+  const int was = work_on(WORK_WAIT);
   // The place may have gone to another pose by the time a wait is over.
   while ((place = find(pose)) >= 0 && g_places[place].state == MAKING && !can_wait) sync_wait(&g_done, &g_lock);
+  work_on(was);
   if (place >= 0 && g_places[place].state == MAKING) place = -1;
   else if (place < 0 && !can_wait && (place = take(0, pose)) >= 0) make(0, place, pose);
   if (place >= 0) g_places[place].used = g_places[place].shown = g_now;

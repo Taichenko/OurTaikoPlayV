@@ -106,6 +106,8 @@ int audio_sfx_playing(OtSfxKind kind);
 // balloon_pop.ogg, ...) and loads the rest in the background. Call after audio_init().
 void audio_load_skin_sounds(const char* sounds_dir);
 
+// Has the file opened on another thread meanwhile, for the audio_song_load that follows.
+void audio_song_ahead(const char* ogg_path);
 // Starts/stops song BGM from an .ogg path (NULL/missing -> silent/metronome mode).
 int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms);
 void audio_song_stop(void);

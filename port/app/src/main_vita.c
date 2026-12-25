@@ -28,6 +28,7 @@
 #include "threads_vita.h"
 #include "touch_panel.h"
 #include "touch_vita.h"
+#include "work.h"
 #include "ui_font.h"
 #include "don3d.h"
 
@@ -75,6 +76,9 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       break;
     case OTPV_ACT_SFX_TICK_BAR:
       if (!audio_song_has_bgm()) audio_play_sfx(SFX_TICK_BAR);
+      break;
+    case OTPV_ACT_SONG_AHEAD:
+      audio_song_ahead(ogg_path);
       break;
     case OTPV_ACT_START_SONG:
       audio_song_load(ogg_path, offset_ms, score);
@@ -243,12 +247,14 @@ int main(void) {
       int starved, late;
       gfx_vita_stats(&gfx);
       audio_stats(&starved, &late);
+      const struct mallinfo heap = mallinfo();  // its `arena` is the most there has been
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
-               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d | sound: starved %d late %d",
+               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of %d | sound: starved %d late %d",
                fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
                (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
-               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(mallinfo().uordblks / 1024), starved, late);
+               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(heap.uordblks / 1024),
+               (int)(heap.arena / 1024), starved, late);
       update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
       perf_frames = 0;
@@ -273,6 +279,7 @@ int main(void) {
     g_game.held = prev_btn;
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     const uint64_t frame_us = sceKernelGetProcessTimeWide();
+    work_frame();
     // SongClock.cs; it is told where the music was when the frame's time was taken.
     static SongClock clock;
     static int clock_runs = 0;
@@ -323,10 +330,11 @@ int main(void) {
     if (done_us - frame_us > worst_us) worst_us = done_us - frame_us;
     const char* last_picture;
     const int pictures = skin_unexpected(&last_picture);
-    if (done_us - frame_us > 100000)
-      log_line("a long frame, screen %d: update %d ms, don %d, render %d; %d pictures not read ahead%s%s", (int)g_game.screen,
-               (int)((prepare_us - frame_us) / 1000), (int)((draw_us - prepare_us) / 1000), (int)((done_us - draw_us) / 1000),
-               pictures, pictures ? ", such as " : "", pictures ? last_picture : "");
+    static int long_frames;  // that many are told of
+    if (done_us - frame_us > (game_still(&g_game) ? 100000 : 30000) && long_frames++ < 300)
+      log_line("a long frame, screen %d%s: update %d ms, don %d, render %d; %d pictures not read ahead%s%s; %s", (int)g_game.screen,
+               game_still(&g_game) ? ", behind the cover" : "", (int)((prepare_us - frame_us) / 1000), (int)((draw_us - prepare_us) / 1000),
+               (int)((done_us - draw_us) / 1000), pictures, pictures ? ", such as " : "", pictures ? last_picture : "", work_told());
 #ifdef OTPV_BENCH
     if (pictures) sceClibPrintf("OTPV_BENCH unexpected %d on screen %d, %s\n", pictures, (int)g_game.screen, last_picture);
 #endif

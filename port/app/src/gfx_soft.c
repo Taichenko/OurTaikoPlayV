@@ -24,9 +24,9 @@ static void count_draw(int corners) {
 }
 static void count_texture(int w, int h, int sign) {
   const long bytes = (long)((w + 7) & ~7) * h * 4;
-  g_stats.textures += sign;
-  g_stats.bytes += sign * bytes;
-  g_stats.blocks += sign * ((bytes + 0x3FFFF) & ~0x3FFFFL);  // a memory block each, as vita2d has them
+  __atomic_fetch_add(&g_stats.textures, sign, __ATOMIC_RELAXED);  // gfx_texture_ahead is any thread's
+  __atomic_fetch_add(&g_stats.bytes, sign * bytes, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&g_stats.blocks, sign * ((bytes + 0x3FFFF) & ~0x3FFFFL), __ATOMIC_RELAXED);  // a memory block each, as vita2d has them
 }
 void gfx_soft_stats(const char* name) {
   long shaded = 0;
@@ -192,6 +192,10 @@ int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, Gf
   return 1;
 }
 
+void gfx_font_open(int face) { (void)face; }
+int gfx_font_ready(int face) { (void)face; return 1; }
+void gfx_font_no_card(void) {}
+
 float gfx_glyph_advance(int face, uint32_t c) {
   int advance = 0, bearing = 0;
   if (!g_fonts[face].ready) return 0;
@@ -199,7 +203,10 @@ float gfx_glyph_advance(int face, uint32_t c) {
   return (float)advance * stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, 1);
 }
 
-int gfx_glyph_ink(int face, uint32_t c, float x[2]) {
+void gfx_glyph_done(int reader) { (void)reader; }
+
+int gfx_glyph_ink(int reader, int face, uint32_t c, float x[2]) {
+  (void)reader;
   int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
   if (!g_fonts[face].ready || !stbtt_GetCodepointBox(&g_fonts[face].info, (int)c, &x0, &y0, &x1, &y1) || x1 <= x0) return 0;
   const float s = stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, 1);
@@ -326,6 +333,8 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   return t;
 }
 
+GfxTexture* gfx_texture_ahead(const uint32_t* px, int w, int h) { return gfx_texture_create(px, w, h); }
+
 void gfx_texture_cover(GfxTexture* t, GfxCover* cover) {
   gfx_cover_free(t->cover);
   t->cover = cover;
@@ -383,28 +392,36 @@ GfxTexture* gfx_texture_load(const char* path) {
   return t;
 }
 
-GfxTexture* gfx_picture_load(const char* path) {
-  GfxTexture* t = gfx_texture_load(path);
-  if (!t) return NULL;
-  const int kx = t->w / OTPV_SCREEN_W, ky = t->h / 540, k = kx < ky ? kx : ky;
-  if (k < 2) return t;
-  const int w = t->w / k, h = t->h / k;
-  for (int y = 0; y < h; ++y)
-    for (int x = 0; x < w; ++x) {
+uint32_t* gfx_picture_read(const char* path, int* out_w, int* out_h) {
+  FILE* file = path && *path ? asset_open(path) : NULL;
+  if (!file) return NULL;
+  int w = 0, h = 0, ch = 0;
+  uint32_t* px = (uint32_t*)stbi_load_from_file(file, &w, &h, &ch, 4);  // red first, as OTPV_RGBA has it
+  fclose(file);
+  if (!px) return NULL;
+  const int kx = w / OTPV_SCREEN_W, ky = h / 540, k = kx < ky ? kx : ky;
+  *out_w = k < 2 ? w : w / k;
+  *out_h = k < 2 ? h : h / k;
+  for (int y = 0; k >= 2 && y < *out_h; ++y)
+    for (int x = 0; x < *out_w; ++x) {
       unsigned sum[4] = {0, 0, 0, 0};
       for (int j = 0; j < k; ++j)
         for (int i = 0; i < k; ++i) {
-          const uint32_t p = t->px[(y * k + j) * t->w + x * k + i];
+          const uint32_t p = px[(y * k + j) * w + x * k + i];
           for (int c = 0; c < 4; ++c) sum[c] += (p >> (8 * c)) & 0xFF;
         }
       const unsigned n = (unsigned)(k * k);
-      t->px[y * w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
+      px[y * *out_w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
     }
-  count_texture(t->w, t->h, -1);
-  t->w = w;
-  t->h = h;
-  gfx_texture_cover(t, gfx_cover_of(t->px, w, h, 0));
-  count_texture(w, h, 1);
+  return px;
+}
+
+GfxTexture* gfx_picture_load(const char* path) {
+  int w = 0, h = 0;
+  uint32_t* px = gfx_picture_read(path, &w, &h);
+  GfxTexture* t = px ? gfx_texture_create(px, w, h) : NULL;
+  if (t) gfx_texture_cover(t, gfx_cover_of(px, w, h, 0));
+  free(px);
   return t;
 }
 

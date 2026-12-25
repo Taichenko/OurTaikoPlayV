@@ -76,6 +76,7 @@ typedef enum {
   OTPV_ACT_SFX_OK,
   OTPV_ACT_SFX_TICK,
   OTPV_ACT_SFX_TICK_BAR,
+  OTPV_ACT_SONG_AHEAD,  // its file is wanted soon
   OTPV_ACT_START_SONG,
   OTPV_ACT_STOP_SONG,
   OTPV_ACT_PAUSE_SONG,
@@ -327,8 +328,11 @@ typedef struct {
   int opt_neiro;         // 音色: a set of drum sounds, NEIRO_MUTE for none
   int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
   float opt_nudge_timer; // counts down from 0.25s
+  float hidden_sec;      // how long the scene has been made ready behind the shut cover, -1 once it is whole
+  int hidden_frames;     // and drawn
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
-  int loading_step;      // how many of the play screen's pictures are in, -1 once all are
+  int loading_step;      // of the play screen's pictures and stage: 0 to be begun with, -1 all there
+  int loading_chart;     // those the chart itself needs have been asked for
   int loading_over_play; // the curtain closes over the play screen (SceneSwitcher.SwitchPlayMode)
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
@@ -501,6 +505,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
 // Call before game_render, outside the frame's GPU scene: draws what has a target of its own.
 void game_prepare(const OtpvGame* g);
 int game_unseen(const OtpvGame* g);  // the cover is shut in front of what is drawn
+int game_still(const OtpvGame* g);   // that, or nothing that is shown moves
 void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.
 void game_count_frame(OtpvGame* g, float sec);

@@ -480,6 +480,14 @@ void otanim_cover(const Otanim* a, int clip, int frame, uint8_t* cover, int w, i
   }
 }
 
+void otanim_make_ahead(Otanim* a) {
+  if (!a || !a->px || !(a->tex = gfx_texture_ahead(a->px, (int)a->tex_w, (int)a->tex_h))) return;
+  gfx_texture_cover(a->tex, a->cover);
+  a->cover = NULL;
+  free(a->px);
+  a->px = NULL;
+}
+
 int otanim_make_texture(Otanim* a) {
   if (!a->tex) {
     a->tex = a->px ? gfx_texture_create(a->px, (int)a->tex_w, (int)a->tex_h) : NULL;

@@ -119,6 +119,8 @@ static volatile float g_music_volume = 1.0f;
 static float g_music_gain;
 static float g_preview_gain;            // these two are the decoder's
 static int64_t g_preview_restart = -1;  // samples since the preview last started again, -1 before that
+// The next song's file, opened before it is loaded; under the rings' lock.
+static struct { char path[512]; unsigned asked, have; Stream* stream; } g_song_ahead;
 static SceUID g_decode_thread = -1, g_open_thread = -1, g_open_sema = -1, g_load_thread = -1;
 static char g_sounds_dir[256];
 
@@ -725,8 +727,44 @@ static int open_thread(SceSize args, void* argp) {
       sceKernelUnlockMutex(g_mtx, 1);
       if (!wanted) stream_close(s);
     }
+    char path[sizeof g_song_ahead.path];
+    ring_lock();
+    const unsigned asked = g_song_ahead.asked;
+    const int next = asked != g_song_ahead.have;
+    Stream* before = next ? g_song_ahead.stream : NULL;
+    if (next) g_song_ahead.stream = NULL;
+    snprintf(path, sizeof path, "%s", g_song_ahead.path);
+    ring_unlock();
+    if (!next) continue;
+    stream_close(before);
+    Stream* s = path[0] ? stream_open(path) : NULL;
+    ring_lock();
+    g_song_ahead.stream = s;
+    g_song_ahead.have = asked;
+    ring_unlock();
   }
   return 0;
+}
+
+void audio_song_ahead(const char* ogg_path) {
+  ring_lock();
+  ++g_song_ahead.asked;
+  snprintf(g_song_ahead.path, sizeof g_song_ahead.path, "%s", ogg_path ? ogg_path : "");
+  ring_unlock();
+  sceKernelSignalSema(g_open_sema, 1);
+}
+
+// It, when it is this file; what else was opened goes.
+static Stream* take_song_ahead(const char* path) {
+  if (g_open_thread < 0 || !g_song_ahead.path[0]) return NULL;
+  while (__atomic_load_n(&g_song_ahead.have, __ATOMIC_ACQUIRE) != g_song_ahead.asked) sceKernelDelayThread(1000);
+  Stream* s = g_song_ahead.stream;
+  g_song_ahead.stream = NULL;
+  const int same = !strcmp(g_song_ahead.path, path);
+  g_song_ahead.path[0] = 0;
+  if (same) return s;
+  stream_close(s);
+  return NULL;
 }
 
 // It is not heard from now on; the rest is the other thread's.
@@ -942,6 +980,8 @@ void audio_fini(void) {
   }
   stream_close(g_song);
   g_song = NULL;
+  stream_close(g_song_ahead.stream);
+  g_song_ahead.stream = NULL;
   for (int i = 0; i < MENU_STREAMS; ++i) {
     stream_close(g_menu[i].stream);
     g_menu[i].stream = NULL;
@@ -1049,7 +1089,8 @@ int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms) {
 #ifdef OTPV_BENCH
   if (ogg_path) bench_mp3(ogg_path);
 #endif
-  set_song(ogg_path && *ogg_path ? stream_open(ogg_path) : NULL);
+  Stream* s = take_song_ahead(ogg_path ? ogg_path : "");
+  set_song(s || !ogg_path || !*ogg_path ? s : stream_open(ogg_path));
   sceKernelLockMutex(g_mtx, 1, NULL);
   if (g_song) stream_seek(g_song, 0.0);  // the decoder may have begun
   g_song_offset_ms = start_offset_ms;

@@ -52,6 +52,11 @@ void gfx_whole_screen(void);
 // Font faces: the UI face (ResourceHanRoundedCN), the song-title face (大江户勘亭流) and 方正胖娃.
 enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };
 void gfx_font_load(int face, const char* path);
+// Reads what the game's reader needs to know of a face, on any thread; it does so itself at the first use otherwise.
+void gfx_font_open(int face);
+int gfx_font_ready(int face);  // it has been read
+// From now on the game's reader leaves the memory card alone: gfx_glyph is -1 for what is not in the memory.
+void gfx_font_no_card(void);
 
 // One character, `px` pixels to the em, its origin (fx, fy) into a pixel. Several threads can ask, each as a
 // `reader` of its own: 0 the game's.
@@ -63,7 +68,8 @@ typedef struct {
 } GfxGlyph;
 int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out);
 float gfx_glyph_advance(int face, uint32_t c);  // in ems
-int gfx_glyph_ink(int face, uint32_t c, float x[2]);  // from where to where it goes, in ems; 0 for a blank
+int gfx_glyph_ink(int reader, int face, uint32_t c, float x[2]);  // from where to where it goes, in ems; 0 for a blank
+void gfx_glyph_done(int reader);  // it asks nothing more for a while: what it holds of the faces goes
 
 // ---- textures (real skin PNGs) ----
 typedef struct GfxTexture GfxTexture;
@@ -71,6 +77,7 @@ typedef struct GfxTexture GfxTexture;
 GfxTexture* gfx_texture_load(const char* path);
 // A chart's own picture: PNG or JPEG, averaged down by a whole factor while it still covers the screen.
 GfxTexture* gfx_picture_load(const char* path);
+uint32_t* gfx_picture_read(const char* path, int* w, int* h);  // its pixels, for the caller to free, on any thread
 GfxTexture* gfx_texture_load_mem(const void* png_data, int png_size);
 void gfx_texture_free(GfxTexture* tex);
 int gfx_texture_width(const GfxTexture* tex);
@@ -89,8 +96,11 @@ void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float
 // uv = texture coordinates in texels (0..width, 0..height, v down); nverts is a multiple of 3.
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts,
                            uint32_t tint);
-// A texture of `w` x `h` colours, row by row; `px` may be NULL for a clear one.
+// A texture of `w` x `h` colours, row by row; with `px` NULL there is anything in it.
 GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h);
+// The same on any thread; NULL where it would have to wait, or to take what the game's thread may need: that one
+// makes it then.
+GfxTexture* gfx_texture_ahead(const uint32_t* px, int w, int h);
 // What of it can be seen through (gfx_cover.h), found on any thread; it is the texture's from then on. One that is
 // written into later must have none.
 struct GfxCover;
