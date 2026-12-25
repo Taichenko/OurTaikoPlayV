@@ -175,33 +175,39 @@ static void take(const OtpvSeat* seat, Left* out) {
 extern void gfx_soft_clear(uint32_t color);
 extern const uint32_t* gfx_soft_pixels(void);
 #define PAGES 4
-#define EMPTY OTPV_RGB(18, 22, 42)
-// What is drawn of the second seat, in pictures.
+#define PICTURE ((size_t)OTPV_SCREEN_W * OTPV_SCREEN_H * 3)  // as gfx_soft.c has it: a float a colour
+static void draw_page(int page) {
+  if (page == 0) {
+    draw_branch_lane(&g, p2, 276, 0);
+    draw_soul_gauge(&g, p2, 276);
+    draw_soul(&g, p2, 276, 0);
+    draw_flights(&g, p2);
+    draw_judge_counter(p2);
+    draw_ending(&g, p2);
+  }
+  if (page == 1) draw_result_score_page(&g, p2, 0, 1, result_clear(&g, p2));
+  if (page == 2) draw_result_timing_page(&g, p2, 0, 1);
+  if (page == 3) {
+    draw_option_panel(&g, p2);
+    draw_result_navigation(p2, 1);
+  }
+}
+// What is drawn of the second seat, in pictures. Words come with the second frame they are asked for in.
 static void draw_second(uint32_t* out) {
   for (int page = 0; page < PAGES; ++page) {
-    gfx_soft_clear(EMPTY);
-    if (page == 0) {
-      draw_branch_lane(&g, p2, 276, 0);
-      draw_soul_gauge(&g, p2, 276);
-      draw_soul(&g, p2, 276, 0);
-      draw_flights(&g, p2);
-      draw_judge_counter(p2);
-      draw_ending(&g, p2);
+    for (int i = 0; i < 2; ++i) {
+      gfx_soft_clear(OTPV_RGB(18, 22, 42));
+      text_frame();
+      draw_page(page);
     }
-    if (page == 1) draw_result_score_page(&g, p2, 0, 1, result_clear(&g, p2));
-    if (page == 2) draw_result_timing_page(&g, p2, 0, 1);
-    if (page == 3) {
-      draw_option_panel(&g, p2);
-      draw_result_navigation(p2, 1);
-    }
-    memcpy(out + (size_t)page * OTPV_SCREEN_W * OTPV_SCREEN_H, gfx_soft_pixels(), OTPV_SCREEN_W * OTPV_SCREEN_H * 4);
+    memcpy(out + (size_t)page * PICTURE, gfx_soft_pixels(), PICTURE * 4);
   }
 }
 
 // It is the same whatever the first is: as it was, nothing at all, or everything at once.
 static void draw_apart(char** argv) {
   static OtpvSeat first;
-  const size_t size = (size_t)PAGES * OTPV_SCREEN_W * OTPV_SCREEN_H;
+  const size_t size = PAGES * PICTURE;
   uint32_t *seen = malloc(size * 4), *again = malloc(size * 4);
   char path[600];
   skin_set_root(argv[2]);
@@ -223,7 +229,7 @@ static void draw_apart(char** argv) {
   draw_second(seen);
   for (int page = 0; page < PAGES; ++page) {
     int drawn = 0;
-    for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i) drawn += seen[(size_t)page * OTPV_SCREEN_W * OTPV_SCREEN_H + (size_t)i] != seen[0];
+    for (size_t i = 0; i < PICTURE; ++i) drawn += seen[(size_t)page * PICTURE + i] != seen[i % 3];
     snprintf(path, sizeof path, "picture %d has 2P in it", page);
     want(path, drawn > 5000, 1);
   }
