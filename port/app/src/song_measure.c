@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "chart_offset.h"
 #include "threads_vita.h"
@@ -164,10 +165,17 @@ static void tell(const Found* found) {
   pthread_mutex_unlock(&s_lock);
 }
 
+static int64_t now_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 // Reads the whole file once. 0: it was given up.
 static int measure(const Ask* a, Found* found, double* times, int notes, uint64_t chart) {
   int rate = 0, channels = 0;
   const uint64_t ran = s_source->spent_us();
+  const int64_t began = now_ms();
   void* stream = s_source->open(a->path, &rate, &channels);
   LoudnessMeter meter;
   if (!stream || !loudness_begin(&meter, rate, channels)) {
@@ -217,9 +225,9 @@ static int measure(const Ask* a, Found* found, double* times, int notes, uint64_
   if (!a->passing) store_add(r);
   tell(found);
   const char* name = strrchr(a->path, '/');
-  s_source->log("measured %.40s: peak %.3f, %.1f LUFS, played at %.2f, or %.2f when songs are not evened out | %d s of music%s, %d ms of a core",
+  s_source->log("measured %.40s: peak %.3f, %.1f LUFS, played at %.2f, or %.2f when songs are not evened out | %d s of music%s in %d ms, %d of them on a core",
                 name ? name + 1 : a->path, found->level.peak, found->level.loudness, audio_level_gain(found->level, 1),
-                audio_level_gain(found->level, 0), (int)(frames / rate), notes ? " and its onsets" : "", (int)((s_source->spent_us() - ran) / 1000));
+                audio_level_gain(found->level, 0), (int)(frames / rate), notes ? " and its onsets" : "", (int)(now_ms() - began), (int)((s_source->spent_us() - ran) / 1000));
   return 1;
 }
 
