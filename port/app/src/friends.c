@@ -92,6 +92,7 @@ void friends_activity(const OtpvGame* g, PresenceActivity* out) {
   switch (g->screen) {
     case OTPV_SCREEN_SELECT:
     case OTPV_SCREEN_GHOST_SELECT: kind = "song_select"; break;
+    case OTPV_SCREEN_ROOM: kind = "multi_room"; break;
     case OTPV_SCREEN_DAN_SELECT: kind = "dan"; break;
     case OTPV_SCREEN_DAN_RESULT:
       kind = "dan";

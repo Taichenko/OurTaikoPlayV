@@ -47,6 +47,9 @@ int skin_unexpected(const char** last);  // how many pictures no list had since 
 // Frees every cached picture whose path starts with `prefix` (memory optimisation when leaving
 // a screen: e.g. the 3 MB song-select backdrop).
 void skin_evict(const char* prefix);
+#ifndef __vita__
+int skin_cached(const char* prefix);  // how many of those take memory, for the tests
+#endif
 
 void skin_shutdown(void);
 

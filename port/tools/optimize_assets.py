@@ -39,7 +39,8 @@ SKIN_DIRS = [
 # came, and then room_parts.c.
 MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png",
                "multi/inset.png", "multi/disc.png", "multi/bubble.png", "multi/check.png", "multi/wait.png", "multi/offline.png",
-               "multi/crown_host.png", "multi/open.png", "multi/lock.png", "multi/mark.png"] + ["multi/stamps/%d.png" % i for i in range(16)]
+               "multi/crown_host.png", "multi/open.png", "multi/lock.png", "multi/mark.png",
+               "multi/room_bg.png", "multi/clock.png"] + ["multi/stamps/%d.png" % i for i in range(16)]
 # And what ghost_select.c is.
 GHOST_MULTI_FILES = ["multi/inset.png", "multi/disc.png", "multi/ribbon.png", "multi/crown_clear.png", "multi/crown_fc.png", "multi/crown_dfc.png"]
 MULTI_FILES += GHOST_MULTI_FILES
@@ -88,7 +89,7 @@ HALF_PNG_PREFIXES = [
     "song_select/dan_transition/",
     "multi/stamps/", "ghost/",
 ]
-HALF_PNG_SUFFIXES += MULTI_FILES[3:13] + GHOST_MULTI_FILES
+HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES
 
 # ChartRatingPrompt's faces, 512 x 512 in the skin and drawn 204 design px wide: two texels to a pixel of the
 # console, as they stand half a pixel off its rows.

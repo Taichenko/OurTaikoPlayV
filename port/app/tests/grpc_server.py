@@ -437,7 +437,7 @@ async def rooms(s):
     def room(phase=1, round=0, members=1, clock=0, song=b"", left=0):
         fields = [(1, number), (2, int(1 in join)), (3, phase), (4, now() + left if left else 0), (5, clock or now()), (6, ME)]
         for i, who in enumerate([ME] + OTHERS[:members - 1]):
-            fields.append((7, msg((1, who), (2, "P%d" % i), (4, i), (5, 1), (9, "Oni" if phase > 3 else ""), (12, int(phase == 6)))))
+            fields.append((7, msg((1, who), (2, "P%d" % i), *([(3, "https://avatars.invalid/%d.png" % i)] if members > 1 else []), (4, i), (5, 1), (9, "Oni" if phase > 3 else ""), (12, int(phase == 6)))))
         return msg((2, msg(*fields, (8, 5), (9, round), *([(10, song)] if song else []), (13, 2))))
     async def closed(code):
         await s.send(msg((8, msg((1, code), (2, "for the log")))))
@@ -474,6 +474,7 @@ async def rooms(s):
         if kind == 2: return await closed("LEFT")
         if kind == 12: await s.send(msg((6, msg((1, pb(m[12][0])[1][0]), (2, now())))))
         elif kind == 14 and number == "10013": return await closed("KICKED")
+        elif kind == 11 and number == "10015": return await closed("KICKED")  # for a script, which can send a stamp
         elif kind == 11: await s.send(msg((5, msg((1, ME), (2, pb(m[11][0]).get(1, [0])[0])))))
         elif kind in answers: await s.send(msg((7, msg((1, answers[kind])))))
 

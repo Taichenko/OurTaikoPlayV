@@ -104,6 +104,9 @@ int online_cover(const OtpvSongEntry* song, char* path, int size);
 // The same of a playlist's picture (OnlineManager.LoadCover): 1 it is here, 0 on its way, -1 there is none to be had.
 // One is fetched at a time, a song's or a playlist's: the last that was asked for.
 int online_folder_cover(const OtpvFolder* folder, char* path, int size);
+// Another player's account picture (MultiAvatars.Get) by its address, for pictures_get: 1 it is here, 0 on its way, -1
+// there is none to be had. They come one after the other, and a song's excerpt and cover go before them.
+int online_picture(const char* url, char* path, int size);
 
 // ---- the game's page (GitHubProject.cs) ----
 

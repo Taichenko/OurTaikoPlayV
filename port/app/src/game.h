@@ -17,6 +17,7 @@
 #include "pause_menu.h"
 #include "practice.h"
 #include "title.h"
+#include "room_screen.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT, OTPV_MUSIC_DAN_SELECT, OTPV_MUSIC_DAN_RESULT } OtpvMusic;
 
@@ -35,6 +36,7 @@ typedef enum {
   OTPV_SCREEN_DAN_RESULT = 7,
   OTPV_SCREEN_TITLE = 8,  // PresentedScene, the first one
   OTPV_SCREEN_GHOST_SELECT = 9,  // ghost_select.h: nothing leads there yet
+  OTPV_SCREEN_ROOM = 10,  // Multi.Room, where there is one (room_screen.h: OTPV_ROOMS)
 } OtpvScreen;
 
 // Edge-triggered button mask for the current frame.
@@ -155,6 +157,7 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_DAN_GLAD,
   OTPV_ACT_SFX_DAN_POPUP,
   OTPV_ACT_SFX_VOICE_PRESENTED,
+  OTPV_ACT_SFX_ROOM_JOINED,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
@@ -404,6 +407,9 @@ typedef struct {
   int entry_modes;         // modes_shown when they were made
   int entry_focus;         // the one in focus
   int entry_auto_mode;
+#ifdef OTPV_ROOMS
+  RoomScreen room;
+#endif
   LoginPanel login;
   SettingsOverlay overlay;
   PageCard page_card;
@@ -572,6 +578,9 @@ typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPoint
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);
 // The keyboard OTPV_ACT_TYPE_KEYWORD asked for is gone; NULL when it was cancelled.
 void game_typed(OtpvGame* g, const char* text);
+#ifdef OTPV_ROOMS
+void game_open_room(OtpvGame* g);  // from Entry; for the tests and a bench script, as no board of Entry's leads there
+#endif
 
 // Helpers for host preview & result formatting
 const char* game_rank_name(int rank);
