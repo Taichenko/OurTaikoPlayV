@@ -162,6 +162,7 @@ typedef enum {
   OTPV_ACT_SFX_ROOM_JOINED,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
+  OTPV_ACT_START_SONG_AT, // the paused song goes on: the first of the music is heard at offset_ms, which are seconds of grpc_now
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
   OTPV_ACT_TYPE_OVER,     // close it again: what it was for is gone. game_typed hears of it as of any other end
 } OtpvActionType;

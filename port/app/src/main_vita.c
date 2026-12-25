@@ -100,6 +100,9 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_RESUME_SONG:
       audio_song_pause(0);
       break;
+    case OTPV_ACT_START_SONG_AT:
+      audio_song_start_at(offset_ms);
+      break;
     case OTPV_ACT_SEEK_SONG:
       audio_song_seek(offset_ms, score / 10.0);
       break;

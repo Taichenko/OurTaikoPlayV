@@ -30,7 +30,7 @@ names=$(sed -n "s/^\$objects=foreach(\$name in \(.*\)) {.*/\1/p" "$root/port/too
 sources=()
 for n in $names; do [[ $n == main_host ]] || sources+=("$src/$n.c"); done
 for n in $(grep '^g++ ' "$root/port/tools/preview.ps1" | grep -o '\$src/[a-z_0-9]*\.cpp'); do sources+=("$src/${n#\$src/}"); done
-sources+=("$root/port/src/tja/tja.cpp" "$src/gpu_heap.c" "$src/mp3_file.c" "$src/song_clock.c" "$src/pace.c" "$src/mixer.c"
+sources+=("$root/port/src/tja/tja.cpp" "$src/gpu_heap.c" "$src/mp3_file.c" "$src/song_clock.c" "$src/audio_pace.c" "$src/pace.c" "$src/mixer.c"
   "$src/remote_clock.c" "$src/remote_timing.c" "$src/remote_wire.c"
   "$src/remote_link.cpp" "$src/remote_session.cpp" "$src/remote.cpp")
 
