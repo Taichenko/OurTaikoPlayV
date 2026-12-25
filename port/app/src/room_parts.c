@@ -103,9 +103,9 @@ void room_card_place_kick(Plates* ui, const RoomMember* m, float x, float y, flo
   plates_button(ui, key, 76, 76, x + width / 2 - 44, y - CARD_H / 2 + 44, PLATE_ROSE, 1);
 }
 
-static void grouped(long value, char* out, size_t size) {
+void room_number(long long value, char* out, size_t size) {
   char digits[24];
-  int n = snprintf(digits, sizeof digits, "%ld", value < 0 ? 0 : value), at = 0;
+  int n = snprintf(digits, sizeof digits, "%lld", value < 0 ? 0 : value), at = 0;
   for (int i = 0; i < n && at + 2 < (int)size; ++i) {
     if (i && (n - i) % 3 == 0) out[at++] = ',';
     out[at++] = digits[i];
@@ -144,7 +144,7 @@ static void draw_status(const RoomMember* m, RoomPhase phase, float x, float y, 
       plate_icon(m->loaded ? "multi/check.png" : "multi/wait.png", x, y, 46, 46);
       return;
     case ROOM_PLAYING:
-      grouped(m->score, score, sizeof score);
+      room_number(m->score, score, sizeof score);
       plate_label(score, 32, m->finished ? x - 26 : x, y - 2, width - 110, 1, 0);
       if (m->finished) plate_icon("multi/check.png", x + width / 2 - 44, y, 42, 42);
       return;
