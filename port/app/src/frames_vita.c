@@ -14,6 +14,7 @@
 #include "log_vita.h"
 #include "pace.h"
 #include "threads_vita.h"
+#include "work.h"
 
 #define LATE_US 25000  // half a refresh over one: the picture before stayed for a second one
 #define SO_FAR_US 30000000u
@@ -100,6 +101,8 @@ typedef struct {
   uint64_t done, told_us;
 } Frame;
 static Frame g_frames[KEPT];
+#define WORK_US 20000            // what a frame that long went to is kept, for the line about it
+static char g_work[KEPT][200];
 static unsigned g_handed, g_counted, g_began;
 static uint64_t g_told_us, g_last;
 static Pace g_pace;
@@ -160,6 +163,13 @@ static void watch_clocks(void) {
   was = now;
 }
 
+const char* frames_told(void) {
+  static char text[200];
+  const char *work = work_told(), *locks = locks_told();
+  snprintf(text, sizeof text, "%s%s%s", work, *work && *locks ? "; " : "", locks);
+  return text;
+}
+
 // The frames around `n`, of which one was held up.
 static void tell_held(unsigned n) {
   static int lines;
@@ -175,11 +185,12 @@ static void tell_held(unsigned n) {
     if (s->set_us > most.set_us) most.set_us = s->set_us;
     if (s->blank_us > most.blank_us) most.blank_us = s->blank_us;
   }
+  const char* const work = g_work[(f - g_frames) % KEPT];
   log_line("held up, screen %d%s: %d ms, %d refreshes repeated | us: top %d input %d update %d don %d render %d (GPU's fence %d) end %d swap %d; "
-           "the thread ran %d, preempted %u times | the display: %d for a picture, %d to set it, %d for the refresh | clocks %d/%d",
+           "the thread ran %d, preempted %u times | the display: %d for a picture, %d to set it, %d for the refresh | clocks %d/%d%s%s",
            f->screen, f->unseen ? " behind the cover" : "", f->whole / 1000, repeats, f->us[FRAME_TOP], f->us[FRAME_INPUT],
            f->us[FRAME_UPDATE], f->us[FRAME_DON], f->us[FRAME_RENDER], f->fence_us, f->us[FRAME_END], f->us[FRAME_SWAP], f->ran_us,
-           f->preempted, most.waited_us, most.set_us, most.blank_us, scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency());
+           f->preempted, most.waited_us, most.set_us, most.blank_us, scePowerGetArmClockFrequency(), scePowerGetGpuClockFrequency(), *work ? " | work: " : "", work);
 }
 
 // A frame is counted when its picture is on the display and the GPU's time for it is known.
@@ -262,6 +273,9 @@ void frames_done(int screen, int unseen, const int us[FRAME_PARTS]) {
                .ran_us = (int)(me.runClocks - was.runClocks), .preempted = me.threadPreemptCount - was.threadPreemptCount,
                .began = g_began, .done = now, .told_us = g_told_us};
   memcpy(f->us, us, sizeof f->us);
+  char* const work = g_work[g_handed % KEPT];
+  work[0] = 0;
+  if (f->whole > WORK_US) snprintf(work, sizeof g_work[0], "%s", frames_told());
   was = me;
   g_last = now;
   // The next picture's place is still needed by the display's thread, and the GPU's time for one comes with the next.

@@ -23,14 +23,18 @@ int online_enabled(void);
 typedef struct {
   OtpvSongEntry* songs;
   int song_count;
+  int front;  // places before `songs`, of the same block, for the device's own: the game takes the block as it is
   OtpvFolder* folders;
   int folder_count;
   int* lists;
   char* text;
+  OtpvScoreIndex index;  // of the songs
+  int lang;              // their titles', and the folders': songlib_name_songs and songlib_name_folders if it is another now
 } OnlineLibrary;
 
-// The newest lists that were not taken yet, or NULL. Their titles are in the language of when they were made:
-// songlib_name_songs and songlib_name_folders are for what is taken.
+// How many places are left before the songs of the lists made from now on; until this is said, OTPV_MAX_LOCAL_SONGS.
+void online_leave_front(int songs);
+// The newest lists that were not taken yet, or NULL.
 OnlineLibrary* online_take_library(void);
 void online_free_library(OnlineLibrary* library);
 // The lists came from the servers in this run, not only from the copy kept before.
@@ -133,9 +137,9 @@ int online_found_dan(char** text);
 // does a single one. Returns 0 when nothing is queued: the songs' scores are then to go up alone.
 int online_submit_dan(int server, const char* course, int verdict, int count, const OtpvSongEntry* const* songs, const OnlinePlay* plays);
 
-// The account's own bests take the place of what the servers' songs among these say. Returns 0 when there
+// The account's own bests take the place of what the first `count` of the index's songs say. Returns 0 when there
 // are none to go by: a guest, or they have not come yet.
-int online_bests(OtpvSongEntry* songs, int count);
+int online_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
 int online_has_bests(void);
 int online_bests_version(void);  // another one once they changed
 

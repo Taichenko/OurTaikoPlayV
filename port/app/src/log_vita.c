@@ -19,7 +19,7 @@ static char g_path[160];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void log_line(const char* format, ...) {
-  char line[512];
+  char line[768];
   const uint64_t ms = sceKernelGetProcessTimeWide() / 1000;
   int n = snprintf(line, sizeof line, "%5u.%03u ", (unsigned)(ms / 1000), (unsigned)(ms % 1000));
   va_list args;

@@ -243,6 +243,8 @@ enum { PRELOAD_BEGIN, PRELOAD_SETTLE, PRELOAD_DONE = -1 };
 // Brings in what the play screen needs, 0 once all of it is there: the threads do the work, and the game's helps with it
 // for part of a frame, as nothing moves before the shut curtain.
 #define PRELOAD_US 26000  // with the rest of the frame, two of the screen's
+#define PRELOAD_STEP_US 12000  // a step is about that long at most (COPY_BYTES, HELP_PIXELS in skin.c): none begins without it
+static int time_for_step(uint64_t since) { return work_clock() - since < PRELOAD_US - PRELOAD_STEP_US; }
 int preload_play(OtpvGame* g) {
   char path[80];
   const uint64_t since = work_clock();
@@ -257,12 +259,14 @@ int preload_play(OtpvGame* g) {
     g->loading_step = PRELOAD_SETTLE;
     return 1;
   }
-  int stage, pictures;
+  int stage, pictures, more;
   do {
     stage = stage_comes(g);
     stage = stage > 0 ? -1 : stage ? 0 : stage_load_step();
     pictures = skin_settle();
-  } while ((stage > 0 || pictures > 1 || (pictures && skin_help())) && work_clock() - since < PRELOAD_US);
+    more = stage > 0 || pictures > 1;
+    if (!more && pictures && time_for_step(since)) more = skin_help();
+  } while (more && time_for_step(since));
   if (stage || pictures) return 1;
   for (int i = 0; i < PLAY_PICTURE_COUNT + 38; ++i) {
     play_picture(i, path);
@@ -814,9 +818,11 @@ static void finish_song(OtpvGame* g) {
   if (recordable && online) submit_play(g, stored);
   const int counts[4] = {g->good, g->ok, g->bad, g->rolls};
   memcpy(g->saved_counts, counts, sizeof counts);
-  if (recordable && !(online && online_has_bests()))
+  if (recordable && !(online && online_has_bests())) {
+    note_best(g, &g->songs[g->sel_song]);
     emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, &g->songs[g->sel_song], g->sel_course,
          g->score, stored, g->res_rank);
+  }
   g->ending_active = 0;
   g->pointer.down = 0;  // what rested on the drum is no tap here
   g->screen = OTPV_SCREEN_RESULT;
@@ -1394,6 +1400,7 @@ void read_library(OtpvGame* g) {
   g->local_folders = g->folder_count;
   g->local_lists = songlib_link_folders(g->songs, g->song_count, g->folders, g->folder_count);
   songlib_load_scores(g->scores_path[0] ? g->scores_path : NULL, g->songs, g->song_count);
+  online_leave_front(g->local_songs);
 }
 
 void open_library(OtpvGame* g) {
@@ -1442,7 +1449,7 @@ void game_fini(OtpvGame* g) {
     g->has_chart = 0;
   }
   songlib_free_search(g->songs, g->local_songs);  // the servers' songs have theirs from g->online
-  free(g->songs);
+  if (!g->online) free(g->songs);  // else they are in its block
   free(g->local_lists);
   free(g->found_folders);
   free(g->found_songs);
@@ -1461,14 +1468,14 @@ static int bests_shown(OtpvGame* g) {
   g->bests_version = version;
   OtpvSongEntry* songs = g->songs + g->local_songs;
   const int count = g->song_count - g->local_songs;
-  if (online_bests(songs, count)) return 1;
-  for (int i = 0; i < count; ++i)
-    for (int c = 0; c < songs[i].num_courses; ++c) {
-      OtpvCourseInfo* k = &songs[i].courses[c];
-      k->best_score = k->best_crown = k->best_rank = k->has_counts = 0;
-    }
-  songlib_load_scores(g->scores_path[0] ? g->scores_path : NULL, songs, count);
+  if (!online_bests(songs, count, &g->online->index)) songlib_show_scores(songs, count, &g->online->index);
   return 1;
+}
+
+// The device keeps a best of this song: it is looked at from now on where only those that may have one are.
+void note_best(OtpvGame* g, const OtpvSongEntry* song) {
+  const ptrdiff_t at = g->online ? song - (g->songs + g->local_songs) : -1;
+  if (at >= 0 && at < g->online->index.songs) g->online->index.scored[at] = 1;
 }
 
 static int show_bests(OtpvGame* g) {
@@ -1484,15 +1491,15 @@ static int library_taken(OtpvGame* g) {
   int count = library->song_count, folders = library->folder_count;
   if (count > WHEEL_MAX_SONGS - g->local_songs) count = WHEEL_MAX_SONGS - g->local_songs;
   if (folders > OTPV_MAX_FOLDERS - g->local_folders) folders = OTPV_MAX_FOLDERS - g->local_folders;
-  OtpvSongEntry* songs = (OtpvSongEntry*)realloc(g->songs, sizeof(OtpvSongEntry) * (size_t)(g->local_songs + count + 1));
-  if (!songs) {
+  if (library->front < g->local_songs) {  // it always leaves enough
     online_free_library(library);
     return 0;
   }
+  // The device's few songs move in before the servers' thousands, which stay where the other thread has made them.
+  OtpvSongEntry* const songs = library->songs - g->local_songs;
+  memcpy(songs, g->songs, sizeof(OtpvSongEntry) * (size_t)g->local_songs);
+  if (!g->online) free(g->songs);
   g->songs = songs;
-  memcpy(songs + g->local_songs, library->songs, sizeof(OtpvSongEntry) * (size_t)count);
-  free(library->songs);
-  library->songs = NULL;
   for (int i = 0; i < count; ++i) songs[g->local_songs + i].folder += g->local_folders;
   for (int f = 0; f < folders; ++f) {
     OtpvFolder* folder = &g->folders[g->local_folders + f];
@@ -1506,9 +1513,10 @@ static int library_taken(OtpvGame* g) {
   }
   g->song_count = g->local_songs + count;
   g->folder_count = g->local_folders + folders;
-  // The lists may have been made just before the language was changed.
-  songlib_name_songs(songs + g->local_songs, count);
-  songlib_name_folders(g->folders + g->local_folders, folders);
+  if (library->lang != lang_now()) {  // they were made just before it was changed
+    songlib_name_songs(songs + g->local_songs, count);
+    songlib_name_folders(g->folders + g->local_folders, folders);
+  }
   online_free_library(g->online);
   g->online = library;
   g->bests_version = -1;
@@ -1717,7 +1725,9 @@ static void count_scores(OtpvGame* g, int folder) {
     if (folder == OTPV_MAX_FOLDERS ? w->folders[f].playlist
                                    : !wheel_in_folder(w, f, folder) || (f != folder && w->folders[f].playlist)) continue;
     for (int i = 0; i < w->folders[f].song_count; ++i) {
-      const OtpvSongEntry* s = &g->songs[w->folders[f].songs[i]];
+      const int song = w->folders[f].songs[i], online = song - g->local_songs;
+      if (online >= 0 && g->online && !g->online->index.scored[online]) continue;
+      const OtpvSongEntry* s = &g->songs[song];
       for (int c = 0; c < s->num_courses; ++c) {
         const OtpvCourseInfo* ci = &s->courses[c];
         if (courses == TABLE_ONI_AND_URA ? ci->course_id < 3 : ci->course_id != courses - TABLE_EASY) continue;
@@ -3694,15 +3704,20 @@ static void follow_language(OtpvGame* g) {
 void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                  uint32_t pressed) {
   if (title_opened(g)) {  // until then another thread is at online_start
+    work_at("the account");
     follow_language(g);
     read_preferences(g);
     take_don(g);
+    work_at("the nameplate");
     // Beginning with a plate takes a while, which a page that fades does not have.
     if (g->screen != OTPV_SCREEN_TITLE || title_still(g->title.ms)) plate_update(dt_sec, g->screen);
   }
   if (dt_sec > 0.05f) dt_sec = 0.05f;
+  work_at("the rules");
   update_screen(g, dt_sec, external_song_ms, use_external_clock, pressed);
+  work_at("the menus' Don");
   drive_menu_don(g, dt_sec);
+  work_at("the music");
   choose_music(g);
 }
 
@@ -6169,8 +6184,10 @@ static void render_loading(const OtpvGame* g) {
     if (g->loading_over_play) render_play(g);
     else render_select(g);
   } else if (g->loading_timer >= CURTAIN_SEC && g->loading_timer < CURTAIN_SEC + 0.25f) {
+    work_at("what comes later");
     draw_ahead_of_time(g, g->screen, 0);
   }
+  work_at("the curtain");
   curtain_draw(g->loading_timer, 0);
 }
 
@@ -6813,7 +6830,8 @@ int game_still(const OtpvGame* g) { return game_unseen(g) || (g->screen == OTPV_
 void game_render(const OtpvGame* g) {
   if (!g->login.open && !g->search.open) gfx_glass_release();
   // Where nothing is seen yet a frame may take longer.
-  text_hurry(game_unseen(g) ? 20000 : 4000);
+  text_hurry(game_unseen(g) ? 7000 : 4000);
+  work_at("the screen");
   switch (g->screen) {
     case OTPV_SCREEN_ENTRY:   render_entry(g);   break;
     case OTPV_SCREEN_SELECT:  render_select(g);  break;
@@ -6825,11 +6843,13 @@ void game_render(const OtpvGame* g) {
     case OTPV_SCREEN_DAN_RESULT:  dan_draw_result(g);  break;
     case OTPV_SCREEN_TITLE:   title_draw(g);     break;
   }
+  work_at("what comes later");
   if (g->cover == 2 && g->cover_t < 0)  // after what is seen first, over the three frames there are at least
     for (int part = g->hidden_frames; part < AHEAD_PARTS; ++part) {
       draw_ahead_of_time(g, g->screen, part);
       if (part < 2) break;
     }
+  work_at("the cover");
   if (g->screen == OTPV_SCREEN_DAN_SELECT || g->screen == OTPV_SCREEN_DAN_RESULT) draw_fps(g);
   if (g->cover) {
     const float p = fmaxf(0.0f, fminf(1.0f, g->cover_t / (g->cover == 1 ? COVER_CLOSE_SEC : COVER_OPEN_SEC)));
