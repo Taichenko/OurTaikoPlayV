@@ -112,6 +112,25 @@ Picture shrunk(const Picture& from, int x0, int y0, int w, int h, int to_w, int 
 bool make(const std::string& path, int side, int disc, Picture* out) {
   Picture whole;
   if (!decode(path, &whole) || whole.w < 1 || whole.h < 1) return false;
+  if (disc == PICTURE_CARD) {
+    // MultiHudView: the middle square, `side` of the card's height, under inset.png, which leaves a pixel or two free.
+    const int middle = std::min(whole.w, whole.h);
+    const Picture square = shrunk(whole, (whole.w - middle) / 2, (whole.h - middle) / 2, middle, middle, side, side);
+    const int x0 = (side - PICTURE_CARD_W) / 2, y0 = (side - PICTURE_CARD_H) / 2;
+    const float FREE = 2, ROUND = 8;
+    out->w = PICTURE_CARD_W, out->h = PICTURE_CARD_H;
+    out->px.resize((size_t)out->w * (size_t)out->h);
+    for (int y = 0; y < out->h; ++y)
+      for (int x = 0; x < out->w; ++x) {
+        const uint32_t p = square.px[(size_t)(y0 + y) * (size_t)side + (size_t)(x0 + x)];
+        const float dx = fabsf((float)x + 0.5f - (float)out->w * 0.5f) - ((float)out->w * 0.5f - FREE - ROUND);
+        const float dy = fabsf((float)y + 0.5f - (float)out->h * 0.5f) - ((float)out->h * 0.5f - FREE - ROUND);
+        const float past = hypotf(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - ROUND;
+        const float cover = std::min(1.0f, std::max(0.0f, 0.5f - past));
+        out->px[(size_t)y * (size_t)out->w + (size_t)x] = (p & 0xFFFFFFu) | (uint32_t)((float)(p >> 24) * cover) << 24;
+      }
+    return true;
+  }
   if (disc) {
     const int middle = std::min(whole.w, whole.h);
     *out = shrunk(whole, (whole.w - middle) / 2, (whole.h - middle) / 2, middle, middle, side, side);

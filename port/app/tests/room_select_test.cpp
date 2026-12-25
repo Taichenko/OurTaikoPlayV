@@ -401,7 +401,7 @@ static void course(bool listed) {
   // × is out of the room, once it is sure.
   turn(OTPV_BTN_CROSS);
   CHECK(!toast().empty() && nothing().empty());
-  // The room loads: until there is a play its own screen answers.
+  // The room loads: the play begins from here (room_round_test), and nobody has the files of this one.
   room.phase = MULTI_LOADING;
   room.members[0].more = member_more(true, "", "Oni", true, true);
   push(room.bytes());

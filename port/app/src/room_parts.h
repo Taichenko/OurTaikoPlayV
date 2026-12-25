@@ -6,6 +6,8 @@
 #ifndef OTPV_ROOM_PARTS_H
 #define OTPV_ROOM_PARTS_H
 
+#include <stddef.h>
+
 #include "plates.h"
 
 #ifdef __cplusplus
@@ -29,6 +31,8 @@ void code_pad_place(Plates* ui, int enabled);  // settle on "key:ok", as upstrea
 typedef enum { CODE_NOT_ITS_KEY, CODE_CHANGED, CODE_ENTERED } CodeAct;
 CodeAct code_pad_press(CodePad* p, const char* key);
 void code_pad_draw(const CodePad* p, const Plates* ui, const char* heading);
+
+void room_number(long long value, char* out, size_t size);  // with its thousands apart; never below zero
 
 // ---- who is in the room ----
 typedef enum { ROOM_LOBBY, ROOM_PICKING, ROOM_DRAWN, ROOM_COURSES, ROOM_LOADING, ROOM_PLAYING, ROOM_RESULTS } RoomPhase;
