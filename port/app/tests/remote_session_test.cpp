@@ -866,6 +866,27 @@ static void ALostConnectionIsMadeAgainAndBothSidesCatchUp() {
   CHECK(w.events == (std::vector<std::string>{"entered", "load"}));
 }
 
+// The song that is over stays for the game to look at, and is none of the room's any more.
+static void ALossAfterASongSaysNothingOfIt() {
+  World w;
+  w.meet(), w.load(), w.to_play();
+  w.push(duo_batch(MATCH, 1, 12, {})), w.step();
+  w.lose();
+  CHECK(w.only(REMOTE_SAY_JOIN).part(4).text(2) == MATCH && w.only(REMOTE_SAY_JOIN).part(4).whole(3) == 1);
+  w.show(REMOTE_RESULT);
+  w.lose();
+  CHECK(w.only(REMOTE_SAY_JOIN).part(4).text(2) == MATCH);
+  w.room.match = "";
+  w.show(REMOTE_SELECT);
+  CHECK(!w.state().has_match && w.play().round && w.play().over);
+  for (int phase : {REMOTE_SELECT, REMOTE_SETUP}) {
+    if (phase == REMOTE_SETUP) ++w.room.round, w.show(phase);
+    w.lose();
+    const Fields resume = w.only(REMOTE_SAY_JOIN).part(4);
+    CHECK(resume.text(1) == "token" && !resume.has(2) && !resume.has(3));
+  }
+}
+
 static void WhatWasSaidIntoALostConnectionIsSaidAgain() {
   World w;
   w.meet();
@@ -1157,6 +1178,7 @@ int main() {
   ACabinetIsPlayedAloneAtEitherSeat();
   ACabinetGoesOnWithoutThePartner();
   ALostConnectionIsMadeAgainAndBothSidesCatchUp();
+  ALossAfterASongSaysNothingOfIt();
   WhatWasSaidIntoALostConnectionIsSaidAgain();
   APlaceLostForGoodLeavesThePlayItsOwn();
   ASilentLineIsALostOne();

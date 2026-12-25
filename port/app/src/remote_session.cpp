@@ -194,7 +194,7 @@ void RemoteSession::open(const char* session) {
   if (joined()) {
     join.target = REMOTE_JOIN_RESUME;
     put(join.text, token_);
-    if (link_) link_->describe(&join);
+    if (playing()) link_->describe(&join);  // one that is over is only still looked at
   }
   step_ = JOIN;
   join_by_ = now() + (joined() || is_seat() ? RESUME_SEC : JOIN_SEC);
