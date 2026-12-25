@@ -145,7 +145,11 @@ static void tell(TitleScreen* t, int ready, int online, const char* activity) {
 
 // The card's characters are made before it fades in, on the thread.
 #define CARD_WAIT_MS 3000
-static int card_ahead(void) { return text_ready(GFX_FONT_UI) && text_ahead_in(GFX_FONT_UI, DSH(44), 0, "Presented by") & text_ahead_in(GFX_FONT_UI, DSH(150), 0, "OurTaiko"); }
+static int card_ahead(void) {
+  for (int i = 0; i < GFX_FONT_FACES; ++i)
+    if (!text_ready(i)) return 0;
+  return text_ahead_in(GFX_FONT_UI, DSH(44), 0, "Presented by") & text_ahead_in(GFX_FONT_UI, DSH(150), 0, "OurTaiko");
+}
 
 void title_update(OtpvGame* g, float dt_sec) {
   TitleScreen* t = &g->title;

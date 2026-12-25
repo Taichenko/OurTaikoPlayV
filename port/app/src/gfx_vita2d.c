@@ -948,7 +948,6 @@ static FT_Face font_open(int reader, int face) {
   memset(stream, 0, sizeof *stream);
   stream->size = g_fonts[face].size;
   stream->descriptor.pointer = (void*)(intptr_t)face;
-  stream->pathname.pointer = reader ? NULL : stream;  // the game's
   stream->read = font_read;
   stream->close = font_close;
   FT_Open_Args args;
@@ -984,6 +983,7 @@ void gfx_font_open(int face) {
   if (!g_fonts[face].ready) {
     const FT_Face f = font_open(0, face);
     if (f) advances_read(face, f);
+    g_readers[0].streams[face].pathname.pointer = &g_readers[0];  // from now on the game's thread is the one that reads it
     __atomic_store_n(&g_fonts[face].ready, 1, __ATOMIC_RELEASE);
   }
   pthread_mutex_unlock(&g_font_lock);
