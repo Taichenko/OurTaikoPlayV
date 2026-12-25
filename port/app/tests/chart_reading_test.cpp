@@ -97,6 +97,7 @@ static void numbers() {
   body("1,\n#DELAY 0,5\n1,", "1,\n#DELAY 0.5\n1,");
   body("1,\n#DELAY 0.5,\n1,", "1,\n#DELAY 0.5\n1,");
   body("#MEASURE 3,/4\n1,\n1,", "#MEASURE 3/4\n1,\n1,");
+  body("#MEASURE 3/4/8\n1,\n1,", "#MEASURE 3/4\n1,\n1,");
   body("#MEASURE 3,5/4,\n1,\n1,", "#MEASURE 3.5/4\n1,\n1,");
   body("#SUDDEN 2, 1,\n1,", "#SUDDEN 2 1\n1,");
   body("#SUDDEN 2,5 1,5\n1,", "#SUDDEN 2.5 1.5\n1,");

@@ -941,13 +941,14 @@ struct Parser {
 
     if (name == "MEASURE") {
       const std::size_t slash = arg.find('/');
+      const std::string two = slash == std::string::npos ? arg : arg.substr(0, arg.find('/', slash + 1));  // of 3/4/4
       double a = 0.0, b = 0.0;
-      if (slash != std::string::npos && read_double(arg.substr(0, slash), &a) &&
-          read_double(arg.substr(slash + 1), &b)) {
+      if (slash != std::string::npos && read_double(two.substr(0, slash), &a) &&
+          read_double(two.substr(slash + 1), &b)) {
         const double length = (double)((float)a / (float)b);  // divided as floats, as OpenTaiko does
         if (length > 0.0 && !std::isinf(length)) {
           t.measure = length;
-          if (exact) exact_measure(arg, slash);
+          if (exact) exact_measure(two, slash);
           return;
         }
       }
