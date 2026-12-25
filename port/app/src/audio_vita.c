@@ -1210,6 +1210,9 @@ static int16_t* decode_ogg_mono(const char* path, int* out_len) {
 enum { LOOPS = 1, IS_VOICE = 2 };
 static const struct { const char* file; int kind, flags; } SKIN_SOUNDS[] = {
     {"presented/ourtaiko.ogg", SFX_VOICE_PRESENTED, IS_VOICE},
+#ifdef OTPV_BENCH
+    {"song_select/entry_2p_add.ogg", SFX_ROOM_JOINED, 0},  // MultiArt.joined
+#endif
     {"don.ogg", SFX_DON, 0},
     {"don.ogg", SFX_BIG_DON, 0},
     {"don.ogg", SFX_MENU_OK, 0},

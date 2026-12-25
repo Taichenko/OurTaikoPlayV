@@ -20,6 +20,8 @@
 //   <frames> line <port> <TLS port>  tries grpc_line.c on app/tests/grpc_server.py's ports of this very machine; its
 //                                   ca.pem is bench_grpc.pem beside bench.txt
 //   <frames> room <port>             a room of grpc_server.py's (multi.cpp): joined, lost, left, and what it takes
+//   <frames> rooms [<port>]         the rooms' screen (room_screen.h) from Entry, signed in as far as it is concerned, with
+//                                   grpc_server.py's rooms on that port; without one with the site's, which take an account
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H
 #define OTPV_BENCH_VITA_H
@@ -32,6 +34,7 @@
 void bench_start(const char* data_dir);
 void bench_line(const char* args);  // bench_line.c
 void bench_room(const char* args);  // likewise
+void bench_rooms(const char* args);  // likewise
 uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the OTPV_BTN_* that go down in this frame
 int bench_finger(int* x, int* y);  // its id while there is one, 0 without
 int bench_still(void);  // whether this frame takes no time

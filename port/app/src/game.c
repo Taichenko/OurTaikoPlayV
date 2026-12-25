@@ -1842,7 +1842,7 @@ static void leave_select(OtpvGame* g) {
 
 // What the screen begins with is decoded while the one before it still fades (skin.h).
 void expect_screen(OtpvScreen to) {
-  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result", "title"};
+  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result", "title", "room"};
   skin_expect(NAMES[to]);
 }
 
@@ -1886,11 +1886,65 @@ static void renew_lists(OtpvGame* g) {
   }
 }
 
+static void login_act(OtpvGame* g, LoginAct act);
+
+#ifdef OTPV_ROOMS
+void game_open_room(OtpvGame* g) { switch_scene(g, OTPV_SCREEN_ROOM); }
+
+static void room_act(OtpvGame* g, RoomWish wish) {
+  const unsigned sounds = room_screen_sounds(&g->room);
+  if (sounds & ROOM_SOUND_DON) sfx(g, OTPV_ACT_SFX_OK);
+  if (sounds & ROOM_SOUND_KA) sfx(g, OTPV_ACT_SFX_MOVE);
+  if (sounds & ROOM_SOUND_JOINED) sfx(g, OTPV_ACT_SFX_ROOM_JOINED);
+  if (sounds & ROOM_SOUND_STARTED) sfx(g, OTPV_ACT_SFX_ENTRY_SELECT);  // MultiArt.started is the same file
+  if (wish == ROOM_WISH_SIGN_IN) login_open(&g->login);
+  if (wish == ROOM_WISH_LEAVE) switch_scene(g, OTPV_SCREEN_ENTRY);
+}
+
+static void enter_room(OtpvGame* g) {
+  const int visit = g->screen == OTPV_SCREEN_ENTRY;
+  if (visit) {
+    skin_evict("entry/");
+    skin_evict("about/");
+    skin_evict("pad/");
+  }
+  g->screen = OTPV_SCREEN_ROOM;
+  g->pointer.down = 0;
+  g->practice_mode = 0;
+  room_screen_open(&g->room, visit);
+}
+
+static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  room_act(g, room_screen_update(&g->room, dt_sec, g->cover || g->login.open ? 0 : pressed));
+  if (!g->login.open) return;
+  login_act(g, login_input(&g->login, pressed));
+  if (g->login.open) login_act(g, login_update(&g->login, dt_sec));
+}
+
+static void render_room(const OtpvGame* g) {
+  room_screen_draw(&g->room);
+  draw_fps(g);
+  if (g->login.open && gfx_glass_ready()) login_draw(&g->login);
+}
+#endif
+
 static void arrive(OtpvGame* g) {
+#ifdef OTPV_ROOMS
+  if (g->cover_to == OTPV_SCREEN_ROOM) {
+    enter_room(g);
+    return;
+  }
+#endif
   if (g->cover_to == OTPV_SCREEN_PLAY) {
     start_song(g);
   } else if (g->cover_to == OTPV_SCREEN_ENTRY) {
     if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_leave_select(g);
+#ifdef OTPV_ROOMS
+    if (g->screen == OTPV_SCREEN_ROOM) {
+      room_screen_close(&g->room);
+      enter_entry(g);
+    } else
+#endif
     if (g->screen == OTPV_SCREEN_TITLE) {  // what it has read ahead for Entry stays
       skin_evict("title/");
       enter_entry(g);
@@ -2069,8 +2123,6 @@ static void search_act(OtpvGame* g, SearchAct act) {
   if (act == SEARCH_SUBMIT) run_search(g);
   if (act == SEARCH_SUBMIT || act == SEARCH_CLOSE) g->search.open = 0;
 }
-
-static void login_act(OtpvGame* g, LoginAct act);
 
 void game_typed(OtpvGame* g, const char* text) {
   if (g->login.open) login_act(g, login_typed(&g->login, text));
@@ -2595,6 +2647,7 @@ static float entry_don_drop(double ms) {
 // The menus' Don: placed when its screen comes on (DonStage.Place), then run on the clock.
 static void drive_menu_don(OtpvGame* g, float dt_sec) {
   const int scene = g->screen == OTPV_SCREEN_ENTRY ? (g->entry_joined ? OTPV_DON_ENTRY : g->login.open ? OTPV_DON_LOGIN : OTPV_DON_NONE)
+                  : g->screen == OTPV_SCREEN_ROOM && g->login.open ? OTPV_DON_LOGIN
                   : g->screen == OTPV_SCREEN_SELECT ||
                             (g->screen == OTPV_SCREEN_LOADING && g->loading_timer < CURTAIN_SEC && !g->loading_over_play)
                       ? OTPV_DON_SELECT
@@ -2811,13 +2864,17 @@ static void renew_boards(OtpvGame* g) {
   if (modes_shown(&g->settings) != g->entry_modes) switch_scene(g, OTPV_SCREEN_ENTRY);
 }
 
-static void entry_join(OtpvGame* g) {
+static void take_player(OtpvGame* g) {  // whoever the panel has seated
   OnlineAccount who;
-  g->entry_leaps = g->login.open &&
-                   login_leaves_ring(&g->login, &g->entry_leap[0], &g->entry_leap[1], &g->entry_leap[2]);
   g->player_name[0] = 0;
   if (online_current(&who)) snprintf(g->player_name, sizeof g->player_name, "%s", who.nickname);
   login_close(&g->login);
+}
+
+static void entry_join(OtpvGame* g) {
+  g->entry_leaps = g->login.open &&
+                   login_leaves_ring(&g->login, &g->entry_leap[0], &g->entry_leap[1], &g->entry_leap[2]);
+  take_player(g);
   g->entry_joined = 1;
   g->entry_joined_at = g->entry_ms;
   g->voice_playing = 1;  // until the caller says otherwise
@@ -2836,6 +2893,15 @@ static void login_act(OtpvGame* g, LoginAct act) {
   if (act == LOGIN_TYPE) emit(g, OTPV_ACT_TYPE_KEYWORD, g->login.typing == LOGIN_FIELD_NAME ? g->login.name : "", 0, NULL, 0, 0, 0, 0);
   take_don(g);
   if (act == LOGIN_JOINED && !don3d_dressed()) return;  // asked again with the next frame: it leaves the pedestal in its look
+#ifdef OTPV_ROOMS
+  if (g->screen == OTPV_SCREEN_ROOM) {
+    const int joined = act == LOGIN_JOINED || act == LOGIN_GUEST_JOINED;
+    if (!joined && act != LOGIN_CLOSED) return;
+    if (joined) take_player(g);
+    room_screen_signed_in(&g->room, joined);
+    return;
+  }
+#endif
   if (act == LOGIN_JOINED || act == LOGIN_GUEST_JOINED) entry_join(g);
 }
 
@@ -3477,6 +3543,12 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     title_update(g, dt_sec);
     return;
   }
+#ifdef OTPV_ROOMS
+  if (g->screen == OTPV_SCREEN_ROOM) {
+    update_room(g, dt_sec, pressed);
+    return;
+  }
+#endif
 
   // ---------------------------------------------------------------- Entry
   if (g->screen == OTPV_SCREEN_ENTRY) {
@@ -3700,7 +3772,7 @@ static void choose_music(OtpvGame* g) {
   g->music = g->screen == OTPV_SCREEN_RESULT             ? OTPV_MUSIC_RESULT
              : g->screen == OTPV_SCREEN_DAN_RESULT       ? (g->dan->result_started ? OTPV_MUSIC_DAN_RESULT : OTPV_MUSIC_NONE)
              : leaving                                   ? OTPV_MUSIC_NONE
-             : g->screen == OTPV_SCREEN_ENTRY            ? OTPV_MUSIC_ENTRY
+             : g->screen == OTPV_SCREEN_ENTRY || g->screen == OTPV_SCREEN_ROOM ? OTPV_MUSIC_ENTRY  // MultiArt.bgm is the same file
              : g->screen == OTPV_SCREEN_SELECT           ? OTPV_MUSIC_SELECT
              : g->screen == OTPV_SCREEN_DAN_SELECT       ? (g->dan->music ? OTPV_MUSIC_DAN_SELECT : OTPV_MUSIC_NONE)
                                                          : OTPV_MUSIC_NONE;
@@ -3800,10 +3872,16 @@ static void tap(OtpvGame* g, int x, int y) {
     close_page_card(g);
     return;
   }
-  if (g->screen == OTPV_SCREEN_ENTRY && g->login.open) {
+  if (g->login.open) {  // Entry's, or the rooms'
     login_act(g, login_tap(&g->login, x, y));
     return;
   }
+#ifdef OTPV_ROOMS
+  if (g->screen == OTPV_SCREEN_ROOM) {
+    room_act(g, room_screen_tap(&g->room, x, y));
+    return;
+  }
+#endif
   if (g->screen == OTPV_SCREEN_ENTRY && g->overlay.open) {
     settings_act(g, settings_overlay_tap(&g->overlay, &g->settings, x, y));
     return;
@@ -3921,7 +3999,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   g->pointer.x = x;
   g->pointer.y = y;
   if (phase == OTPV_POINTER_MOVE && g->pointer.about) return;
-  const int login = g->screen == OTPV_SCREEN_ENTRY && g->login.open && !g->cover;
+  const int login = g->login.open && !g->cover;
   if (phase == OTPV_POINTER_MOVE) {
     // A slider follows the finger from the first pixel on.
     if (!g->pointer.dragging && !(overlay_takes(g) && g->overlay.grabbed)) {
@@ -6841,6 +6919,10 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
           text_moving(moving);
           entry_board_text(g->entry_boards[i], at, i == focus, i == focus, 1);
         }
+#ifdef OTPV_ROOMS
+  } else if (screen == OTPV_SCREEN_ROOM) {
+    if (part < ROOM_AHEAD_PARTS) room_screen_draw_ahead(part);
+#endif
   } else if (part) {
   } else if (screen == OTPV_SCREEN_RESULT && g->rating_due) {
     static RatingPrompt rating;
@@ -6930,6 +7012,10 @@ void game_render(const OtpvGame* g) {
     case OTPV_SCREEN_DAN_LOADING: dan_draw_loading(g); break;
     case OTPV_SCREEN_DAN_RESULT:  dan_draw_result(g);  break;
     case OTPV_SCREEN_TITLE:   title_draw(g);     break;
+#ifdef OTPV_ROOMS
+    case OTPV_SCREEN_ROOM:    render_room(g);    break;
+#endif
+    default: break;
   }
   work_at("what comes later");
   if (g->cover == 2 && g->cover_t < 0)  // after what is seen first, over the three frames there are at least

@@ -195,6 +195,7 @@ typedef struct {  // all on the room's thread; the first three may wait, but loo
   double (*now)(void* user);
   void (*log)(void* user, const char* line);
   void* user;
+  int (*signed_in)(void);  // multi_signed_in's answer, on the game's thread; NULL: the site's
 } MultiServices;
 // Instead of the site's, for a test: before a join. NULL: the site's again.
 void multi_use(const MultiServices* services);

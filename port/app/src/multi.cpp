@@ -146,7 +146,7 @@ double clock_now(void*) { return grpc_now(); }
 void log_line(void*, const char* line) { net_log(line); }
 
 MultiServices site_services(Room* r) {
-  return {site_find, site_session, site_stays, link_open, link_send, link_take, link_close, clock_now, log_line, r};
+  return {site_find, site_session, site_stays, link_open, link_send, link_take, link_close, clock_now, log_line, r, nullptr};
 }
 
 // ---- the thread ----
@@ -272,7 +272,7 @@ const OtpvSongEntry* multi_song(const MultiState* s, const OtpvSongEntry* listed
   return song;
 }
 
-int multi_signed_in(void) { return online_enabled() && online_current(nullptr); }
+int multi_signed_in(void) { return chosen && chosen->signed_in ? chosen->signed_in() : online_enabled() && online_current(nullptr); }
 int multi_quick_match(void) { return start(MULTI_JOIN_QUICK, ""); }
 int multi_create_private(void) { return start(MULTI_JOIN_PRIVATE, ""); }
 int multi_join(const char* code) { return start(MULTI_JOIN_CODE, code); }

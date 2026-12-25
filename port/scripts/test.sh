@@ -54,7 +54,7 @@ arguments() {
   local dir=$out/$1.dir
   case $1 in
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
-    dan_play_test | friends_test | room_parts_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
+    dan_play_test | friends_test | room_parts_test | room_screen_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
     don_ahead_test) echo "$assets/skin" ;;
     don_outfit_test) echo "$dir $assets/skin $assets/stage ${OTPV_DON_FILES:-}" ;;  # the last: a folder of the site's files
