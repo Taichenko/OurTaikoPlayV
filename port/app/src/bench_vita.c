@@ -161,9 +161,9 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     int page = 0, state = 0;
     char lang[8] = "";
     g_gallery = sscanf(g_args, "%d %d %7s", &page, &state, lang) >= 1 && page >= 0 && page < GALLERY_PAGES;
-    if (g_gallery) room_gallery_open((GalleryPage)page, state);
     for (Lang l = LANG_EN; l < LANGUAGES; ++l)
       if (!strncmp(lang, (const char* const[]){"en", "ja", "zh"}[l], 2)) lang_set(l);
+    if (g_gallery) room_gallery_open((GalleryPage)page, state);  // some of its texts are put together here
   } else if (!strcmp(g_act, "touch")) {
     float x = 0, y = 0, x2 = 0, y2 = 0;
     int frames = 1;
