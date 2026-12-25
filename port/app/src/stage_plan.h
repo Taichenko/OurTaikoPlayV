@@ -19,12 +19,13 @@ typedef struct {
   char sets[STAGE_PARTS][STAGE_NAME];  // "" where it has none; of STAGE_DANCERS the troupe's, without a dancer's number
   int clear_none;                      // the scene plays no clear clip of its own either
   int sync_clear;                      // StageSet.syncClear, of the header
+  int two;                             // StageMode.Double: a header over each of two lanes, and the scene not at all
   int members, dance, leave[STAGE_DANCERS_MOST], lead_first, movie;  // StageTroupe
   int spreads;
   float spread[STAGE_SPREADS][2];      // StageSet.hitSpread, of the renda
 } StagePlan;
 
-enum { STAGE_SINGLE, STAGE_DAN, STAGE_PRACTICE };  // StageMode
+enum { STAGE_SINGLE, STAGE_DAN, STAGE_PRACTICE, STAGE_DOUBLE };  // StageMode
 
 // The Stage folder beside the player's songs and Resources/Stage, where the fetched ones are; the game's own are at
 // stage_root(). Before the network starts: it makes locks (threads_vita.h).

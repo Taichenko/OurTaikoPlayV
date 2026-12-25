@@ -180,7 +180,7 @@ static void stage(const char* root) {
     steps += left > 0;
     if (left < 0) usleep(1000);
   }
-  want("every part of the stage is taken over", steps, 12);
+  want("every part of the stage is taken over", steps, 13);
   stage_shutdown();
   stage_prepare();
   stage_load_step();

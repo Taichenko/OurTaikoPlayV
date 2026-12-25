@@ -197,7 +197,7 @@ unsigned random_below(unsigned n) {
   return value % n;
 }
 
-Mode mode_of(int stage_mode) { return stage_mode == STAGE_DAN ? Mode::DAN : stage_mode == STAGE_PRACTICE ? Mode::PRACTICE : Mode::SINGLE; }
+Mode mode_of(int stage_mode) { return stage_mode == STAGE_DAN ? Mode::DAN : stage_mode == STAGE_PRACTICE ? Mode::PRACTICE : stage_mode == STAGE_DOUBLE ? Mode::DOUBLE : Mode::SINGLE; }
 
 void plan_of(const Catalog& catalog, const Choice& choice, StagePlan* out) {
   memset(out, 0, sizeof *out);
@@ -206,6 +206,7 @@ void plan_of(const Catalog& catalog, const Choice& choice, StagePlan* out) {
   };
   for (int part = 0; part < PARTS; ++part) name(part, choice.parts[part]);
   if (const Pack* pack = catalog.pack(choice.preset)) name(STAGE_CHIBI, pack->chibi);
+  out->two = choice.two;
   out->clear_none = choice.parts[CLEAR] == "-";
   if (const Set* header = catalog.set(HEADER, choice.parts[HEADER])) out->sync_clear = header->sync_clear;
   if (const Set* renda = catalog.set(RENDA, choice.parts[RENDA]))

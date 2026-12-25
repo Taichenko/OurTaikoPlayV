@@ -1004,7 +1004,7 @@ static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms,
   if (seat->gauge > prev_points && !seat->silent) seat->gauge_cell_changed_ms = g->song_ms;
   else seat->gauge_cell_changed_ms = -1e12;
   if (seat->gauge < 10000.0) seat->full_gauge_sec = 0;
-  if (!seat->silent) stage_judged(kind == 3, seat->cur_bpm);
+  if (!seat->silent) stage_judged(0, kind == 3, seat->cur_bpm);
   if (own_combo(seat) > seat->max_combo) seat->max_combo = own_combo(seat);
   if (seat->combo > seat->combo_top) seat->combo_top = seat->combo;
   if (add_score > 0) {
@@ -1099,7 +1099,7 @@ static void hit_long(OtpvGame* g, OtpvSeat* seat, OtpvNote* n, int is_ka) {
   seat->score_pop_timer = 0.45f;
   if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
     seat->roll_counter = n->roll_hits;
-    stage_renda_hit();
+    stage_renda_hit(0);
     // DrumrollCounterView: the clip (DrumrollCounter.anim) runs 2.698 s from the last hit;
     // the counter goes away when it has run out, and its last 166 ms fade the bubble.
     seat->roll_counter_timer = 2.698f;

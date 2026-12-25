@@ -110,6 +110,15 @@ static void choosing() {
     const Choice practice = c.choose({"MIKU"}, Mode::PRACTICE, seeded(1));
     CHECK(practice.preset == "PRACTICE" && practice.parts[HEADER] == "h2" && practice.parts[DANCERS].empty());
   }
+  {  // TwoPlayersGetOnlyTheHeadersAndTheDrumrollEffect
+    const Choice two = c.choose({"MIKU"}, Mode::DOUBLE, seeded(1));
+    CHECK(two.preset == "MIKU" && two.two && two.parts[HEADER] == "miku" && !two.parts[RENDA].empty());
+    CHECK(two.parts[SCENE].empty() && two.parts[CLEAR].empty() && two.parts[DANCERS].empty() && two.parts[FOOTER].empty() && two.parts[CROWD].empty());
+    const auto files = c.files(two);
+    CHECK(files.size() == 3 && files[0].second == "miku" && files[1].second == "miku_2p" && files[1].second != c.main_file(HEADER, "miku"));
+    c.packs[0].single_only = true;
+    CHECK(c.choose({"MIKU", "SOLO"}, Mode::DOUBLE, seeded(1)).preset == "SOLO" && c.choose({"MIKU", "SOLO"}, Mode::SINGLE, seeded(1)).preset == "MIKU");
+  }
 }
 
 static std::string wrong(const std::string& text) {
