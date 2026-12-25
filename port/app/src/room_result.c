@@ -25,13 +25,22 @@ const char* room_result_place(Plates* ui, int in_room, int stamps_open) {
 
 // PlateUi.Counts: numbers after the result screen's words for them, from x on. Upstream lets them run into what stands
 // beside; here all of a line are smaller then.
-typedef enum { WORD_GOOD, WORD_OK, WORD_BAD, WORD_ROLLS, WORD_COMBO } Word;
+static const float CELLS[][4] = {{13, 250, 42, 49}, {13, 187, 43, 47}, {12, 124, 76, 47}, {8, 63, 123, 47}, {10, 1, 204, 48}};  // from the bottom up
+static void draw_word(ResultWord word, float x, float y, float w, float h) {
+  const float* c = CELLS[word];
+  sel_uv("result/score/max_combo_ja.png", c[0] / 220, (300 - c[1] - c[3]) / 300, (c[0] + c[2]) / 220, (300 - c[1]) / 300, x, y - h / 2, w, h, WHITE);
+}
+
+void room_result_word(ResultWord word, float right, float y, float h, float max_w) {
+  const float w = fminf(max_w, h * CELLS[word][2] / CELLS[word][3]);
+  draw_word(word, right - w, y, w, w * CELLS[word][3] / CELLS[word][2]);
+}
+
 typedef struct {
-  Word word;
+  ResultWord word;
   int count;
 } Count;
 static void counts(const Count* all, int n, float x, float y, float h, float gap, float max_w) {
-  static const float CELLS[][4] = {{13, 250, 42, 49}, {13, 187, 43, 47}, {12, 124, 76, 47}, {8, 63, 123, 47}, {10, 1, 204, 48}};  // from the bottom up
   char number[16];
   float room = -gap;
   for (int i = 0; i < n; ++i) {
@@ -41,8 +50,8 @@ static void counts(const Count* all, int n, float x, float y, float h, float gap
   const float k = fminf(1, max_w / room);
   h *= k;
   for (int i = 0; i < n; ++i) {
-    const float *c = CELLS[all[i].word], w = h * c[2] / c[3];
-    sel_uv("result/score/max_combo_ja.png", c[0] / 220, (300 - c[1] - c[3]) / 300, (c[0] + c[2]) / 220, (300 - c[1]) / 300, x, y - h / 2, w, h, WHITE);
+    const float w = h * CELLS[all[i].word][2] / CELLS[all[i].word][3];
+    draw_word(all[i].word, x, y, w, h);
     x += w + 6 * k;
     snprintf(number, sizeof number, "%d", all[i].count);
     plate_label(number, h * 0.84f, x, y - 2, 0, 0, -1);

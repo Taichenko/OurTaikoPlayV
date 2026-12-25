@@ -11,6 +11,7 @@
 #include "grpc_line.h"
 #include "hints.h"
 #include "lang.h"
+#include "remote_play.h"
 #include "settings.h"
 #include "skin.h"
 
@@ -115,7 +116,7 @@ static void find_song(RemoteScreen* r) {
 
 void remote_screen_follow(RemoteScreen* r, float dt_sec) {
   RemoteEvent e;
-  const RemoteState* s = r->now = remote_look();
+  const RemoteState* s = r->now = remote_play_on() ? remote_play_now() : remote_look();
   room_sure_update(&r->sure, dt_sec);
   room_toast_update(&r->toast, dt_sec);
   while (remote_take(&e)) take_event(r, &e);
@@ -470,6 +471,7 @@ void remote_screen_open(RemoteScreen* r, int visit) {
     r->course = -1;
   }
   r->up = 1;
+  r->entering = 0;
   r->has_left = r->signing_in = 0;
   r->wish = REMOTE_WISH_NOTHING;
   r->now = remote_look();

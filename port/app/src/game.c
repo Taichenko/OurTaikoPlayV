@@ -20,6 +20,7 @@
 #include "online.h"
 #include "pictures.h"
 #include "plate.h"
+#include "remote_play.h"
 #include "second_seat.h"
 #include "skin.h"
 #include "song_ahead.h"
@@ -287,6 +288,7 @@ int preload_play(OtpvGame* g) {
       room_screen_close(&g->room);
       for (int i = 0; room_play_picture(i); ++i) skin_expect_too(room_play_picture(i));
     }
+    remote_curtain_shut(g);
 #endif
     if (g->second && g->second->shut) g->second->shut(g->second->of, g);
     stage_comes(g);
@@ -438,6 +440,9 @@ static void preload_scene(const OtpvGame* g) {
   } else if (g->screen == OTPV_SCREEN_SELECT) LOAD_PICTURES(SELECT);
   else if (g->screen == OTPV_SCREEN_DAN_SELECT) LOAD_PICTURES(DAN_SELECT);
   else if (g->screen == OTPV_SCREEN_DAN_RESULT) LOAD_PICTURES(DAN_RESULT);
+#ifdef OTPV_ROOMS
+  else if (remote_result_up(g)) for (int i = 0; remote_result_picture(i); ++i) skin_get(remote_result_picture(i));
+#endif
   else if (g->screen == OTPV_SCREEN_RESULT) {
     LOAD_PICTURES(RESULT);
     char rank[48];
@@ -2087,7 +2092,7 @@ static void leave_select(OtpvGame* g) {
 
 // What the screen begins with is decoded while the one before it still fades (skin.h).
 void expect_screen(OtpvScreen to) {
-  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result", "title", "ghost", "room"};
+  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result", "title", "ghost", "room", "remote"};
   skin_expect(NAMES[to]);
 }
 
@@ -2096,6 +2101,9 @@ static void draw_fps(const OtpvGame* g);
 void switch_scene(OtpvGame* g, OtpvScreen to) {
   if (g->cover == 1) return;
   expect_screen(to);
+#ifdef OTPV_ROOMS
+  if (to == OTPV_SCREEN_RESULT && remote_play_on()) skin_expect("remote_result");
+#endif
   if (to == OTPV_SCREEN_PLAY && !g->dan_mode) read_song_ahead(g);  // again
   if (to == OTPV_SCREEN_SELECT) {  // the list has only the first genre's
     char path[64];
@@ -2107,11 +2115,21 @@ void switch_scene(OtpvGame* g, OtpvScreen to) {
   g->cover_to = to;
 }
 
+// Song select is open for a room (RoomPick). Its wheel stands without a song too: the way back is on it.
+static int in_room(const OtpvGame* g) {
+#ifdef OTPV_ROOMS
+  return g->room_select.on || g->remote.pick;
+#else
+  (void)g;
+  return 0;
+#endif
+}
+
 void show_library(OtpvGame* g) {
   wheel_show(&g->wheel, g->folders, g->folder_count, 0);
   g->wheel.songs = g->songs;
 #ifdef OTPV_ROOMS
-  if (g->room_select.on) g->wheel.first_folder = g->local_folders;  // SongSelectManager.Load: every player can download a room's song
+  if (in_room(g)) g->wheel.first_folder = g->local_folders;  // SongSelectManager.Load: every player can download a room's song
 #endif
 }
 
@@ -2244,17 +2262,22 @@ static void draw_over_round(const OtpvGame* g) {
   room_line_draw_at(LINE_TOAST, 960, g->screen == OTPV_SCREEN_PLAY ? ROUND_TOAST_Y : 160, room_toast_text(&g->room.toast));
 }
 
-static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
-  room_act(g, room_screen_update(&g->room, dt_sec, g->cover || g->login.open || in_round(g) ? 0 : pressed));
-  if (!g->login.open && launch_round(g)) return;
-  if (!g->cover && !g->login.open && room_call(g->room.now) == ROOM_CALL_CHOOSE) switch_scene(g, OTPV_SCREEN_SELECT);
+static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed) {
   if (!g->login.open) return;
   login_act(g, login_input(&g->login, pressed));
   if (g->login.open) login_act(g, login_update(&g->login, dt_sec));
 }
 
+static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  room_act(g, room_screen_update(&g->room, dt_sec, g->cover || g->login.open || in_round(g) ? 0 : pressed));
+  if (!g->login.open && launch_round(g)) return;
+  if (!g->cover && !g->login.open && room_call(g->room.now) == ROOM_CALL_CHOOSE) switch_scene(g, OTPV_SCREEN_SELECT);
+  run_login(g, dt_sec, pressed);
+}
+
 static void render_room(const OtpvGame* g) {
-  room_screen_draw(&g->room);
+  if (g->screen == OTPV_SCREEN_REMOTE) remote_scene_draw(g);
+  else room_screen_draw(&g->room);
   draw_fps(g);
   if (g->login.open && gfx_glass_ready()) login_draw(&g->login);
 }
@@ -2291,6 +2314,14 @@ static void arrive_at(OtpvGame* g) {
     enter_room(g);
     return;
   }
+  if (g->cover_to == OTPV_SCREEN_REMOTE) {
+    remote_scene_enter(g);
+    return;
+  }
+  if (g->cover_to == OTPV_SCREEN_SELECT && g->remote.pick) {
+    remote_select_enter(g);
+    return;
+  }
   if (g->cover_to == OTPV_SCREEN_SELECT && g->screen == OTPV_SCREEN_ROOM) {
     room_select_enter(g);
     return;
@@ -2305,6 +2336,9 @@ static void arrive_at(OtpvGame* g) {
     if (g->screen == OTPV_SCREEN_ROOM) {
       room_screen_close(&g->room);
       if (g->sel_song >= g->song_count) g->sel_song = 0;  // the room's own (room_song)
+      enter_entry(g);
+    } else if (g->remote.on) {
+      remote_scene_leave(g);
       enter_entry(g);
     } else
 #endif
@@ -2441,7 +2475,7 @@ static void run_search(OtpvGame* g) {
   g->query = g->search.query;
   int sources = 0, total = 0;
 #ifdef OTPV_ROOMS
-  const int first = g->room_select.on ? g->local_folders : 0;
+  const int first = in_room(g) ? g->local_folders : 0;
 #else
   const int first = 0;
 #endif
@@ -2569,7 +2603,7 @@ void option_input(OtpvGame* g, OtpvSeat* seat, uint32_t pressed) {
 
 static int select_accepts(const OtpvGame* g) {
 #ifdef OTPV_ROOMS
-  if (room_select_blocks(g)) return 0;
+  if (room_select_blocks(g) || remote_select_blocks(g)) return 0;
 #endif
   if (g->select_phase == 3 || g->select_drawing) return 0;
   return g->select_phase == 1 || course_fade(g) >= 1.0f;  // ignored while the panel fades in
@@ -2610,7 +2644,7 @@ static void select_confirm(OtpvGame* g, OtpvSeat* seat) {
   if (g->select_phase == 1) {
     wheel_swipe_stop(&g->wheel, g->sel_ms);
 #ifdef OTPV_ROOMS
-    if (room_select_confirm(g)) return;
+    if (room_select_confirm(g) || remote_select_confirm(g)) return;
 #endif
     const WheelBoard* b = wheel_focus(&g->wheel);
     if (b->kind == WHEEL_SEARCH) request_search(g, b->folder);
@@ -2679,6 +2713,9 @@ static void select_input(OtpvGame* g, uint32_t pressed) {
   if (g->select_drawing) {
     if (wheel_scrolling(&g->wheel, g->sel_ms)) return;
     g->select_drawing = 0;
+#ifdef OTPV_ROOMS
+    if (remote_select_pick(g)) return;
+#endif
     enter_courses(g);
     return;
   }
@@ -2725,7 +2762,7 @@ static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   run_options(&g->seats[0], dt_sec);
   run_ura_flip(g, dt_sec);
 #ifdef OTPV_ROOMS
-  pressed = room_select_update(g, dt_sec, pressed);
+  pressed = remote_select_update(g, room_select_update(g, dt_sec, pressed));
 #endif
   if (g->search.open) {
     g->search.shown_sec += dt_sec;
@@ -3072,7 +3109,10 @@ static float entry_don_drop(double ms) {
 static void drive_menu_don(OtpvGame* g, float dt_sec) {
   OtpvSeat* const seat = &g->seats[0];
   const int scene = g->screen == OTPV_SCREEN_ENTRY ? (g->entry_joined ? OTPV_DON_ENTRY : g->login.open ? OTPV_DON_LOGIN : OTPV_DON_NONE)
-                  : g->screen == OTPV_SCREEN_ROOM && g->login.open ? OTPV_DON_LOGIN
+                  : (g->screen == OTPV_SCREEN_ROOM || g->screen == OTPV_SCREEN_REMOTE) && g->login.open ? OTPV_DON_LOGIN
+#ifdef OTPV_ROOMS
+                  : remote_dons(g) ? OTPV_DON_REMOTE
+#endif
                   : g->screen == OTPV_SCREEN_SELECT ||
                             (g->screen == OTPV_SCREEN_LOADING && g->loading_timer < CURTAIN_SEC && !g->loading_over_play)
                       ? OTPV_DON_SELECT
@@ -3087,6 +3127,15 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
                                                     : OTPV_DON_NONE;
   if (g->login.open) login_stills(&g->login, g->settings.chara_3d);
   else don3d_stills_over();
+#ifdef OTPV_ROOMS
+  if (scene == OTPV_DON_REMOTE) {
+    const int anew = scene != g->don_scene;
+    g->don_scene = scene;
+    g->don_ms = anew ? 0.0 : g->don_ms + dt_sec * 1000.0;
+    remote_dons_update(g, anew);
+    return;
+  }
+#endif
   if (scene != g->don_scene) {
     g->don_scene = scene;
     g->don_ms = 0.0;
@@ -3184,15 +3233,21 @@ static int skip_result(OtpvGame* g, OtpvSeat* seat) {
 #define RATING_GUARD_MS 450.0
 static int rating_listens(const OtpvGame* g, double since) { return since - g->rating_at >= RATING_GUARD_MS; }
 
+// ResultScene.AskRating: a record on an online chart its player has not voted on is asked about, once. 1: it is now.
+int ask_rating(OtpvGame* g) {
+  if (!g->rating_due || online_my_vote() != 0) return 0;
+  g->rating_due = 0;
+  rating_open(&g->rating, song_played(g)->title);
+  g->rating_at = g->res_ms;
+  return 1;
+}
+
 static void leave_result(OtpvGame* g) {
   sfx(g, OTPV_ACT_SFX_OK);
-  // ResultScene.Leave: a record on an online chart its player has not voted on is asked about, once.
-  if (g->rating_due && online_my_vote() == 0) {
-    g->rating_due = 0;
-    rating_open(&g->rating, song_played(g)->title);
-    g->rating_at = g->res_ms;
-    return;
-  }
+#ifdef OTPV_ROOMS
+  if (remote_result_back(g)) return;
+#endif
+  if (ask_rating(g)) return;
   switch_scene(g, way_back(g));
 }
 
@@ -3200,6 +3255,9 @@ static void result_rated(OtpvGame* g, int vote) {
   if (vote == RATING_NONE) return;
   g->rating.open = 0;
   if (vote) online_vote(song_played(g), vote);
+#ifdef OTPV_ROOMS
+  if (remote_result_rated(g)) return;
+#endif
   leave_result(g);
 }
 
@@ -3234,9 +3292,24 @@ static void result_page(OtpvGame* g, OtpvSeat* seat, int page, int direction) {
   seat->res_page_t = 0.0f;
 }
 
+static void run_rating(OtpvGame* g, uint32_t pressed) {
+  int moved = 0;
+  if (!rating_listens(g, g->res_ms)) pressed &= ~(uint32_t)(OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START);
+  const int vote = rating_input(&g->rating, pressed, &moved);
+  if (moved) sfx(g, OTPV_ACT_SFX_MOVE);
+  result_rated(g, vote);
+}
+
 static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
   OtpvSeat* const seat = &g->seats[0];
   g->res_ms += dt_sec * 1000.0;
+#ifdef OTPV_ROOMS
+  if (remote_result_up(g)) {  // the own result is counted out when it is asked for
+    if (g->rating.open) run_rating(g, pressed);
+    if (remote_result_up(g)) remote_result_update(g, pressed);
+    return;
+  }
+#endif
   if (seat->res_page_t < 1.0f) seat->res_page_t = fminf(1.0f, seat->res_page_t + dt_sec / 0.16f);
   if (g->res_fuji_at < 0 && result_clear(g, seat) > 0) g->res_fuji_at = g->res_ms;
   if (g->res_reveal_at < 0) {  // once the cover has opened
@@ -3247,11 +3320,7 @@ static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
   g->end_timer = now / 1000.0;
   play_result_cues(g, seat, result_seq_update(&seat->res_seq, now));
   if (g->rating.open) {
-    int moved = 0;
-    if (!rating_listens(g, g->res_ms)) pressed &= ~(uint32_t)(OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START);
-    const int vote = rating_input(&g->rating, pressed, &moved);
-    if (moved) sfx(g, OTPV_ACT_SFX_MOVE);
-    result_rated(g, vote);
+    run_rating(g, pressed);
     return;
   }
   if (pressed & OTPV_BTN_TRI) apply_calibration(g, seat, CALIBRATE_AUDIO);
@@ -3310,8 +3379,18 @@ static void entry_join(OtpvGame* g) {
 
 // DonDownloads.For: what the player's Don wears, once that changes.
 static void take_don(OtpvGame* g) {
+#ifdef OTPV_ROOMS
+  // DonLooks.For(seat, side): what the account has not chosen is the side's that a remote room has the player on.
+  static const DonDress FIRST = {.look = DON_LOOK_DEFAULT}, SECOND = {.look = DON_LOOK_SECOND};
+  const int side = remote_side(g), moved = side != g->remote.don_side;
+  g->remote.don_side = side;
+  if (!online_don(&g->remote.own_don, &g->don_version) && !moved) return;
+  const DonDress* const own = g->don_version ? &g->remote.own_don : &FIRST;
+  don3d_wear(side && don_look_same(&own->look, &FIRST.look) ? &SECOND : own);
+#else
   DonDress dress;
   if (online_don(&dress, &g->don_version)) don3d_wear(&dress);
+#endif
 }
 
 static void login_act(OtpvGame* g, LoginAct act) {
@@ -3321,11 +3400,12 @@ static void login_act(OtpvGame* g, LoginAct act) {
   take_don(g);
   if (act == LOGIN_JOINED && !don3d_dressed()) return;  // asked again with the next frame: it leaves the pedestal in its look
 #ifdef OTPV_ROOMS
-  if (g->screen == OTPV_SCREEN_ROOM) {
+  if (g->screen == OTPV_SCREEN_ROOM || g->screen == OTPV_SCREEN_REMOTE) {
     const int joined = act == LOGIN_JOINED || act == LOGIN_GUEST_JOINED;
     if (!joined && act != LOGIN_CLOSED) return;
     if (joined) take_player(g);
-    room_screen_signed_in(&g->room, joined);
+    if (g->screen == OTPV_SCREEN_REMOTE) remote_scene_signed_in(g, joined);
+    else room_screen_signed_in(&g->room, joined);
     return;
   }
 #endif
@@ -4003,7 +4083,7 @@ static uint32_t pause_keys(const OtpvGame* g) {
 }
 
 #ifdef OTPV_ROOMS
-static int over_room(const OtpvGame* g) { return in_round(g) && g->round.over_room; }
+static int over_room(const OtpvGame* g) { return g->remote.on || (in_round(g) && g->round.over_room); }
 static void round_failed(OtpvGame* g, const char* code) {
   if (in_round(g)) room_play_failed(&g->round, code);
   else if (g->second && g->second->failed) g->second->failed(g->second->of, g, code);
@@ -4037,6 +4117,9 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   if (in_round(g) && g->screen != OTPV_SCREEN_ROOM && g->screen != OTPV_SCREEN_SELECT) run_round(g, dt_sec);
 #endif
   if (g->second && g->second->frame) g->second->frame(g->second->of, g, dt_sec);
+#ifdef OTPV_ROOMS
+  remote_scene_follow(g, dt_sec);  // after what the play does first in a frame
+#endif
   // The sticks are buttons of their own where they strike the drum, and where the settings wait for one to bind.
   const int raw = (g->screen == OTPV_SCREEN_PLAY && !g->paused) ||
                   (g->screen == OTPV_SCREEN_ENTRY && g->overlay.open && g->overlay.zone == ZONE_CAPTURE);
@@ -4085,6 +4168,11 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     update_room(g, dt_sec, pressed);
     return;
   }
+  if (g->screen == OTPV_SCREEN_REMOTE) {
+    remote_scene_update(g, dt_sec, pressed);
+    if (g->screen == OTPV_SCREEN_REMOTE) run_login(g, dt_sec, pressed);
+    return;
+  }
 #endif
 
   // ---------------------------------------------------------------- Entry
@@ -4096,7 +4184,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   // ---------------------------------------------------------------- Song Select
   if (g->screen == OTPV_SCREEN_SELECT) {
 #ifdef OTPV_ROOMS
-    if (g->room_select.on) {
+    if (in_room(g)) {
       update_select(g, dt_sec, pressed);
       return;
     }
@@ -4329,22 +4417,12 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 }
 
 // Entry's and song select's music stop as the cover closes, the result's when the next scene is there.
-// A room's wheel stands without a song too: the way back is on it.
-static int in_room(const OtpvGame* g) {
-#ifdef OTPV_ROOMS
-  return g->room_select.on;
-#else
-  (void)g;
-  return 0;
-#endif
-}
-
 static void choose_music(OtpvGame* g) {
   const int leaving = g->cover == 1;
   g->music = g->screen == OTPV_SCREEN_RESULT             ? OTPV_MUSIC_RESULT
              : g->screen == OTPV_SCREEN_DAN_RESULT       ? (g->dan->result_started ? OTPV_MUSIC_DAN_RESULT : OTPV_MUSIC_NONE)
              : leaving                                   ? OTPV_MUSIC_NONE
-             : g->screen == OTPV_SCREEN_ENTRY || g->screen == OTPV_SCREEN_GHOST_SELECT || g->screen == OTPV_SCREEN_ROOM ? OTPV_MUSIC_ENTRY  // MultiArt.bgm is the same file
+             : g->screen == OTPV_SCREEN_ENTRY || g->screen == OTPV_SCREEN_GHOST_SELECT || g->screen == OTPV_SCREEN_ROOM || g->screen == OTPV_SCREEN_REMOTE ? OTPV_MUSIC_ENTRY  // MultiArt.bgm is the same file
              : g->screen == OTPV_SCREEN_SELECT           ? OTPV_MUSIC_SELECT
              : g->screen == OTPV_SCREEN_DAN_SELECT       ? (g->dan->music ? OTPV_MUSIC_DAN_SELECT : OTPV_MUSIC_NONE)
                                                          : OTPV_MUSIC_NONE;
@@ -4452,6 +4530,14 @@ static void tap(OtpvGame* g, int x, int y) {
 #ifdef OTPV_ROOMS
   if (g->screen == OTPV_SCREEN_ROOM) {
     room_act(g, room_screen_tap(&g->room, x, y));
+    return;
+  }
+  if (g->screen == OTPV_SCREEN_REMOTE) {
+    remote_scene_tap(g, x, y);
+    return;
+  }
+  if (remote_result_up(g)) {
+    remote_result_tap(g, x, y);
     return;
   }
 #endif
@@ -4564,6 +4650,15 @@ static int menu_takes(const OtpvGame* g) { return g->screen == OTPV_SCREEN_PLAY 
 #define RESULT_TAP_MS 500.0
 #define RESULT_SWIPE_PX 60
 
+static int rows_up(const OtpvGame* g) {
+#ifdef OTPV_ROOMS
+  return remote_result_up(g);
+#else
+  (void)g;
+  return 0;
+#endif
+}
+
 void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   OtpvSeat* const seat = &g->seats[0];
   const int dx = x - g->pointer.x, dy = y - g->pointer.y;
@@ -4639,7 +4734,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
     // ResultPointerControl.OnPointerUp, not only on the board (SwipeArea): sideways it turns the page. What is
     // neither that nor a tap does nothing.
     const int mx = x - g->pointer.start_x, my = y - g->pointer.start_y;
-    if (abs(mx) >= RESULT_SWIPE_PX && abs(mx) > abs(my) * 1.25f) result_page(g, seat, !seat->res_page, mx < 0 ? 1 : -1);
+    if (abs(mx) >= RESULT_SWIPE_PX && abs(mx) > abs(my) * 1.25f && !rows_up(g)) result_page(g, seat, !seat->res_page, mx < 0 ? 1 : -1);
     if (mx * mx + my * my >= DRAG_PX * DRAG_PX || g->res_ms - g->pointer.since > RESULT_TAP_MS) return;
   }
   if (!g->pointer.dragging && !g->pointer.spent) tap(g, x, y);
@@ -5388,6 +5483,7 @@ static void render_select(const OtpvGame* g) {
     const int browsing = g->select_phase == 1;
 #ifdef OTPV_ROOMS
     if (g->room_select.on) hints_bar(hints, room_select_hints(g, hints), 1, 1);
+    else if (g->remote.pick) hints_bar(hints, remote_select_hints(g, hints), 1, 1);
     else
 #endif
     hints_bar(hints, browsing ? hints_wheel(g, hints) : hints_courses(g, hints), 1, browsing ? 1.0f : course_fade(g));
@@ -7115,6 +7211,7 @@ static void render_loading(const OtpvGame* g) {
   if (!curtain_covers(g->loading_timer, 0)) {
     if (g->loading_over_play) render_play(g);
 #ifdef OTPV_ROOMS
+    else if (g->remote.on) remote_scene_draw(g);
     else if (over_room(g)) room_screen_draw(&g->room);
 #endif
     else render_select(g);
@@ -7124,6 +7221,9 @@ static void render_loading(const OtpvGame* g) {
   }
   work_at("the curtain");
   curtain_draw(g->loading_timer, 0);
+#ifdef OTPV_ROOMS
+  remote_curtain_draw(g);
+#endif
 }
 
 static float lumen_pop(const OtpvLumen* c, float land_ms, float now_ms) {
@@ -7639,6 +7739,14 @@ static void draw_result_way_out(const OtpvGame* g, const OtpvSeat* seat) {
 
 static void render_result(const OtpvGame* g) {
   const OtpvSeat* const seat = &g->seats[0];
+#ifdef OTPV_ROOMS
+  if (remote_result_up(g)) {
+    remote_result_show(g);
+    draw_fps(g);
+    if (g->rating.open) rating_draw(&g->rating);
+    return;
+  }
+#endif
   const float clear = result_clear(g, seat);
   // FadeIn: a copy of the backdrop over everything, gone 100 + 316.67 ms into the reveal
   const float cover = g->res_reveal_at < 0 ? 1.0f
@@ -7701,6 +7809,10 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
 #ifdef OTPV_ROOMS
   } else if (screen == OTPV_SCREEN_ROOM) {
     if (part < ROOM_AHEAD_PARTS) room_screen_draw_ahead(part);
+  } else if (screen == OTPV_SCREEN_REMOTE) {
+    if (part < REMOTE_AHEAD_PARTS) remote_screen_draw_ahead(part);
+  } else if (screen == OTPV_SCREEN_RESULT && part && remote_result_up(g)) {
+    if (part == 1) remote_result_draw_ahead();
   } else if (screen == OTPV_SCREEN_SELECT && part && g->room_select.on) {
     room_select_draw_ahead(part);
 #endif
@@ -7801,12 +7913,14 @@ void game_render(const OtpvGame* g) {
     case OTPV_SCREEN_TITLE:   title_draw(g);     break;
     case OTPV_SCREEN_GHOST_SELECT: ghost_select_draw(g); break;
 #ifdef OTPV_ROOMS
-    case OTPV_SCREEN_ROOM:    render_room(g);    break;
+    case OTPV_SCREEN_ROOM:
+    case OTPV_SCREEN_REMOTE:  render_room(g);    break;
 #endif
     default: break;
   }
 #ifdef OTPV_ROOMS
   if (in_round(g) && g->screen != OTPV_SCREEN_ROOM && g->screen != OTPV_SCREEN_SELECT) draw_over_round(g);
+  remote_scene_lines(g);
 #endif
   work_at("what comes later");
   if (g->cover == 2 && g->cover_t < 0)  // after what is seen first, over the three frames there are at least

@@ -142,9 +142,12 @@ add_executable(${PROJECT_NAME}
   src/room_play.c
   src/room_result.c
   src/remote_outcome.c
-  src/remote_play.c
   src/remote_flow.c
+  src/remote_play.c
   src/remote_screen.c
+  src/remote_load.c
+  src/remote_result.c
+  src/remote_scene.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c

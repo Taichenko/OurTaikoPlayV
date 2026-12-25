@@ -742,3 +742,15 @@ remote multi/lock.png
 remote multi/mark.png
 remote game/lane/lane_difficulty.png
 remote hints/buttons.png
+remote_result remote/remote_bg.png
+remote_result remote/remote_mark.png
+remote_result multi/panel.png
+remote_result multi/plate.png
+remote_result multi/focus.png
+remote_result multi/bar.png
+remote_result multi/crown_clear.png
+remote_result multi/crown_fc.png
+remote_result multi/crown_dfc.png
+remote_result game/lane/lane_difficulty.png
+remote_result result/score/max_combo_ja.png
+remote_result hints/buttons.png

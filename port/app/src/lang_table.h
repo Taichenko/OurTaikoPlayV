@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 722
-static const char* const otpv_texts[722][3] = {
+#define OTPV_TEXTS 729
+static const char* const otpv_texts[729][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -236,6 +236,7 @@ static const char* const otpv_texts[722][3] = {
     {"只在演奏时起作用，菜单的按键不变", "For playing only; the menus keep their buttons", "演奏中だけ有効です。メニューの操作は変わりません"},
     {"只有房主可以这样做。", "Only the host can do that.", "ホストだけができる操作です。"},
     {"只移动判定范围。负数：提前；正数：推迟。", "Move the judgment window only. Negative: earlier; positive: later.", "判定の幅だけをずらします。マイナスで早く、プラスで遅くなります。"},
+    {"只能选双方都能下载的在线歌曲。", "Only songs both of you can download can be played together.", "ふたりともダウンロードできる曲だけえらべます。"},
     {"可", "OK", "可"},
     {"可以反复练习！", "and practice again and again!", "くりかえし練習できるよ！"},
     {"可以跟随账号的设置在本机的默认值", "This device's defaults for the settings an account can carry", "アカウントでも決められる設定の、この端末での既定値"},
@@ -286,6 +287,7 @@ static const char* const otpv_texts[722][3] = {
     {"密码", "Password", "パスワード"},
     {"对战结果", "Battle Result", "対戦結果"},
     {"对方", "Your partner", "相手"},
+    {"对方中途离开了", "Your partner left before the end", "相手は途中で退出しました"},
     {"对方已离开", "Partner left", "退出しました"},
     {"对方已离开。", "Your partner left.", "相手が部屋を出ました。"},
     {"对方已经准备好了。", "Your partner is ready.", "相手は準備できています。"},
@@ -342,6 +344,7 @@ static const char* const otpv_texts[722][3] = {
     {"成绩", "Result", "成績発表"},
     {"成绩不会记录！", "no results are kept!", "成績は記録されないよ！"},
     {"成绩统计板", "Score Table", "成績ボード"},
+    {"我的成绩详情", "My Result", "自分の結果"},
     {"或者开一个谁都能进的房间", "or open one for anyone.", "だれでも入れるルームを作る"},
     {"房间 %s", "Room %s", "ルーム %s"},
     {"房间号是 5 位数字。", "A room number has 5 digits.", "ルーム番号は 5 けたです。"},
@@ -487,6 +490,7 @@ static const char* const otpv_texts[722][3] = {
     {"没有可以抽选的歌曲。", "There are no songs to draw from.", "えらべる曲がありません。"},
     {"没有回放列表", "no replay list", "リプレイ一覧がありません"},
     {"没有在线的服务器，无法进行幽灵对战。", "No server is online, so there are no ghosts to battle.", "オンラインのサーバーがないため、ゴーストバトルはできません。"},
+    {"没有收到对方的成绩", "Your partner's result did not arrive", "相手の結果を受け取れませんでした"},
     {"没有段位", "No dan courses", "段位がありません"},
     {"没有这个号码的房间，请检查号码。", "No room has that number. Check it and try again.", "その番号の部屋はありません。番号をたしかめてください。"},
     {"没有这个房间号。", "No room has that number.", "その番号のルームはありません。"},
@@ -506,6 +510,7 @@ static const char* const otpv_texts[722][3] = {
     {"演奏时在轨道旁显示良、可、不可、连打数和良率。练习模式自己的统计面板始终显示。", "Show the GOOD, OK, BAD and drumroll counts and the accuracy beside the lane while playing. Practice mode keeps its own panel.", "演奏中、レーンの横に良・可・不可・連打数と良率を表示します。練習モードのパネルは常に表示します。"},
     {"演奏时的按键与摇杆", "Buttons and sticks while playing", "演奏中のボタンとスティック"},
     {"演奏游戏", "Taiko Mode", "演奏ゲーム"},
+    {"演奏结果", "Results", "演奏結果"},
     {"演奏选项", "Song Options", "演奏オプション"},
     {"猫狗", "Dogs & Cats", "いぬねこ"},
     {"玄人", "玄人", "玄人"},
@@ -544,6 +549,7 @@ static const char* const otpv_texts[722][3] = {
     {"等待对方", "Waiting for partner", "相手を待っています"},
     {"等待对方准备…", "Waiting for your partner to get ready…", "相手の準備を待っています…"},
     {"等待对方答复…", "Waiting for your partner's answer…", "相手の返事を待っています…"},
+    {"等待对方结算", "Waiting for your partner's result", "相手の結果を待っています"},
     {"等待房主开始…", "Waiting for the host to start…", "ホストの開始を待っています…"},
     {"等待朋友加入", "Waiting for your friend…", "友だちを待っています"},
     {"等待玩家", "Waiting for players", "メンバー募集中"},
@@ -630,6 +636,7 @@ static const char* const otpv_texts[722][3] = {
     {"调整", "Adjust", "調整"},
     {"调整 A（音频偏移）", "Adjust A (Audio Offset)", "調整 A（音声オフセット）"},
     {"调整 B（判定偏移）", "Adjust B (Judge Offset)", "調整 B（判定オフセット）"},
+    {"谢谢你和我一起演奏！", "Thanks for playing together!", "いっしょに演奏してくれてありがとう！"},
     {"谱师：%s", "Chart: %s", "譜面：%s"},
     {"谱面 %s　音频 %s", "Chart %s　Audio %s", "譜面 %s　音源 %s"},
     {"谱面指定了歌词文件（LYRICS：.lrc、.srt、.vtt、.ass）时显示歌词。", "Show the lyrics of charts that name lyric files (LYRICS: .lrc, .srt, .vtt, .ass).", "歌詞ファイル（LYRICS：.lrc、.srt、.vtt、.ass）のある譜面で歌詞を表示します。"},

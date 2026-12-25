@@ -62,6 +62,8 @@ double play_now_ms(const OtpvGame* g, const OtpvSeat* seat);
 // and none of the effects.
 void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right, int silent);
 void advance_to(OtpvGame* g, OtpvSeat* seat, double ms, int silent);
+OtpvScreen way_back(const OtpvGame* g);           // from a song, to where it was chosen
+int ask_rating(OtpvGame* g);                      // of the result: 1 when the player is asked how the chart was now, then result_rated
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
 OnlinePlay make_play(const OtpvGame* g, const OtpvSeat* seat, int crown);
 void free_play(OnlinePlay* play);
@@ -89,6 +91,34 @@ void room_select_draw_pick(const OtpvGame* g, const WheelBoard* b);
 const char* room_select_random_title(const OtpvGame* g, const WheelBoard* b);
 const char* room_select_random_line(const WheelBoard* b);
 
+// ---- remote_scene.c (remote_scene.h) ----
+void remote_scene_enter(OtpvGame* g);    // the room's screen, from Entry and from everywhere the room leads to
+void remote_scene_leave(OtpvGame* g);    // back to Entry, from there or from the result
+void remote_scene_follow(OtpvGame* g, float dt_sec);  // every frame, whatever the screen
+void remote_scene_update(OtpvGame* g, float dt_sec, uint32_t pressed);
+void remote_scene_tap(OtpvGame* g, int x, int y);
+void remote_scene_signed_in(OtpvGame* g, int joined);
+void remote_scene_draw(const OtpvGame* g);
+void remote_scene_lines(const OtpvGame* g);  // over any screen
+int remote_side(const OtpvGame* g);      // the player's place in the room: 0 1P, 1 2P
+int remote_dons(const OtpvGame* g);      // both Dons are remote_scene.c's
+void remote_dons_update(OtpvGame* g, int anew);
+void remote_select_enter(OtpvGame* g);   // song select, for a pick
+uint32_t remote_select_update(OtpvGame* g, uint32_t pressed);  // before the screen's own input
+int remote_select_blocks(const OtpvGame* g);  // the wheel takes nothing
+int remote_select_confirm(OtpvGame* g);  // ○ on the wheel; 0: what it does anywhere else
+int remote_select_pick(OtpvGame* g);     // the song in focus goes to the room; 0 without one
+int remote_select_hints(const OtpvGame* g, Hint out[HINTS_MAX]);
+void remote_curtain_shut(OtpvGame* g);   // the room's pictures go
+void remote_curtain_draw(const OtpvGame* g);  // over the curtain
+int remote_result_up(const OtpvGame* g);  // the two results are, not the own
+void remote_result_update(OtpvGame* g, uint32_t pressed);
+void remote_result_tap(OtpvGame* g, int x, int y);
+int remote_result_back(OtpvGame* g);     // the way out of the own result: 1 when it led to the two
+int remote_result_rated(OtpvGame* g);    // 1: what waited for the answer goes on
+void remote_result_show(const OtpvGame* g);
+
+void close_select_panels(OtpvGame* g);
 void enter_select(OtpvGame* g, int song);
 void enter_courses(OtpvGame* g);                  // of the song in focus
 void show_library(OtpvGame* g);                   // on the wheel, every folder closed

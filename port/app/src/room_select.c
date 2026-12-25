@@ -50,7 +50,7 @@ int room_select_blocks(const OtpvGame* g) {
 
 // ---------------------------------------------------------------- the wheel, as the room has it
 
-static void close_panels(OtpvGame* g) {
+void close_select_panels(OtpvGame* g) {
   if (g->search.open && g->search.typing) emit(g, OTPV_ACT_TYPE_OVER, NULL, 0, NULL, 0, 0, 0, 0);
   g->search.open = 0;
   g->seats[0].option_open = g->seats[0].option_closing = 0;
@@ -60,14 +60,14 @@ static void close_panels(OtpvGame* g) {
 }
 
 static void hold(OtpvGame* g) {
-  close_panels(g);
+  close_select_panels(g);
   if (g->select_phase == 1) wheel_swipe_stop(&g->wheel, g->sel_ms);
   g->room_select.waiting = 1;
 }
 
 // Boards of songs alone. The library is under them again with the next wheel_load, also after a search.
 static void show_songs(OtpvGame* g, const int* songs, int count) {
-  close_panels(g);
+  close_select_panels(g);
   if (g->searching) {
     g->searching = 0;
     show_library(g);
@@ -224,7 +224,7 @@ void room_select_enter(OtpvGame* g) {
 }
 
 void room_select_leave(OtpvGame* g) {
-  close_panels(g);
+  close_select_panels(g);
   g->room_select.on = g->room.tells_stamps = 0;
   g->select_phase = 1;
   pictures_free();
@@ -263,11 +263,11 @@ static void follow(OtpvGame* g) {
   const MultiRoom* room = room_of(g);
   const int over = doubt_over(g), next = s->round != room->round;
   if (in_round(g) || room_play_due(&g->room)) {  // the play begins from here (TryLaunch)
-    close_panels(g);
+    close_select_panels(g);
     return;
   }
   if (!me || !choosing(room->phase)) {
-    close_panels(g);
+    close_select_panels(g);
     switch_scene(g, OTPV_SCREEN_ROOM);
     return;
   }

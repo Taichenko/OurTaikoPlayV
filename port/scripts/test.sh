@@ -70,6 +70,7 @@ arguments() {
 }
 
 has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == ghost_select_test || $1 == site_rooms_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
+has_link() { grep -qs '/remote_desk\.h' "$out/obj/$1.d"; }  # a room server of its own
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
@@ -84,6 +85,7 @@ run() {
   for s in "${sources[@]}"; do
     grep -qs "/src/$(basename "$s") \|/src/$(basename "$s")\$" "$out/obj/$name.d" && continue
     [[ $s == */net_none.cpp ]] && has_net "$name" && continue
+    [[ $s == */room_link_none.c ]] && has_link "$name" && continue
     objects+=("$out/obj/$(basename "$s").o")
   done
   if has_net "$name"; then

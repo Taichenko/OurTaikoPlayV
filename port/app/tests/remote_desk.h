@@ -4,6 +4,7 @@
 #ifndef REMOTE_DESK_H
 #define REMOTE_DESK_H
 
+#include <time.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -13,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "../src/grpc_line.h"
+#include "../src/room_link.h"
 #include "../src/remote.h"
 #include "multi_rooms.h"
 #include "remote_rooms.h"
@@ -38,6 +39,7 @@ struct Duo {  // shared with the room's thread
   Bytes taken;
   int seat = 0;  // the player's
   DuoRoom room;
+  const RoomLinkWatch* watch = nullptr;
   bool mute = false, unavailable = false, partner_keeps_up = true, partner_holds_start = false, dead = false;
   std::string partner_name = "Katsu", json;
 
@@ -214,49 +216,66 @@ struct Duo {  // shared with the room's thread
 static int s_account = 1;
 
 static const RoomServices FAKE = {
-    [](void*, char* url, size_t size, int* protocol) {
+    .find = [](void*, char* url, size_t size, int* protocol) {
       while (duo.hold && !remote_giving_up()) usleep(500);
       snprintf(url, size, "http://duo.test");
       *protocol = REMOTE_PROTOCOL;
       return duo.find_says.c_str();
     },
-    [](void*, int, char* session, size_t size) {
+    .session = [](void*, int, char* session, size_t size) {
       snprintf(session, size, "s");
       return duo.session_says.c_str();
     },
-    [](void*) { return (int)!remote_giving_up(); },
-    [](void*, const char*, const char*) -> void* {
-      std::lock_guard<std::mutex> lock(duo.mutex);
-      duo.inbox.clear();
-      duo.ends = duo.dead ? "SERVER_UNREACHABLE" : "";
-      ++duo.open, ++duo.opened;
-      return &duo;
-    },
-    [](void*, void*, const void* message, size_t size) {
-      std::lock_guard<std::mutex> lock(duo.mutex);
-      if (!duo.dead) duo.hear(Bytes((const char*)message, size));
-    },
-    [](void*, void*, RoomHeard* out) {
-      std::lock_guard<std::mutex> lock(duo.mutex);
-      *out = {};
-      out->at = grpc_now();
-      if (!duo.inbox.empty()) {
-        duo.taken = duo.inbox.front();
-        duo.inbox.pop_front();
-        out->data = (const uint8_t*)duo.taken.data();
-        out->size = duo.taken.size();
-        return 1;
-      }
-      if (duo.ends.empty()) return 0;
-      out->ended = 1;
-      snprintf(out->code, sizeof out->code, "%s", duo.ends.c_str());
-      duo.ends.clear();
-      return 1;
-    },
-    [](void*, void*) { --duo.open; },
-    [](void*) { return grpc_now(); },
-    [](void*, const char*) {},
-    nullptr,
-    [] { return s_account; }};
+    .stays = [](void*) { return (int)!remote_giving_up(); },
+    .signed_in = [] { return s_account; }};
+
+// The connection itself, instead of room_link_none.c's (test.sh leaves that out): what measures the clock is on it too.
+extern "C" {
+double grpc_now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+RoomLink* room_link_open(const char* url, const char* path, const char* session, size_t max_send) { return room_link_watched(url, path, session, max_send, nullptr); }
+const char* grpc_code_of(int, const char* detail) { return detail; }
+RoomLink* room_link_watched(const char*, const char*, const char*, size_t, const RoomLinkWatch* watch) {
+  std::lock_guard<std::mutex> lock(duo.mutex);
+  duo.inbox.clear();
+  duo.ends = duo.dead ? "SERVER_UNREACHABLE" : "";
+  duo.watch = watch;
+  ++duo.open, ++duo.opened;
+  return (RoomLink*)&duo;
+}
+static void on_its_way(const void* message, size_t size) {  // with the lock
+  if (duo.watch) duo.watch->leaving(duo.watch->user, 1, (const uint8_t*)message, size, grpc_now());
+  if (!duo.dead) duo.hear(Bytes((const char*)message, size));
+}
+void room_link_send(RoomLink*, const void* message, size_t size) {
+  std::lock_guard<std::mutex> lock(duo.mutex);
+  on_its_way(message, size);
+}
+void grpc_send_here(GrpcLine*, int, const void* message, size_t size) { on_its_way(message, size); }
+void grpc_lose_here(GrpcLine*, const char*) { duo.ends = "CONNECTION_LOST"; }
+int room_link_take(RoomLink*, GrpcEvent* out) {
+  std::lock_guard<std::mutex> lock(duo.mutex);
+  *out = {};
+  out->stream = 1, out->at = grpc_now();
+  if (duo.watch) duo.watch->work(duo.watch->user, nullptr, out->at);
+  while (!duo.inbox.empty()) {
+    duo.taken = duo.inbox.front();
+    duo.inbox.pop_front();
+    if (duo.watch && duo.watch->arrived(duo.watch->user, 1, (const uint8_t*)duo.taken.data(), duo.taken.size(), out->at)) continue;
+    out->data = (const uint8_t*)duo.taken.data();
+    out->size = duo.taken.size();
+    return 1;
+  }
+  if (duo.ends.empty()) return 0;
+  out->ended = 1, out->status = GRPC_UNAVAILABLE;
+  snprintf(out->detail, sizeof out->detail, "%s", duo.ends.c_str());
+  duo.ends.clear();
+  return 1;
+}
+void room_link_close(RoomLink*) { --duo.open; }
+}
 
 #endif  // REMOTE_DESK_H
