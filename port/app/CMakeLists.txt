@@ -126,6 +126,7 @@ add_executable(${PROJECT_NAME}
   src/json.cpp
   src/net.cpp
   src/net_crypto.cpp
+  src/crypto_locks.c
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja/tja.cpp
 )
 
@@ -146,6 +147,9 @@ endif()
 # libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
 # pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton -Wl,--wrap=gethostbyname)
+foreach(f lock_new read_lock write_lock unlock lock_free)  # crypto_locks.c
+  target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=CRYPTO_THREAD_${f})
+endforeach()
 # Room between the code and the data for what vita-elf-create puts there, or it may find none.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 

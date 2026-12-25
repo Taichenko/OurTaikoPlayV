@@ -228,7 +228,8 @@ int main(void) {
     float dt = (float)(now_us - prev_us) / 1000000.0f;
     prev_us = now_us;
 
-    // Frame budget probe, into log.txt (and an emulator's own) every 2 s.
+    // Frame budget probe, into log.txt (and an emulator's own) every 2 s. The heap is a block of 128 MB from the
+    // start (VitaSDK's usual), so "free KB" does not show how full it is.
     ++perf_frames;
     if (now_us - perf_t0 >= 2000000ULL) {
       const double secs = (double)(now_us - perf_t0) / 1000000.0;
@@ -243,7 +244,7 @@ int main(void) {
       audio_stats(&starved, &late);
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
-               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d | sound: starved %d late %d",
+               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of 131072 | sound: starved %d late %d",
                fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
                (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
                gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(mallinfo().uordblks / 1024), starved, late);
