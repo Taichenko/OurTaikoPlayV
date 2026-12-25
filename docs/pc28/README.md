@@ -3512,6 +3512,7 @@ remote_playout_frame(&playout, song_ms);             /* 往下照第五十一轮
 由 80fcf44 的源码在 macOS 上产出，之后只改了文档。同一台电脑上从起点 0604aa0 打的包是 76,783,093 字节，`eboot.bin` 3,726,639 字节：多 610 和 684 字节，来自 `online.cpp` 退出时能收尾两种房间；ELF 里没有会话和 nghttp2 的符号。
 
 **并入第五十五轮（`feat/multi-rooms`）并改掉上面那一处以后**，由 164bfc7 产出：76,788,589 字节，SHA-256 `0830f8aa6fc119394b5a1ce0e6266de22e6791ac6bec1a951e61d33e0c08bd25`；`eboot.bin` 3,732,107 字节，SHA-256 `6df2ec8506439cf9b32e4c0a5c87f43d3d30f6498d25a537292d79509240c64e`。整套测试没有失败，有关的 14 个测试在 AddressSanitizer 和 ThreadSanitizer 下都通过，两条基线不变。Vita3K 没有用这一版重跑。
+
 ## 第五十九轮：联机演奏的选曲与抽选（2026-12-25，macOS）
 
 联机演奏分步表（`docs/feasibility/B3-multi.md`）里的 M3：选曲、随机、取消选择、抽选、选难度、准备好。**只在主机工具和测试包里有，正式版没有入口，也不含这些代码**（`OTPV_ROOMS`）。
