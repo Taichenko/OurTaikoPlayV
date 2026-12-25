@@ -144,6 +144,8 @@ add_executable(${PROJECT_NAME}
   src/lyrics.cpp
   src/dan.cpp
   src/online.cpp
+  src/online_replays.cpp
+  src/replay.cpp
   src/presence.cpp
   src/plate_set.cpp
   src/pictures.cpp

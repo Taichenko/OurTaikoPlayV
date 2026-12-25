@@ -60,19 +60,20 @@ arguments() {
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     modes_test | title_test) echo "$dir $assets/skin $assets/fonts" ;;
-    chart_reading_test | dan_test | note_kinds_test | online_test | practice_test | presence_test | press_time_test | result_test | scan_test | scores_test | seats_test | select_test | song_measure_test | touch_test) echo "$dir" ;;
+    chart_reading_test | dan_test | note_kinds_test | online_replays_test | online_test | practice_test | presence_test | press_time_test | replay_test | result_test | scan_test | scores_test | seats_test | select_test | song_measure_test | touch_test) echo "$dir" ;;
     settings_test) echo "$dir $assets/fonts" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;
   esac
 }
 
-has_net() { [[ $1 == online_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
+has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
   name=$(basename "${source%.*}")
   [[ $name != grpc_line_test ]] || { run_grpc; return; }
+  [[ $name != replays_curl_test ]] || { run_curl; return; }
   dir=$out/$name.dir
   log=$out/$name.log
   args=$(arguments "$name") || { echo "skipped $name"; return 0; }
@@ -115,6 +116,23 @@ run_grpc() {
     { echo "FAILED  $name (compile): $log"; return 1; }
   rm -rf "$dir"; mkdir -p "$dir"
   if "$root/port/app/tests/$name.sh" "$out/$name" "$out/grpc_tls13_front" "$dir" >> "$log" 2>&1; then echo "ok      $name"; else echo "FAILED  $name: $log"; tail -5 "$log"; return 1; fi
+}
+
+# The host's game over libcurl, which it is otherwise built without.
+run_curl() {
+  local name=replays_curl_test dir=$out/replays_curl_test.dir log=$out/replays_curl_test.log libraries=(-lcurl -lz -lm -lpthread) objects=() f why=
+  echo '#include <curl/curl.h>' | gcc -E - > /dev/null 2>&1 || why="no libcurl headers here"
+  command -v openssl > /dev/null || why="no openssl to make certificates with"
+  [[ -z $why ]] || { echo "skipped $name: $why"; return 0; }
+  [[ $(uname) == Darwin ]] || libraries+=(-lcrypto)
+  for f in "$root/port/app/tests/$name.cpp" "$src/net.cpp" "$src/net_crypto.cpp"; do
+    compile "$f" "$out/obj/$(basename "$f").curl.o" > "$log" 2>&1 || { echo "FAILED  $name (compile): $log"; return 1; }
+    objects+=("$out/obj/$(basename "$f").curl.o")
+  done
+  for f in "${sources[@]}"; do [[ $f == */net_none.cpp ]] || objects+=("$out/obj/$(basename "$f").o"); done
+  g++ "${flags[@]}" "${objects[@]}" "${libraries[@]}" -o "$out/$name" >> "$log" 2>&1 || { echo "FAILED  $name (link): $log"; return 1; }
+  rm -rf "$dir"; mkdir -p "$dir"
+  if "$root/port/app/tests/$name.sh" "$out/$name" "$dir" >> "$log" 2>&1; then echo "ok      $name"; else echo "FAILED  $name: $log"; tail -5 "$log"; return 1; fi
 }
 
 tests=()

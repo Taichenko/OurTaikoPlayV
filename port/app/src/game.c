@@ -1202,11 +1202,7 @@ static void record_input(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right) {
 
 // PlaySession.Hit: don and ka are separate lanes, so a press judges the front of its own colour's
 // lane whatever waits in the other; a press no note takes counts for a long note under it.
-static void handle_drum_hit(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right) {
-  if (!seat->has_chart) return;
-  seat->struck_ka = is_ka;
-  drum_feedback(g, seat, is_ka, is_right);
-  record_input(g, seat, is_ka, is_right);
+static void judge_press(OtpvGame* g, OtpvSeat* seat, int is_ka) {
   double good_ms, ok_ms, bad_ms;
   play_windows(g, seat, &good_ms, &ok_ms, &bad_ms);
   const double now = judge_ms(g, seat);
@@ -1257,6 +1253,14 @@ static void handle_drum_hit(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right
     hit_long(g, seat, n, is_ka);
     return;
   }
+}
+
+static void handle_drum_hit(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right) {
+  if (!seat->has_chart) return;
+  seat->struck_ka = is_ka;
+  drum_feedback(g, seat, is_ka, is_right);
+  record_input(g, seat, is_ka, is_right);
+  judge_press(g, seat, is_ka);
 }
 
 // Whether another long note of this kind is still being rolled.
@@ -1347,6 +1351,24 @@ static void play_advance(OtpvGame* g, OtpvSeat* seat) {
     branch_apply_event(&seat->branch, &seat->chart);
   }
   advance_notes(g, seat, now);
+}
+
+// PlayerLane.ReplayHit
+void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right) {
+  if (!seat->has_chart) return;
+  const double song_ms = g->song_ms, late_ms = g->late_ms, age_ms = seat->press_age_ms;
+  const int sounded = seat->pad_sounded;  // that is a finger's
+  g->song_ms = ms;
+  g->late_ms = seat->press_age_ms = 0.0;
+  seat->pad_sounded = 0;
+  seat->struck_ka = is_ka;
+  drum_feedback(g, seat, is_ka, is_right);
+  play_advance(g, seat);
+  judge_press(g, seat, is_ka);
+  g->song_ms = song_ms;
+  g->late_ms = late_ms;
+  seat->press_age_ms = age_ms;
+  seat->pad_sounded = sounded;
 }
 
 // BranchLaneView.Select / ShowTime: BranchChange.anim runs 1.392 s from a change of the route shown.

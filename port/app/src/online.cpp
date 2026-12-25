@@ -38,10 +38,11 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include "don_looks.h"
 #include "json.h"
 #include "net.h"
+#include "online_replays.h"
 #include "plate_set.h"
 #include "presence.h"
+#include "replay.h"
 #include "stage_downloads.h"
-#include "version.h"
 
 namespace {
 
@@ -2365,28 +2366,7 @@ std::string score_body(const Record& r, const OnlinePlay* play, bool client) {
     body += ",\"adlib\":[" + std::to_string(play->adlib_good) + "," + std::to_string(play->adlib_ok) + "]";
   if (play->mines > 0) number("mines", play->mines);
   body += ",\"replay_data\":";
-  // PlayRecord.ToJson
-  bool recorded = play->inputs && play->input_count <= ONLINE_MAX_INPUTS && play->flipped_count <= ONLINE_MAX_INPUTS;
-  for (int i = 0; recorded && i < play->input_count; ++i) recorded = fabs(play->inputs[i].ms) <= 86400000.0;  // no NaN either
-  if (recorded) {
-    body += "{\"version\":2";
-    number("audio_offset_ms", play->audio_offset_ms);
-    number("visual_offset_ms", play->visual_offset_ms);
-    body += ",\"inputs\":[";
-    for (int i = 0; i < play->input_count; ++i) {
-      char pair[48];
-      snprintf(pair, sizeof pair, "%s[%.15g,%d]", i ? "," : "", play->inputs[i].ms, play->inputs[i].type);
-      body += pair;
-    }
-    body += "],\"options\":{\"speed\":" + std::to_string(play->speed) + ",\"inverse\":" + (play->inverse ? "true" : "false") +
-            ",\"display\":" + (play->display ? "true" : "false") + ",\"random\":" + std::to_string(play->random) + ",\"flipped\":[";
-    for (int i = 0; i < play->flipped_count; ++i) body += (i ? "," : "") + std::to_string(play->flipped[i]);
-    body += "]}";
-    if (client) body += ",\"client\":{\"platform\":\"PS Vita\",\"version\":\"" OTPV_VERSION "\"}";
-    body += "}";
-  } else {
-    body += "null";
-  }
+  body += replay_text(*play, client);
   return body;
 }
 
@@ -2429,6 +2409,21 @@ void begin_login(State::LoginJob job, int state) {
 
 const char* const ONLINE_DISTRIBUTION = DISTRIBUTION;
 std::string online_distribution_root(NetClient& net, const std::atomic<bool>& cancel) { return distribution_root(net, cancel); }
+std::string online_source_url(int server) { return source_url(server); }
+int online_course(const std::string& name) { return course_of(name); }
+bool online_read_song(const std::string& json, int server, OtpvSongEntry* out) {
+  Catalog catalog;
+  catalog.id = server_id(server);
+  JsonReader in(json_source(json));
+  if (!read_chart(in, &catalog) || catalog.charts.empty()) return false;
+  *out = catalog.charts[0].entry;
+  out->server = server;
+  out->search = catalog.charts[0].search.c_str();
+  songlib_name_songs(out, 1);
+  out->search = nullptr;  // it goes with the catalog, and the places in it
+  memset(out->names, 0, sizeof out->names);
+  return true;
+}
 
 std::string online_player() {
   if (!g.started) return "";
@@ -2507,6 +2502,7 @@ void online_stop(void) {
     g.wake.notify_all();
   }
   stage_choose_stop();
+  online_replays_stop();
   pthread_join(g.work_thread, nullptr);
   presence_stop();  // which that one begins
   pthread_join(g.song_thread, nullptr);
