@@ -3510,3 +3510,5 @@ remote_playout_frame(&playout, song_ms);             /* 往下照第五十一轮
 76,783,703 字节，SHA-256 `dfd2b3aaa85ea71efdeffb96caa783f39d1b9b7a1abc7f30cb8db169aef6bc97`。
 `eboot.bin` 3,727,323 字节，SHA-256 `8f87ce2b6909ecbfe4c4a5d2b8fc4ab6ff28272db24e795a006b51f0b3c926e1`。
 由 80fcf44 的源码在 macOS 上产出，之后只改了文档。同一台电脑上从起点 0604aa0 打的包是 76,783,093 字节，`eboot.bin` 3,726,639 字节：多 610 和 684 字节，来自 `online.cpp` 退出时能收尾两种房间；ELF 里没有会话和 nghttp2 的符号。
+
+**并入第五十五轮（`feat/multi-rooms`）并改掉上面那一处以后**，由 164bfc7 产出：76,788,589 字节，SHA-256 `0830f8aa6fc119394b5a1ce0e6266de22e6791ac6bec1a951e61d33e0c08bd25`；`eboot.bin` 3,732,107 字节，SHA-256 `6df2ec8506439cf9b32e4c0a5c87f43d3d30f6498d25a537292d79509240c64e`。整套测试没有失败，有关的 14 个测试在 AddressSanitizer 和 ThreadSanitizer 下都通过，两条基线不变。Vita3K 没有用这一版重跑。
