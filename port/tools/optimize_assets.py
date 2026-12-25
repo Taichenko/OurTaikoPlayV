@@ -66,7 +66,7 @@ HALF_PNG_SUFFIXES = [
     "result/background/bg_fuji_clear.png", "result/background/footer_1p.png",
     "result/score/overlay/0.png",
     "result/crown/gleam.png",
-    "game/lane/1p_lane_cover.png", "game/lane/drum.png", "game/lane/drum_don.png",
+    "game/lane/1p_lane_cover.png", "game/lane/2p_lane_cover.png", "game/lane/drum.png", "game/lane/drum_don.png",
     "game/lane/drum_kat.png", "game/lane/lane_score_cover.png", "game/lane/lane_hit_circle.png",
     "game/hit_effect/judge_good.png", "game/hit_effect/judge_ok.png", "game/hit_effect/judge_bad.png",
     "game/drumroll_counter/bubble.png",

@@ -334,7 +334,7 @@ static void breaks(const char* name, const uint8_t* file, size_t n, int as, int 
 static uint32_t picture(void) {
   uLong of = crc32(0, NULL, 0);
   if (g_mcomp[0]) of = crc32(of, (const Bytef*)g_mcomp[0], MODEL_COMP * MODEL_COMP * 4);
-  if (s_back.ready) of = crc32(of, (const Bytef*)g_mcomp[DON3D_BACK], MODEL_COMP * MODEL_COMP * 4);
+  if (don->back.ready) of = crc32(of, (const Bytef*)g_mcomp[DON3D_BACK], MODEL_COMP * MODEL_COMP * 4);
   return (uint32_t)of;
 }
 static uint32_t held(int anim, int frame) {

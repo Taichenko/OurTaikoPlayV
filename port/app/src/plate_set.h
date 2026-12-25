@@ -25,7 +25,8 @@ struct PlateSet {
 
 // `profile` is the site's answer about the player's nameplate, NONE for a guest or while there is none. The
 // title is in the interface's language where the site has it.
+// `side`: 0 for 1P's, 1 for 2P's.
 // Files are given by their hashes; "" where the plate wears nothing.
-void plate_compose(const PlateSet& set, const Json& profile, OnlinePlate* out);
+void plate_compose(const PlateSet& set, const Json& profile, int side, OnlinePlate* out);
 
 #endif  // OTPV_PLATE_SET_H

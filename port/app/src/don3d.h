@@ -57,8 +57,15 @@ void don3d_wear(const DonDress* dress);
 int don3d_dressed(void);  // whether it wears what it was told to
 void don3d_show(int on);  // display.chara3D: off, nothing of it is drawn
 
-// The textures that the look takes beside the plain Don's, which stay.
+// What the looks take of the video memory beside the plain Don's textures, which stay.
 unsigned don3d_look_bytes(void);
+
+// In a play of two the other seat has a Don too, in a look of its own and by the lower or the upper lane. Everything
+// here that does not say otherwise is about the one that don3d_as named last: 0 the player's, 1 the other. Whoever
+// names the other names the player's again. There is a second one from the first call with a dress until one with NULL.
+void don3d_second(const DonDress* dress);
+void don3d_as(int who);
+void don3d_lane(int below);  // where it stands from the next don3d_reset on: by the upper lane or the lower
 // A new play: the Don at its spot under the lane, in the skin's pose (23 degrees).
 void don3d_reset(void);
 // DonStage.Place: a menu's Don with its feet at (x, y) of the 1920x1080 layout, at a draw scale, in

@@ -307,7 +307,7 @@ Choice resolve(const std::vector<std::string>& presets, Mode mode, const Catalog
     const Choice choice = all->choose(asked, mode, random);
     if (ensure(*all, choice, cancel)) return choice;
     // A pack the play asked for is dropped and the next one tried; the mode's own, or a draw, has nothing after it.
-    const Pack* pack = all->asked(asked);
+    const Pack* pack = all->asked(asked, mode);
     if (!pack || all->pack(choice.preset) != pack) break;
     say("the backdrop " + pack->preset + " cannot be had; trying what comes after it");
     while (all->pack(asked.front()) != pack) asked.erase(asked.begin());

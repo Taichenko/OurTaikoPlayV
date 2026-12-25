@@ -499,7 +499,7 @@ int main(int argc, char** argv) {
   // would be asked for twice when a song comes in between.
   OnlinePlate plate;
   int plate_version = 0;
-  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }));
+  CHECK(wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }));
 
   // a song's files: a damaged one is not kept but asked for elsewhere, and what is here is not loaded again
   OnlinePrepare p;
@@ -627,7 +627,7 @@ int main(int argc, char** argv) {
   CHECK(!online_cover(&two, path, sizeof path) && times_asked("GET https://net.ourtaiko.org/api/v2/sources/fanmade/charts/" + SECOND + "/resources") <= listings + 1);
 
   // a guest's nameplate
-  CHECK(!online_plate(&plate, &plate_version));
+  CHECK(!online_plate(0, &plate, &plate_version));
   CHECK(plate.row_count == 4 && plate.rows[3].role == ONLINE_PLATE_BLANK && !strcmp(plate.rows[3].clip, "off") && !strcmp(plate.rows[0].clip, "1p_coin/3") && plate.rows[1].role == ONLINE_PLATE_BADGE && plate.rows[2].size == 30);
   CHECK(plate.files[ONLINE_PLATE_PLATES][0] && plate.files[ONLINE_PLATE_BADGES][0] && !plate.files[ONLINE_PLATE_BAND_FILE][0] && !plate.title[0]);
   CHECK(times_asked("GET https://mirror.example/nameplate/items/") == 2);
@@ -798,13 +798,13 @@ int main(int argc, char** argv) {
   const std::string waiting = sent_key;
   score_status = 200;
   // the account's nameplate: a title whose effect stays in the band, and a rank with a full combo
-  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && !strcmp(plate.dan_clip, "1dan_gold"));
+  CHECK(wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && !strcmp(plate.dan_clip, "1dan_gold"));
   CHECK(plate.row_count == 3 && plate.cut_effect && !plate.cut_band && plate.files[ONLINE_PLATE_SHAPE][0] && plate.files[ONLINE_PLATE_ICON_FILE][0]);
   // NameplateAsync(userId, language): made again for the language, in its own words where it has none
   auto title_becomes = [&](Lang lang, const char* title) {
     lang_set(lang);
     online_language_changed();
-    return wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, title);
+    return wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }) && !strcmp(plate.title, title);
   };
   CHECK(title_becomes(LANG_EN, "An Honour") && title_becomes(LANG_JA, "Title") && title_becomes(LANG_ZH, "称号"));
   f = fopen(plate.files[ONLINE_PLATE_EMBLEM], "rb");
@@ -839,10 +839,10 @@ int main(int argc, char** argv) {
   CHECK(wait_until([&] { return !online_starting(doing, sizeof doing); }));  // a list that failed is no longer waited for
   CHECK(online_accounts(&who, 1) == 1 && !online_current(&who) && !online_last_was_guest());
   plate_version = 0;
-  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !plate.title[0] && plate.files[ONLINE_PLATE_PLATES][0]);
+  CHECK(wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }) && !plate.title[0] && plate.files[ONLINE_PLATE_PLATES][0]);
   online_use_account(who.id);  // offline, and in all the same
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) && online_current(&who));
-  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && plate.files[ONLINE_PLATE_BAND_FILE][0]);
+  CHECK(wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }) && !strcmp(plate.title, "称号") && plate.files[ONLINE_PLATE_BAND_FILE][0]);
   // a play without the servers waits as well
   CHECK(online_submit(&one, &play) && files_in(dir + "/online/scores", ".json") == 2 && !online_has_bests());
   // once they are back both go up, the older first and with the key it had
@@ -1219,7 +1219,7 @@ int main(int argc, char** argv) {
   down = true;
   CHECK(online_start(away.c_str(), seed.c_str(), "", "device secret"));
   plate_version = 0;
-  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_PLATES] == seed + "/" + sha("composition/plates") + ".otanim" &&
+  CHECK(wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_PLATES] == seed + "/" + sha("composition/plates") + ".otanim" &&
         !plate.files[ONLINE_PLATE_BADGES][0] && plate.row_count == 4);
   CHECK(lists_asked() && !online_connected());
   // the servers are back and the settings ask: a player in mainland China is asked over there
@@ -1239,7 +1239,7 @@ int main(int argc, char** argv) {
   CHECK(!strcmp(task.text, "OurTaiko Fanmade: 3 曲   •   OurTaiko Database: 0 曲"));
   lang_set(LANG_ZH);
   CHECK(online_connected() && online_line() == ONLINE_LINE_MAINLAND && times_asked("GET " + THERE + "/api/v2/game/sources") == 1 && !times_asked("GET " + CATALOG));
-  CHECK(wait_until([&] { return online_plate(&plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_BADGES][0]);  // and what was missing comes
+  CHECK(wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }) && plate.files[ONLINE_PLATE_BADGES][0]);  // and what was missing comes
   // a line of the player's own choice, at once; automatic waits for the next list
   online_set_line(ONLINE_LINE_ORIGIN);
   CHECK(wait_until([] { return online_line() == ONLINE_LINE_ORIGIN; }));
