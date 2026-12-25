@@ -536,9 +536,11 @@ static void playing() {
           return on(OTPV_SCREEN_REMOTE);
         }));
   CHECK(kept && until([] { return now().status == REMOTE_CONNECTED; }, 10) && remote_side(&game) == 0);
-  // before the music begins: nobody has a result
-  to_song(0);
-  CHECK(game.song_ms < 0);
+  // before the music begins, the start not agreed yet: nobody has a result
+  meet(0), pick(0);
+  duo.partner_holds_start = true;
+  ready_both(), starts();
+  CHECK(game.song_ms < 0 && !now().play.agreed);
   duo.close("PARTNER_LEFT");
   gone("PARTNER_LEFT");
   home();
