@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 715
-static const char* const otpv_texts[715][3] = {
+#define OTPV_TEXTS 716
+static const char* const otpv_texts[716][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -388,6 +388,7 @@ static const char* const otpv_texts[715][3] = {
     {"方向键的上、左和 △、○ 是咔，其余是咚。", "D-pad up and left, △ and ○ are Ka; the rest are Don.", "方向キーの上・左と △・○ がカッ、ほかはドン。"},
     {"无法加载该记录（%s）。", "Could not load that play (%s).", "プレイを読み込めませんでした（%s）。"},
     {"无法加载谱面", "Could not load the chart", "譜面を読み込めませんでした"},
+    {"无法加载音频", "Could not load the audio", "音源を読み込めませんでした"},
     {"无法开始对战。", "Could not start the battle.", "バトルを開始できませんでした。"},
     {"无法解码音频", "Could not decode the audio", "音源をデコードできませんでした"},
     {"无法连接服务器。", "The server cannot be reached.", "サーバーに接続できません。"},

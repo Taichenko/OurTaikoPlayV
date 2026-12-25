@@ -21,9 +21,15 @@ int take_online_library(OtpvGame* g);             // the servers' lists, when ne
 #define ENTRY_AHEAD_PARTS 5
 void draw_entry_ahead(const OtpvGame* g, int part);
 void start_song(OtpvGame* g);
+void load_song(OtpvGame* g);                      // every frame until the curtain begins to close over the screen: song_played
+double lead_in_ms(const OtpvGame* g);             // PlayScene.LeadIn: from the opened curtain to the music's start
+OtpvScreen way_back(const OtpvGame* g);           // from a song, to where it was chosen
+void take_result(const OtpvGame* g, OtpvSeat* seat);  // res_clear, res_crown and res_rank, as the seat stands
+int stored_crown(const OtpvSeat* seat);           // PlayResult.StoredCrown, once res_crown is there
 // The room's round that is loaded, played or over with its result up (room_play.h), and its song; none in a build
 // without the rooms.
 int in_round(const OtpvGame* g);
+int has_own_song(const OtpvGame* g);              // that, or a second seat's `song`
 OtpvSongEntry* song_played(const OtpvGame* g);    // wherever it is from
 #ifdef OTPV_ROOMS
 int launch_round(OtpvGame* g);                    // every frame of the rooms' screen, or of song select for a round

@@ -80,7 +80,7 @@ double game_audio_offset_ms(const OtpvGame* g) { return g->seats[0].played.audio
 
 // PlayScene.Start: two seconds, counted from when the curtain has opened (50 + 532 ms).
 // PlayScene.Begin: the countdown before the music, which starts once the curtain or the cover has opened.
-static double lead_in_ms(const OtpvGame* g) {
+double lead_in_ms(const OtpvGame* g) {
   const OtpvSeat* const seat = &g->seats[0];
   const double judge = seat->auto_play ? 0.0 : seat->played.judge_offset_ms;
   const double lead = fmax(2000.0, seat->chart.offset_ms + 2000.0 - game_audio_offset_ms(g) - fmin(0.0, judge));
@@ -288,6 +288,7 @@ int preload_play(OtpvGame* g) {
       for (int i = 0; room_play_picture(i); ++i) skin_expect_too(room_play_picture(i));
     }
 #endif
+    if (g->second && g->second->shut) g->second->shut(g->second->of, g);
     stage_comes(g);
     for (int i = 0; i < play_picture_count(g); ++i) {  // the screen's list has most of them
       play_picture(i, path);
@@ -315,13 +316,13 @@ int preload_play(OtpvGame* g) {
 
 #ifdef OTPV_ROOMS
 int in_round(const OtpvGame* g) { return g->round.round != 0; }
-OtpvSongEntry* song_played(const OtpvGame* g) {
-  return g->dan_mode ? dan_song_entry(g) : in_round(g) ? (OtpvSongEntry*)&g->round.song : &g->songs[g->sel_song];
-}
+static OtpvSongEntry* round_song(const OtpvGame* g) { return in_round(g) ? (OtpvSongEntry*)&g->round.song : g->second ? g->second->song : NULL; }
 #else
 int in_round(const OtpvGame* g) { (void)g; return 0; }
-OtpvSongEntry* song_played(const OtpvGame* g) { return g->dan_mode ? dan_song_entry(g) : &g->songs[g->sel_song]; }
+static OtpvSongEntry* round_song(const OtpvGame* g) { return g->second ? g->second->song : NULL; }
 #endif
+int has_own_song(const OtpvGame* g) { return round_song(g) != NULL; }
+OtpvSongEntry* song_played(const OtpvGame* g) { return g->dan_mode ? dan_song_entry(g) : has_own_song(g) ? round_song(g) : &g->songs[g->sel_song]; }
 static int slot_played(const OtpvGame* g, const OtpvSeat* seat) { return g->dan_mode ? dan_song_slot(g) : seat->sel_course; }
 // PlaySession.Combo: the song's own, where 段位道場's lane shows it with what it came with.
 static int own_combo(const OtpvSeat* seat) { return seat->combo - seat->combo_carried; }
@@ -705,7 +706,7 @@ static void seat_second(OtpvGame* g, const OtpvLoadedChart* chart) {
 
 void start_song(OtpvGame* g) {
   OtpvSeat* const seat = &g->seats[0];
-  if (g->song_count <= 0 && !g->dan_mode && !in_round(g)) return;
+  if (g->song_count <= 0 && !g->dan_mode && !has_own_song(g)) return;
   const int next = g->dan_mode && g->dan->song > 0;  // on the lane as the song before left it
   const int was = work_on(WORK_CHART);
   evict_select_pictures();
@@ -834,11 +835,16 @@ static void open_loading(OtpvGame* g, int files) {
   g->stage_chosen = g->stage_said = 0;
   // SongSelectManager.ScenePresetsOf: the folders the board is in, the nearest first; a search lists songs out of
   // theirs, and neither a change of the mode (SwitchPlayMode) nor a room (PlayRequest.MultiRound) asks for any.
+  g->stage_ask.seed = g->second ? g->second->stage_seed : 0;
   g->stage_ask.count = 1;
-  for (int f = g->loading_over_play || g->searching || in_round(g) ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
+  for (int f = g->loading_over_play || g->searching || has_own_song(g) ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
     if (g->folders[f].preset[0]) memcpy(g->stage_ask.presets[g->stage_ask.count++], g->folders[f].preset, sizeof g->stage_ask.presets[0]);
   expect_screen(OTPV_SCREEN_LOADING);
   if (files) online_prepare(song_played(g));
+}
+
+void load_song(OtpvGame* g) {
+  if (!load_curtain(g, 0)) open_loading(g, song_played(g)->server != 0);
 }
 
 static int clear_cells(const OtpvGame* g, const OtpvSeat* seat) {
@@ -892,6 +898,7 @@ void free_play(OnlinePlay* play) {
 typedef struct {
   OtpvSongEntry song;  // the library may move
   OnlinePlay play;
+  char match[40];
 } Submission;
 static Submission* s_submission;
 static void submit_waiting(void* unused) {
@@ -908,12 +915,17 @@ static void submit_play(OtpvGame* g, OtpvSeat* seat, int crown) {
   if (!s) return;
   s->song = *song_played(g);
   s->play = make_play(g, seat, crown);
+  if (g->second && g->second->match) {
+    snprintf(s->match, sizeof s->match, "%s", g->second->match);
+    s->play.match = s->match;
+    s->play.match_seat = g->second->match_seat;
+  }
   __atomic_store_n(&s_submission, s, __ATOMIC_RELEASE);
   pictures_run(submit_waiting, NULL);
 }
 
 // PlayScene.ResultOf: how the play stands. The ending shows it, then the result.
-static void take_result(const OtpvGame* g, OtpvSeat* seat) {
+void take_result(const OtpvGame* g, OtpvSeat* seat) {
   seat->res_clear = seat->gauge >= clear_cells(g, seat) * 200;
   seat->res_crown = crown_of(g, seat);
   seat->res_rank = score_rank_from_kiwami(seat->score, seat->kiwami_threshold);
@@ -922,7 +934,7 @@ static void take_result(const OtpvGame* g, OtpvSeat* seat) {
 // Whose bests a play is held against: the library's own entry, which song select shows them of. `slot`: of its courses.
 static OtpvSongEntry* song_of_bests(const OtpvGame* g, int* slot) {
   OtpvSongEntry* const song = song_played(g);
-  if (!in_round(g)) return g->song_count > 0 ? song : NULL;
+  if (!has_own_song(g)) return g->song_count > 0 ? song : NULL;
   if (!song->server) return song;
   for (int i = g->local_songs; i < g->song_count; ++i) {
     OtpvSongEntry* const s = &g->songs[i];
@@ -936,6 +948,12 @@ static OtpvSongEntry* song_of_bests(const OtpvGame* g, int* slot) {
   return song;
 }
 
+// A full combo is kept even when the gauge failed; the screen shows none.
+int stored_crown(const OtpvSeat* seat) {
+  const int full_combo = seat->bad == 0 && seat->mines == 0 && seat->good + seat->ok > 0;
+  return full_combo ? (seat->ok == 0 ? 3 : 2) : seat->res_crown;
+}
+
 // A seat's play into the records and onto its board. 1: a server has it as a record.
 static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   take_result(g, seat);
@@ -947,9 +965,7 @@ static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   if (song && slot >= 0 && slot < song->num_courses) prev_best = song->courses[slot].best_score;
   const int recordable = !seat->auto_used && !seat->played.judge_custom && !seat->recorded;  // PlayResult.IsRecordable
   seat->res_high_diff = (recordable && seat->score > prev_best) ? seat->score - prev_best : 0;
-  // PlayResult.StoredCrown: a full combo is kept even when the gauge failed; the screen shows none.
-  const int full_combo = seat->bad == 0 && seat->mines == 0 && seat->good + seat->ok > 0;
-  const int stored = full_combo ? (seat->ok == 0 ? 3 : 2) : seat->res_crown;
+  const int stored = stored_crown(seat);
   // An account's bests come from its server, once that has the play; until they are here, and for a guest,
   // the device's own are shown.
   const int online = song_played(g)->server;
@@ -957,7 +973,7 @@ static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   const int counts[4] = {seat->good, seat->ok, seat->bad, seat->rolls};
   if (!is_second(g, seat)) memcpy(g->saved_counts, counts, sizeof counts);
   if (recordable && !(online && online_has_bests())) {
-    if (song != song_played(g) || !in_round(g)) note_best(g, song);
+    if (song != song_played(g) || !has_own_song(g)) note_best(g, song);
     emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, song, slot,
          seat->score, stored, seat->res_rank);
   }
@@ -982,6 +998,7 @@ int finish_seats(OtpvGame* g) {
   const int due = finish_seat(g, &g->seats[0]);
   if (g->second) finish_seat(g, &g->seats[1]);
   g->ending_active = 0;
+  if (g->second && g->second->result) g->second->result(g->second->of, g, due);
   return due;
 }
 
@@ -996,8 +1013,8 @@ static void finish_song(OtpvGame* g) {
   g->rating_due = due;
   if (g->rating_due) online_ask_vote(song_played(g));
   skin_evict("game/");
-  if (!in_round(g)) return;
-  skin_evict("multi/");  // the scoreboard's
+  if (!in_round(g) && !(g->second && g->second->leaves)) return;
+  skin_evict("multi/");  // the scoreboard's, the plate that leaves
   pictures_free();
 }
 
@@ -2177,7 +2194,7 @@ int launch_round(OtpvGame* g) {
     seat->auto_play = 0;
     seat->sel_course = g->round.slot;
   }
-  if (!load_curtain(g, 0)) open_loading(g, g->round.song.server != 0);
+  load_song(g);
   return 1;
 }
 
@@ -3171,7 +3188,7 @@ static void leave_result(OtpvGame* g) {
     g->rating_at = g->res_ms;
     return;
   }
-  switch_scene(g, in_round(g) ? OTPV_SCREEN_ROOM : OTPV_SCREEN_SELECT);
+  switch_scene(g, way_back(g));
 }
 
 static void result_rated(OtpvGame* g, int vote) {
@@ -3743,7 +3760,7 @@ static void restart_play(OtpvGame* g) {
   }
 }
 
-static OtpvScreen way_back(const OtpvGame* g) { return in_round(g) ? OTPV_SCREEN_ROOM : g->second ? g->second->back : OTPV_SCREEN_SELECT; }
+OtpvScreen way_back(const OtpvGame* g) { return in_round(g) ? OTPV_SCREEN_ROOM : g->second ? g->second->back : OTPV_SCREEN_SELECT; }
 
 // What closed the menu happens once it is gone.
 static void leave_pause(OtpvGame* g) {
@@ -3916,11 +3933,11 @@ static int drum_pad_enabled(const OtpvGame* g) {
 
 static int on_pause_button(int x, int y) { return (x - 60) * (x - 60) + (y - 36) * (y - 36) < 36 * 36; }
 // In a round the plate that leaves is there instead.
-static int on_button(int round, int x, int y) {
+static int on_button(int leaves, int x, int y) {
 #ifdef OTPV_ROOMS
-  if (round) return room_play_on_leave(x, y);
+  if (leaves) return room_play_on_leave(x, y);
 #endif
-  (void)round;
+  (void)leaves;
   return on_pause_button(x, y);
 }
 // Over the size's bits: that plate is there; there is neither.
@@ -3928,10 +3945,11 @@ static int on_button(int round, int x, int y) {
 #define DRUM_ALONE 2048
 
 static int has_pause(const OtpvGame* g) { return !in_round(g) && (!g->second || !g->second->stays); }
+static int has_leave(const OtpvGame* g) { return in_round(g) || (g->second && g->second->leaves); }
 
 int game_drum_now(const OtpvGame* g) {
   if (!drum_pad_enabled(g) || !g->song_running || g->seats[0].opt_neiro < 0 || g->seats[0].played.input_delay_ms || (g->dan_mode && !dan_accepts_hits(g))) return 0;
-  return 1 | (g->settings.drum_pad_sides ? 2 : 0) | g->settings.drum_pad_size << 2 | (in_round(g) ? DRUM_IN_ROUND : has_pause(g) ? 0 : DRUM_ALONE);
+  return 1 | (g->settings.drum_pad_sides ? 2 : 0) | g->settings.drum_pad_size << 2 | (has_leave(g) ? DRUM_IN_ROUND : has_pause(g) ? 0 : DRUM_ALONE);
 }
 
 int game_drum_sound(int drum, int x, int y) {
@@ -3944,7 +3962,7 @@ int game_drum_sound(int drum, int x, int y) {
 int game_touch_drum(OtpvGame* g, int x, int y) {
   OtpvSeat* const seat = &g->seats[0];
   if (!drum_pad_enabled(g)) return 0;
-  if ((in_round(g) || has_pause(g)) && on_button(in_round(g), x, y)) return 0;
+  if ((has_leave(g) || has_pause(g)) && on_button(has_leave(g), x, y)) return 0;
   const int face = settings_drum_pad_zone(g->settings.drum_pad_sides, g->settings.drum_pad_size, x, y);
   g->pad_at_ms[g->settings.drum_pad_sides && (face == KEY_RIGHT_DON || face == KEY_RIGHT_KA)] = g->real_ms;
   if (!g->song_running) return 1;  // behind the curtain, and between a course's songs, it only squeezes
@@ -3983,6 +4001,7 @@ static uint32_t pause_keys(const OtpvGame* g) {
 static int over_room(const OtpvGame* g) { return in_round(g) && g->round.over_room; }
 static void round_failed(OtpvGame* g, const char* code) {
   if (in_round(g)) room_play_failed(&g->round, code);
+  else if (g->second && g->second->failed) g->second->failed(g->second->of, g, code);
 }
 static int asks_to_leave(OtpvGame* g, uint32_t pressed) {
   const int asked = g->round_leave || (pressed & pause_keys(g));
@@ -3992,6 +4011,7 @@ static int asks_to_leave(OtpvGame* g, uint32_t pressed) {
 #else
 static int over_room(const OtpvGame* g) { (void)g; return 0; }
 static void round_failed(OtpvGame* g, const char* code) { (void)g; (void)code; }
+static int asks_to_leave(OtpvGame* g, uint32_t pressed) { return (void)g, (void)pressed, 0; }
 #endif
 
 static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
@@ -4011,6 +4031,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 #ifdef OTPV_ROOMS
   if (in_round(g) && g->screen != OTPV_SCREEN_ROOM && g->screen != OTPV_SCREEN_SELECT) run_round(g, dt_sec);
 #endif
+  if (g->second && g->second->frame) g->second->frame(g->second->of, g, dt_sec);
   // The sticks are buttons of their own where they strike the drum, and where the settings wait for one to bind.
   const int raw = (g->screen == OTPV_SCREEN_PLAY && !g->paused) ||
                   (g->screen == OTPV_SCREEN_ENTRY && g->overlay.open && g->overlay.zone == ZONE_CAPTURE);
@@ -4126,6 +4147,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       curtain_status("", 0);
       if (shut) read_song_ahead(g);
     }
+    if (shut && g->second && g->second->loads && song_ahead_ready()) loading |= g->second->loads(g->second->of, g, pressed);
     if (shut && !loading) {
       loading = !song_ahead_ready();
       if (!loading && song_ahead_chart(0) && !g->loading_chart) {
@@ -4143,8 +4165,15 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       }
       if (g->measure_wait) curtain_status("", 0);
       hide_scene(g);
+      g->music_missing = 0;
       start_song(g);
-      if (g->screen == OTPV_SCREEN_PLAY) {
+      if (g->screen == OTPV_SCREEN_PLAY && g->music_missing && g->second && g->second->failed) {  // SongLoadingScene.DecodeAudio
+        g->screen = OTPV_SCREEN_LOADING;
+        emit(g, OTPV_ACT_STOP_SONG, NULL, 0, NULL, 0, 0, 0, 0);
+        g->loading_error = 0;
+        round_failed(g, "AUDIO_LOAD_FAILED");
+        curtain_status(tr("无法加载音频"), 1);
+      } else if (g->screen == OTPV_SCREEN_PLAY) {
         g->intro_curtain = 1;
         g->intro_curtain_t = -COVER_WAIT_SEC;  // still shut, while the play screen is drawn for the first time
       } else {
@@ -4184,6 +4213,10 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 #ifdef OTPV_ROOMS
     if (in_round(g) && !round_begins(g, asks_to_leave(g, pressed))) return;
 #endif
+    if (g->second && g->second->starts) {
+      g->song_running = g->second->starts(g->second->of, g, asks_to_leave(g, pressed));
+      return;
+    }
     g->song_running = 1;
     if (g->practice_mode) {
       pause_practice(g, 1);
@@ -4218,6 +4251,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     }
   }
 #endif
+  if (g->second && g->second->goes_on && !g->second->goes_on(g->second->of, g, !g->cover && asks_to_leave(g, pressed))) return;
   const int* const keys = g->settings.keys;
   if (has_pause(g) && (pressed & pause_keys(g))) {
     pause_play(g);
@@ -4278,6 +4312,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     }
 #endif
     g->ending_duration = begin_ending(g, seat);
+    if (g->second && g->second->finished) g->second->finished(g->second->of, g);
     if (g->second) {  // EndingView: until the longest of them is through
       OtpvSeat* const other = &g->seats[1];
       other->no_ending = g->second->ends && !g->second->ends(g->second->of, g, other);
@@ -4451,7 +4486,7 @@ static void tap(OtpvGame* g, int x, int y) {
   if (g->screen == OTPV_SCREEN_PLAY) {
     // PauseMenuButton, and PlayScene's own pause button
 #ifdef OTPV_ROOMS
-    if (in_round(g)) {
+    if (has_leave(g)) {
       g->round_leave = !g->intro_curtain && !g->ending_active && room_play_on_leave(x, y);
       return;
     }
@@ -6358,7 +6393,7 @@ static void draw_dons(const OtpvGame* g, const LaneShown* lanes, int count, int 
 static void draw_play_title(const OtpvGame* g, const LaneShown* lanes, int count) {
   // Song title / subtitle top-right
   if (g->dan_mode) dan_draw_exams(g);
-  if (g->song_count > 0 || g->dan_mode || in_round(g)) {
+  if (g->song_count > 0 || g->dan_mode || has_own_song(g)) {
     const OtpvSongEntry* s = song_played(g);
     const char* lines[]={s->title,g->dan_mode ? visible_subtitle(s->subtitle) : play_subtitle(g, s)};
     for (int j = 0; j < 2 && g->dan_mode; ++j)
@@ -7040,6 +7075,7 @@ void render_play(const OtpvGame* g) {
 #ifdef OTPV_ROOMS
   if (in_round(g)) room_play_draw(&g->round, &g->room);
 #endif
+  if (g->second && g->second->draw) g->second->draw(g->second->of, g);
   if (g->intro_curtain) curtain_draw(g->intro_curtain_t, 1);
 
   draw_fps(g);
@@ -7593,7 +7629,7 @@ static void draw_result_navigation(const OtpvSeat* seat, float ease) {
 
 static void draw_result_way_out(const OtpvGame* g, const OtpvSeat* seat) {
   hint_text(HINT_CIRCLE, 984, 1028, 30, WHITE, 1,
-            !seat->res_seq.message_done ? tr("/ 点击屏幕  跳过演出") : in_round(g) ? tr("/ 点击屏幕  返回房间") : tr("/ 点击屏幕  返回选曲"));
+            !seat->res_seq.message_done ? tr("/ 点击屏幕  跳过演出") : has_leave(g) ? tr("/ 点击屏幕  返回房间") : tr("/ 点击屏幕  返回选曲"));
 }
 
 static void render_result(const OtpvGame* g) {
@@ -7606,7 +7642,7 @@ static void render_result(const OtpvGame* g) {
   if (g->cover == 2 && g->cover_t < 0) draw_result_timing_page(g, seat, 0, 1);
   draw_result_background(g, clear, 1);
   if (cover >= 1.0f) return;
-  if (g->song_count > 0 || in_round(g))
+  if (g->song_count > 0 || has_own_song(g))
     sel_text_fit(960, 82, 56, 1730, WHITE, 1, song_played(g)->title);
 
   // ResultAnalysisView.DrawPages: CubicOut over 0.16 s and 65 px
@@ -7690,6 +7726,8 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
   } else if (screen == OTPV_SCREEN_LOADING && in_round(g)) {
     room_play_draw_ahead();
 #endif
+  } else if (screen == OTPV_SCREEN_LOADING && g->second && g->second->draw_ahead) {
+    g->second->draw_ahead(g->second->of);
   } else if (screen == OTPV_SCREEN_LOADING) {
     static PauseMenu menu;
     menu = g->pause;

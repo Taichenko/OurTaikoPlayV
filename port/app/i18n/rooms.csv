@@ -112,3 +112,4 @@ room,随机,Surprise Me,おまかせ,Multi/pick.chance,
 ,%s 选的歌,Picked by %s,%s さんの選曲,,Multi/draw.pickedBy
 ,随机抽中的歌,Surprise pick,おまかせでえらばれた曲,Multi/draw.chance,
 ,已选择,Picked,選択済み,Multi/pick.picked,
+,无法加载音频,Could not load the audio,音源を読み込めませんでした,Menu/loading.audioLoadFailed,
