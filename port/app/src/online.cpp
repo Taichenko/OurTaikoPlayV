@@ -902,8 +902,17 @@ std::string fetch_catalog(NetClient& net, const std::string& path, bool had) {
   return reply.status == 200 ? "API_JSON_INVALID" : reply.status ? "HTTP " + std::to_string(reply.status) : no_answer(reply);
 }
 
-// OnlineManager.LoadSongListAsync at the start and whenever the settings ask for it. While the site cannot be
-// reached it is asked again by itself, ever less often.
+// With the mutex held. Somebody is about to play and the lists never came: they are asked for now, not when the wait
+// between two tries is over. Where a try runs already it may be too early for the site: if it fails, the next one
+// follows soon, but not again and again (catalog_main).
+void ask_lists() {
+  if (g.connected) return;
+  g.list_wanted = true;
+  g.wake.notify_all();
+}
+
+// OnlineManager.LoadSongListAsync at the start and whenever the settings or ask_lists ask for it. While the site
+// cannot be reached it is asked again by itself, ever less often.
 void* catalog_main(void*) {
   thread_be(PRIORITY_COVERS + 5, CORE_HELPERS);
   waiter = WAIT_CATALOG;
@@ -913,8 +922,14 @@ void* catalog_main(void*) {
   bool had = publish_catalog(path);
   publishing.unlock();
   NetClient net;
-  double wait = 30;
+  double wait = 0;       // seconds until the next try
+  bool hurried = false;  // one came soon, and no whole wait has passed since
   while (!g.stop) {
+    {
+      Lock lock(g.mutex);
+      if (g.list_wanted) wait = 0;
+      g.list_wanted = false;  // from here on it says that somebody asked during this try
+    }
     choose_line();
     {
       Lock lock(g.mutex);
@@ -931,19 +946,24 @@ void* catalog_main(void*) {
     g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
               error.empty() ? say("%s   •   %s", {songs_of(1), songs_of(2)}) : item(SITE_NAME, failed(error)), false);
+    // Soon only once until 30 s or more have passed in peace, however often somebody asks meanwhile.
+    const bool soon = g.list_wanted && !hurried;
+    wait = soon ? 5 : g.list_wanted || wait < 30 ? 30 : std::min(wait * 2, 600.0);
+    hurried = hurried || soon;
     g.list_wanted = false;
+    if (error.empty()) note("online: " + std::to_string(g.listed[1]) + " and " + std::to_string(g.listed[2]) + " songs");
+    else note("online: no song lists: " + error + (g.connected ? "" : "; asked again in " + std::to_string((int)wait) + " s"));
     g.wake.notify_all();
     // The settings may ask in the meantime: for another line alone, or for the lists.
     for (;;) {
       auto asked = [] { return g.stop.load() || g.list_wanted || g.line_wanted; };
       if (g.connected) g.wake.wait(lock, asked);
-      else g.wake.wait_for(lock, std::chrono::milliseconds((long long)(wait * 1000)), asked);
+      else if (!g.wake.wait_for(lock, std::chrono::milliseconds((long long)(wait * 1000)), asked) && wait >= 30) hurried = false;
       if (g.stop || g.list_wanted || !g.line_wanted || !g.connected) break;
       lock.unlock();
       choose_line();
       lock.lock();
     }
-    wait = std::min(wait * 2, 600.0);
   }
   join_askers();
   return nullptr;
@@ -1531,6 +1551,7 @@ void sign_in(NetClient& net, Account account, bool save) {
   save_accounts();
   g.login.who = shown(account);
   g.login.state = ONLINE_LOGIN_DONE;
+  if (answer.outcome != OFFLINE) ask_lists();
   if (is_hex(account.id, 32)) use_settings(read_file(settings_path(account.id)));
   g.plate_wanted = g.bests_wanted = g.settings_wanted = true;
   g.bests_at = g.upload_at = std::chrono::steady_clock::now();
@@ -2580,6 +2601,7 @@ void online_use_guest(void) {
   Lock lock(g.mutex);
   unseat();
   g.last_guest = g.plate_wanted = true;
+  ask_lists();
   save_accounts();
   g.wake.notify_all();
 }
