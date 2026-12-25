@@ -13,6 +13,7 @@
 #include "gfx.h"
 #include "hints.h"
 #include "log_vita.h"
+#include "modes.h"
 #include "online.h"
 #include "pictures.h"
 #include "plate.h"
@@ -333,6 +334,8 @@ static void preload_scene(const OtpvGame* g) {
       {"entry/mode_select/box/6.png", 0}, {"entry/mode_select/box/7.png", 0},
       {"entry/mode_select/box/8.png", 0}, {"entry/mode_select/box/9.png", 0},
       {"entry/mode_select/box/10.png", 0}, {"entry/mode_select/box_highlight_center.png", 0}};
+  static const Pictures REMOTE[] = {{"entry/mode_select/remote_board_closed.png", 0}, {"entry/mode_select/remote_board_open.png", 0}};
+  static const Pictures WORLD[] = {{"entry/mode_select/world_board_closed.png", 0}, {"entry/mode_select/world_board_open.png", 0}};
   // Without the genres' backdrops: ten of them are more than the cache holds beside the rest.
   static const Pictures SELECT[] = {
       {"song_select/box/bar_random.png", 0}, {"song_select/box/bar_genre/%d.png", 13},
@@ -378,8 +381,11 @@ static void preload_scene(const OtpvGame* g) {
       {"result/background/bg_cloud_clear_%d.png", 8}, {"result/crown/crown_fade.png", 0}, {"result/crown/gleam.png", 0}};
   static const Pictures FULL[] = {
       {"result/gauge/tamashii_fire/%d.png", 8}};
-  if (g->screen == OTPV_SCREEN_ENTRY) LOAD_PICTURES(ENTRY);
-  else if (g->screen == OTPV_SCREEN_SELECT) LOAD_PICTURES(SELECT);
+  if (g->screen == OTPV_SCREEN_ENTRY) {
+    LOAD_PICTURES(ENTRY);
+    if (g->entry_modes & MODE_REMOTE_TWO_PLAYER) LOAD_PICTURES(REMOTE);
+    if (g->entry_modes & MODE_WORLD) LOAD_PICTURES(WORLD);
+  } else if (g->screen == OTPV_SCREEN_SELECT) LOAD_PICTURES(SELECT);
   else if (g->screen == OTPV_SCREEN_DAN_SELECT) LOAD_PICTURES(DAN_SELECT);
   else if (g->screen == OTPV_SCREEN_DAN_RESULT) LOAD_PICTURES(DAN_RESULT);
   else if (g->screen == OTPV_SCREEN_RESULT) {
@@ -1728,9 +1734,15 @@ static void count_scores(OtpvGame* g, int folder) {
   }
 }
 
-// A new Entry: whoever plays joins again.
+// A new Entry: whoever plays joins again. Its boards are made once.
 static void enter_entry(OtpvGame* g) {
   g->screen = OTPV_SCREEN_ENTRY;
+  g->entry_modes = modes_shown(&g->settings);
+  g->entry_board_count = 0;
+  for (int board = 0; board < ENTRY_BOARDS; ++board) {
+    const int mode = board == ENTRY_REMOTE ? MODE_REMOTE_TWO_PLAYER : board == ENTRY_WORLD ? MODE_WORLD : 0;
+    if (!mode || g->entry_modes & mode) g->entry_boards[g->entry_board_count++] = board;
+  }
   g->entry_auto_mode = g->entry_focus = g->entry_joined = g->entry_announced = 0;
   g->login.open = g->overlay.open = g->overlay.visible = 0;
   g->page_card.open = g->page_card.visible = 0;
@@ -1831,6 +1843,8 @@ static void arrive(OtpvGame* g) {
     if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_leave_select(g);
     if (g->screen == OTPV_SCREEN_TITLE) {  // what it has read ahead for Entry stays
       skin_evict("title/");
+      enter_entry(g);
+    } else if (g->screen == OTPV_SCREEN_ENTRY) {
       enter_entry(g);
     } else {
       leave_select(g);
@@ -2543,7 +2557,7 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
                       ? OTPV_DON_PLAY  // start_song resets it
                   : g->screen == OTPV_SCREEN_RESULT ? OTPV_DON_RESULT
                                                     : OTPV_DON_NONE;
-  if (g->login.open) login_stills(&g->login);
+  if (g->login.open) login_stills(&g->login, g->settings.chara_3d);
   else don3d_stills_over();
   if (scene != g->don_scene) {
     g->don_scene = scene;
@@ -2740,7 +2754,12 @@ static int entry_ready(const OtpvGame* g) {
   return g->entry_joined && g->entry_ms - g->entry_joined_at > ENTRY_CLOUD_MS;
 }
 
-#define ENTRY_BOARDS 5
+static int entry_focused(const OtpvGame* g) { return g->entry_boards[g->entry_focus]; }
+
+// SceneSwitcher.Reload: Entry anew, when it is to have other boards than it was made with.
+static void renew_boards(OtpvGame* g) {
+  if (modes_shown(&g->settings) != g->entry_modes) switch_scene(g, OTPV_SCREEN_ENTRY);
+}
 
 static void entry_join(OtpvGame* g) {
   OnlineAccount who;
@@ -2807,6 +2826,7 @@ static void settings_act(OtpvGame* g, int done) {
   else if (done & SETTINGS_SPEECH) sfx(g, OTPV_ACT_SFX_ENTRY_SELECT);
   else if (done & SETTINGS_KA) sfx(g, OTPV_ACT_SFX_MOVE);
   else if (done & SETTINGS_DON) sfx(g, OTPV_ACT_SFX_OK);
+  if (done & SETTINGS_CLOSED) renew_boards(g);  // SettingsOverlay.Dismiss
 }
 
 static void entry_don(OtpvGame* g) {
@@ -2817,7 +2837,7 @@ static void entry_don(OtpvGame* g) {
     else entry_join(g);
   } else if (entry_ready(g) && g->entry_selected_at < 0) {
     sfx(g, OTPV_ACT_SFX_OK);
-    if (g->entry_focus == 4) settings_overlay_open(&g->overlay, &g->settings);
+    if (entry_focused(g) == ENTRY_SETTINGS) settings_overlay_open(&g->overlay, &g->settings);
     else g->entry_selected_at = g->entry_ms;
   }
 }
@@ -2826,9 +2846,9 @@ static void entry_ka(OtpvGame* g, int direction) {
   if (!entry_ready(g) || g->entry_selected_at >= 0) return;
   sfx(g, OTPV_ACT_SFX_MOVE);  // at either end of the list too
   const int left = g->entry_focus, mode = left + direction;
-  if (mode < 0 || mode >= ENTRY_BOARDS) return;
+  if (mode < 0 || mode >= g->entry_board_count) return;
   g->entry_focus = mode;
-  for (int i = 0; i < ENTRY_BOARDS; ++i) {
+  for (int i = 0; i < g->entry_board_count; ++i) {
     float at[2];
     entry_board_at(g, i, at);
     memcpy(g->entry_board[i].from, at, sizeof at);
@@ -2843,6 +2863,7 @@ static void entry_ka(OtpvGame* g, int direction) {
 static void close_page_card(OtpvGame* g) {
   page_card_close(&g->page_card);
   sfx(g, OTPV_ACT_SFX_MOVE);
+  renew_boards(g);  // what the star button did, once its page has been read
 }
 
 static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
@@ -2853,7 +2874,7 @@ static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
   g->entry_ms += dt_sec * 1000.0;
   if (entry_ready(g) && g->entry_shown_at < 0) {
     g->entry_shown_at = g->entry_ms;
-    for (int i = 0; i < ENTRY_BOARDS; ++i) {
+    for (int i = 0; i < g->entry_board_count; ++i) {
       entry_slot(i - g->entry_focus, g->entry_board[i].to);
       memcpy(g->entry_board[i].from, g->entry_board[i].to, sizeof g->entry_board[i].to);
       g->entry_board[i].opening = i == g->entry_focus;
@@ -2886,10 +2907,13 @@ static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
     sfx(g, OTPV_ACT_SFX_ENTRY_SELECT);
   }
   if (g->entry_selected_at >= 0 && g->entry_ms - g->entry_selected_at >= ENTRY_FADE_MS) {
-    g->auto_play = g->entry_auto_mode = g->entry_focus == 1;
-    g->practice_mode = g->entry_focus == 3;
+    const int board = entry_focused(g);
+    g->auto_play = g->entry_auto_mode = board == ENTRY_AUTO;
+    g->practice_mode = board == ENTRY_PRACTICE;
     g->practice.has_entry = 0;
-    switch_scene(g, g->entry_focus == 2 ? OTPV_SCREEN_DAN_SELECT : OTPV_SCREEN_SELECT);
+    switch_scene(g, board == ENTRY_DAN      ? OTPV_SCREEN_DAN_SELECT
+                    : board == ENTRY_REMOTE ? (OtpvScreen)REMOTE_TWO_PLAYER_SCREEN
+                    : board == ENTRY_WORLD  ? (OtpvScreen)WORLD_MODE_SCREEN : OTPV_SCREEN_SELECT);
   }
 }
 
@@ -3727,7 +3751,7 @@ static void tap(OtpvGame* g, int x, int y) {
     if (!g->entry_joined) { entry_don(g); return; }
     if (on_hints) return;
     if (!entry_ready(g) || g->entry_shown_at < 0) return;
-    for (int i = ENTRY_BOARDS - 1; i >= 0; --i) {
+    for (int i = g->entry_board_count - 1; i >= 0; --i) {
       float at[2];
       entry_board_at(g, i, at);
       const int open = i == g->entry_focus;
@@ -3874,6 +3898,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
   if (g->pointer.about) {  // EntryAbout.Opens, here as a code: the console's browser cannot show the page
     if (!g->cover && g->entry_selected_at < 0 && (int)about_at(x, y, online_stars()) == g->pointer.about) {
       page_card_open(&g->page_card, (AboutPart)g->pointer.about);
+      if (g->pointer.about == ABOUT_STARS && modes_show_all(&g->settings)) save_settings(g);  // EntryScene.ShowUnannounced
       sfx(g, OTPV_ACT_SFX_OK);
     }
     return;
@@ -4681,19 +4706,22 @@ static float entry_board_open(float frame) {
 }
 
 // EntryModeList.Show, EntryModeBoard.Draw
-static void entry_board_text(int i, const float at[2], float open, float info, float title) {
-  static const char* const TITLES[ENTRY_BOARDS] = {N_("演奏游戏"), N_("自动演奏"), N_("段位道场"), N_("练习模式"), N_("游戏设置")};
+static void entry_board_text(int board, const float at[2], float open, float info, float title) {
+  static const char* const TITLES[ENTRY_BOARDS] = {N_("演奏游戏"), N_("自动演奏"), N_("段位道场"), N_("练习模式"),
+                                                    N_("远程双人"), N_("世界"), N_("游戏设置")};
   static const char* const INFO[ENTRY_BOARDS][3] = {{N_("自由选择喜欢的歌曲"), N_("和难度来游玩！")},
                                                     {N_("由 AUTO 示范演奏，"), N_("成绩不会记录！")},
                                                     {N_("连续演奏三首歌曲，"), N_("努力达成所有课题！"), N_("合格即可获得段位认定！")},
                                                     {N_("选择小节和速度，"), N_("可以反复练习！")},
+                                                    {N_("和远方的朋友"), N_("一起演奏同一首歌吧！")},
+                                                    {N_("走进街机厅"), N_("和大家一起打太鼓！")},
                                                     {N_("在这里可以更改"), N_("游戏的设置！")}};
   const float cx = 960.0f + at[0];
   if (info > 0.001f) {
-    const int lines = INFO[i][2] ? 3 : 2;
-    for (int k = 0; k < lines; ++k) sel_text_c(cx, 594.5f + 53 * ((float)k - (float)(lines - 1) * 0.5f) + at[1], 34, white_a(info), 1, tr(INFO[i][k]));
+    const int lines = INFO[board][2] ? 3 : 2;
+    for (int k = 0; k < lines; ++k) sel_text_c(cx, 594.5f + 53 * ((float)k - (float)(lines - 1) * 0.5f) + at[1], 34, white_a(info), 1, tr(INFO[board][k]));
   }
-  sel_text_c(cx, 539 - 101 * open + at[1], 72, white_a(title), 1, tr(TITLES[i]));
+  sel_text_c(cx, 539 - 101 * open + at[1], 72, white_a(title), 1, tr(TITLES[board]));
 }
 
 static void draw_entry_boards(const OtpvGame* g) {
@@ -4702,6 +4730,8 @@ static void draw_entry_boards(const OtpvGame* g) {
       {"entry/mode_select/box/1.png", "entry/mode_select/box/0.png"},
       {"entry/mode_select/box/7.png", "entry/mode_select/box/6.png"},
       {"entry/mode_select/box/3.png", "entry/mode_select/box/2.png"},
+      {"entry/mode_select/remote_board_closed.png", "entry/mode_select/remote_board_open.png"},
+      {"entry/mode_select/world_board_closed.png", "entry/mode_select/world_board_open.png"},
       {"entry/mode_select/box/10.png", "entry/mode_select/box/9.png"}};
   if (g->entry_shown_at < 0) return;
   const float in = (float)((g->entry_ms - g->entry_shown_at) * 0.06);
@@ -4710,8 +4740,8 @@ static void draw_entry_boards(const OtpvGame* g) {
   const float fade = chosen < 0 ? 1.0f : (float)fmax(0, 1 - chosen / ENTRY_FADE_MS);
   const float pulse = lumen_sample(&otpv_glow_a, (float)fmod(g->entry_ms * 0.06, 60.0), 1);
   if (fade <= 0.001f) return;
-  for (int i = 0; i < ENTRY_BOARDS; ++i) {
-    const int selected = i == g->entry_focus;
+  for (int i = 0; i < g->entry_board_count; ++i) {
+    const int selected = i == g->entry_focus, board = g->entry_boards[i];
     float at[2], alpha = fade, open, info, cursor;
     entry_board_at(g, i, at);
     const int moving = entering || g->entry_ms - g->entry_board[i].open_at < 420;
@@ -4741,10 +4771,10 @@ static void draw_entry_boards(const OtpvGame* g) {
     const float x = 380.0f + at[0], y = 305.0f + at[1];
     if (cursor > 0.002f)
       sel_tex("entry/mode_select/box_highlight_center.png", x, y, 1160, 460, white_a(alpha * cursor * pulse));
-    if (open < 0.999f) sel_tex(PICTURES[i][0], x, y, 1160, 460, white_a(alpha * (1 - open)));
-    if (open > 0.001f) sel_tex(PICTURES[i][1], x, y, 1160, 460, white_a(alpha * open));
+    if (open < 0.999f) sel_tex(PICTURES[board][0], x, y, 1160, 460, white_a(alpha * (1 - open)));
+    if (open > 0.001f) sel_tex(PICTURES[board][1], x, y, 1160, 460, white_a(alpha * open));
     text_moving(moving);
-    entry_board_text(i, at, open, alpha * info, entering && selected ? alpha * info : alpha);
+    entry_board_text(board, at, open, alpha * info, entering && selected ? alpha * info : alpha);
     text_moving(0);
     const float c = (float)(chosen * 0.06);
     if (selected && chosen >= 0 && c <= 34.0f) {
@@ -6732,13 +6762,13 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     }
   } else if (screen == OTPV_SCREEN_ENTRY) {
     draw_entry_credit(1, 5, 0);  // it fades in
-    for (int focus = 0; focus < ENTRY_BOARDS; ++focus)
-      for (int i = 0; i < ENTRY_BOARDS; ++i)
+    for (int focus = 0; focus < g->entry_board_count; ++focus)
+      for (int i = 0; i < g->entry_board_count; ++i)
         for (int moving = 1; moving >= 0; --moving) {
           float at[2];
           entry_slot(i - focus, at);
           text_moving(moving);
-          entry_board_text(i, at, i == focus, i == focus, 1);
+          entry_board_text(g->entry_boards[i], at, i == focus, i == focus, 1);
         }
   } else if (part) {
   } else if (screen == OTPV_SCREEN_SELECT && g->song_count) {

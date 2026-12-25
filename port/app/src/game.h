@@ -64,6 +64,9 @@ enum {
   OTPV_BTN_STICKS   = 0xFFu << 12,
 };
 
+// Entry's boards in their order (Entry.unity); ENTRY_AUTO is the port's own.
+enum { ENTRY_ENSO, ENTRY_AUTO, ENTRY_DAN, ENTRY_PRACTICE, ENTRY_REMOTE, ENTRY_WORLD, ENTRY_SETTINGS, ENTRY_BOARDS };
+
 typedef enum {
   OTPV_ACT_NONE = 0,
   OTPV_ACT_SFX_DON,
@@ -240,7 +243,9 @@ typedef struct {
   } pointer;
 
   // Entry menu
-  int entry_focus;         // the board in focus: 0 plays, 1 lets AUTO play, 2 段位道場, 3 practises, 4 the settings
+  int entry_boards[ENTRY_BOARDS], entry_board_count;  // the ENTRY_* of this Entry, from the top
+  int entry_modes;         // modes_shown when they were made
+  int entry_focus;         // the one in focus
   int entry_auto_mode;
   LoginPanel login;
   SettingsOverlay overlay;
@@ -257,7 +262,7 @@ typedef struct {
     float from[2], to[2];  // its slide between list slots
     double slide_at, open_at;
     int opening;
-  } entry_board[5];
+  } entry_board[ENTRY_BOARDS];
 
   // SceneSwitcher's cover between scenes: 0 none, 1 closing, 2 opening. No input while it is up.
   int cover;

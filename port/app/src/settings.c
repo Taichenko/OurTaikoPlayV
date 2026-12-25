@@ -50,6 +50,8 @@ static const struct {
     FIELD(judge_counter, 0, 1, 1),
     FIELD(practice_review, 0, 1, 1),
     FIELD(hidden_pages, 0, (1 << PAGES) - 1, 0),
+    FIELD(remote_two_player, 0, 1, 0),
+    FIELD(world_mode, 0, 1, 0),
 #define PRESSED(name, key, usual) NAMED(name, keys[key], 0, OTPV_BTN_ALL, usual)
     PRESSED("key_left_don", KEY_LEFT_DON, 0),  // these four: SCHEME_DEFAULT's
     PRESSED("key_right_don", KEY_RIGHT_DON, 0),

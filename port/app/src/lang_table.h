@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 466
-static const char* const otpv_texts[466][3] = {
+#define OTPV_TEXTS 476
+static const char* const otpv_texts[476][3] = {
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d ％以上", "%d%% or more", "%d ％以上"},
     {"%s  ·  方向键调整，○ 确定，× 取消", "%s  ·  D-pad changes, ○ keeps, × cancels", "%s  ·  方向キーで変更、○ で決定、× で取り消し"},
@@ -57,8 +57,11 @@ static const char* const otpv_texts[466][3] = {
     {"↑↓ 选择 · ←→ 调整 · ○ 确认 · 点按箭头调整筛选", "↑↓ Select · ←→ Change · ○ Confirm · Tap arrows to change filters", "↑↓ 選択 · ←→ 変更 · ○ 決定 · 矢印をタップで条件を変更"},
     {"○ × 或点按屏幕返回", "○ × or tap the screen to go back", "○ × または画面をタップでもどる"},
     {"○ 输入代码　× 返回", "○ Enter a code　× Back", "○ コードを入力　× もどる"},
+    {"「世界」已重新隐藏。", "The World is hidden again.", "「ワールド」をかくしました。"},
+    {"「远程双人」已重新隐藏。", "Remote Duo is hidden again.", "「遠隔ふたり演奏」をかくしました。"},
     {"一级", "一級", "一級"},
     {"一起建造 OurTaiko Community！", "Let's build the OurTaiko Community together!", "いっしょに OurTaiko Community をつくりましょう！"},
+    {"一起演奏同一首歌吧！", "with a friend far away!", "ふたりで同じ曲を演奏しよう！"},
     {"七段", "七段", "七段"},
     {"七级", "七級", "七級"},
     {"三段", "三段", "三段"},
@@ -68,6 +71,7 @@ static const char* const otpv_texts[466][3] = {
     {"下载失败", "Download failed", "ダウンロードに失敗しました"},
     {"不可", "BAD", "不可"},
     {"不可判定范围", "BAD Window", "不可の判定幅"},
+    {"世界", "World", "ワールド"},
     {"个人最佳", "Personal Best", "自己ベスト"},
     {"个性化设置", "Personal", "個人設定"},
     {"中国大陆", "Mainland China", "中国本土"},
@@ -149,7 +153,9 @@ static const char* const otpv_texts[466][3] = {
     {"合成鼓", "Synth Drum", "シンセドラム"},
     {"合格即可获得段位认定！", "Pass to have your skill ranked!", "合格すると腕前が認定されるよ！"},
     {"名人", "名人", "名人"},
+    {"和大家一起打太鼓！", "and drum with everyone!", "みんなで太鼓をたたこう！"},
     {"和田咚", "Wada Don", "和田どん"},
+    {"和远方的朋友", "Play one song together", "はなれた場所の友だちと"},
     {"和难度来游玩！", "and difficulty, and play!", "えらんであそべるよ！"},
     {"咔", "Ka", "カッ"},
     {"咚", "Don", "ドン"},
@@ -278,6 +284,8 @@ static const char* const otpv_texts[466][3] = {
     {"机械咚", "Mecha Don", "メカドン"},
     {"架子鼓", "Drum Kit", "ドラム"},
     {"标准差", "Std. Deviation", "標準偏差"},
+    {"标题画面已显示「世界」。", "The World is now on the title screen.", "タイトル画面に「ワールド」が出ます。"},
+    {"标题画面已显示「远程双人」。", "Remote Duo is now on the title screen.", "タイトル画面に「遠隔ふたり演奏」が出ます。"},
     {"校验中", "verifying", "確認中"},
     {"检查账号并重新登录内置服务器。", "Check the account and sign it in to the built-in servers again.", "アカウントを確認し、内蔵サーバーにログインし直します。"},
     {"次数", "Count", "回数"},
@@ -418,6 +426,7 @@ static const char* const otpv_texts[466][3] = {
     {"贡献者", "Contributors", "コントリビューター"},
     {"账号", "Accounts", "アカウント"},
     {"账号密码登录", "Sign in with your password", "パスワードでログイン"},
+    {"走进街机厅", "Walk into the arcade", "ゲームセンターにあつまって"},
     {"超人", "超人", "超人"},
     {"超出此范围的击打不计。调到小于可时，可也会一起调小。", "Beyond it a hit counts for nothing. Lowering it below OK lowers OK too.", "これより外れた打撃は無効です。可より小さくすると可も下がります。"},
     {"距离音符前后不超过这么多毫秒的击打判为%s。%s", "A hit this many ms or less from the note, early or late, is %s. %s", "音符から前後この ms 以内の打撃は%sになります。%s"},
@@ -435,6 +444,7 @@ static const char* const otpv_texts[466][3] = {
     {"返回选曲", "Back to Song Select", "曲えらびにもどる"},
     {"还原", "Undo", "もどす"},
     {"这张谱怎么样？", "How was this chart?", "この譜面はどうだった？"},
+    {"远程双人", "Remote Duo", "遠隔ふたり演奏"},
     {"连接 OurTaikoNET 时使用的地址，「自动」会按所在地区选择。当前使用：%s", "The address OurTaikoNET is reached at. Automatic goes by your region. In use: %s.", "OurTaikoNET への接続先です。「自動」は地域に合わせて選びます。使用中：%s"},
     {"连续演奏三首歌曲，", "Play three songs in a row", "３曲連続して演奏しながら、"},
     {"退出 1P 的登录，并把该账号从本机移除。", "Sign 1P out and take its account off this device.", "1P をログアウトし、アカウントをこのデバイスから削除します。"},

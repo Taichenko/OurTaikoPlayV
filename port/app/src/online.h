@@ -144,9 +144,10 @@ int online_bests_version(void);  // another one once they changed
 typedef struct {
   char id[33];
   char username[64], nickname[64];
+  int once;  // in online_accounts: who plays, and is not kept here
 } OnlineAccount;
 
-// The accounts kept on this device, the last used first.
+// The accounts kept on this device, the last used first, and before them one that plays only this once.
 int online_accounts(OnlineAccount* out, int max);
 // Who plays: returns 0 for a guest.
 int online_current(OnlineAccount* out);
