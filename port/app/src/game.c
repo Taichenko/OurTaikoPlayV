@@ -1135,7 +1135,7 @@ static int nearest_target(const OtpvGame* g, int target, double ok_ms, double ba
 }
 
 // PlayerLane.Hit: every press goes into the record, whatever it hits. One more than a record may have says
-// that there is none.
+// that there is none. Upstream's times count from the start of the music (chart_song_ms), not from #START.
 static void record_input(OtpvGame* g, int is_ka, int is_right) {
   if (g->practice_mode || !song_played(g)->server || g->input_count > ONLINE_MAX_INPUTS) return;
   if (g->input_count == g->input_room) {
@@ -1148,7 +1148,7 @@ static void record_input(OtpvGame* g, int is_ka, int is_right) {
     g->inputs = more;
     g->input_room = room;
   }
-  g->inputs[g->input_count++] = (OnlineInput){judge_ms(g), is_ka ? (is_right ? 3 : 0) : (is_right ? 2 : 1)};
+  g->inputs[g->input_count++] = (OnlineInput){judge_ms(g) - g->chart.offset_ms, is_ka ? (is_right ? 3 : 0) : (is_right ? 2 : 1)};
 }
 
 // PlaySession.Hit: don and ka are separate lanes, so a press judges the front of its own colour's

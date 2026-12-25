@@ -78,6 +78,21 @@ static void cases(int offset, double rate) {
   want("recorded", g.input_count, 1);
   want("at the time judged", g.input_count ? g.inputs[0].ms : -1, 5);
   g.songs[g.sel_song].server = 0;
+
+  // It counts from the start of the music, as upstream's does: the first bar is at -OFFSET.
+  static const char* const OFFSET[2] = {"OFFSET:-2\n", "OFFSET:0.5\n"};
+  static const double BAR[2] = {2000, -500};
+  for (int k = 0; k < 2; ++k) {
+    open_chart(OFFSET[k], "1000,\n0000,", 0);
+    g.played.judge_offset_ms = offset;
+    g.song_rate = (float)rate;
+    g.songs[g.sel_song].server = 1;
+    g.input_count = 0;
+    at(b + 5, DON);
+    want("a chart with an OFFSET: judged as ever", round(g.last_offset_ms * 100), 500);
+    want("recorded by the music's time", g.input_count == 1 ? g.inputs[0].ms : -1e9, BAR[k] + 5);
+    g.songs[g.sel_song].server = 0;
+  }
 }
 
 // A finger that came down `age` ms before the frame at `ms` by the clock.

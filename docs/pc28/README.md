@@ -2043,3 +2043,33 @@ Windows 重新构建的 VPK：**77,020,049 字节，SHA-256
 ### 安装包（含第三十七至三十九轮）
 
 76,059,524 字节，SHA-256 `83d4ef0bf2386530cedca1d7af02cb3066174a007e9fb21d8860c2a98b81af30`，比第三十八轮多 50,923 字节。
+
+## 第四十五轮：上传录像的时间原点（2026-12-25，macOS）
+
+### 问题
+
+- 上游录像的时间从**音乐开头**算：`Runtime/Play/PlayerLane.cs:536` 记录的就是这个时间；`Tests/Finished/EditMode/PracticeTests.cs:125-131` 里 `OFFSET:0.5` 的第一小节在 -0.5 秒。
+- 移植版从 **`#START`** 算（`port/src/tja/tja.hpp` 的 `time_ms`），上传前没有换算，差一个谱面的 `OFFSET`。
+- 后果：`OFFSET` 不为 0 的谱面，移植版上传的录像在上游里观看或当幽灵会整体错位。成绩按次数计算，不受影响。段位用同一段代码，也受影响。
+
+### 改动
+
+- `game.c` 的 `record_input` 记录时减去 `chart.offset_ms`，与 `chart_song_ms` 的换算相同。判定和计分没有改。
+
+### 验证
+
+- `press_time_test` 新增 `OFFSET:-2` 和 `OFFSET:0.5`：第一个音符晚 5 ms 打，应记 2005 ms 和 -495 ms。改前两者都记 5 ms，30 处失败；改后全部通过。
+- 整套测试除 `strings.py` 外通过。`strings.py` 报「背景 %s」与上游文案不同，改前就有，与本轮无关，在 A2 处理。
+- `press_time_test`、`dan_play_test`、`online_test` 在 AddressSanitizer 下通过。
+- 两条回归基线不变：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；只放 `2 Calibration.tja` 的文件夹曲库 `score=1000230 good=77 max_combo=77`。
+- 旁证：可行性研究用移植版的判定重打了 8 份线上录像，时间都要加上 `OFFSET` 才与服务器的成绩一致（分支 `docs/feasibility` 的 `docs/feasibility/B2-ghost.md`）。
+
+### 没有验证
+
+- 没有上传过真实录像，也没有在上游客户端里看过移植版的录像。
+- 已经上传或排队的录像改不了：同一个幂等键下正文不能变。
+
+### 安装包
+
+macOS 产包（Linux 构建机当时连不上）：76,059,298 字节，SHA-256 `57b815004df643ca538706158fe3af8530dc6deb37f465e1a18097889b9e2075`；
+`eboot.bin` 3,607,717 字节，SHA-256 `22897bf8e53f1d2911602f35949614c8860581a97de19a0e2966c9d534e43b15`。
