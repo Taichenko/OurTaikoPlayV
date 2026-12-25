@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "room_services.h"
 #include "songlib.h"
 
 #ifdef __cplusplus
@@ -21,7 +22,7 @@ extern "C" {
 #define MULTI_STAMPS 16    // MultiSession.StampCount
 #define MULTI_MEMBERS 8    // as many of a room are kept; the site's hold 5
 #define MULTI_ID 40        // a player's id and a chart's: 32 hex
-#define MULTI_CODE 32
+#define MULTI_CODE ROOM_CODE
 
 typedef enum {  // Phase; a later server may have others
   MULTI_NO_PHASE, MULTI_LOBBY, MULTI_SONG_SELECT, MULTI_SONG_DRAW, MULTI_COURSE, MULTI_LOADING, MULTI_PLAYING, MULTI_RESULT
@@ -176,26 +177,8 @@ int multi_send_stamp(int stamp);  // 0 to 15
 int multi_returned(void);         // while the player's own member is `away` and the room's screen is up, once a second
 
 // ---- what the thread reaches the outside with ----
-typedef struct {
-  int ended;            // the stream is over, `code` says what that means (grpc_code_of); else a message
-  char code[MULTI_CODE];
-  const uint8_t* data;  // until the next take
-  size_t size;
-  double at;
-} MultiHeard;
-typedef struct {  // all on the room's thread; the first three may wait, but look at multi_giving_up
-  const char* (*find)(void* user, char* url, size_t size, int* protocol);     // "" or a code
-  const char* (*session)(void* user, int renew, char* session, size_t size);  // likewise
-  // 0: to be left, as the player wants out or another account plays by now. Asked every few ms.
-  int (*stays)(void* user);
-  void* (*open)(void* user, const char* url, const char* session);
-  void (*send)(void* user, void* link, const void* message, size_t size);
-  int (*take)(void* user, void* link, MultiHeard* out);
-  void (*close)(void* user, void* link);  // what was sent before still goes
-  double (*now)(void* user);
-  void (*log)(void* user, const char* line);
-  void* user;
-} MultiServices;
+typedef RoomHeard MultiHeard;
+typedef RoomServices MultiServices;  // while its first three wait, look at multi_giving_up
 // Instead of the site's, for a test: before a join. NULL: the site's again.
 void multi_use(const MultiServices* services);
 int multi_giving_up(void);        // the player does not want to join any more, or the game ends

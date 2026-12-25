@@ -5,8 +5,6 @@
 #include <cstdio>
 #include <cstring>
 
-#include "site_rooms.h"
-
 namespace {
 
 // MultiSession.cs:33-34, 280, 389
@@ -147,18 +145,11 @@ bool MultiSession::connect() {
 
 void MultiSession::take_room(const MultiHeard& heard) {
   const MultiRoom& r = told_->room;
-  const bool same = state_.has_room && state_.room.has_song && r.has_song && !strcmp(r.song.source, state_.room.song.source) &&
-                    !strcmp(r.song.chart, state_.room.song.chart) && chart_.size() == told_->chart_size &&
-                    (chart_.empty() || !memcmp(chart_.data(), told_->chart, chart_.size()));
-  if (!same) {
-    state_.has_song = 0;
-    state_.described = r.has_song && told_->chart_size;
-    chart_.assign((const char*)told_->chart, told_->chart ? told_->chart_size : 0);
-    if (state_.described) {
-      const std::string code = rooms_song(r.song.source, r.song.chart, chart_, &state_.song);
-      state_.has_song = code.empty();
-      if (!code.empty()) log("the room's song: " + code);
-    }
+  std::string code;
+  if (song_.follow(r.has_song ? r.song.source : "", r.has_song ? r.song.chart : "", told_->chart, r.has_song ? told_->chart_size : 0, &state_.song, &code)) {
+    state_.has_song = song_.has();
+    state_.described = song_.described();
+    if (!code.empty()) log("the room's song: " + code);
   }
   state_.room = r;
   state_.has_room = 1;

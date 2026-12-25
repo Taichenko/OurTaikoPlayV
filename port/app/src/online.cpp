@@ -2528,8 +2528,13 @@ bool online_read_chart(const std::string& source, const std::string& json, OtpvS
   return true;
 }
 
-static std::atomic<void (*)(void)> at_stop{nullptr};
-void online_at_stop(void (*stop)(void)) { at_stop = stop; }
+static std::atomic<void (*)(void)> at_stop[2];
+void online_at_stop(void (*stop)(void)) {
+  for (auto& at : at_stop) {
+    void (*one)(void) = nullptr;
+    if (at.compare_exchange_strong(one, stop) || one == stop) return;
+  }
+}
 
 extern "C" {
 
@@ -2593,7 +2598,8 @@ void online_stop(void) {
   }
   stage_choose_stop();
   online_replays_stop();
-  if (void (*const stop)(void) = at_stop.exchange(nullptr)) stop();
+  for (auto& at : at_stop)
+    if (void (*const stop)(void) = at.exchange(nullptr)) stop();
   pthread_join(g.work_thread, nullptr);
   presence_stop();  // which that one begins
   pthread_join(g.song_thread, nullptr);

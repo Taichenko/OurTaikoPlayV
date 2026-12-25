@@ -9,6 +9,7 @@
 
 #include "multi.h"
 #include "multi_wire.h"
+#include "site_rooms.h"
 
 class MultiSession {
  public:
@@ -58,7 +59,7 @@ class MultiSession {
   int attempt_ = 0;  // to come back; 0: this is the first join
   double at_ = 0;    // JOIN: it is answered by then; WAIT: the next attempt
   double ping_at_ = 0, leave_by_ = 0;
-  std::string chart_;  // the last chart_json, which every snapshot of a round has again
+  RoomSong song_;
 };
 
 #endif  // OTPV_MULTI_SESSION_H

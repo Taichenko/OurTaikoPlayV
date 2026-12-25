@@ -51,9 +51,6 @@ typedef struct {
 size_t multi_write(const MultiSaid* said, uint8_t* out, size_t room);  // 0: there is no room
 int multi_read(const void* message, size_t size, MultiTold* out);      // 0: it is none, and the stream is broken
 
-int multi_course(const char* name, size_t size);  // MultiDirector.DifficultyOf
-const char* multi_course_name(int course);        // "" for -1
-
 #ifdef __cplusplus
 }
 #endif

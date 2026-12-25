@@ -180,7 +180,7 @@ target_include_directories(chart_digest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../s
 add_library(remote_timing STATIC src/remote_clock.c src/remote_drum.c src/remote_timing.c)  # likewise
 
 # Rooms of the site's players: likewise, until a screen opens one.
-add_library(multi STATIC src/multi.cpp src/multi_session.cpp src/multi_wire.c src/site_rooms.cpp src/room_link.c)
+add_library(multi STATIC src/multi.cpp src/multi_session.cpp src/multi_wire.c src/site_rooms.cpp src/room_run.cpp src/room_wire.c src/room_link.c)
 
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
