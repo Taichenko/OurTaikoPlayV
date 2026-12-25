@@ -50,6 +50,7 @@ LoginAct login_drag_end(LoginPanel* p);
 // LoginPanel.LeavePedestal: where the Don of whoever just joined stood, and how large; 0 when it was not one
 // of the ring's.
 int login_leaves_ring(const LoginPanel* p, float* x, float* y, float* scale);
+void login_stills(const LoginPanel* p);  // each frame: asks for the ring's Dons, which come one by one
 void login_draw(const LoginPanel* p);
 
 #ifdef __cplusplus

@@ -309,6 +309,17 @@ static void emblem(float cx, float cy, float size, const char* name, float a) {
   sel_text_c(cx, cy, size * 0.52f, with_alpha(GLASS_INK, a), 0, first);
 }
 
+// don3d.h's: the guest's, and then the accounts'.
+static int still_of(int item) { return item == LOGIN_GUEST ? 0 : 1 + item - LOGIN_ACCOUNTS; }
+
+// LoginPanel.MakeStill: the nearest to the player first.
+void login_stills(const LoginPanel* p) {
+  int order[LOGIN_ACCOUNTS + ONLINE_MAX_ACCOUNTS];
+  by_depth(p, order);
+  for (int k = ring_count(p) - 1; k >= 0; --k)
+    if (order[k] != LOGIN_NEW) don3d_still_of(still_of(order[k]), order[k] == LOGIN_GUEST ? "" : p->accounts[order[k] - LOGIN_ACCOUNTS].id, online_last_don);
+}
+
 static void draw_ring(const LoginPanel* p, float a) {
   int order[LOGIN_ACCOUNTS + ONLINE_MAX_ACCOUNTS];
   panel_ring(616, 588, 530, 174, with_alpha(GLASS_LINE, a));
@@ -326,7 +337,7 @@ static void draw_ring(const LoginPanel* p, float a) {
       panel_stroke(at.x - 32 * s, cy, 64 * s, 8 * s, 0, with_alpha(GLASS_INK, alpha));
       panel_stroke(at.x, cy - 32 * s, 64 * s, 8 * s, 90, with_alpha(GLASS_INK, alpha));
     } else {
-      don3d_still(at.x, at.y, s, alpha);
+      don3d_still(still_of(item), at.x, at.y, s, alpha);
     }
   }
   const int shown = front(p);
@@ -386,6 +397,7 @@ void login_draw(const LoginPanel* p) {
 
   if (p->stage == LOGIN_WORKING) {
     centred(478, 36, ink, tr("正在登录…"));
+    if (p->login.message[0]) centred(LIST_TOP + 230, 24, muted, p->login.message);  // LoginPanel.Activity
     return;
   }
   if (p->stage == LOGIN_ASK_SAVE) {

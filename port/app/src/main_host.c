@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "game.h"
 #include "gfx.h"
@@ -175,6 +176,11 @@ int main(int argc, char** argv) {
   const char* font_dir = (argc > 3) ? argv[3] : "build/assets/fonts";
   skin_set_root(skin_dir);
   don3d_set_root(skin_dir);
+  if (getenv("OTPV_DON") && don3d_guest_wears(getenv("OTPV_DON")) && don3d_ready())  // there before anything is seen
+    for (int i = 0; i < 2000 && (i < 10 || !don3d_dressed()); ++i) {
+      don3d_prepare();
+      usleep(1000);
+    }
   stage_set_root(argc > 4 ? argv[4] : "ref/OurTaikoPlay/Assets/OurTaiko/Resources/Stage");
   char fpath[600];
   snprintf(fpath, sizeof fpath, "%s/ui.ttf", font_dir);
@@ -364,6 +370,10 @@ int main(int argc, char** argv) {
   game.login.cursor = LOGIN_ACCOUNTS;
   game.login.turned = LOGIN_ACCOUNTS;
   game.login.shown_sec = 1;
+  for (int i = 0; i < 20; ++i) {  // the ring's Dons come one by one
+    game_update(&game, 0, 0, 0, 0);
+    game_prepare(&game);
+  }
   shot("login.png");
   game.login.cursor = LOGIN_ACCOUNTS + 2;
   game.login.turned = LOGIN_NEW;

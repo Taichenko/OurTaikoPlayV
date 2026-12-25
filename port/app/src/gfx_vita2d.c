@@ -626,7 +626,7 @@ static int heap_block(SceKernelMemBlockType type, uint32_t size) {
   const SceUID uid = sceKernelAllocMemBlock("otpv_textures", type, size, NULL);
   work_on(was);
   if (uid < 0) return 0;
-  if (sceKernelGetMemBlockBase(uid, &base) >= 0 && sceGxmMapMemory(base, size, SCE_GXM_MEMORY_ATTRIB_READ) >= 0) {
+  if (sceKernelGetMemBlockBase(uid, &base) >= 0 && sceGxmMapMemory(base, size, SCE_GXM_MEMORY_ATTRIB_READ | SCE_GXM_MEMORY_ATTRIB_WRITE) >= 0) {  // gfx_model_draw's pictures
     pthread_mutex_lock(&g_heap_lock);
     const int added = gpu_heap_add(base, size);
     pthread_mutex_unlock(&g_heap_lock);
@@ -1501,12 +1501,12 @@ void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
 #define MODEL_COMP (GFX_MODEL_SIZE / 2 + 8)
 #define MODEL_RING (RINGS + 1)
 #define MODEL_RING_BYTES (4 * 1024)
-#define POSE_BYTES (64 * 1024)  // the most that one of the Don's 1146 takes is 57 KB
+#define POSE_BYTES (64 * 1024)  // the most that one of the plain Don's 1146 takes is 57 KB (gfx_model_room: another's)
 #define POSES 160               // as many as there is memory for, of these at most
-#define POSE_PARTS 4
+#define POSE_PARTS 50           // DON_MOST_PRIMS twice, and the line
 _Static_assert(POSES_KEEP > RINGS && POSES <= POSES_MOST, "a pose stays until the GPU has drawn it");
 
-enum { MP_CLEAR_MS, MP_SOLID_MS, MP_TEX_MS, MP_OPAQUE_MS, MP_CLEAR, MP_ADD, MP_MAX, MP_SHOW, MP_COUNT };
+enum { MP_CLEAR_MS, MP_SOLID_MS, MP_FADED_MS, MP_TEX_MS, MP_OPAQUE_MS, MP_CLEAR, MP_ADD, MP_MAX, MP_SHOW, MP_COUNT };
 
 typedef struct {
   SceUID uid;
@@ -1515,24 +1515,32 @@ typedef struct {
 
 static int g_model_state = 0;  // 0 not tried, 1 ready, -1 failed
 static GpuMem g_m_target, g_m_depth, g_m_comp, g_m_ring, g_m_poses;
-static SceGxmTexture g_m_target_tex, g_m_comp_tex;
+static SceGxmTexture g_m_target_tex;
 #define MODEL_SIZES 3
 static const struct { int w, h, comp_w, comp_h; } k_model_size[MODEL_SIZES] = {  // the last holds any
     {320, 256, 176, 144}, {416, 352, 224, 192}, {GFX_MODEL_SIZE, GFX_MODEL_SIZE, MODEL_COMP, MODEL_COMP}};
-static struct { SceGxmColorSurface target, comp; SceGxmRenderTarget *target_rt, *comp_rt; } g_m_sizes[MODEL_SIZES];
+static struct { SceGxmColorSurface target; SceGxmRenderTarget *target_rt, *comp_rt; } g_m_sizes[MODEL_SIZES];
 static SceGxmDepthStencilSurface g_m_depth_sfc, g_m_comp_depth_sfc;
 static SceGxmFragmentProgram* g_m_fp[MP_COUNT];
 static int g_model_ring = 0;
 static unsigned int g_model_used = 0;
 static struct {
-  struct { const GfxTexture* tex; const void* v; const uint16_t* index; int n; } part[POSE_PARTS];  // no texture: coloured
+  struct { const GfxTexture* tex; const void* v; const uint16_t* index; int n; uint8_t program, opaque; } part[POSE_PARTS];  // no texture: coloured
   int parts;
   unsigned used;
   float from[2], to[2];  // where it is, in target pixels
-} g_poses[POSES];
-static int g_pose_count;
-static float g_m_area[4];             // and the composite, in its own: x0, y0, x1, y1
-static float g_m_from[2], g_m_comp_from[2];  // which of the target's pixels, and of the composite's, is the first
+} g_poses[POSES + GFX_MODEL_APART];
+static int g_pose_count, g_pose_room;       // how many the memory was taken for, and how many there are of another's
+static unsigned g_pose_bytes = POSE_BYTES;  // for one of them
+static struct { GpuPiece* mem; unsigned bytes; } g_apart[GFX_MODEL_APART];
+static float g_m_from[2];  // which of the target's pixels is the first
+static struct {
+  void* at;       // the composite's pixels
+  GpuPiece* mem;  // but for the first
+  SceGxmTexture tex;
+  float area[4];  // where the model is in it: x0, y0, x1, y1
+  float from[2];  // which of its pixels is the first
+} g_m_pictures[GFX_MODEL_PICTURES];
 
 static int gpu_mem_alloc(GpuMem* m, SceKernelMemBlockType type, unsigned int size) {
   const unsigned int align = type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 256 * 1024 : 4096;
@@ -1557,19 +1565,21 @@ static void gpu_mem_free(GpuMem* m) {
   m->base = NULL;
 }
 
-static int model_texture(int size, const GpuMem* mem, SceGxmTexture* tex) {
-  if (sceGxmTextureInitLinear(tex, mem->base, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, size, size, 0) < 0) return 0;
+static int model_texture(int size, void* at, SceGxmTexture* tex) {
+  if (sceGxmTextureInitLinear(tex, at, SCE_GXM_TEXTURE_FORMAT_A8B8G8R8, size, size, 0) < 0) return 0;
   smooth(tex);
   return 1;
 }
 
-// A target of w x h in memory that has room for `side` in a row.
-static int model_target(int w, int h, int side, SceGxmMultisampleMode ms, const GpuMem* mem, SceGxmColorSurface* sfc, SceGxmRenderTarget** rt) {
-  if (sceGxmColorSurfaceInit(sfc, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
-                             ms == SCE_GXM_MULTISAMPLE_NONE ? SCE_GXM_COLOR_SURFACE_SCALE_NONE
-                                                            : SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE,
-                             SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, w, h, side, mem->base) < 0)
-    return 0;
+// w x h of memory that has room for `side` in a row.
+static int model_surface(int w, int h, int side, SceGxmMultisampleMode ms, void* at, SceGxmColorSurface* sfc) {
+  return sceGxmColorSurfaceInit(sfc, SCE_GXM_COLOR_FORMAT_A8B8G8R8, SCE_GXM_COLOR_SURFACE_LINEAR,
+                                ms == SCE_GXM_MULTISAMPLE_NONE ? SCE_GXM_COLOR_SURFACE_SCALE_NONE
+                                                               : SCE_GXM_COLOR_SURFACE_SCALE_MSAA_DOWNSCALE,
+                                SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, w, h, side, at) >= 0;
+}
+
+static int model_target(int w, int h, SceGxmMultisampleMode ms, SceGxmRenderTarget** rt) {
   SceGxmRenderTargetParams params = {0};
   params.width = (uint16_t)w;
   params.height = (uint16_t)h;
@@ -1591,16 +1601,18 @@ static int model_create(void) {
     return 0;
   for (g_pose_count = POSES; !gpu_mem_alloc(&g_m_poses, SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, (unsigned)g_pose_count * POSE_BYTES);)
     if ((g_pose_count /= 2) < 2 * POSES_KEEP) return 0;
-  if (!model_texture(GFX_MODEL_SIZE, &g_m_target, &g_m_target_tex) || !model_texture(MODEL_COMP, &g_m_comp, &g_m_comp_tex)) return 0;
+  gfx_model_room(0);
+  g_m_pictures[0].at = g_m_comp.base;
+  if (!model_texture(GFX_MODEL_SIZE, g_m_target.base, &g_m_target_tex) || !model_texture(MODEL_COMP, g_m_comp.base, &g_m_pictures[0].tex)) return 0;
   for (int i = MODEL_SIZES - 1; i >= 0; --i) {
-    const int whole = model_target(k_model_size[i].w, k_model_size[i].h, GFX_MODEL_SIZE, SCE_GXM_MULTISAMPLE_4X, &g_m_target,
-                                   &g_m_sizes[i].target, &g_m_sizes[i].target_rt) &&
-                      model_target(k_model_size[i].comp_w, k_model_size[i].comp_h, MODEL_COMP, SCE_GXM_MULTISAMPLE_NONE, &g_m_comp,
-                                   &g_m_sizes[i].comp, &g_m_sizes[i].comp_rt);
+    const int whole = model_surface(k_model_size[i].w, k_model_size[i].h, GFX_MODEL_SIZE, SCE_GXM_MULTISAMPLE_4X, g_m_target.base,
+                                    &g_m_sizes[i].target) &&
+                      model_target(k_model_size[i].w, k_model_size[i].h, SCE_GXM_MULTISAMPLE_4X, &g_m_sizes[i].target_rt) &&
+                      model_target(k_model_size[i].comp_w, k_model_size[i].comp_h, SCE_GXM_MULTISAMPLE_NONE, &g_m_sizes[i].comp_rt);
     if (!whole && i == MODEL_SIZES - 1) return 0;  // without a smaller one it is only slower
   }
   // The two targets are of values; what is shown of them is read as light like any texture.
-  if (g_lit) sceGxmTextureSetGammaMode(&g_m_comp_tex, SCE_GXM_TEXTURE_GAMMA_BGR);
+  if (g_lit) sceGxmTextureSetGammaMode(&g_m_pictures[0].tex, SCE_GXM_TEXTURE_GAMMA_BGR);
   // Four samples a pixel are 2x2 of them: the stride counts samples (640 is a multiple of 32).
   if (sceGxmDepthStencilSurfaceInit(&g_m_depth_sfc, SCE_GXM_DEPTH_STENCIL_FORMAT_D16,
                                     SCE_GXM_DEPTH_STENCIL_SURFACE_TILED, GFX_MODEL_SIZE * 2,
@@ -1633,6 +1645,7 @@ static int model_create(void) {
   } k[MP_COUNT] = {
       [MP_CLEAR_MS] = {g_pid_color_f, SCE_GXM_MULTISAMPLE_4X, NULL, &color_v_gxp_start},
       [MP_SOLID_MS] = {g_pid_color_f, SCE_GXM_MULTISAMPLE_4X, NULL, &color_v_gxp_start},  // an opaque colour
+      [MP_FADED_MS] = {g_pid_color_f, SCE_GXM_MULTISAMPLE_4X, &k_model, &color_v_gxp_start},
       [MP_TEX_MS] = {g_pid_tex_f, SCE_GXM_MULTISAMPLE_4X, &k_model, &texture_v_gxp_start},
       [MP_OPAQUE_MS] = {g_pid_tex_f, SCE_GXM_MULTISAMPLE_4X, NULL, &texture_v_gxp_start},
       [MP_CLEAR] = {g_pid_color_f, SCE_GXM_MULTISAMPLE_NONE, NULL, &color_v_gxp_start},
@@ -1664,7 +1677,9 @@ static void model_release(void) {
   gpu_mem_free(&g_m_comp);
   gpu_mem_free(&g_m_ring);
   gpu_mem_free(&g_m_poses);
-  g_pose_count = 0;
+  g_pose_count = g_pose_room = 0;
+  memset(g_m_pictures, 0, sizeof g_m_pictures);  // their pieces go with the textures' memory
+  memset(g_apart, 0, sizeof g_apart);
 }
 
 static void model_fini(void) {
@@ -1698,7 +1713,7 @@ static void* ring_alloc(unsigned int size) {
 // (y down, z 1 near .. 0 far, as vita2d's) and, for a tinted program, the colour multiplier.
 static void model_program(int program, const float from[2], int w, int h, float mul) {
   SceGxmContext* ctx = vita2d_get_context();
-  const int textured = program != MP_CLEAR_MS && program != MP_SOLID_MS && program != MP_CLEAR;
+  const int textured = program != MP_CLEAR_MS && program != MP_SOLID_MS && program != MP_FADED_MS && program != MP_CLEAR;
   float wvp[16];
   void* buf = NULL;
   matrix_init_orthographic(wvp, from[0], from[0] + (float)w, from[1] + (float)h, from[1], 0.0f, 1.0f);
@@ -1728,7 +1743,35 @@ static void model_clear(int program, const float from[2], int w, int h, const fl
              vita2d_get_linear_indices(), 4);
 }
 
-int gfx_model_poses(void) { return gfx_model_ready() ? g_pose_count : 0; }
+int gfx_model_poses(void) { return gfx_model_ready() ? g_pose_room : 0; }
+
+int gfx_model_room(unsigned bytes) {
+  const unsigned all = (unsigned)g_pose_count * POSE_BYTES;
+  if (!all) return 0;
+  g_pose_bytes = bytes ? (bytes + 255u) & ~255u : POSE_BYTES;
+  if (g_pose_bytes > all / (2 * POSES_KEEP)) g_pose_bytes = (all / (2 * POSES_KEEP)) & ~255u;
+  g_pose_room = (int)(all / g_pose_bytes);
+  if (g_pose_room > POSES) g_pose_room = POSES;
+  return g_pose_room;
+}
+
+unsigned gfx_model_bytes(int verts, int corners) {
+  return (unsigned)verts * (unsigned)sizeof(GfxModelVertex) + (unsigned)corners * (unsigned)sizeof(uint16_t) + 32u;
+}
+
+int gfx_model_apart(int which, unsigned bytes) {
+  if (g_model_state != 1) return -1;
+  free_later(g_apart[which].mem);
+  g_apart[which].mem = bytes ? heap_take(bytes) : NULL;
+  g_apart[which].bytes = g_apart[which].mem ? bytes : 0;
+  return g_apart[which].mem ? POSES + which : -1;
+}
+
+// Where a pose's memory begins, and how much it is.
+static char* pose_at(int pose, unsigned* bytes) {
+  *bytes = pose < POSES ? g_pose_bytes : g_apart[pose - POSES].bytes;
+  return pose < POSES ? (char*)g_m_poses.base + (unsigned)pose * g_pose_bytes : (char*)gpu_heap_at(g_apart[pose - POSES].mem);
+}
 
 void gfx_model_pose(int pose) {
   g_poses[pose].parts = 0;
@@ -1739,25 +1782,30 @@ void gfx_model_pose(int pose) {
 
 static void* pose_alloc(int pose, unsigned size) {
   const unsigned at = (g_poses[pose].used + 15u) & ~15u;
-  if (at + size > POSE_BYTES) return NULL;
+  unsigned bytes;
+  char* const base = pose_at(pose, &bytes);
+  if (at + size > bytes) return NULL;
   g_poses[pose].used = at + size;
-  return (char*)g_m_poses.base + pose * POSE_BYTES + at;
+  return base + at;
 }
 
 // Copies what the triangles use for the GPU, `size` floats a corner: x, y, a z of 0.98 (near) to 0.02, and then u, v
-// or, with four floats, a colour. Notes how far they reach.
-static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
+// or, with four floats, a colour, whose alpha is the corner's u if it is `faded`. Notes how far they reach.
+static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color, int program,
+                     int opaque) {
   static const float SCALE[4] = {1, 1, -0.96f, 1}, SHIFT[4] = {0, 0, 0.98f, 0};
   const float32x4_t scale = vld1q_f32(SCALE), shift = vld1q_f32(SHIFT);
   const int size = tex ? 5 : 4;
-  enum { MOST = 4096 };
-  uint16_t place[MOST];
+  enum { MOST = 24 * 1024 };  // DON_MOST_VERTS and what the line's cuts make of them; the threads' stacks are 128 KB
   if (nidx < 3 || nverts > MOST || g_poses[pose].parts == POSE_PARTS) return;
+  uint16_t place[nverts];
   uint16_t* index = (uint16_t*)pose_alloc(pose, (unsigned)nidx * sizeof *index);
   float* out = index ? (float*)pose_alloc(pose, 0) : NULL;
   if (!out) return;
   memset(place, 0xFF, (size_t)nverts * sizeof *place);
-  const int most = (int)((POSE_BYTES - (unsigned)((char*)out - ((char*)g_m_poses.base + pose * POSE_BYTES))) / ((unsigned)size * sizeof(float)));
+  unsigned bytes;
+  const char* const base = pose_at(pose, &bytes);
+  const int most = (int)((bytes - (unsigned)((char*)out - base)) / ((unsigned)size * sizeof(float)));
   float32x2_t from = vld1_f32(g_poses[pose].from), to = vld1_f32(g_poses[pose].to);
   const float* first = out;
   int used = 0;
@@ -1770,6 +1818,7 @@ static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, i
       from = vmin_f32(from, vget_low_f32(at));
       to = vmax_f32(to, vget_low_f32(at));
       at = vmlaq_f32(shift, at, scale);
+      if (program == MP_FADED_MS) color = (color & 0xFFFFFFu) | (uint32_t)(v[k].u * 255.0f + 0.5f) << 24;
       if (size == 4) at = vreinterpretq_f32_u32(vsetq_lane_u32(color, vreinterpretq_u32_f32(at), 3));
       else memcpy(out + 4, &v[k].v, sizeof(float));
       vst1q_f32(out, at);
@@ -1785,15 +1834,17 @@ static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, i
   g_poses[pose].part[part].v = first;
   g_poses[pose].part[part].index = index;
   g_poses[pose].part[part].n = nidx;
+  g_poses[pose].part[part].program = (uint8_t)program;
+  g_poses[pose].part[part].opaque = (uint8_t)opaque;
 }
 _Static_assert(sizeof(GfxModelVertex) == 20 && sizeof(vita2d_texture_vertex) == 20 && sizeof(vita2d_color_vertex) == 16, "add_part");
 
-void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx) {
-  if (tex) add_part(pose, tex, v, nverts, idx, nidx, 0);
+void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, int opaque) {
+  if (tex) add_part(pose, tex, v, nverts, idx, nidx, 0, opaque ? MP_OPAQUE_MS : MP_TEX_MS, opaque);
 }
 
-void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
-  add_part(pose, NULL, v, nverts, idx, nidx, color);
+void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color, int faded) {
+  add_part(pose, NULL, v, nverts, idx, nidx, color, faded ? MP_FADED_MS : MP_SOLID_MS, 0);
 }
 
 static void draw_triangles(int pose, int part) {
@@ -1805,7 +1856,7 @@ static void draw_triangles(int pose, int part) {
 static void draw_part(int pose, int part, int w, int h) {
   SceGxmContext* ctx = vita2d_get_context();
   const GfxTexture* tex = g_poses[pose].part[part].tex;
-  model_program(!tex ? MP_SOLID_MS : tex->opaque ? MP_OPAQUE_MS : MP_TEX_MS, g_m_from, w, h, 1.0f);
+  model_program(g_poses[pose].part[part].program, g_m_from, w, h, 1.0f);
   if (tex) {
     SceGxmTexture t = tex->tex;
     sceGxmTextureSetGammaMode(&t, SCE_GXM_TEXTURE_GAMMA_NONE);
@@ -1820,12 +1871,12 @@ static void draw_part(int pose, int part, int w, int h) {
 }
 
 // The composite's area, reading the target (dx, dy) target pixels away.
-static void model_tap(float dx, float dy, float fx, float fy) {
+static void model_tap(const float area[4], float dx, float dy, float fx, float fy) {
   vita2d_texture_vertex* v = (vita2d_texture_vertex*)ring_alloc(4 * sizeof *v);
   if (!v) return;
   for (int i = 0; i < 4; ++i) {
-    v[i].x = g_m_area[(i & 1) ? 2 : 0];
-    v[i].y = g_m_area[(i & 2) ? 3 : 1];
+    v[i].x = area[(i & 1) ? 2 : 0];
+    v[i].y = area[(i & 2) ? 3 : 1];
     v[i].z = 0.01f;  // behind all of the model
     v[i].u = ((v[i].x - fx) * 2.0f + dx - g_m_from[0]) / (float)GFX_MODEL_SIZE;
     v[i].v = ((v[i].y - fy) * 2.0f + dy - g_m_from[1]) / (float)GFX_MODEL_SIZE;
@@ -1835,78 +1886,112 @@ static void model_tap(float dx, float dy, float fx, float fy) {
              vita2d_get_linear_indices(), 4);
 }
 
-void gfx_model_draw(int pose, float thickness, float fx, float fy) {
-  if (g_model_state != 1) return;
+// The memory of a composite beside the first.
+static int picture_make(int picture) {
+  if (g_m_pictures[picture].at) return 1;
+  GpuPiece* mem = heap_take(MODEL_COMP * MODEL_COMP * 4);
+  if (!mem) return 0;
+  g_m_pictures[picture].mem = mem;
+  g_m_pictures[picture].at = gpu_heap_at(mem);
+  model_texture(MODEL_COMP, g_m_pictures[picture].at, &g_m_pictures[picture].tex);
+  if (g_lit) sceGxmTextureSetGammaMode(&g_m_pictures[picture].tex, SCE_GXM_TEXTURE_GAMMA_BGR);
+  return 1;
+}
+
+void gfx_model_forget(int picture) {
+  free_later(g_m_pictures[picture].mem);
+  memset(&g_m_pictures[picture], 0, sizeof g_m_pictures[picture]);
+}
+
+int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx, float fy) {
+  if (g_model_state != 1 || !picture_make(picture)) return 0;
   SceGxmContext* ctx = vita2d_get_context();
+  float* const area = g_m_pictures[picture].area;
+  float* const comp_from = g_m_pictures[picture].from;
   g_model_ring = (g_model_ring + 1) % MODEL_RING;
   g_model_used = 0;
   const float size = (float)MODEL_COMP;
   float read[4];  // of the target, by the composite: the rest of it keeps what it had
   for (int k = 0; k < 2; ++k) {  // what the taps reach of it
     const float f = k ? fy : fx;
-    g_m_area[k] = fmaxf(0, floorf((g_poses[pose].from[k] - thickness - 1) * 0.5f + f - 1));
-    g_m_area[2 + k] = fmaxf(g_m_area[k], fminf(size, ceilf((g_poses[pose].to[k] + thickness + 1) * 0.5f + f + 1)));
-    read[k] = fmaxf(0, floorf((g_m_area[k] - f) * 2 - thickness - 2));
-    read[2 + k] = fminf(GFX_MODEL_SIZE, ceilf((g_m_area[2 + k] - f) * 2 + thickness + 2));
+    area[k] = fmaxf(0, floorf((g_poses[pose].from[k] - thickness - 1) * 0.5f + f - 1));
+    area[2 + k] = fmaxf(area[k], fminf(size, ceilf((g_poses[pose].to[k] + thickness + 1) * 0.5f + f + 1)));
+    read[k] = fmaxf(0, floorf((area[k] - f) * 2 - thickness - 2));
+    read[2 + k] = fminf(GFX_MODEL_SIZE, ceilf((area[2 + k] - f) * 2 + thickness + 2));
   }
   // One more all round: shown between two pixels, the edge is read together with what is next to it.
-  const float about[4] = {fmaxf(0, g_m_area[0] - 1), fmaxf(0, g_m_area[1] - 1), fminf(size, g_m_area[2] + 1), fminf(size, g_m_area[3] + 1)};
+  const float about[4] = {fmaxf(0, area[0] - 1), fmaxf(0, area[1] - 1), fminf(size, area[2] + 1), fminf(size, area[3] + 1)};
   int as = 0;
   while (as < MODEL_SIZES - 1 && (!g_m_sizes[as].comp_rt || read[2] - read[0] > (float)k_model_size[as].w || read[3] - read[1] > (float)k_model_size[as].h ||
                                   about[2] - about[0] > (float)k_model_size[as].comp_w || about[3] - about[1] > (float)k_model_size[as].comp_h)) ++as;
   const int w = k_model_size[as].w, h = k_model_size[as].h, comp_w = k_model_size[as].comp_w, comp_h = k_model_size[as].comp_h;
   for (int k = 0; k < 2; ++k) {
     g_m_from[k] = as < MODEL_SIZES - 1 ? read[k] : 0;
-    g_m_comp_from[k] = as < MODEL_SIZES - 1 ? about[k] : 0;
+    comp_from[k] = as < MODEL_SIZES - 1 ? about[k] : 0;
   }
+  SceGxmColorSurface comp;
+  if (!model_surface(comp_w, comp_h, MODEL_COMP, SCE_GXM_MULTISAMPLE_NONE, g_m_pictures[picture].at, &comp)) return 0;
   sceGxmBeginScene(ctx, 0, g_m_sizes[as].target_rt, NULL, NULL, NULL, &g_m_sizes[as].target, &g_m_depth_sfc);
   sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
   sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_ENABLED);
   model_clear(MP_CLEAR_MS, g_m_from, w, h, read);
+  if (behind >= 0) {
+    model_program(MP_SOLID_MS, g_m_from, w, h, 1.0f);
+    sceGxmSetFrontFragmentProgramEnable(ctx, SCE_GXM_FRAGMENT_PROGRAM_DISABLED);
+    for (int textured = 0; textured < 2; ++textured) {
+      if (textured) model_program(MP_OPAQUE_MS, g_m_from, w, h, 1.0f);
+      for (int i = 0; i < g_poses[behind].parts; ++i)
+        if (!g_poses[behind].part[i].tex == !textured) draw_triangles(behind, i);
+    }
+    sceGxmSetFrontFragmentProgramEnable(ctx, SCE_GXM_FRAGMENT_PROGRAM_ENABLED);
+  }
   for (int i = 0; i < g_poses[pose].parts; ++i) draw_part(pose, i, w, h);
   sceGxmEndScene(ctx, NULL, NULL);
 
-  sceGxmBeginScene(ctx, 0, g_m_sizes[as].comp_rt, NULL, NULL, NULL, &g_m_sizes[as].comp, &g_m_comp_depth_sfc);
+  sceGxmBeginScene(ctx, 0, g_m_sizes[as].comp_rt, NULL, NULL, NULL, &comp, &g_m_comp_depth_sfc);
   sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);
   sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_DISABLED);
-  model_clear(MP_CLEAR, g_m_comp_from, comp_w, comp_h, about);
-  model_program(MP_ADD, g_m_comp_from, comp_w, comp_h, 0.25f);
+  model_clear(MP_CLEAR, comp_from, comp_w, comp_h, about);
+  model_program(MP_ADD, comp_from, comp_w, comp_h, 0.25f);
   sceGxmSetFragmentTexture(ctx, 0, &g_m_target_tex);
   for (int k = 0; k < 4; ++k)
-    model_tap((k & 1) ? 0.5f : -0.5f, (k & 2) ? 0.5f : -0.5f, fx, fy);
+    model_tap(area, (k & 1) ? 0.5f : -0.5f, (k & 2) ? 0.5f : -0.5f, fx, fy);
   // The rim adds nothing where the model itself is opaque, its line aside: that is most of the area, and sixteen
   // taps. There its triangles, as a depth alone, keep them away.
-  const float from[2] = {2 * (g_m_comp_from[0] - fx), 2 * (g_m_comp_from[1] - fy)};
+  const float from[2] = {2 * (comp_from[0] - fx), 2 * (comp_from[1] - fy)};
   model_program(MP_MAX, from, 2 * comp_w, 2 * comp_h, 1.0f);
   sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_ENABLED);
   sceGxmSetFrontFragmentProgramEnable(ctx, SCE_GXM_FRAGMENT_PROGRAM_DISABLED);
   for (int i = 0; i < g_poses[pose].parts; ++i)
-    if (g_poses[pose].part[i].tex && g_poses[pose].part[i].tex->opaque) draw_triangles(pose, i);
+    if (g_poses[pose].part[i].opaque && behind < 0) draw_triangles(pose, i);
   sceGxmSetFrontFragmentProgramEnable(ctx, SCE_GXM_FRAGMENT_PROGRAM_ENABLED);
   sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
-  model_program(MP_MAX, g_m_comp_from, comp_w, comp_h, 1.0f);
+  model_program(MP_MAX, comp_from, comp_w, comp_h, 1.0f);
   sceGxmSetFragmentTexture(ctx, 0, &g_m_target_tex);
   for (int k = 0; k < 16; ++k) {
     const float a = 6.28318530718f * ((float)k + 0.5f) / 16.0f;
-    model_tap(cosf(a) * thickness, sinf(a) * thickness, fx, fy);
+    model_tap(area, cosf(a) * thickness, sinf(a) * thickness, fx, fy);
   }
   static SceGxmNotification done;
   done.address = sceGxmGetNotificationRegion() + RINGS;
   ++done.value;
   sceGxmEndScene(ctx, NULL, &done);
   gpu_given(&done, g_frame + 1, 1);  // it is the coming frame's
+  return 1;
 }
 
-void gfx_model_show(float x, float y, float scale, float alpha) {
-  if (g_model_state != 1 || alpha <= 0.0f) return;
+void gfx_model_show(int picture, float x, float y, float scale, float alpha) {
+  if (g_model_state != 1 || alpha <= 0.0f || !g_m_pictures[picture].at) return;
+  const float* const area = g_m_pictures[picture].area;
+  const float* const comp_from = g_m_pictures[picture].from;
   if (alpha > 1.0f) alpha = 1.0f;
   const float fade[4] = {alpha, alpha, alpha, alpha};
-  if (!draw_with(&g_m_comp_tex, fade, g_m_fp[MP_SHOW], OF_TINTED, 0)) return;
+  if (!draw_with(&g_m_pictures[picture].tex, fade, g_m_fp[MP_SHOW], OF_TINTED, 0)) return;
   vita2d_texture_vertex v[4];
   for (int c = 0; c < 4; ++c) {
-    const float at[2] = {g_m_area[c == 1 || c == 2 ? 2 : 0], g_m_area[c >= 2 ? 3 : 1]};
-    v[c] = (vita2d_texture_vertex){x + at[0] * scale, y + at[1] * scale, depth(), (at[0] - g_m_comp_from[0]) / (float)MODEL_COMP,
-                                  (at[1] - g_m_comp_from[1]) / (float)MODEL_COMP};
+    const float at[2] = {area[c == 1 || c == 2 ? 2 : 0], area[c >= 2 ? 3 : 1]};
+    v[c] = (vita2d_texture_vertex){x + at[0] * scale, y + at[1] * scale, depth(), (at[0] - comp_from[0]) / (float)MODEL_COMP,
+                                  (at[1] - comp_from[1]) / (float)MODEL_COMP};
   }
   shape(v, 4);
 }

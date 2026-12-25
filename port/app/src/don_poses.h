@@ -22,5 +22,11 @@ void poses_frame(void);  // once a frame
 // are those that come after it, the first first.
 int poses_get(const DonPose* pose, const DonPose* next, int nexts);
 int poses_made(int by);  // so far
+// The same, but the second thread makes it, if there is one: -1 until then. `next` as above.
+int poses_ask(const DonPose* pose, const DonPose* next, int nexts);
+// Another model: the thread is to stop, which it does after the pose it is at. 1 when it has.
+int poses_quiet(void);
+// And then: none of what was made is right any more, and there is room for `n`.
+void poses_again(int n);
 
 #endif  // OTPV_DON_POSES_H

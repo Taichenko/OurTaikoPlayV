@@ -2460,6 +2460,8 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
                       ? OTPV_DON_PLAY  // start_song resets it
                   : g->screen == OTPV_SCREEN_RESULT ? OTPV_DON_RESULT
                                                     : OTPV_DON_NONE;
+  if (g->login.open) login_stills(&g->login);
+  else don3d_stills_over();
   if (scene != g->don_scene) {
     g->don_scene = scene;
     g->don_ms = 0.0;
@@ -2670,10 +2672,18 @@ static void entry_join(OtpvGame* g) {
   sfx(g, OTPV_ACT_SFX_ENTRY_START);
 }
 
+// DonDownloads.For: what the player's Don wears, once that changes.
+static void take_don(OtpvGame* g) {
+  DonDress dress;
+  if (online_don(&dress, &g->don_version)) don3d_wear(&dress);
+}
+
 static void login_act(OtpvGame* g, LoginAct act) {
   if (act == LOGIN_KA || act == LOGIN_CLOSED) sfx(g, OTPV_ACT_SFX_MOVE);  // LoginPanel.Back: no don
   else if (act == LOGIN_DON || act == LOGIN_GUEST_JOINED || act == LOGIN_TYPE) sfx(g, OTPV_ACT_SFX_OK);
   if (act == LOGIN_TYPE) emit(g, OTPV_ACT_TYPE_KEYWORD, g->login.typing == LOGIN_FIELD_NAME ? g->login.name : "", 0, NULL, 0, 0, 0, 0);
+  take_don(g);
+  if (act == LOGIN_JOINED && !don3d_dressed()) return;  // asked again with the next frame: it leaves the pedestal in its look
   if (act == LOGIN_JOINED || act == LOGIN_GUEST_JOINED) entry_join(g);
 }
 
@@ -3602,6 +3612,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
   if (title_opened(g)) {  // until then another thread is at online_start
     follow_language(g);
     read_preferences(g);
+    take_don(g);
     // Beginning with a plate takes a while, which a page that fades does not have.
     if (g->screen != OTPV_SCREEN_TITLE || title_still(g->title.ms)) plate_update(dt_sec, g->screen);
   }

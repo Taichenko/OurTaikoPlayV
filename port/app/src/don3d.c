@@ -8,18 +8,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "asset_io.h"
+#include "don_model.h"
 #include "don_poses.h"
 #include "gfx.h"
+#include "log_vita.h"
+#include "pictures.h"
 #include "skin.h"
 #include "work.h"
 
-// The console's CPU takes several ms of a frame's 16 for the model unless four vertices are done at a time.
-// The plain C it stands for is what the host runs; port/app/tests/don_test.c built with -DDON_NEON=1 has the other.
-#if defined __vita__ && !defined DON_NEON
-#define DON_NEON 1
-#endif
 #if DON_NEON
 #include <arm_neon.h>
 #endif
@@ -48,8 +47,6 @@
 #define DON_OUTLINE_FACING 0.3f
 #define DON_SKIN_ROT_Y 23.0f
 #define DON_ROT_Y 27.5f
-#define DON_MAX_VERTS 2048
-#define DON_MAX_IDX 8192
 #define DON_MAX_JOINTS 64
 #define DON_FACE_CELL 128
 #define DON_MAX_SUBTRIS 12000
@@ -57,27 +54,11 @@
 #define DON_MAX_DRAW_VERTS (DON_MAX_SUBTRIS * 3)
 
 typedef struct {
-  float px, py, pz;
-  float nx, ny, nz;
-  float u, v;
-  float thick;
-  uint8_t j[4];
-  float w[4];
-} DonVertex;  // 56 bytes, matches don_bake.py
-
-typedef struct {
   int anim_id, frames;
   const float* deq;        // [joint][12] (min, step)
   const uint16_t* mats;    // frames * joints * 12
   const uint8_t* faces;    // frames (255 = leave the face alone)
 } DonMotion;
-
-typedef struct {
-  int kind;  // 0 body, 1 facehip, 2 face plane
-  int vcount, icount, base;
-  const DonVertex* verts;
-  const uint16_t* idx;
-} DonPrim;
 
 typedef struct {
   float x, y, z, u, v;  // design-area coordinates, depth, raw glTF UV
@@ -92,12 +73,12 @@ typedef struct {
 static char g_root[256] = "";
 static unsigned char* g_bin = NULL;
 static int g_loaded = 0;  // 0 not tried, 2 read, 1 ready, -1 failed
-static int g_joints = 0, g_nmot = 0, g_nprim = 0, g_total_verts = 0;
+static int g_joints = 0, g_nmot = 0;
+static const DonBone* g_bones;  // NULL: baked before there were outfits
 static DonMotion g_mot[32];
 static int g_slot[128];
-static DonPrim g_prim[8];
-static GfxTexture* g_tex[3][3];  // [tint][kind]
-static int g_face_count = 12;
+static DonModel g_plain;              // cos/0 in the seat's own colours
+static DonModel* g_model = &g_plain;  // what it wears
 
 // Chara3D.lastFrameMs of a motion that has just started: long ago, so its first update steps one frame.
 #define JUST_STARTED -1e9
@@ -126,31 +107,25 @@ static int g_balloon_visible = 0;
 // SkinRotY during play).
 static float g_spot_x = DON_HOME_X, g_spot_y = DON_LANE_TOP + DON_HOME_Y;
 static float g_scale = 1.0f, g_rot_y = DON_SKIN_ROT_Y;
+// A costume is not posed for each size of a leap (don3d_scale): its picture is shown larger or smaller, about the feet.
+static float g_place_scale = 1.0f, g_shown_by = 1.0f;
 
-// What a pose is worked out in: the game's, and the second thread's.
-#define DON_MAX_LINE 4096
+// What a pose is worked out in: the game's, and the second thread's. Room for the model's vertices.
 typedef struct {
-  DonPose of;                       // vert and line are of this one
+  const DonModel* model;
+  DonPose of;            // vert and line are of this one
   float rot[9];
-  GfxModelVertex vert[DON_MAX_VERTS];  // on the 640x640 area, the sheet's raw UV
-  GfxModelVertex line[DON_MAX_VERTS];  // the same pushed out for the outline
-  float nz[DON_MAX_VERTS];             // view-space normal z, + toward the camera
+  GfxModelVertex* vert;  // on the 640x640 area, the sheet's raw UV
+  GfxModelVertex* line;  // the same pushed out for the outline; u is the sheet's alpha there
+  float* nz;             // view-space normal z, + toward the camera
 #if DON_NEON
-  int32_t at[DON_MAX_VERTS][2], line_at[DON_MAX_VERTS][2];  // x, y in 1/64: whole numbers compare faster
+  int32_t (*at)[2], (*line_at)[2];  // x, y in 1/64: whole numbers compare faster
 #endif
-  GfxModelVertex mv[DON_MAX_LINE];
-  uint16_t mi[DON_MAX_IDX];
+  GfxModelVertex* mv;  // `most_mv`, for a list to be handed over
+  uint16_t* mi;        // `most_mi`
+  int most_mv, most_mi;
 } DonWork;
 static DonWork s_work[2];
-#if DON_NEON
-// The vertices that hang on the same joints by the same weights, by four: position, normal and thickness, and
-// which ones they are.
-typedef struct { float px[4], py[4], pz[4], nx[4], ny[4], nz[4], thick[4]; uint16_t at[4]; } DonFour;
-typedef struct { const DonVertex* bound; int count, four; } DonSet;
-static DonFour* s_fours;
-static DonSet s_sets[256];
-static int s_set_n = 0;
-#endif
 static DonTri s_tris[DON_MAX_SUBTRIS];
 static DonV s_dyn[DON_MAX_DYN];
 static int s_dyn_n = 0, s_tri_n = 0;
@@ -161,6 +136,53 @@ static int s_shown_ready = 0;
 static DonPose s_shown_pose;
 static float s_shown_fx, s_shown_fy;
 static int s_started = 0;  // the poses
+static int s_few;          // there is room for few poses: 30 a second at most are shown (dress)
+static unsigned s_frame = POSES_KEEP, s_drawn;  // don3d_prepare's calls, and which one last gave the GPU a pose to draw
+
+// What it wears (don3d_wear), from the dress to the models: read on the pictures' thread.
+enum { DRESS_NONE, DRESS_WAITS, DRESS_READS, DRESS_READ };  // s_dress.state
+static struct {
+  DonDress dress;       // what is to be worn
+  unsigned asked, met;  // how many times that has changed, and up to which time it has been seen to
+  int state;            // of the thread's part: atomic, whose value says who `made` is of
+  DonDress reads;       // what is being read
+  unsigned of;          // for the time of asking
+  DonOutfit* made;
+  DonOutfit *next, *worn;  // to be put on as soon as the GPU has drawn the last of the old; NULL: the plain one
+  int changing, patience;  // for so many more frames the old picture may stay until the thread has the pose
+} s_dress;
+
+// What a look has beside the Don: the background it stands in, drawn once and kept, and the puchichara.
+static struct {
+  int place, ready;   // where its model is posed, and whether the picture is of
+  float scale, turn;  // these, and where in a pixel
+  float fx, fy;
+} s_back = {.place = -1};
+static struct { double at, ms; int clip, pass; double since; } s_puchi;  // Chara3D.PuchiAnimMs, PuchiAnimGraphic
+
+// The Dons that stand still (DonStill), one after another: read and posed on the pictures' thread.
+enum { STILL_NONE, STILL_WANTED, STILL_READS, STILL_READ, STILL_POSES, STILL_POSED, STILL_THERE, STILL_FAILED };
+// Whether a second thread makes the poses. A host has the time, and its pictures are to be the same each time.
+#ifndef DON_AHEAD
+#ifdef __vita__
+#define DON_AHEAD 1
+#else
+#define DON_AHEAD 0
+#endif
+#endif
+
+static struct {
+  struct { char who[64]; int (*dress)(const char* who, DonDress* out); int state, plain; unsigned turn; } of[DON3D_STILLS];
+  int plain_there;    // the plain one's picture, for all who wear it: what follows DON3D_BACK
+  int now;            // which one is being made, -1: none
+  int over;           // and nobody wants it any more
+  int job;            // atomic: 1 it waits for the pictures' thread, 2 that is at it
+  int step;           // STILL_READS to STILL_POSED: atomic, whose value says who the rest is of
+  DonOutfit* outfit;  // NULL: the plain one
+  DonWork work;
+  int place;
+} s_still = {.now = -1};
+static void still_end(int state);
 
 static uint32_t rd32(const unsigned char* p) {
   return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -333,6 +355,8 @@ void don3d_update(double now_ms) {
   if (g_loaded != 1) return;
   const double step = now_ms - g_now_ms;
   if (step > 12.0 && step < 22.0) g_step_ms = step;  // a refresh; not after a stall
+  if (now_ms > s_puchi.at) s_puchi.ms += (now_ms - s_puchi.at) * fmax(0.0, g_don.bpm) / 100.0;  // Chara3D.PuchiAnimBpm
+  s_puchi.at = now_ms;
   g_now_ms = now_ms;
   update(&g_don, now_ms);
 }
@@ -448,6 +472,7 @@ void don3d_reset(void) {
   g_spot_x = DON_HOME_X;
   g_spot_y = DON_LANE_TOP + DON_HOME_Y;
   set_pose(1.0f, DON_SKIN_ROT_Y);
+  g_place_scale = 1.0f;
 }
 
 void don3d_move(float x, float y) {
@@ -456,13 +481,15 @@ void don3d_move(float x, float y) {
 }
 
 void don3d_scale(float scale) {
-  if (scale != g_scale) set_pose(scale, g_rot_y);
+  if (g_model != &g_plain) g_shown_by = scale / g_scale;
+  else if (scale != g_scale) set_pose(scale, g_rot_y);
 }
 
 void don3d_place(float x, float y, float scale, int anim_id) {
   don3d_reset();
   don3d_move(x, y);
   set_pose(scale, DON_ROT_Y);
+  g_place_scale = scale;
   g_don.bpm = 100.0;
   g_don.beat_adv = 0;  // no chart: the motion runs on the clock
   g_don.beat = -1e18;
@@ -472,6 +499,7 @@ void don3d_place(float x, float y, float scale, int anim_id) {
 static void set_pose(float scale, float rot_y) {
   g_scale = scale;
   g_rot_y = rot_y;
+  g_shown_by = 1.0f;
   s_shown_ready = 0;
 }
 
@@ -522,67 +550,55 @@ static unsigned char* read_all(const char* path, size_t* out_len) {
   return d;
 }
 
+static void free_one(DonWork* w) {
+  free(w->vert);
+  free(w->line);
+  free(w->nz);
 #if DON_NEON
-static int same_binding(const DonVertex* a, const DonVertex* b) {
-  return !memcmp(a->j, b->j, sizeof a->j) && !memcmp(a->w, b->w, sizeof a->w);
+  free(w->at);
+  free(w->line_at);
+#endif
+  free(w->mv);
+  free(w->mi);
+  memset(w, 0, sizeof *w);
+  w->of.anim = -1;
 }
 
-static int make_sets(void) {
-  static uint8_t of[DON_MAX_VERTS];
-  int fours = 0;
-  s_set_n = 0;
-  for (int pi = 0; pi < g_nprim; ++pi)
-    for (int vi = 0; vi < g_prim[pi].vcount; ++vi) {
-      const DonVertex* v = &g_prim[pi].verts[vi];
-      int k = 0;
-      while (k < s_set_n && !same_binding(s_sets[k].bound, v)) ++k;
-      if (k == (int)(sizeof s_sets / sizeof *s_sets)) return 0;
-      if (k == s_set_n) s_sets[s_set_n++] = (DonSet){v, 0, 0};
-      ++s_sets[k].count;
-      of[g_prim[pi].base + vi] = (uint8_t)k;
+// Room to pose `m` in, with what stays the same from pose to pose.
+static int make_one(DonWork* w, const DonModel* m) {
+  free_one(w);
+  const size_t n = (size_t)m->verts + 1;
+  w->model = m;
+  w->most_mv = m->verts + m->verts / 4 + 2048;  // and those that the line's cuts make
+  if (w->most_mv > 65535) w->most_mv = 65535;
+  w->most_mi = 2 * m->corners + 512;
+  w->vert = (GfxModelVertex*)malloc(n * sizeof *w->vert);
+  w->line = (GfxModelVertex*)malloc(n * sizeof *w->line);
+  w->nz = (float*)malloc(n * sizeof *w->nz);
+#if DON_NEON
+  w->at = (int32_t(*)[2])malloc(n * sizeof *w->at);
+  w->line_at = (int32_t(*)[2])malloc(n * sizeof *w->line_at);
+  if (!w->at || !w->line_at) return 0;
+#endif
+  w->mv = (GfxModelVertex*)malloc((size_t)w->most_mv * sizeof *w->mv);
+  w->mi = (uint16_t*)malloc((size_t)w->most_mi * sizeof *w->mi);
+  if (!w->vert || !w->line || !w->nz || !w->mv || !w->mi) return 0;
+  for (int i = 0; i < m->nprim; ++i) {
+    const DonPrim* p = &m->prim[i];
+    for (int k = p->base; k < p->base + p->vcount; ++k) {
+      w->vert[k].u = m->uv[k][0];
+      w->vert[k].v = m->uv[k][1];
+      w->line[k].u = p->alpha ? (float)p->alpha[k - p->base] / 255.0f : 1.0f;
+      w->line[k].v = 0.0f;
     }
-  for (int k = 0; k < s_set_n; ++k) {
-    s_sets[k].four = fours;
-    fours += (s_sets[k].count + 3) / 4;
-    s_sets[k].count = 0;
   }
-  free(s_fours);
-  s_fours = (DonFour*)calloc((size_t)fours, sizeof *s_fours);
-  if (!s_fours) return 0;
-  for (int pi = 0; pi < g_nprim; ++pi)
-    for (int vi = 0; vi < g_prim[pi].vcount; ++vi) {
-      const DonVertex* v = &g_prim[pi].verts[vi];
-      const int at = g_prim[pi].base + vi;
-      DonSet* set = &s_sets[of[at]];
-      DonFour* f = &s_fours[set->four + set->count / 4];
-      const int k = set->count++ % 4;
-      f->at[k] = (uint16_t)at;
-      f->px[k] = v->px;
-      f->py[k] = v->py;
-      f->pz[k] = v->pz;
-      f->nx[k] = v->nx;
-      f->ny[k] = v->ny;
-      f->nz[k] = v->nz;
-      f->thick[k] = v->thick;
-      for (int by = 0; by < 2; ++by) {
-        s_work[by].vert[at].u = v->u;
-        s_work[by].vert[at].v = v->v;
-        s_work[by].line[at].u = s_work[by].line[at].v = 0.0f;
-      }
-    }
   return 1;
 }
-#endif
 
-// The sheets' pixels, from don3d_read to the textures.
-static struct { uint32_t* px; GfxTexture* tex; int w, h, opaque; } s_sheets[3][3];  // `tex`: there was room for it already
-static void drop_sheets(void) {
-  for (int i = 0; i < 9; ++i) {
-    free(s_sheets[i / 3][i % 3].px);
-    gfx_texture_free(s_sheets[i / 3][i % 3].tex);
-  }
-  memset(s_sheets, 0, sizeof s_sheets);
+static void free_work(void) {
+  for (int by = 0; by < 2; ++by) free_one(&s_work[by]);
 }
+static int make_work(const DonModel* m) { return make_one(&s_work[0], m) && make_one(&s_work[1], m); }
 
 static int read_files(void) {
   char path[512];
@@ -600,10 +616,10 @@ static int read_files(void) {
   const unsigned version = rd32(g_bin + 4);
   g_joints = (int)rd32(g_bin + 8);
   g_nmot = (int)rd32(g_bin + 12);
-  g_nprim = (int)rd32(g_bin + 16);
-  if (version != 1 || g_joints > DON_MAX_JOINTS || g_nmot > 32 || g_nprim > 8) {
+  const int prims = (int)rd32(g_bin + 16);
+  if (version < 1 || version > 2 || g_joints > DON_MAX_JOINTS || g_nmot > 32 || prims < 1 || prims > 8) {
     fprintf(stderr, "don3d: unsupported data (v%u, %d joints, %d motions, %d prims)\n", version,
-            g_joints, g_nmot, g_nprim);
+            g_joints, g_nmot, prims);
     return 0;
   }
   for (int i = 0; i < 128; ++i) g_slot[i] = -1;
@@ -619,56 +635,52 @@ static int read_files(void) {
     m->faces = (const uint8_t*)(g_bin + face_off);
     if (m->anim_id >= 0 && m->anim_id < 128) g_slot[m->anim_id] = i;
   }
-  const size_t deq_off = off + (size_t)g_nprim * 20;
+  const size_t deq_off = off + (size_t)prims * 20;
   for (int i = 0; i < g_nmot; ++i) g_mot[i].deq = (const float*)(g_bin + deq_off + (size_t)i * g_joints * 12 * 8);
-  int base = 0;
-  for (int i = 0; i < g_nprim; ++i) {
-    DonPrim* p = &g_prim[i];
-    p->kind = (int)rd32(g_bin + off);
+  g_bones = version > 1 ? (const DonBone*)(g_bin + len - (size_t)g_joints * sizeof *g_bones) : NULL;
+  DonModel* const m = &g_plain;
+  m->parts = 1;
+  m->nprim = prims;
+  m->nsheet = 3;
+  m->njoint = g_joints;
+  for (int k = 0; k < g_joints; ++k) m->joint[k].of = k;
+  for (int i = 0; i < prims; ++i) {
+    DonPrim* p = &m->prim[i];
+    p->sheet = (int)rd32(g_bin + off);  // 0 body, 1 facehip, 2 face
+    p->stage = p->sheet == 2 ? DON_FACE : DON_OPAQUE;
     p->vcount = (int)rd32(g_bin + off + 4);
-    p->icount = (int)rd32(g_bin + off + 8);
-    const size_t v_off = rd32(g_bin + off + 12);
-    const size_t i_off = rd32(g_bin + off + 16);
+    p->icount = p->solid = (int)rd32(g_bin + off + 8);
+    p->verts = (const DonVertex*)(g_bin + rd32(g_bin + off + 12));
+    p->idx = (const uint16_t*)(g_bin + rd32(g_bin + off + 16));
     off += 20;
-    p->verts = (const DonVertex*)(g_bin + v_off);
-    p->idx = (const uint16_t*)(g_bin + i_off);
-    p->base = base;
-    base += p->vcount;
-    if (p->icount > DON_MAX_IDX) {
-      fprintf(stderr, "don3d: too many corners (%d)\n", p->icount);
-      return 0;
-    }
   }
-  if (base > DON_MAX_VERTS || g_nprim <= 0) {
-    fprintf(stderr, "don3d: too many vertices (%d)\n", base);
-    return 0;
-  }
-  g_total_verts = base;
-#if DON_NEON
-  if (!make_sets()) return 0;
-#endif
+  if (!don_model_finish(m) || !make_work(m)) return 0;
   static const char* const tex_names[3] = {"body", "facehip", "face"};
   static const char* const tint_names[3] = {"", "_streak", "_full"};
   for (int t = 0; t < 3; ++t) {
     for (int i = 0; i < 3; ++i) {
+      DonSheet* const to = &m->sheet[i];
       snprintf(path, sizeof path, "don/%s%s.png", tex_names[i], tint_names[t]);
-      s_sheets[t][i].px = skin_read(path, &s_sheets[t][i].w, &s_sheets[t][i].h);
-      if (!s_sheets[t][i].px) {
+      uint32_t* const px = to->px[t] = skin_read(path, &to->w, &to->h);
+      if (!px) {
         fprintf(stderr, "don3d: missing texture %s\n", path);
         return 0;
       }
       uint32_t all = 0xFFFFFFFFu;
-      for (int k = 0; k < s_sheets[t][i].w * s_sheets[t][i].h; ++k) all &= s_sheets[t][i].px[k];
-      s_sheets[t][i].opaque = all >> 24 == 255;
-      s_sheets[t][i].tex = gfx_texture_ahead(s_sheets[t][i].px, s_sheets[t][i].w, s_sheets[t][i].h);
-      if (s_sheets[t][i].tex) {
-        free(s_sheets[t][i].px);
-        s_sheets[t][i].px = NULL;
+      for (int k = 0; k < to->w * to->h; ++k) all &= px[k];
+      to->opaque = all >> 24 == 255;
+      to->tex[t] = gfx_texture_ahead(px, to->w, to->h);
+      if (to->tex[t]) {
+        free(px);
+        to->px[t] = NULL;
       }
     }
   }
+  for (int i = 0; i < prims; ++i)
+    if (!m->sheet[m->prim[i].sheet].opaque) m->prim[i].solid = 0;
+  m->faces = m->sheet[2].h / DON_FACE_CELL > 0 ? m->sheet[2].h / DON_FACE_CELL : 1;
   printf("don3d: read %d joints, %d motions, %d prims, %d vertices (bin %u KB)\n", g_joints,
-         g_nmot, g_nprim, g_total_verts, (unsigned)(len / 1024));
+         g_nmot, m->nprim, m->verts, (unsigned)(len / 1024));
   return 1;
 }
 
@@ -676,24 +688,7 @@ void don3d_read(void) {
   if (!g_loaded) g_loaded = read_files() ? 2 : -1;
 }
 
-static int make_textures(void) {
-  g_loaded = -1;
-  for (int i = 0; i < 9; ++i) {
-    GfxTexture** const to = &g_tex[i / 3][i % 3];
-    *to = s_sheets[i / 3][i % 3].tex;
-    s_sheets[i / 3][i % 3].tex = NULL;
-    if (!*to) *to = gfx_texture_create(s_sheets[i / 3][i % 3].px, s_sheets[i / 3][i % 3].w, s_sheets[i / 3][i % 3].h);
-    if (!*to) break;
-    if (s_sheets[i / 3][i % 3].opaque) gfx_texture_opaque(*to);
-  }
-  drop_sheets();
-  if (!g_tex[2][2]) return 0;
-  const int fh = gfx_texture_height(g_tex[0][2]);
-  g_face_count = fh > 0 ? (fh / DON_FACE_CELL) : 12;
-  if (g_face_count < 1) g_face_count = 1;
-  g_loaded = 1;
-  return 1;
-}
+static void make_textures(void) { g_loaded = don_model_textures(&g_plain, 0) == 1 ? 1 : -1; }
 
 void don3d_set_root(const char* skin_root) {
   if (!skin_root) skin_root = "";
@@ -710,22 +705,87 @@ int don3d_ready(void) {
   return g_loaded > 0;
 }
 
+#if !defined __vita__ || defined OTPV_BENCH
+static DonDress s_guest;
+static int s_guest_wears;
+int don3d_guest_wears(const char* path) {
+  static const DonLook DEFAULT = DON_LOOK_DEFAULT;
+  FILE* f = fopen(path, "r");
+  if (!f) return 0;
+  memset(&s_guest, 0, sizeof s_guest);
+  s_guest.look = DEFAULT;
+  char line[400], kind[16], file[256];
+  int id;
+  unsigned c[3];
+  while (fgets(line, sizeof line, f)) {
+    if (sscanf(line, "colors %x %x %x", &c[0], &c[1], &c[2]) == 3)
+      for (int i = 0; i < 9; ++i) s_guest.look.color[i / 3][i % 3] = (unsigned char)(c[i / 3] >> 8 * (2 - i % 3));
+    if (sscanf(line, "%15s %d %255s", kind, &id, file) != 3) continue;
+    DonLook* const l = &s_guest.look;
+    if (!strcmp(kind, "head") || !strcmp(kind, "body")) l->costume = 0;
+    int* const to = !strcmp(kind, "cos") ? &l->cos : !strcmp(kind, "head") ? &l->head : !strcmp(kind, "body") ? &l->body
+                  : !strcmp(kind, "puchi") ? &l->puchi : !strcmp(kind, "paint") ? &l->paint : &l->background;
+    *to = id;
+    for (int i = 0; i < DON_FILES; ++i)
+      if (!strcmp(don_look_kind(l, i, &id), kind)) strcpy(s_guest.path[i], file);
+  }
+  fclose(f);
+  s_guest_wears = 1;
+  don3d_wear(NULL);
+  return 1;
+}
+#endif
+
+void don3d_wear(const DonDress* dress) {
+  static const DonDress PLAIN = {.look = DON_LOOK_DEFAULT};
+  if (!dress) dress = &PLAIN;
+#if !defined __vita__ || defined OTPV_BENCH
+  if (s_guest_wears && don_look_same(&dress->look, &PLAIN.look)) dress = &s_guest;
+#endif
+  if (!s_dress.asked) s_dress.dress = PLAIN;
+  if (!memcmp(&s_dress.dress, dress, sizeof *dress)) return;
+  s_dress.dress = *dress;
+  ++s_dress.asked;
+}
+
+int don3d_dressed(void) {
+  return !s_shown || g_loaded != 1 || !gfx_model_ready() || (s_dress.met == s_dress.asked && !s_dress.changing);
+}
+
+static void read_dress(void* arg) {
+  (void)arg;
+  int waits = DRESS_WAITS;
+  if (!__atomic_compare_exchange_n(&s_dress.state, &waits, DRESS_READS, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+  s_dress.made = don_outfit_read(&s_dress.reads, &g_plain, g_bones, g_joints);
+  __atomic_store_n(&s_dress.state, DRESS_READ, __ATOMIC_RELEASE);
+}
+
+static void let_go_of_dress(void) {
+  int waits = DRESS_WAITS;
+  if (!__atomic_compare_exchange_n(&s_dress.state, &waits, DRESS_NONE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    while (__atomic_load_n(&s_dress.state, __ATOMIC_ACQUIRE) == DRESS_READS) usleep(1000);
+  don_outfit_free(s_dress.made);
+  don_outfit_free(s_dress.next);
+  don_outfit_free(s_dress.worn);
+  memset(&s_dress, 0, sizeof s_dress);
+  s_back.place = -1;
+  s_back.ready = 0;
+  s_few = 0;
+  g_model = &g_plain;
+}
+
 void don3d_shutdown(void) {
   poses_stop();
   s_started = 0;
-  for (int t = 0; t < 3; ++t) {
-    for (int i = 0; i < 3; ++i) {
-      if (g_tex[t][i]) gfx_texture_free(g_tex[t][i]);
-      g_tex[t][i] = NULL;
-    }
-  }
-  drop_sheets();
+  don3d_stills_over();
+  int waits = 1;  // the pictures' thread may be gone, and what it had not come to with it
+  if (!__atomic_compare_exchange_n(&s_still.job, &waits, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    while (__atomic_load_n(&s_still.job, __ATOMIC_ACQUIRE)) usleep(1000);
+  if (s_still.now >= 0) still_end(STILL_NONE);
+  let_go_of_dress();
+  don_model_free(&g_plain);
+  free_work();
   s_shown_ready = 0;
-  s_work[0].of.anim = -1;
-#if DON_NEON
-  free(s_fours);
-  s_fours = NULL;
-#endif
   free(g_bin);
   g_bin = NULL;
   g_loaded = 0;
@@ -747,10 +807,10 @@ static float32x4_t row(const float* b, float32x4_t x, float32x4_t y, float32x4_t
   return vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(x, b[0]), y, b[1]), z, b[2]);
 }
 
-static void pose_set(DonWork* work, const DonSet* set, const float* B, float zk) {
+static void pose_set(DonWork* work, const DonFour* fours, const DonSet* set, const float* B, float zk) {
   const float32x4_t push = vdupq_n_f32(DON_OUTLINE * work->of.scale);
   for (int i = 0; i < set->count; i += 4) {
-    const DonFour* f = &s_fours[set->four + i / 4];
+    const DonFour* f = &fours[set->four + i / 4];
     const float32x4_t px = vld1q_f32(f->px), py = vld1q_f32(f->py), pz = vld1q_f32(f->pz);
     const float32x4_t nx = vld1q_f32(f->nx), ny = vld1q_f32(f->ny), nz = vld1q_f32(f->nz);
     const float32x4_t x = vaddq_f32(row(B, px, py, pz), vdupq_n_f32(B[3] + DON_ANCHOR_X));
@@ -798,54 +858,66 @@ static void pose_set(DonWork* work, const DonSet* set, const float* B, float zk)
 }
 #endif
 
-static void blend_joints(const DonVertex* v, float joints[][12], float B[12]) {
+static void blend_joints(const uint8_t j[4], const float w[4], int joints_n, float joints[][12], float B[12]) {
   memset(B, 0, 12 * sizeof *B);
   for (int i = 0; i < 4; ++i) {
-    const float w = v->w[i];
-    if (w == 0.0f || v->j[i] >= g_joints) continue;
-    for (int c = 0; c < 12; ++c) B[c] += w * joints[v->j[i]][c];
+    if (w[i] == 0.0f || j[i] >= joints_n) continue;
+    for (int c = 0; c < 12; ++c) B[c] += w[i] * joints[j[i]][c];
   }
+}
+
+// a * b, of 3x4 matrices.
+static void times(const float a[12], const float b[12], float out[12]) {
+  for (int r = 0; r < 3; ++r)
+    for (int c = 0; c < 4; ++c) out[4 * r + c] = a[4 * r] * b[c] + a[4 * r + 1] * b[4 + c] + a[4 * r + 2] * b[8 + c] + (c == 3 ? a[4 * r + 3] : 0.0f);
 }
 
 static void compute_pose(DonWork* work, const DonPose* pose) {
   const DonMotion* m = &g_mot[slot_of(pose->anim)];
   if (work->of.turn != pose->turn || !work->rot[4]) turn_to(work->rot, pose->turn);
   work->of = *pose;
-  const int nj = g_joints;
+  const DonModel* const model = work->model;
   const float size = DON_SIZE * pose->scale;
   // ModelMatrix, T(anchor) * S(size) * RotationXyz, after each joint's.
   // z is GfxModelVertex's, 0..1 over 2 * DON_SIZE with the Don in the middle.
   const float zk = 1.0f / (2.0f * DON_SIZE);
-  const uint16_t* q = m->mats + (size_t)pose->frame * (size_t)nj * 12;
-  float joints[DON_MAX_JOINTS][12];
-  for (int k = 0; k < nj; ++k) {
-    float M[12];
-    for (int c = 0; c < 12; ++c) {
+  const uint16_t* q = m->mats + (size_t)pose->frame * (size_t)g_joints * 12;
+  float joints[DON_MOST_JOINTS][12];
+  for (int i = 0; i < model->njoint; ++i) {
+    const DonJoint* joint = &model->joint[i];
+    const int k = joint->of;
+    float M[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    for (int c = 0; k >= 0 && c < 12; ++c) {
       const float* mnst = &m->deq[(k * 12 + c) * 2];
       M[c] = mnst[0] + (float)q[k * 12 + c] * mnst[1];
     }
+    if (joint->moved) {
+      float own[12];
+      times(M, joint->fix, own);
+      memcpy(M, own, sizeof M);
+    }
     for (int r = 0; r < 3; ++r)
       for (int c = 0; c < 4; ++c)
-        joints[k][4 * r + c] = size * (work->rot[3 * r] * M[c] + work->rot[3 * r + 1] * M[4 + c] + work->rot[3 * r + 2] * M[8 + c]);
+        joints[i][4 * r + c] = size * (work->rot[3 * r] * M[c] + work->rot[3 * r + 1] * M[4 + c] + work->rot[3 * r + 2] * M[8 + c]);
   }
 #if DON_NEON
-  for (int k = 0; k < s_set_n; ++k) {
+  for (int k = 0; k < model->nset; ++k) {
     float B[12];
-    blend_joints(s_sets[k].bound, joints, B);
-    pose_set(work, &s_sets[k], B, zk);
+    blend_joints(model->sets[k].j, model->sets[k].w, model->njoint, joints, B);
+    pose_set(work, model->fours, &model->sets[k], B, zk);
   }
 #else
-  for (int pi = 0; pi < g_nprim; ++pi) {
-    const DonPrim* p = &g_prim[pi];
+  for (int pi = 0; pi < model->nprim; ++pi) {
+    const DonPrim* p = &model->prim[pi];
     // Runs of vertices hang on the same joints by the same weights (53 sets for 1849 of them), so
     // the joints' matrices are blended rather than what each makes of the vertex.
     const DonVertex* bound = NULL;
     float B[12];
-    for (int vi = 0; vi < p->vcount; ++vi) {
+    for (int vi = 0; vi < p->vcount - p->mids; ++vi) {
       const DonVertex* v = &p->verts[vi];
       if (!bound || memcmp(v->j, bound->j, sizeof v->j) != 0 || memcmp(v->w, bound->w, sizeof v->w) != 0) {
         bound = v;
-        blend_joints(v, joints, B);
+        blend_joints(v->j, v->w, model->njoint, joints, B);
       }
       const float pos[3] = {B[0] * v->px + B[1] * v->py + B[2] * v->pz + B[3] + DON_ANCHOR_X,
                             B[4] * v->px + B[5] * v->py + B[6] * v->pz + B[7] + DON_ANCHOR_Y,
@@ -858,9 +930,6 @@ static void compute_pose(DonWork* work, const DonPose* pose) {
       o->x = l->x = pos[0];
       o->y = l->y = pos[1];
       o->z = l->z = pos[2] * zk + 0.5f;
-      o->u = v->u;
-      o->v = v->v;
-      l->u = l->v = 0.0f;
       // DonModel.shader OutlineVertex: the view-space normal, and the push along its xy (the
       // view's y is up and so is clip space's, so on this y-down area it is the normal's own).
       const float n2 = n[0] * n[0] + n[1] * n[1], n3 = n2 + n[2] * n[2];
@@ -875,6 +944,25 @@ static void compute_pose(DonWork* work, const DonPose* pose) {
     }
   }
 #endif
+  for (int pi = 0; pi < model->nprim; ++pi) {
+    const DonPrim* p = &model->prim[pi];
+    for (int k = 0; k < p->mids; ++k) {
+      const int a = p->base + p->mid[k][0], b = p->base + p->mid[k][1], to = p->base + p->vcount - p->mids + k;
+      GfxModelVertex* list[2] = {work->vert, work->line};
+      for (int l = 0; l < 2; ++l) {
+        list[l][to].x = (list[l][a].x + list[l][b].x) * 0.5f;
+        list[l][to].y = (list[l][a].y + list[l][b].y) * 0.5f;
+        list[l][to].z = (list[l][a].z + list[l][b].z) * 0.5f;
+      }
+      work->nz[to] = (work->nz[a] + work->nz[b]) * 0.5f;
+#if DON_NEON
+      for (int c = 0; c < 2; ++c) {
+        work->at[to][c] = (work->at[a][c] + work->at[b][c]) >> 1;
+        work->line_at[to][c] = (work->line_at[a][c] + work->line_at[b][c]) >> 1;
+      }
+#endif
+    }
+  }
 }
 
 static int tri_cmp(const void* pa, const void* pb) {
@@ -962,48 +1050,71 @@ static float turns(const DonWork* work, int line, int ia, int ib, int ic) {
 }
 #endif
 
-// Chara3D.Draw: the model's front faces (glTF winding), the face plate after the opaque parts, all
-// under the depth test.
-static void draw_model_faces(DonWork* work, int place) {
-  for (int stage = 0; stage < 2; ++stage) {
-    for (int pi = 0; pi < g_nprim; ++pi) {
-      const DonPrim* p = &g_prim[pi];
-      if ((p->kind == 2) != (stage == 1)) continue;
-      const GfxModelVertex* verts = &work->vert[p->base];
-      // Chara3D.ApplyFace: the face plate shows one cell of the sheet; the others repeat theirs.
-      if (p->kind == 2) {
-        const float mv = 1.0f / (float)g_face_count;
-        for (int i = 0; i < p->vcount; ++i) {
-          work->mv[i] = verts[i];
-          work->mv[i].v = (verts[i].v + (float)work->of.face) * mv;
-        }
-        verts = work->mv;
-      }
-      int n = 0;
-      for (int t = 0; t + 2 < p->icount; t += 3) {
-        const uint16_t* i = &p->idx[t];
-        if (turns(work, 0, p->base + i[0], p->base + i[1], p->base + i[2]) >= 0) continue;
-        work->mi[n++] = i[0];
-        work->mi[n++] = i[1];
-        work->mi[n++] = i[2];
-      }
-      gfx_model_textured(place, g_tex[work->of.tint][p->kind], verts, p->vcount, work->mi, n);
-    }
+// Those of the triangles idx[from..to) that show their front, or either side of a two-sided one, into work->mi.
+static int facing(DonWork* work, const DonPrim* p, int from, int to) {
+  int n = 0;
+  for (int t = from; t + 2 < to; t += 3) {
+    const uint16_t* i = &p->idx[t];
+    if (turns(work, 0, p->base + i[0], p->base + i[1], p->base + i[2]) >= 0 && !p->two_sided) continue;
+    work->mi[n++] = i[0];
+    work->mi[n++] = i[1];
+    work->mi[n++] = i[2];
   }
+  return n;
+}
+
+// The `n` corners of work->mi, of triangles whose first vertex is `base`, by how far away they are: the farthest first.
+static void far_first(DonWork* work, int base, int n) {
+  enum { STEPS = 512 };
+  uint16_t at[STEPS + 1] = {0};
+  uint16_t* const in = work->mi + n;  // there is room for all corners twice
+  const float scale = STEPS / 3.0f;
+  const GfxModelVertex* v = &work->vert[base];
+  memcpy(in, work->mi, (size_t)n * sizeof *in);
+#define STEP_OF(t) ({ \
+    const int step = (int)((3.0f - v[in[t]].z - v[in[(t) + 1]].z - v[in[(t) + 2]].z) * scale); \
+    step < 0 ? 0 : step >= STEPS ? STEPS - 1 : step; })
+  for (int t = 0; t < n; t += 3) ++at[STEP_OF(t) + 1];
+  for (int k = 0; k < STEPS; ++k) at[k + 1] = (uint16_t)(at[k + 1] + at[k]);
+  for (int t = 0; t < n; t += 3) memcpy(&work->mi[3 * at[STEP_OF(t)]++], &in[t], 3 * sizeof *in);
+#undef STEP_OF
+}
+
+// One primitive's triangles without clear texels, or (`clear`) those with some.
+static void draw_faces(DonWork* work, int place, const DonPrim* p, int clear) {
+  const DonModel* const m = work->model;
+  if (clear ? p->solid == p->icount : !p->solid) return;
+  const GfxModelVertex* verts = &work->vert[p->base];
+  int n = clear ? facing(work, p, p->solid, p->icount) : facing(work, p, 0, p->solid);
+  // Chara3D.ApplyFace: the face plate shows one cell of the sheet; the others repeat theirs.
+  if (p->stage == DON_FACE) {
+    const float mv = 1.0f / (float)m->faces;
+    for (int i = 0; i < p->vcount; ++i) {
+      work->mv[i] = verts[i];
+      work->mv[i].v = (verts[i].v + (float)work->of.face) * mv;
+    }
+    verts = work->mv;
+  } else if (clear) {
+    far_first(work, p->base, n);
+  }
+  gfx_model_textured(place, m->sheet[p->sheet].tex[work->of.tint], verts, p->vcount, work->mi, n, !clear && p->stage != DON_FACE);
 }
 
 // The black line (pass 1): the back faces pushed out, less the part whose interpolated normal is
 // turned toward the camera. The shader discards that per pixel; the normal is linear over a
 // triangle under this orthographic camera, so cutting the triangle at the same value is the same.
-static void draw_model_outline(DonWork* work, int place) {
-  const int max_v = DON_MAX_LINE, max_i = DON_MAX_IDX;
+// It is as opaque as the sheet: that is told per vertex, for the triangles that need it.
+static void draw_model_outline(DonWork* work, int place, int clear) {
+  const DonModel* const m = work->model;
+  const int max_v = work->most_mv, max_i = work->most_mi;
   // The model's own vertices, and after them those the cuts make.
-  int nv = g_total_verts, ni = 0;
-  memcpy(work->mv, work->line, (size_t)nv * sizeof *work->mv);
-  for (int pi = 0; pi < g_nprim; ++pi) {
-    const DonPrim* p = &g_prim[pi];
-    if (p->kind == 2) continue;
-    for (int t = 0; t + 2 < p->icount; t += 3) {
+  int nv = m->verts, ni = 0, any = 0;
+  for (int pi = 0; pi < m->nprim; ++pi) {
+    const DonPrim* p = &m->prim[pi];
+    const int from = clear ? p->solid : 0, to = clear ? p->icount : p->solid;
+    if (p->stage == DON_FACE || from == to) continue;
+    if (!any++) memcpy(work->mv, work->line, (size_t)nv * sizeof *work->mv);
+    for (int t = from; t + 2 < to; t += 3) {
       const int at[3] = {p->base + p->idx[t], p->base + p->idx[t + 1], p->base + p->idx[t + 2]};
       if (turns(work, 1, at[0], at[1], at[2]) <= 0) continue;
       const float f[3] = {work->nz[at[0]] - DON_OUTLINE_FACING, work->nz[at[1]] - DON_OUTLINE_FACING,
@@ -1020,13 +1131,14 @@ static void draw_model_outline(DonWork* work, int place) {
         if (f[k] <= 0.0f) out[n++] = at[k];
         if ((f[k] <= 0.0f) != (f[j] <= 0.0f)) {
           const float w = f[k] / (f[k] - f[j]);
-          const GfxModelVertex* from = &work->line[at[k]];
-          const GfxModelVertex* to = &work->line[at[j]];
+          const GfxModelVertex* from_v = &work->line[at[k]];
+          const GfxModelVertex* to_v = &work->line[at[j]];
           GfxModelVertex* cut = &work->mv[nv];
-          *cut = *from;
-          cut->x += (to->x - from->x) * w;
-          cut->y += (to->y - from->y) * w;
-          cut->z += (to->z - from->z) * w;
+          *cut = *from_v;
+          cut->x += (to_v->x - from_v->x) * w;
+          cut->y += (to_v->y - from_v->y) * w;
+          cut->z += (to_v->z - from_v->z) * w;
+          cut->u += (to_v->u - from_v->u) * w;
           out[n++] = nv++;
         }
       }
@@ -1037,7 +1149,7 @@ static void draw_model_outline(DonWork* work, int place) {
       }
     }
   }
-  gfx_model_solid(place, work->mv, nv, work->mi, ni, outline_color(work->of.tint));
+  if (ni) gfx_model_solid(place, work->mv, nv, work->mi, ni, outline_color(work->of.tint), clear);
 }
 
 static void area_origin(float* x, float* y) {
@@ -1047,7 +1159,10 @@ static void area_origin(float* x, float* y) {
 
 static DonPose pose_of(const DonState* s) {
   const int last = g_mot[slot_of(s->cur)].frames - 1;
-  return (DonPose){s->cur, s->frame < last ? s->frame : last, s->face, s->tint, g_scale, g_rot_y};
+  const int frame = s->frame < last ? s->frame : last;
+  int every = 1;  // so many frames of the motion go by in two refreshes
+  if (s_few && last > 0) every = (int)ceil(2000.0 / 60.0 * last / ms_per_beat_for(s->bpm, s->cur, last + 1) - 0.05);
+  return (DonPose){s->cur, every > 1 ? frame - frame % every : frame, s->face, s->tint, g_scale, g_rot_y};
 }
 static DonPose pose_now(void) { return pose_of(&g_don); }
 
@@ -1055,13 +1170,29 @@ static int same_pose(const DonPose* a, const DonPose* b) {
   return a->anim == b->anim && a->frame == b->frame && a->face == b->face && a->tint == b->tint && a->scale == b->scale && a->turn == b->turn;
 }
 
-static void make_pose(int by, int place, const DonPose* pose) {
-  DonWork* work = &s_work[by];
+static void pose_into(DonWork* work, int place, const DonPose* pose) {
   compute_pose(work, pose);
   gfx_model_pose(place);
-  draw_model_faces(work, place);
-  draw_model_outline(work, place);
+  // Chara3D.Draw: each part's front faces (glTF winding), the face plate after the opaque ones and the blended last,
+  // and then the line, all under the depth test. DonModel.shader leaves out the texels that are clear (_AlphaClip), so
+  // that they hide nothing. Without that, what is clear must come after what is behind it: the clear triangles were left
+  // out and the others cut smaller when the model was read (don_outfit.cpp); those with clear texels come after those of
+  // their stage that have none, the farthest first, and the blended ones after the line.
+  const DonModel* const m = work->model;
+  for (int part = 0; part < m->parts; ++part)
+    for (int stage = 0; stage < DON_STAGES; ++stage)
+      for (int clear = 0; clear < (stage == DON_BLEND ? 1 : 2); ++clear)
+        for (int i = 0; i < m->nprim; ++i)
+          if (m->prim[i].part == part && m->prim[i].stage == stage) draw_faces(work, place, &m->prim[i], clear);
+  draw_model_outline(work, place, 0);
+  int soft = 0;
+  for (int i = 0; i < m->nprim; ++i) {
+    if (m->prim[i].stage == DON_BLEND) draw_faces(work, place, &m->prim[i], 1);
+    soft |= m->prim[i].stage != DON_FACE && m->prim[i].solid < m->prim[i].icount;
+  }
+  if (soft) draw_model_outline(work, place, 1);
 }
+static void make_pose(int by, int place, const DonPose* pose) { pose_into(&s_work[by], place, pose); }
 
 static int add_pose(DonPose* out, int n, const DonState* s) {
   const DonPose pose = pose_of(s);
@@ -1100,12 +1231,15 @@ static int coming(DonPose* out) {
     n = add_pose(out, n, &s);
     for (int k = 0; i == SOON && k < mays; ++k) {
       if (slot_of(may[k]) < 0 || (may[k] == DON_ANIM_MISS6 && s.miss_streak != 5)) continue;
+      // It begins where the beat stands, each time with another pose. Where there is room for few it comes when it is
+      // asked for (poses_ask).
+      if (s_few && may[k] == DON_ANIM_BALLOON_LOOP) continue;
       DonState then = g_don;
       double never = -1.0;
       set_anim(&then, may[k]);
       if (may[k] == DON_ANIM_FULL_GAGE) then.tint = DON_TINT_FULL;
       if (may[k] == DON_ANIM_MISS6) then.tint = DON_TINT_STREAK;
-      for (int j = 1; j <= 2; ++j) {
+      for (int j = 1; j <= (s_few ? 1 : 2); ++j) {
         run_on(&then, j * g_step_ms, &never);
         n = add_pose(out, n, &then);
       }
@@ -1126,12 +1260,13 @@ static void draw_painter(float dx, float alpha) {
   // Outline: every non-face triangle pushed along its projected normal, solid black. Drawn
   // first; the textured passes cover the interior (the face plane has no outline).
   gfx_set_blend(GFX_BLEND_ALPHA);
-  for (int pi = 0; pi < g_nprim; ++pi) {
-    const DonPrim* p = &g_prim[pi];
-    if (p->kind == 2) continue;
+  const DonModel* const m = g_model;
+  for (int pi = 0; pi < m->nprim; ++pi) {
+    const DonPrim* p = &m->prim[pi];
+    if (p->stage == DON_FACE) continue;
     const int ntri = p->icount / 3;
     int n = 0;
-    for (int t = 0; t < ntri; ++t) {
+    for (int t = 0; t < ntri && n + 3 <= DON_MAX_DRAW_VERTS; ++t) {
       for (int k = 0; k < 3; ++k) {
         const int vi = p->base + p->idx[t * 3 + k];
         s_draw_xy[2 * n] = (x0 + s_work[0].line[vi].x) * 0.5f;
@@ -1148,13 +1283,13 @@ static void draw_painter(float dx, float alpha) {
   // runs are batched into one gfx call.
   s_dyn_n = 0;
   s_tri_n = 0;
-  for (int pi = 0; pi < g_nprim; ++pi) {
-    const DonPrim* p = &g_prim[pi];
+  for (int pi = 0; pi < m->nprim; ++pi) {
+    const DonPrim* p = &m->prim[pi];
     const int ntri = p->icount / 3;
     // No per-pixel depth buffer: the face plate sits on the drum's opening at almost the same
     // depth as the rim's inner wall, so bias it a little toward the camera (the face plane a
     // little more), where the source's depth test puts it.
-    const float bias = p->kind == 1 ? -0.045f * DON_SIZE : p->kind == 2 ? -0.065f * DON_SIZE : 0.0f;
+    const float bias = p->stage == DON_FACE ? -0.065f * DON_SIZE : m == &g_plain && pi == 1 ? -0.045f * DON_SIZE : 0.0f;
     for (int t = 0; t < ntri; ++t) {
 
       const int a = don_add_vert(p->base + p->idx[t * 3]);
@@ -1165,12 +1300,12 @@ static void draw_painter(float dx, float alpha) {
     }
   }
   qsort(s_tris, (size_t)s_tri_n, sizeof(DonTri), tri_cmp);
-  const float fcount = (float)g_face_count > 0.0f ? (float)g_face_count : 12.0f;
+  const float fcount = (float)m->faces;
   int i = 0;
   while (i < s_tri_n) {
     const int pi = s_tris[i].prim;
-    const DonPrim* p = &g_prim[pi];
-    const GfxTexture* tex = g_tex[g_don.tint][p->kind];
+    const DonPrim* p = &m->prim[pi];
+    const GfxTexture* tex = m->sheet[p->sheet].tex[g_don.tint];
     if (!tex) { ++i; continue; }
     const float tw = (float)gfx_texture_width(tex), th = (float)gfx_texture_height(tex);
     gfx_set_blend(GFX_BLEND_ALPHA);
@@ -1182,7 +1317,7 @@ static void draw_painter(float dx, float alpha) {
         const DonV* v = &s_dyn[vs[k]];
         s_draw_xy[2 * n] = (x0 + v->x) * 0.5f;
         s_draw_xy[2 * n + 1] = (y0 + v->y) * 0.5f + 2.0f;
-        if (p->kind == 2) {
+        if (p->stage == DON_FACE) {
           // The face plane keeps its 0..1 UVs, offset to the motion's face cell.
           s_draw_uv[2 * n] = v->u * tw;
           s_draw_uv[2 * n + 1] = (v->v + (float)g_don.face) / fcount * th;
@@ -1200,32 +1335,275 @@ static void draw_painter(float dx, float alpha) {
   }
 }
 
+// What a pose of the model takes of the GPU's memory at most: of a closed body about half the triangles show their
+// front, and the line is of the others.
+static unsigned pose_bytes(const DonModel* m) {
+  unsigned bytes = 1024;
+  for (int i = 0; i < m->nprim; ++i) {
+    const DonPrim* p = &m->prim[i];
+    const unsigned faces = gfx_model_bytes(p->vcount, p->icount);
+    bytes += p->two_sided ? faces : faces * 5 / 8;
+    if (p->stage != DON_FACE) bytes += faces * 5 / 8;
+  }
+  return bytes;
+}
+
+static int room_for(const DonModel* m) { return gfx_model_room(m == &g_plain ? 0 : pose_bytes(m)); }
+
+// The background of what it wears (DonView.BakeBackground): posed and drawn when it is new or another size, else kept.
+// 1: this frame's drawing went to it.
+static int draw_back(float fx, float fy, int steady) {
+  const DonModel* const m = s_dress.worn && s_dress.worn->back.nprim ? &s_dress.worn->back : NULL;
+  if (!m) {
+    if (s_back.place >= 0) {
+      gfx_model_apart(GFX_MODEL_BACK, 0);
+      gfx_model_forget(DON3D_BACK);
+    }
+    s_back.place = -1;
+    s_back.ready = 0;
+    return 0;
+  }
+  const int same = s_back.place >= 0 && s_back.scale == g_scale && s_back.turn == g_rot_y;
+  if ((same && s_back.ready && s_back.fx == fx && s_back.fy == fy) || (s_back.ready && !steady)) return 0;
+  if (!same) {
+    DonWork work = {0};
+    s_back.ready = 0;
+    s_back.place = gfx_model_apart(GFX_MODEL_BACK, pose_bytes(m));
+    if (s_back.place < 0 || !make_one(&work, m)) return 0;
+    const DonPose pose = {.anim = DON_ANIM_NORMAL, .scale = g_scale, .turn = g_rot_y};
+    pose_into(&work, s_back.place, &pose);
+    free_one(&work);
+  }
+  s_back.ready = gfx_model_draw(s_back.place, -1, DON3D_BACK, DON_RIM * g_scale, fx, fy);
+  s_back.scale = g_scale;
+  s_back.turn = g_rot_y;
+  s_back.fx = fx;
+  s_back.fy = fy;
+  return s_back.ready;
+}
+
+static void still_job(void* arg) {
+  (void)arg;
+  int waits = 1;
+  if (!__atomic_compare_exchange_n(&s_still.job, &waits, 2, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+  const int step = __atomic_load_n(&s_still.step, __ATOMIC_ACQUIRE);
+  if (step == STILL_READS) {
+    static const DonLook PLAIN = DON_LOOK_DEFAULT;
+    DonDress dress;
+    const char* const who = s_still.of[s_still.now].who;
+    if (s_still.of[s_still.now].dress(who, &dress) && !don_look_same(&dress.look, &PLAIN))
+      s_still.outfit = don_outfit_read(&dress, &g_plain, g_bones, g_joints);
+  }
+  if (step == STILL_POSES) {
+    const uint8_t face = g_mot[slot_of(DON_ANIM_NORMAL)].faces[0];
+    const DonPose pose = {DON_ANIM_NORMAL, 0, face == 255 ? 0 : face, DON_TINT_NONE, 1.0f, DON_ROT_Y};
+    pose_into(&s_still.work, s_still.place, &pose);
+  }
+  __atomic_store_n(&s_still.step, step + 1, __ATOMIC_RELEASE);
+  int at_it = 2;  // unless the game's thread, having seen the step, asks for the next one already
+  __atomic_compare_exchange_n(&s_still.job, &at_it, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+}
+
+static void still_run(int here) {
+  __atomic_store_n(&s_still.job, 1, __ATOMIC_RELEASE);
+  if (here) still_job(NULL);
+  else pictures_run(still_job, NULL);
+}
+
+static void still_end(int state) {
+  s_still.of[s_still.now].state = state;
+  s_still.of[s_still.now].plain = !s_still.outfit;
+  s_still.now = -1;
+  s_still.over = 0;
+  free_one(&s_still.work);
+  gfx_model_apart(GFX_MODEL_STILL, 0);
+  don_outfit_free(s_still.outfit);
+  s_still.outfit = NULL;
+}
+
+// LoginPanel.MakeStill, a step a frame. 1: this frame's drawing went to it.
+static int draw_still(void) {
+  if (s_still.now < 0) {
+    for (int i = 0; i < DON3D_STILLS; ++i)
+      if (s_still.of[i].state == STILL_WANTED && (s_still.now < 0 || s_still.of[i].turn < s_still.of[s_still.now].turn)) s_still.now = i;
+    if (s_still.now < 0) return 0;
+    if (!s_still.of[s_still.now].who[0]) {
+      s_still.step = STILL_READ;  // it is what the panel opens with
+    } else {
+      s_still.step = STILL_READS;
+      still_run(0);
+    }
+  }
+  const int which = s_still.now, step = __atomic_load_n(&s_still.step, __ATOMIC_ACQUIRE);
+  if (step == STILL_READS || step == STILL_POSES) return 0;
+  if (s_still.over) {
+    still_end(STILL_NONE);
+    return 0;
+  }
+  const int plain = !s_still.outfit;
+  if (step == STILL_READ) {
+    if (plain && s_still.plain_there) {
+      still_end(STILL_THERE);
+      return 0;
+    }
+    const int is = plain ? 1 : don_outfit_ready(s_still.outfit);
+    if (!is) return 0;
+    const DonModel* const m = plain ? &g_plain : &s_still.outfit->model;
+    if (is < 0 || !m->nprim || (s_still.place = gfx_model_apart(GFX_MODEL_STILL, pose_bytes(m))) < 0 || !make_one(&s_still.work, m)) {
+      still_end(STILL_FAILED);
+      return 0;
+    }
+    __atomic_store_n(&s_still.step, STILL_POSES, __ATOMIC_RELEASE);
+    still_run(!s_still.of[which].who[0]);
+  }
+  if (__atomic_load_n(&s_still.step, __ATOMIC_ACQUIRE) == STILL_POSED) {
+    float x, y;
+    area_origin(&x, &y);
+    if (!gfx_model_draw(s_still.place, -1, DON3D_BACK + 1 + (plain ? 0 : 1 + which), DON_RIM, x - floorf(x), y - floorf(y))) {
+      still_end(STILL_FAILED);
+      return 0;
+    }
+    s_still.of[which].state = STILL_THERE;
+    s_still.of[which].plain = plain;
+    s_still.plain_there |= plain;
+    s_still.step = STILL_THERE;
+    return 1;
+  }
+  if (step == STILL_THERE) still_end(STILL_THERE);  // the memory of its model stays until the GPU is through with it
+  return 0;
+}
+
+void don3d_still_of(int which, const char* who, int (*dress_of)(const char* who, DonDress* out)) {
+  if (which < 0 || which >= DON3D_STILLS || which == s_still.now) return;
+  static unsigned turn;
+  s_still.of[which].turn = ++turn;
+  if (s_still.of[which].state != STILL_NONE && !strcmp(s_still.of[which].who, who)) return;
+  if (s_still.of[which].state == STILL_THERE && !s_still.of[which].plain) gfx_model_forget(DON3D_BACK + 2 + which);
+  snprintf(s_still.of[which].who, sizeof s_still.of[which].who, "%s", who);
+  s_still.of[which].dress = dress_of;
+  s_still.of[which].state = STILL_WANTED;
+}
+
+void don3d_stills_over(void) {
+  s_still.over = s_still.now >= 0;
+  for (int i = 0; i < DON3D_STILLS; ++i) {
+    if (i == s_still.now && __atomic_load_n(&s_still.step, __ATOMIC_ACQUIRE) != STILL_THERE) continue;
+    if (s_still.of[i].state == STILL_THERE && !s_still.of[i].plain) gfx_model_forget(DON3D_BACK + 2 + i);
+    s_still.of[i].state = STILL_NONE;
+  }
+  if (s_still.plain_there) gfx_model_forget(DON3D_BACK + 1);
+  s_still.plain_there = 0;
+}
+
+// Puts on what don3d_wear asked for, step by step over the frames. 0: the old one is to stay as it was last drawn.
+static int dress(void) {
+  if (__atomic_load_n(&s_dress.state, __ATOMIC_ACQUIRE) == DRESS_READ) {
+    DonOutfit* const made = s_dress.made;
+    s_dress.made = NULL;
+    __atomic_store_n(&s_dress.state, DRESS_NONE, __ATOMIC_RELEASE);
+    if (s_dress.of != s_dress.asked) {  // it was to be another one meanwhile
+      don_outfit_free(made);
+    } else {
+      don_outfit_free(s_dress.next);
+      s_dress.next = made;
+      s_dress.met = s_dress.of;
+      s_dress.changing = made || s_dress.worn;
+      if (!made) log_line("the Don's look could not be read");
+    }
+  }
+  if (s_dress.met != s_dress.asked && __atomic_load_n(&s_dress.state, __ATOMIC_ACQUIRE) == DRESS_NONE) {
+    static const DonLook DEFAULT = DON_LOOK_DEFAULT;
+    if (don_look_same(&s_dress.dress.look, &DEFAULT) || !g_bones) {
+      don_outfit_free(s_dress.next);
+      s_dress.next = NULL;
+      s_dress.met = s_dress.asked;
+      s_dress.changing = s_dress.worn != NULL;
+    } else {
+      s_dress.reads = s_dress.dress;
+      s_dress.of = s_dress.asked;
+      __atomic_store_n(&s_dress.state, DRESS_WAITS, __ATOMIC_RELEASE);
+      pictures_run(read_dress, NULL);
+    }
+  }
+  if (!s_dress.changing) return 1;
+  if (s_dress.next) {
+    const int is = don_outfit_ready(s_dress.next);
+    if (!is) return 1;
+    if (is < 0) {
+      log_line("no room for the Don's look");
+      don_outfit_free(s_dress.next);
+      s_dress.next = NULL;
+    }
+  }
+  if (s_started && !poses_quiet()) return 0;
+  if (s_frame - s_drawn < POSES_KEEP) return 0;  // the GPU may read the old one yet
+  DonModel* model = s_dress.next ? &s_dress.next->model : &g_plain;
+  if (!make_work(model)) {
+    don_outfit_free(s_dress.next);
+    s_dress.next = NULL;
+    model = &g_plain;
+    if (!make_work(model)) {
+      g_loaded = -1;
+      return 0;
+    }
+  }
+  g_model = model;
+  const float scale = g_scale * g_shown_by;
+  g_scale = model == &g_plain ? scale : g_place_scale;
+  g_shown_by = scale / g_scale;
+  don_outfit_free(s_dress.worn);
+  s_dress.worn = s_dress.next;
+  s_dress.next = NULL;
+  s_dress.changing = 0;
+  s_shown_pose.anim = -1;
+  s_back.ready = 0;
+  s_back.place = -1;
+  s_puchi.clip = -1;
+  const int places = room_for(model);
+  // The heaviest costume takes over four times what the plain Don does, more than a refresh for a pose. Where there is
+  // no room for all that coming() foresees a pose stands for two refreshes.
+  s_few = places < POSES_WANTED && gfx_model_poses() > 2 * POSES_KEEP;
+  if (s_started) poses_again(places);
+  s_dress.patience = 30;
+  log_line("the Don wears another look: %d vertices, %d triangles, %d sheets of %u KB, room for %d poses", model->verts, model->corners / 3,
+           model->nsheet, don_model_texture_bytes(model) / 1024, places);
+  return 1;
+}
+
 void don3d_prepare(void) {
-  if (!s_shown || !don3d_ready() || !gfx_model_ready() || slot_of(g_don.cur) < 0) return;
+  ++s_frame;
+  if (!s_shown || !don3d_ready() || !gfx_model_ready() || !dress() || slot_of(g_don.cur) < 0) return;
   if (!s_started) {
-#ifdef __vita__
-    poses_start(gfx_model_poses(), make_pose, 1);
-#else
-    poses_start(gfx_model_poses(), make_pose, 0);
-#endif
+    poses_start(room_for(g_model), make_pose, DON_AHEAD);
     s_started = 1;
   }
   poses_frame();
+  if (draw_still()) return;
   float x, y;
   area_origin(&x, &y);
   const float fx = x - floorf(x), fy = y - floorf(y);
   const DonPose pose = pose_now();
-  // DonView.Draw: rendered again only when something it shows changed.
-  const int there = s_shown_ready && s_shown_fx == fx && s_shown_fy == fy;
-  if (there && same_pose(&s_shown_pose, &pose)) return;
-  DonPose next[POSES_WANTED];
   // While it leaps over from the title its scale is another each frame: none made ahead would be right.
   static float scale;
   const int steady = scale == g_scale;
   scale = g_scale;
-  const int place = poses_get(&pose, next, steady ? coming(next) : 0);
-  if (place < 0) return;
-  gfx_model_draw(place, DON_RIM * g_scale, fx, fy);
+  if (draw_back(fx, fy, steady)) return;
+  // DonView.Draw: rendered again only when something it shows changed.
+  const int there = s_shown_ready && s_shown_fx == fx && s_shown_fy == fy;
+  if (there && same_pose(&s_shown_pose, &pose)) return;
+  DonPose next[POSES_WANTED];
+  const int nexts = steady ? coming(next) : 0;
+  // A costume's pose that is not there yet is the thread's to make, and the last picture stands meanwhile: made here it
+  // would take the frame. Not for long, or where the picture is of another place.
+  if (!s_shown_ready || (g_model == &g_plain && s_shown_pose.anim >= 0)) s_dress.patience = 0;
+  const int place = s_dress.patience ? poses_ask(&pose, next, nexts) : poses_get(&pose, next, nexts);
+  if (place < 0) {
+    if (s_dress.patience) --s_dress.patience;
+    return;
+  }
+  s_dress.patience = g_model == &g_plain ? 0 : 6;
+  if (!gfx_model_draw(place, s_back.ready && s_back.scale == g_scale ? s_back.place : -1, 0, DON_RIM * g_scale, fx, fy)) return;
+  s_drawn = s_frame;
   s_shown_ready = 1;
   s_shown_pose = pose;
   s_shown_fx = fx;
@@ -1243,6 +1621,82 @@ int don3d_frames(int anim_id) {
   return don3d_ready() && slot_of(anim_id) >= 0 ? g_mot[slot_of(anim_id)].frames : 0;
 }
 
+// PuchiAnimGraphic.PickClip, ClipsFor.
+static int puchi_clip(const Otanim* a, int anim) {
+  int want = DON_PUCHI_IDLE;
+  switch (anim) {
+    case DON_ANIM_SABI:
+    case DON_ANIM_SABI_START: want = DON_PUCHI_GOGO; break;
+    case DON_ANIM_COMBO: want = DON_PUCHI_COMBO; break;
+    case DON_ANIM_FULL_GAGE: want = otanim_clip_frames(a, DON_PUCHI_FULL_GAUGE) ? DON_PUCHI_FULL_GAUGE : DON_PUCHI_COMBO; break;
+    case DON_ANIM_FULL_COMBO:
+    case DON_ANIM_BALLOON_SUCCESS: want = DON_PUCHI_HAPPY; break;
+    case DON_ANIM_MISS:
+    case DON_ANIM_MISS6:
+    case DON_ANIM_MISS_NORMAL:
+    case DON_ANIM_BALLOON_FAILURE: want = DON_PUCHI_MISS; break;
+    case DON_ANIM_NORM_UP:
+    case DON_ANIM_NORM_LOOP: want = DON_PUCHI_CLEAR; break;
+    case DON_ANIM_BALLOON_LOOP:
+    case DON_ANIM_BALLOON_NOBEAT: want = DON_PUCHI_BALLOON; break;
+    default: break;
+  }
+  return otanim_clip_frames(a, want) ? want : DON_PUCHI_IDLE;
+}
+
+// Otanim.Pass: how many times the clip is over.
+static int puchi_pass(const Otanim* a, int clip, double seconds) {
+  const double fps = otanim_clip_fps(a, clip) > 0 ? otanim_clip_fps(a, clip) : 60.0;
+  const int n = otanim_clip_frames(a, clip), loop = otanim_clip_loop(a, clip);
+  const double at = fmax(0, seconds) * fps;
+  if (loop >= 0) return at < n ? 0 : 1 + (int)fmin(1e9, (at - n) / (n - loop));
+  return (int)fmin(1e9, n > 1 ? at / (n - 1) : at);
+}
+
+// PuchiAnimGraphic.Advance.
+static void puchi_advance(const Otanim* a) {
+  const int want = puchi_clip(a, g_don.cur);
+  if (s_puchi.clip < 0 || (want != s_puchi.clip && (s_puchi.clip == DON_PUCHI_IDLE ||
+                                                    puchi_pass(a, s_puchi.clip, (s_puchi.ms - s_puchi.since) / 1000.0) > s_puchi.pass))) {
+    s_puchi.clip = want;
+    s_puchi.since = s_puchi.ms;
+  }
+  s_puchi.pass = puchi_pass(a, s_puchi.clip, (s_puchi.ms - s_puchi.since) / 1000.0);
+}
+
+// DonView.DrawPuchi, DrawPuchiAnim: beside the Don's feet, over it.
+static void draw_puchi(float dx, float alpha) {
+  const DonOutfit* const o = s_dress.worn;
+  if (!o || (!o->puchi.w && !o->puchi_anim) || alpha <= 0.0f) return;
+  const float s = 1.5f * g_scale * g_shown_by, size = 150.0f * s * 0.5f;
+  const float cx = (g_spot_x + dx - 90.0f * s) * 0.5f;
+  float cy = (g_spot_y - 120.0f * s) * 0.5f + 2.0f;
+  if (o->puchi_anim) {
+    float w, h;
+    otanim_view(o->puchi_anim, &w, &h);
+    if (w <= 0.0f || h <= 0.0f) return;
+    puchi_advance(o->puchi_anim);
+    const float fit = fminf(size / w, size / h);
+    const double fps = otanim_clip_fps(o->puchi_anim, s_puchi.clip);
+    const int n = otanim_clip_frames(o->puchi_anim, s_puchi.clip);
+    double seconds = (s_puchi.ms - s_puchi.since) / 1000.0;
+    // PuchiAnimGraphic.PlaySeconds: one that is not a loop begins again.
+    if (otanim_clip_loop(o->puchi_anim, s_puchi.clip) < 0) seconds = n > 1 ? fmod(seconds, (n - 1) / (fps > 0 ? fps : 60.0)) : 0;
+    const float x = cx - w * fit * 0.5f, y = cy - h * fit * 0.5f;
+    // The streak's black at 0.35 leaves 0.65 of the light, which is 211 of the values.
+    if (g_don.tint == DON_TINT_FULL) otanim_draw_other(o->puchi_anim, s_puchi.clip, seconds, x, y, w * fit, h * fit, alpha);
+    else otanim_draw_clip(o->puchi_anim, s_puchi.clip, seconds, x, y, w * fit, h * fit, alpha, g_don.tint == DON_TINT_STREAK ? 211.0f / 255.0f : 1.0f, NULL, 0);
+    return;
+  }
+  const double frame_ms = 850.0;  // whatever the tempo
+  const double ms = g_now_ms > 0 ? g_now_ms : 0;
+  const int second = (int)fmod(ms / frame_ms, 2.0);
+  cy += sinf((float)fmod(ms / frame_ms * M_PI, 2 * M_PI)) * 6.0f * s * 0.5f;
+  const float h = (float)o->puchi.h * 0.5f;
+  const GfxPiece piece = {0, second ? h : 0, (float)o->puchi.w, h, cx - size * 0.5f, cy - size * 0.5f, size, size};
+  gfx_texture_draw_pieces(o->puchi.tex[g_don.tint], &piece, 1, OTPV_RGBA(255, 255, 255, (uint32_t)(alpha * 255.0f + 0.5f)));
+}
+
 void don3d_draw(void) { don3d_draw_at(0.0f, 1.0f); }
 
 void don3d_draw_at(float dx, float alpha) {
@@ -1250,10 +1704,17 @@ void don3d_draw_at(float dx, float alpha) {
   if (gfx_model_ready()) {
     float x, y;
     area_origin(&x, &y);
-    if (s_shown_ready) gfx_model_show(floorf(x) + dx * 0.5f, floorf(y), 1, alpha);
+    if (s_shown_ready) {
+      const float by = g_shown_by, shown_x = floorf(x) + dx * 0.5f + (g_spot_x * 0.5f - floorf(x)) * (1.0f - by);
+      const float shown_y = floorf(y) + (g_spot_y * 0.5f + 2.0f - floorf(y)) * (1.0f - by);
+      if (s_back.ready) gfx_model_show(DON3D_BACK, shown_x, shown_y, by, alpha);
+      gfx_model_show(0, shown_x, shown_y, by, alpha);
+      draw_puchi(dx, alpha);
+    }
     return;
   }
   draw_painter(dx, alpha);
+  draw_puchi(dx, alpha);
 }
 
 void don3d_place_still(void) {
@@ -1261,9 +1722,11 @@ void don3d_place_still(void) {
   don3d_pose(DON_ANIM_NORMAL, 0);
 }
 
-void don3d_still(float x, float y, float scale, float alpha) {
-  if (!s_shown || !don3d_ready() || !gfx_model_ready() || !s_shown_ready) return;
+void don3d_still(int which, float x, float y, float scale, float alpha) {
+  if (!s_shown || !don3d_ready() || !gfx_model_ready()) return;
+  if (which < 0 || which >= DON3D_STILLS || s_still.of[which].state != STILL_THERE) return;
   float ax, ay;
   area_origin(&ax, &ay);
-  gfx_model_show(x * 0.5f - (g_spot_x * 0.5f - floorf(ax)) * scale, y * 0.5f + 2.0f - (g_spot_y * 0.5f + 2.0f - floorf(ay)) * scale, scale, alpha);
+  gfx_model_show(DON3D_BACK + 1 + (s_still.of[which].plain ? 0 : 1 + which), x * 0.5f - (g_spot_x * 0.5f - floorf(ax)) * scale, y * 0.5f + 2.0f - (g_spot_y * 0.5f + 2.0f - floorf(ay)) * scale,
+                 scale, alpha);
 }
