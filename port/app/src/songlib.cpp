@@ -353,7 +353,7 @@ void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vecto
 // LocalSongScanner.ReadBoxDef: "#KEY:value" lines, the last of a key winning. Its title in a language is in
 // #TITLEEN, #TITLEJA or #TITLEZH; the port has always read #TITLEZHHANS too.
 OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
-  std::string title, names[LANGUAGES], zh_hans, genre, collection;
+  std::string title, names[LANGUAGES], zh_hans, genre, collection, preset;
   bool has_genre = false, named[LANGUAGES] = {};
   std::string text = read_text(path.c_str());
   for (size_t at = 0; at < text.size();) {
@@ -371,6 +371,7 @@ OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
     else if (key == "#TITLEZHHANS") zh_hans = value;
     else if (key == "#GENRE") { genre = value; has_genre = true; }
     else if (key == "#COLLECTION") collection = value;
+    else if (key == "#SCENEPRESET") preset = value;
   }
   OtpvFolder f = {};
   if (!named[LANG_ZH] && !zh_hans.empty()) { names[LANG_ZH] = zh_hans; named[LANG_ZH] = true; }
@@ -380,6 +381,7 @@ OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
   }
   songlib_name_folders(&f, 1);
   f.genre = genre_frame(has_genre ? genre : collection);
+  copy_str(f.preset, sizeof f.preset, preset);
   return f;
 }
 
@@ -818,6 +820,7 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
     name = dir_of(entry->tja_path) + name;
     return file_exists(name.c_str()) ? name : std::string();
   };
+  copy_str(out->preset, sizeof out->preset, r.song.scene_preset);
   if (entry->tja_path[0] && !r.song.bgimage.empty()) copy_str(out->background, sizeof out->background, beside(r.song.bgimage));
   if (entry->tja_path[0] && !entry->server) {
     std::string lyrics;

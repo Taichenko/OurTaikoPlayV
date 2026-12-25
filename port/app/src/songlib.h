@@ -185,6 +185,7 @@ typedef struct {
   int search;            // a source's part of a search's results
   const int* songs;      // the songs right in it, as indices into the library
   int song_count;
+  char preset[48];  // SongFolder.ScenePreset: the backdrop for the charts in it that ask for none, "" for none
 } OtpvFolder;
 
 typedef struct {
@@ -207,6 +208,7 @@ typedef struct {
   OtpvChartEvent* events;
   int event_count;
   char background[300];  // BGIMAGE's path, "" for none
+  char preset[48];       // SCENEPRESET
   char* lyrics;          // the paths of LYRICS' files, one to a line; NULL for none
   double bpm;
   double offset_ms;

@@ -233,10 +233,10 @@ static std::string catalog_text;  // pages[CATALOG], as it is before gzip
 static void build_site() {
   std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two", "audio/mpeg") + "," +
                        chart(THIRD, "Three", "pop", "audio three", "audio/flac");
-  const std::string lists = "\"categories\":[{\"id\":\"pop\",\"title\":\"Pop\",\"titleTranslations\":{\"zh\":\"流行\",\"ja\":\"ポップ\",\"en\":\" \"},\"genre\":\"J-POP\"},"
+  const std::string lists = "\"categories\":[{\"id\":\"pop\",\"title\":\"Pop\",\"titleTranslations\":{\"zh\":\"流行\",\"ja\":\"ポップ\",\"en\":\" \"},\"genre\":\"J-POP\",\"scenePreset\":\"MIKU\"},"
       "{\"id\":\"vocaloid\",\"title\":\"Vocaloid\",\"titleTranslations\":{},\"genre\":\"VOCALOID\"},{\"id\":\"empty\",\"title\":\"Empty\",\"titleTranslations\":{},\"genre\":\"GAME\"}]";
   catalog_text = "{\"sources\":[{\"id\":\"fanmade\",\"name\":\"Fanmade\",\"catalog\":{" + lists + ",\"charts\":[" + charts +
-                        "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
+                        "],\"playlists\":[{\"id\":\"hot\",\"title\":\"Hot\",\"scenePreset\":\"TOHO\",\"titleTranslations\":{},\"genre\":\"GAME\",\"chartIds\":[\"" + THIRD + "\",\"gone\",\"" +
                         FIRST + "\"]}],\"genreFrame\":10,\"danVersion\":1,\"future\":{\"a\":[1,2.5e3,null,true]}},\"dans\":{\"dans\":[" + dan("course1", true) + "],\"danVersion\":1}}]}";
   pages[CATALOG] = gzip(catalog_text);
   pages[SITE + "/api/v2/sources/fanmade/game/dans/AB12CD"] = dan("course2", false);
@@ -315,6 +315,7 @@ int main(int argc, char** argv) {
   CHECK(!strcmp(lib->folders[1].title, "流行") && lib->folders[1].song_count == 3 && lib->folders[1].parent == 0);
   CHECK(lib->folders[2].song_count == 1 && lib->folders[2].songs[0] == 0);
   CHECK(lib->folders[3].playlist && lib->folders[3].song_count == 2 && lib->folders[3].songs[0] == 2 && lib->folders[3].songs[1] == 0);
+  CHECK(!strcmp(lib->folders[1].preset, "MIKU") && !lib->folders[0].preset[0] && !lib->folders[2].preset[0] && !strcmp(lib->folders[3].preset, "TOHO"));
   const OtpvSongEntry one = lib->songs[0];
   CHECK(!strcmp(one.title, "中文 One") && !strcmp(one.maker, "Maker\xC3\xA9") && one.server == 1 && one.folder == 1);
   CHECK(one.num_courses == 2 && one.courses[0].course_id == 0 && one.courses[0].has_branch && one.courses[1].course_id == 3 && one.courses[1].level == 7);

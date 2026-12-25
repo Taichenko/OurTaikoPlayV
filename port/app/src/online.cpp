@@ -91,9 +91,10 @@ struct Best {
 struct Listing {  // a category or a playlist
   std::string id, names[LANGUAGES];
   int genre = 0;
+  std::string preset;               // its scenePreset
   std::vector<std::string> charts;  // a playlist's
   bool operator==(const Listing& o) const {
-    return id == o.id && std::equal(names, names + LANGUAGES, o.names) && genre == o.genre && charts == o.charts;
+    return id == o.id && std::equal(names, names + LANGUAGES, o.names) && genre == o.genre && preset == o.preset && charts == o.charts;
   }
 };
 typedef std::map<std::string, std::vector<Listing>> Playlists;  // by source
@@ -443,6 +444,7 @@ Listing listing_of(const Json& v) {
     listing.names[lang] = songlib_blank(name) ? v["title"].text : name;
   }
   listing.genre = songlib_genre_frame(v["genre"].text.c_str());
+  listing.preset = v["scenePreset"].text;
   for (const Json& id : v["chartIds"].items) listing.charts.push_back(id.str());
   return listing;
 }
@@ -519,12 +521,13 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
   struct Folder { OtpvFolder folder; std::vector<int> songs; };
   std::vector<Folder> folders;
   size_t count = 0, text = 0, listed = 0;
-  auto add = [&](const std::string* names, int genre, int parent) {
+  auto add = [&](const std::string* names, int genre, int parent, const std::string& preset = "") {
     Folder f = {};
     for (int lang = 0; names && lang < LANGUAGES; ++lang) put(f.folder.names[lang], names[lang]);
     songlib_name_folders(&f.folder, 1);
     f.folder.genre = genre;
     f.folder.parent = parent;
+    put(f.folder.preset, preset);
     folders.push_back(f);
     return folders.size() - 1;
   };
@@ -543,7 +546,7 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     if (c.charts.empty()) continue;
     const size_t source = add(nullptr, c.genre, -1), first = folders.size();
     put(folders[source].folder.title, c.name);
-    for (const Listing& category : c.categories) add(category.names, category.genre, (int)source);
+    for (const Listing& category : c.categories) add(category.names, category.genre, (int)source, category.preset);
     std::vector<std::pair<std::string, int>> places;  // of each id
     for (Chart& chart : c.charts) {
       const int at = out->song_count++;
@@ -567,7 +570,7 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     }
     std::sort(places.begin(), places.end());
     for (const Listing& playlist : c.playlists) {
-      const size_t f = add(playlist.names, playlist.genre, (int)source);
+      const size_t f = add(playlist.names, playlist.genre, (int)source, playlist.preset);
       folders[f].folder.playlist = 1;
       for (const std::string& id : playlist.charts) {
         const auto found = std::lower_bound(places.begin(), places.end(), std::make_pair(id, 0));
