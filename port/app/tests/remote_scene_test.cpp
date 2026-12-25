@@ -515,7 +515,13 @@ static void playing() {
   shot("lost");
   duo.answers(true);
   duo.fresh(0);
-  CHECK(press("find") && until([] { return on(OTPV_SCREEN_REMOTE); }) && until([] { return now().status == REMOTE_CONNECTED; }, 10));
+  static bool kept;  // the rows are of the old seat, whichever the next room has for the player
+  kept = true;
+  CHECK(press("find") && until([] {
+          if (game.screen == OTPV_SCREEN_RESULT) kept = kept && remote_side(&game) == 1;
+          return on(OTPV_SCREEN_REMOTE);
+        }));
+  CHECK(kept && until([] { return now().status == REMOTE_CONNECTED; }, 10) && remote_side(&game) == 0);
   // before the music begins: nobody has a result
   to_song(0);
   CHECK(game.song_ms < 0);

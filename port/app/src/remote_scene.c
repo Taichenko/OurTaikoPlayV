@@ -23,7 +23,12 @@
 
 static const RemoteState* now_of(const OtpvGame* g) { return g->remote.screen.now; }
 
-int remote_side(const OtpvGame* g) { return g->remote.on && now_of(g) && now_of(g)->has_room ? now_of(g)->seat : 0; }
+static int has_rows(const OtpvGame* g) { return g->remote.on && g->screen == OTPV_SCREEN_RESULT && remote_outcome(); }
+
+int remote_side(const OtpvGame* g) {
+  if (has_rows(g)) return remote_outcome()->seat;  // the rows stay while the next room is being looked for
+  return g->remote.on && now_of(g) && now_of(g)->has_room ? now_of(g)->seat : 0;
+}
 
 // ---------------------------------------------------------------- the two players
 
@@ -349,7 +354,6 @@ void remote_curtain_draw(const OtpvGame* g) {
 
 enum { NEXT_NOTHING, NEXT_AGAIN, NEXT_FIND, NEXT_EXIT };
 
-static int has_rows(const OtpvGame* g) { return g->remote.on && g->screen == OTPV_SCREEN_RESULT && remote_outcome(); }
 int remote_result_up(const OtpvGame* g) { return has_rows(g) && g->remote.details < 2; }
 
 static void go_on(OtpvGame* g) {
