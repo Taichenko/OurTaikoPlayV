@@ -1063,7 +1063,7 @@ int main(int argc, char** argv) {
   CHECK(wheel_focus(&game.wheel)->song == game.local_songs);
   CHECK(wait_until([] { press(0); return game.preview_song == game.local_songs; }) && strstr(game.preview_path, sha("audio one").c_str()) && game.preview_start == 3);
   press(OTPV_BTN_CIRCLE, 80);
-  for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6 && game.seats[0].diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.seats[0].chart.note_count == 4);
@@ -1091,7 +1091,7 @@ int main(int argc, char** argv) {
   press(0, 60);
   for (int i = 0; i < 30 && (wheel_focus(&game.wheel)->kind != WHEEL_SONG || game.songs[wheel_focus(&game.wheel)->song].online_id != THIRD); ++i) press(OTPV_BTN_RIGHT, 40);
   press(OTPV_BTN_CIRCLE, 80);
-  for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6 && game.seats[0].diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.loading_error >= 0; }) && !strcmp(curtain_status_text(), "无法解码音频"));

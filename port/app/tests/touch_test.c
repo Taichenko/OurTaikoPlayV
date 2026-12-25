@@ -101,9 +101,9 @@ static void sounds(void) {
   g.played.input_delay_ms = 20;
   want("with an input delay it waits for the frame", game_drum_now(&g), 0);
   g.played.input_delay_ms = 0;
-  g.opt_neiro = -1;
+  p1->opt_neiro = -1;
   want("without a drum sound it is silent", game_drum_now(&g), 0);
-  g.opt_neiro = 0;
+  p1->opt_neiro = 0;
   pause_play(&g);
   want("in the pause menu as well", game_drum_now(&g), 0);
   open_drum("1111,\n1111,", 0);

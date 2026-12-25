@@ -101,8 +101,8 @@ int main(int argc, char** argv) {
   run(100);
   to_courses();
   expect("Select, courses", DON_ANIM_SELECT_LOOP);
-  while (g.diff_focus > -1) step(OTPV_BTN_LEFT);
-  while (g.diff_focus < -1) step(OTPV_BTN_RIGHT);
+  while (p1->diff_focus > -1) step(OTPV_BTN_LEFT);
+  while (p1->diff_focus < -1) step(OTPV_BTN_RIGHT);
   step(OTPV_BTN_CIRCLE);
   expect("Select, options opened", DON_ANIM_SELECT_PANEL_UP);
   run(12);
@@ -114,7 +114,7 @@ int main(int argc, char** argv) {
   until_not(DON_ANIM_SELECT_PANEL_DOWN, 600);
   expect("Select, after closing", DON_ANIM_SELECT_LOOP);
 
-  while (g.diff_focus < 0) step(OTPV_BTN_RIGHT);
+  while (p1->diff_focus < 0) step(OTPV_BTN_RIGHT);
   step(OTPV_BTN_SELECT);
   step(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 60 * 600 && !g.ending_active; ++i) step(0);
@@ -132,7 +132,7 @@ int main(int argc, char** argv) {
   if (!g.cover) step(OTPV_BTN_CIRCLE);  // the first landed the reveal
   until_screen(OTPV_SCREEN_SELECT);
   to_courses();
-  while (g.diff_focus < 0) step(OTPV_BTN_RIGHT);
+  while (p1->diff_focus < 0) step(OTPV_BTN_RIGHT);
   if (p1->auto_play) step(OTPV_BTN_SELECT);
   step(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 60 * 600 && !g.ending_active; ++i) step(0);

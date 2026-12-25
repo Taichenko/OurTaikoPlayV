@@ -229,7 +229,7 @@ int main(int argc, char** argv) {
   // The servers' own hashes of charts with branches check the numbers themselves (tja_golden.py --served).
   printf("The notes turned by random, as a replay names them\n");
   open_branches("", "#BRANCHSTART p,50,80\n#N\n1212121212121212,\n1212,\n#E\n2222222222222222,\n1111,\n#M\n1122112211221122,\n1221,\n#BRANCHEND\n1212,", 1);
-  g.opt_random = 2;
+  p1->opt_random = 2;
   apply_modifiers(&g, p1);
   submit_play(&g, p1, 0);
   {

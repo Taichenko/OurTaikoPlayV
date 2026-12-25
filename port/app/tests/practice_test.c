@@ -169,12 +169,12 @@ int main(int argc, char** argv) {
   want("inverse turns the colours", p1->chart.notes[0].kind, OTPV_NOTE_KA);
   want("the cursor stays", g.practice.at.target, 2000);
   press(OTPV_BTN_START);
-  want("the pause key puts it back", p1->chart.notes[0].kind == OTPV_NOTE_DON && !g.opt_inverse && !g.pause.adjusting, 1);
+  want("the pause key puts it back", p1->chart.notes[0].kind == OTPV_NOTE_DON && !p1->opt_inverse && !g.pause.adjusting, 1);
   want("and starts nothing", g.pause.closing, 0);
   focus_row(PAUSE_OPT_RANDOM);
   press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_RIGHT);
-  want("shuffled", g.opt_random, 2);
+  want("shuffled", p1->opt_random, 2);
   {
     int before[8], same = 1;
     for (int i = 0; i < 8; ++i) before[i] = p1->chart.notes[i].kind;
@@ -188,7 +188,7 @@ int main(int argc, char** argv) {
   frames(60);
   want("the switch goes behind the curtain", g.screen, OTPV_SCREEN_LOADING);
   frames(60 * 6);
-  want("to normal play, with the player's options", !g.practice_mode && !g.paused && g.opt_random == 0 && g.opt_speed == 10, 1);
+  want("to normal play, with the player's options", !g.practice_mode && !g.paused && p1->opt_random == 0 && p1->opt_speed == 10, 1);
   want("at its own pace", g.song_rate, 1);
 
   // Touches: a row's first gives the focus, the next acts; an arrow acts as it is pressed.

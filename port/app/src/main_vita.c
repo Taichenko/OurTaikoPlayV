@@ -343,7 +343,7 @@ int main(void) {
     }
     g_game.music_over = audio_song_over();
     audio_set_volumes(g_game.settings.volume);
-    audio_use_hit_sounds(g_game.opt_neiro);
+    audio_use_hit_sounds(g_game.seats[0].opt_neiro);
     game_update(&g_game, dt, song_ms, clock_runs, edge);
     touch_judged();
     const int drum = keyboard_up() ? 0 : game_drum_now(&g_game);

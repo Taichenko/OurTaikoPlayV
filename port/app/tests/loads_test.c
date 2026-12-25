@@ -220,7 +220,7 @@ static void asked(void) {
   want("the songs are there", a >= 0 && b >= 0, 1);
   for (int i = 0; i < 2; ++i) {
     g.sel_song = i ? b : a;
-    g.sel_course = 0;
+    p1->sel_course = 0;
     g.wheel.reopen = g.songs[g.sel_song].folder;
     wheel_load(&g.wheel, g.sel_song, 0);
     open_loading(&g, 0);

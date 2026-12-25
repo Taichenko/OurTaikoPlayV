@@ -457,15 +457,15 @@ static void play(void) {
   g.settings.speed = 15;
   g.settings.neiro = 3;
   frame(0);
-  want("other defaults are the next song's options", g.opt_speed == 15 && g.opt_neiro == 3, 1);
-  g.opt_speed = 20;
+  want("other defaults are the next song's options", p1->opt_speed == 15 && p1->opt_neiro == 3, 1);
+  p1->opt_speed = 20;
   frame(0);
-  want("a change for the song at hand stays", g.opt_speed, 20);
+  want("a change for the song at hand stays", p1->opt_speed, 20);
   begin();
-  want("in play too", g.opt_speed, 20);
+  want("in play too", p1->opt_speed, 20);
   g.screen = OTPV_SCREEN_SELECT;
   frame(0);
-  want("back at the songs it is gone", g.opt_speed, 15);
+  want("back at the songs it is gone", p1->opt_speed, 15);
 }
 
 // general.language, the first row of 画面.
@@ -544,20 +544,20 @@ static void button_lines(const char* fonts) {
     g.songs[g.sel_song].num_courses = 2;
     g.songs[g.sel_song].courses[0].course_id = 3;
     g.songs[g.sel_song].courses[1].course_id = 4;
-    for (g.diff_ura = 0; g.diff_ura < 2; ++g.diff_ura) {
+    for (p1->diff_ura = 0; p1->diff_ura < 2; ++p1->diff_ura) {
       float width = 0;
-      for (g.diff_focus = -2; g.diff_focus < 3; ++g.diff_focus) {
+      for (p1->diff_focus = -2; p1->diff_focus < 3; ++p1->diff_focus) {
         const float now = hints_width(hints, hints_courses(&g, hints));
         if (width > 0 && fabsf(now - width) > 0.01f) want("the strip stays while the focus moves", 0, 1);
         width = now;
       }
-      g.diff_focus = 3;
+      p1->diff_focus = 3;
       strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
     }
-    g.diff_ura = 0;
-    g.option_open = 1;
-    for (g.option_row = 0; g.option_row < 7; ++g.option_row) strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
-    g.option_open = 0;
+    p1->diff_ura = 0;
+    p1->option_open = 1;
+    for (p1->option_row = 0; p1->option_row < 7; ++p1->option_row) strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
+    p1->option_open = 0;
     fits("the strip along the bottom", lang, 960 + strip * 0.5f, 1662);  // where the frames' panel begins
   }
   lang_set(LANG_ZH);

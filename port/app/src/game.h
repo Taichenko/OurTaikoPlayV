@@ -181,9 +181,29 @@ typedef struct {
 typedef enum { OTPV_DON_NONE, OTPV_DON_LOGIN, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT,
                OTPV_DON_DAN_SELECT, OTPV_DON_DAN_RESULT, OTPV_DON_DAN_PASSED } OtpvDonScene;
 
-// PlayerLane: what each player has of their own in a play. The clock, the music, the pause menu and the kusudama are
-// the scene's, OtpvGame's.
+// What each player has of their own: choosing a course (DifficultyCursor, OptionMenu), and playing it (PlayerLane). The
+// song, the clock, the music, the pause menu and the kusudama are the scene's, OtpvGame's.
 typedef struct {
+  // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
+  int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
+  int diff_ura;          // the shared column shows Ura
+  int last_course;       // SceneSwitcher.LastDifficulty: the course last decided on, -1 for none
+  int sel_course;        // SeatPlay.Course: index into the courses of the song at hand
+  int option_open;       // until it has slid out
+  int option_closing;
+  int option_row;        // 7 confirmed; 0 Auto, 1 Speed, 2 Display, 3 Inverse, 4 Random, 5 Skip, 6 Neiro
+  float option_timer;    // seconds since the panel opened, or began to close (SlideMs 333.33)
+  int opt_speed;         // tenths: 10 = x1.0 ... 40 = x4.0, wraps through 30 (same StepSpeed)
+  int opt_display;       // ドロン: notes hidden
+  int opt_inverse;       // あべこべ: notes colour swapped
+  int opt_random;        // 0 off, 1 気まぐれ (30%), 2 でたらめ (50%)
+  int opt_neiro;         // 音色: a set of drum sounds, NEIRO_MUTE for none
+  int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
+  float opt_nudge_timer; // counts down from 0.25s
+  int don_option_open;   // SelectPanelUp / SelectPanelDown follow the option panel
+  int don_option_down;   // the panel was closed on purpose, not walked through to its end
+
+  // Active play
   OtpvLoadedChart chart;
   int has_chart;
   int auto_play;
@@ -317,7 +337,6 @@ typedef struct {
   int account_version;
   int options_played;  // a song was played since the options were last put back
   int sel_song;       // the song whose courses were last opened
-  int sel_course;     // index into its courses
 
   // Song select (SongSelectManager, SongSelectScene): one wheel of folders and songs.
   Wheel wheel;
@@ -389,8 +408,6 @@ typedef struct {
   int don_scene;         // OtpvDonScene it was placed for
   int don_version;       // online_don's
   double don_ms;         // since it was placed
-  int don_option_open;   // SelectPanelUp / SelectPanelDown follow the option panel
-  int don_option_down;    // the panel was closed on purpose, not walked through to its end
   int don_result_miss;   // ResultBoard.donMissLoop
 
   // Active play
@@ -430,23 +447,11 @@ typedef struct {
   int dan_mode;
   struct DanScenes* dan;
 
-  // Difficulty selector (OurTaikoPlay DifficultyCursor) and 演奏オプション (OptionMenu).
-  int diff_focus;        // -2 Back, -1 Modifier, 0..4 course (Oni 3 and Ura 4 share a column)
-  int diff_ura;          // the shared column shows Ura
+  // The flip of the course panels' shared column between Oni and Ura.
   double diff_ura_at;    // sel_ms of the last flip, -1 when it is over
   int diff_ura_frame;    // of the flip, -1 before its first picture is there
-  int last_course;       // SceneSwitcher.LastDifficulty: the course last decided on, -1 for none
-  int option_open;       // until it has slid out
-  int option_closing;
-  int option_row;        // 7 confirmed; 0 Auto, 1 Speed, 2 Display, 3 Inverse, 4 Random, 5 Skip, 6 Neiro
-  float option_timer;    // seconds since the panel opened, or began to close (SlideMs 333.33)
-  int opt_speed;         // tenths: 10 = x1.0 ... 40 = x4.0, wraps through 30 (same StepSpeed)
-  int opt_display;       // ドロン: notes hidden
-  int opt_inverse;       // あべこべ: notes colour swapped
-  int opt_random;        // 0 off, 1 気まぐれ (30%), 2 でたらめ (50%)
-  int opt_neiro;         // 音色: a set of drum sounds, NEIRO_MUTE for none
-  int opt_nudge_dir;     // -1 left / +1 right arrow nudge in OptionPanel
-  float opt_nudge_timer; // counts down from 0.25s
+
+  // Between select and play: the covers, and what is loaded behind them.
   float hidden_sec;      // how long the scene has been made ready behind the shut cover, -1 once it is whole
   int hidden_frames;     // and drawn
   int settling;          // the threads may still have some of its pictures

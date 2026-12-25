@@ -139,12 +139,12 @@ static void choose_dan(void) {
   shot("dan_confirm");
   point_at(DAN_CHOICE_OPTION);
   frame(OTPV_BTN_CIRCLE);
-  CHECK(g.option_open);
+  CHECK(p1->option_open);
   run(600);
   shot("dan_options");
   frame(OTPV_BTN_CROSS);
   run(600);
-  CHECK(!g.option_open && g.dan->flow.phase == DAN_CONFIRM);
+  CHECK(!p1->option_open && g.dan->flow.phase == DAN_CONFIRM);
   point_at(DAN_CHOICE_NO);
   frame(OTPV_BTN_CIRCLE);
   CHECK(g.dan->flow.phase == DAN_BROWSING);

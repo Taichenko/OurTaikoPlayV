@@ -322,7 +322,7 @@ int main(int argc, char** argv) {
       shot("settings_list.png");
       press(OTPV_BTN_CIRCLE);
       press(0);
-      EXPECT(game.settings.neiro == 1 && game.opt_neiro == 1);
+      EXPECT(game.settings.neiro == 1 && p1->opt_neiro == 1);
       run(20);
       shot("settings_personal_low.png");
     }
@@ -560,11 +560,11 @@ int main(int argc, char** argv) {
   run(50);
   press(OTPV_BTN_CIRCLE);
   run(60);
-  if (game.diff_focus != -2) return 6;  // no course was decided on yet
+  if (p1->diff_focus != -2) return 6;  // no course was decided on yet
   shot("select_back.png");
   press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE);
-  if (!game.option_open) return 6;
+  if (!p1->option_open) return 6;
   run(22);
   press(OTPV_BTN_DOWN);
   press(OTPV_BTN_RIGHT);
@@ -579,11 +579,11 @@ int main(int argc, char** argv) {
   run(10);
   shot("option_closing.png");
   run(20);
-  if (game.option_open || game.opt_speed != 10) return 6;
-  for (int guard = 0; guard < 5 && game.diff_focus < 3; ++guard) {
-    const int before = game.diff_focus;
+  if (p1->option_open || p1->opt_speed != 10) return 6;
+  for (int guard = 0; guard < 5 && p1->diff_focus < 3; ++guard) {
+    const int before = p1->diff_focus;
     press(OTPV_BTN_RIGHT);
-    if (game.diff_focus == before) break;
+    if (p1->diff_focus == before) break;
   }
   run(5);
   shot("select_diff.png");
@@ -593,7 +593,7 @@ int main(int argc, char** argv) {
     shot("select_late.png");
     game.sel_ms = now;
   }
-  if (game.diff_focus == 3) {
+  if (p1->diff_focus == 3) {
     press(OTPV_BTN_RIGHT);
     if (game.diff_ura_at >= 0) {
       run(20);
@@ -704,8 +704,8 @@ int main(int argc, char** argv) {
     // A play by hand that failed with a new best: its bubble, its plate and its timing page.
     game = settled;
     p1->auto_play = 0;
-    game.opt_speed = 20;
-    game.opt_display = 1;
+    p1->opt_speed = 20;
+    p1->opt_display = 1;
     game.res_clear = game.res_crown = 0;
     game.res_high_diff = 1234;
     p1->gauge = 2500;

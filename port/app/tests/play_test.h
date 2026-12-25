@@ -49,7 +49,7 @@ static void open_chart(const char* headers, const char* body, int automatic) {
   const OtpvCallbacks cb = {act, NULL};
   game_fini(&g);
   game_init(&g, s_dir, NULL, NULL, cb);
-  g.sel_song = g.sel_course = 0;
+  g.sel_song = p1->sel_course = 0;
   p1->auto_play = automatic;
   begin();
 }

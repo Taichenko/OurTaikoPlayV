@@ -29,13 +29,13 @@ void render_play(const OtpvGame* g);
 void player_tag(const OtpvGame* g, float x, float y, float alpha);
 const char* visible_subtitle(const char* s);
 // PlayOptions' panel.
-void reset_options(OtpvGame* g);
-void open_options(OtpvGame* g);
-void close_options(OtpvGame* g);
-void run_options(OtpvGame* g, float dt_sec);
-void option_input(OtpvGame* g, uint32_t pressed);
-void option_tap(OtpvGame* g, int x, int y);
-void draw_option_panel(const OtpvGame* g);
+void reset_options(OtpvGame* g, OtpvSeat* seat);
+void open_options(OtpvGame* g, OtpvSeat* seat);
+void close_options(OtpvSeat* seat);
+void run_options(OtpvSeat* seat, float dt_sec);
+void option_input(OtpvGame* g, OtpvSeat* seat, uint32_t pressed);
+void option_tap(OtpvGame* g, OtpvSeat* seat, int x, int y);
+void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat);
 // Where the song is for what a player's presses decide.
 double play_now_ms(const OtpvGame* g, const OtpvSeat* seat);
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
