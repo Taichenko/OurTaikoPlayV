@@ -31,7 +31,7 @@ struct Multi {
   static Session* make(const RoomServices& services, const Said& join, Server* server, std::function<void(const Event&)> tell, std::function<void()> last_words) {
     return new Session(services, join, server, std::move(tell), std::move(last_words));
   }
-  static const RoomLinkWatch* watch(Session&) { return nullptr; }
+  static const RoomLinkWatch* watch(Session&, Channel&) { return nullptr; }
   static void say(Session& session, Channel&, const Said& said) { session.say(said); }
   static void turn(Session&, Channel&) {}
   static void drop(const Said&) {}

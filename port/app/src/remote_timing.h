@@ -1,4 +1,4 @@
-// One round of remote two-player play in time, for the game's thread alone: when song time 0 is, how late the partner's
+// One round of remote two-player play in time, for one thread alone (remote.cpp's): when song time 0 is, how late the partner's
 // drum comes (RemoteDelay.cs) and which of their batches may say so (RemoteLink.cs). The phases of the room, what the
 // messages look like and when the line is up are its caller's.
 #ifndef OTPV_REMOTE_TIMING_H
@@ -59,9 +59,11 @@ int remote_lead_ms(double lead_sec);
 // StartPlay, which came at `at`. Once: the clock goes on being measured, the start does not move. 0: it is known.
 int remote_timing_start(RemoteTiming* t, const RemoteClock* clock, double start_server_ms, double at);
 int remote_timing_in_time(const RemoteTiming* t, double now, double lead_sec);  // StartAnswer.ok
+int remote_zero_in_time(double zero_at, double now, double lead_sec);           // the same without the round
 void remote_timing_agreed(RemoteTiming* t, const RemoteClock* clock, double at);  // the room's PLAYING came at `at`
 // Where the chart, which counts from #START, stands at `now`; `offset_ms` is OtpvLoadedChart's.
 double remote_timing_song_ms(const RemoteTiming* t, double now, double offset_ms);
+double remote_zero_song_ms(double zero_at, double now, double offset_ms);
 
 // Whether each line is up. The partner's is Member.connected of every snapshot of the room, which came at `at`; the own
 // one's loss is told at once, and the next snapshot says that it is back.

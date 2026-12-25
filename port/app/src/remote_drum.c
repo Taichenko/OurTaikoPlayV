@@ -194,12 +194,16 @@ void remote_own_free(RemoteOwn* own) {
 }
 
 int remote_own_report(RemoteOwn* own, const OnlineInput* inputs, int count, double progress_ms, double now) {
+  return remote_own_more(own, inputs + (count > own->count ? own->count : 0), count > own->count ? count - own->count : 0, progress_ms, now);
+}
+
+int remote_own_more(RemoteOwn* own, const OnlineInput* more, int count, double progress_ms, double now) {
   if (own->left || own->ended) return 1;
-  if (count > REMOTE_MAX_INPUTS) count = REMOTE_MAX_INPUTS;  // the server ends the session over one more
-  if (count > own->count) {
-    if (!room_for(&own->inputs, &own->room, count)) return 0;  // nor any progress past them
-    memcpy(own->inputs + own->count, inputs + own->count, sizeof *inputs * (size_t)(count - own->count));
-    own->count = count;
+  if (count > REMOTE_MAX_INPUTS - own->count) count = REMOTE_MAX_INPUTS - own->count;  // the server ends the session over one more
+  if (count) {
+    if (!room_for(&own->inputs, &own->room, own->count + count)) return 0;  // nor any progress past them
+    memcpy(own->inputs + own->count, more, sizeof *more * (size_t)count);
+    own->count += count;
   }
   if (!isfinite(progress_ms)) return 1;
   own->progress_ms = fmax(own->progress_ms, progress_ms);

@@ -29,15 +29,17 @@ class Ring {
     put_.store(at + 1, std::memory_order_release);
     return true;
   }
-  const T* first() const {  // the next to be taken, for who takes; NULL for none
+  // For who takes: the one that comes after `i` others, NULL for none; and that so many are done with.
+  const T* peek(unsigned i = 0) const {
     const unsigned at = taken_.load(std::memory_order_relaxed);
-    return at == put_.load(std::memory_order_acquire) ? nullptr : &all_[at % N];
+    return put_.load(std::memory_order_acquire) - at > i ? &all_[(at + i) % N] : nullptr;
   }
+  void skip(unsigned count) { taken_.store(taken_.load(std::memory_order_relaxed) + count, std::memory_order_release); }
   bool take(T* out) {
-    const T* one = first();
+    const T* one = peek();
     if (!one) return false;
     *out = *one;
-    taken_.store(taken_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    skip(1);
     return true;
   }
 
@@ -59,6 +61,7 @@ class Newest {
     if (middle_.load(std::memory_order_relaxed) & NEW) seen_ = middle_.exchange(seen_, std::memory_order_acq_rel) & 3;
     return &all_[seen_];
   }
+  const T* last() const { return &all_[seen_]; }  // as it was looked at
 
  private:
   enum { NEW = 4 };
@@ -90,7 +93,7 @@ RoomServices room_site_services(RoomSite* site);
 //   way()                    the RoomWay
 //   first()                  the state before the first of the session's
 //   make(services, join, server, channel, tell, last_words)   a new Session: step(), stop(), state()
-//   watch(session)           for the line's thread, or NULL
+//   watch(session, channel)  for the line's thread, or NULL
 //   say(session, channel, said), turn(session, channel)       the game's words, and what is done every time around
 //   drop(said)               one that nobody took
 //   in_room(state)           no long work can come up; hears(state): it takes the game's words
@@ -115,6 +118,7 @@ class RoomRun {
     }
     return room_->newest.look();
   }
+  const State* last() const { return room_ ? room_->newest.last() : &nothing_; }  // what look() returned
   bool take(Event* out) { return room_ && room_->events.take(out); }
   bool say(const Said& said) { return open() && room_->hears && room_->said.put(said); }
   Channel* channel() { return room_ ? &room_->channel : nullptr; }
@@ -192,7 +196,7 @@ class RoomRun {
       r->events.put(e);  // one too many is lost: the game has not looked for a long time, and it is about this moment
     };
     r->session.reset(Kind::make(r->services, r->join, &r->run->server_, tell, said));
-    r->site.watch = Kind::watch(*r->session);
+    r->site.watch = Kind::watch(*r->session, r->channel);
     for (bool on = true, quick = false; on;) {
       Kind::turn(*r->session, r->channel);
       said();

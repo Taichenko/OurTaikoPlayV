@@ -1,4 +1,4 @@
-// The two drums of remote two-player play, for the game's thread alone. The own goes out in numbered batches
+// The two drums of remote two-player play, for one thread alone. The own goes out in numbered batches
 // (RemoteLink.cs), the partner's comes in by them (RemoteInputs.cs) and is played into their seat behind the chart
 // (RemotePlayout.cs). Nothing here knows the network, the chart or the time of day.
 //
@@ -98,6 +98,7 @@ void remote_own_free(RemoteOwn* own);
 // All of the play's strikes so far, of which the new ones are kept, and how far that is complete. Every frame played.
 // 0: no memory; the next report brings them again.
 int remote_own_report(RemoteOwn* own, const OnlineInput* inputs, int count, double progress_ms, double now);
+int remote_own_more(RemoteOwn* own, const OnlineInput* more, int count, double progress_ms, double now);  // the new ones alone
 void remote_own_finish(RemoteOwn* own, double final_ms);  // the song's end: nothing after it counts
 void remote_own_leave(RemoteOwn* own);                    // left before it: nothing more goes out
 double remote_own_at(const RemoteOwn* own, double at);    // how far the own play had got at a time, in ms
