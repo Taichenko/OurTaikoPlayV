@@ -38,7 +38,7 @@ extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
 extern const uint32_t* gfx_soft_pixels(void);  // three floats each
 }
-#include "multi_rooms.h"
+#include "room_desk.h"
 
 static int checks, failures;
 #define CHECK(c)                                                     \
@@ -47,87 +47,6 @@ static int checks, failures;
     if (!(c)) { ++failures; printf("line %d: %s\n", __LINE__, #c); } \
   } while (0)
 static std::string s_dir;
-
-// ---------------------------------------------------------------- the server
-
-struct Desk {  // shared with the room's thread
-  std::mutex mutex;
-  std::deque<Bytes> inbox;
-  std::vector<Bytes> got;
-  std::string ends, find_says, session_says;
-  std::vector<Bytes> greeting;  // what a stream begins with
-  std::atomic<int> opened{0}, open{0}, renewed{0};
-  std::atomic<bool> hold{false}, mute{false};
-  Bytes taken;
-} desk;
-static int s_account = 1;
-
-static const MultiServices FAKE = {
-    [](void*, char* url, size_t size, int* protocol) {
-      while (desk.hold && !multi_giving_up()) usleep(500);
-      snprintf(url, size, "http://room.test");
-      *protocol = 2;
-      return desk.find_says.c_str();
-    },
-    [](void*, int renew, char* session, size_t size) {
-      desk.renewed += renew;
-      snprintf(session, size, "s");
-      return desk.session_says.c_str();
-    },
-    [](void*) { return (int)!multi_giving_up(); },
-    [](void*, const char*, const char*) -> void* {
-      std::lock_guard<std::mutex> lock(desk.mutex);
-      desk.inbox.assign(desk.greeting.begin(), desk.greeting.end());
-      desk.ends.clear();
-      ++desk.open, ++desk.opened;
-      return &desk;
-    },
-    [](void*, void*, const void* message, size_t size) {
-      std::lock_guard<std::mutex> lock(desk.mutex);
-      desk.got.emplace_back((const char*)message, size);
-      if (kind_of(desk.got.back()) == MULTI_SAY_LEAVE && !desk.mute) desk.inbox.push_back(closed("LEFT"));
-    },
-    [](void*, void*, MultiHeard* out) {
-      std::lock_guard<std::mutex> lock(desk.mutex);
-      *out = {};
-      out->at = grpc_now();
-      if (!desk.inbox.empty()) {
-        desk.taken = desk.inbox.front();
-        desk.inbox.pop_front();
-        out->data = (const uint8_t*)desk.taken.data();
-        out->size = desk.taken.size();
-        return 1;
-      }
-      if (desk.ends.empty()) return 0;
-      out->ended = 1;
-      snprintf(out->code, sizeof out->code, "%s", desk.ends.c_str());
-      desk.ends.clear();
-      return 1;
-    },
-    [](void*, void*) { --desk.open; },
-    [](void*) { return grpc_now(); },
-    [](void*, const char*) {},
-    nullptr,
-    [] { return s_account; }};
-
-static void push(const Bytes& m) {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  desk.inbox.push_back(m);
-}
-static void cut(const char* code) {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  desk.ends = code;
-}
-static void greet(std::vector<Bytes> with) {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  desk.greeting = std::move(with);
-}
-static std::vector<Bytes> told() {
-  std::lock_guard<std::mutex> lock(desk.mutex);
-  std::vector<Bytes> out;
-  out.swap(desk.got);
-  return out;
-}
 
 // ---------------------------------------------------------------- the player
 
@@ -187,14 +106,6 @@ static void type(const char* number) {
   }
 }
 
-static FakeRoom of(int members, const char* host = nullptr) {
-  static const char* const NAMES[] = {"Don", "Katsu", "三郎", "Shiro", "Goro"};
-  FakeRoom room;
-  room.members.clear();
-  for (int i = 0; i < members; ++i) room.members.push_back({i ? std::string(32, (char)('a' + i)) : ME, NAMES[i], i, ""});
-  if (host) room.host = host;
-  return room;
-}
 static Bytes for_all(const FakeRoom& room) {  // the same, public
   const Bytes b = room.bytes();
   PbIn in = pb_in(b.data(), b.size());
@@ -951,6 +862,10 @@ static void around() {
   round.phase = MULTI_SONG_SELECT;
   push(round.bytes());
   CHECK(turn_until([] { return s_game.room.now->room.phase == MULTI_SONG_SELECT; }) && did(OTPV_ACT_SFX_ENTRY_SELECT));
+  // the round is chosen for on song select, and the room's screen has it back afterwards (room_select_test)
+  CHECK(turn_until([] { return s_game.screen == OTPV_SCREEN_SELECT && !s_game.cover; }));
+  push(of(2).bytes());
+  CHECK(turn_until([] { return s_game.screen == OTPV_SCREEN_ROOM && !s_game.cover; }));
   // a finger, then × until it is Entry again
   for (int i = 0; i < 2; ++i) game_pointer(&s_game, OTPV_POINTER_DOWN, 1710, 950), game_pointer(&s_game, OTPV_POINTER_UP, 1710, 950), turn();
   CHECK(turn_until([] { return s_game.room.view == ROOM_VIEW_MENU; }));

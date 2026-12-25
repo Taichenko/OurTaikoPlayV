@@ -91,6 +91,10 @@ void friends_activity(const OtpvGame* g, PresenceActivity* out) {
   const char* kind = "menu";
   switch (g->screen) {
     case OTPV_SCREEN_SELECT:
+#ifdef OTPV_ROOMS
+      if (g->room_select.on) { kind = "multi_room"; break; }  // PresenceTracker
+#endif
+      // fall through
     case OTPV_SCREEN_GHOST_SELECT: kind = "song_select"; break;
     case OTPV_SCREEN_ROOM: kind = "multi_room"; break;
     case OTPV_SCREEN_DAN_SELECT: kind = "dan"; break;

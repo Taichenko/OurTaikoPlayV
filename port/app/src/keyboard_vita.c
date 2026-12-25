@@ -83,6 +83,10 @@ int keyboard_open(const char* title, const char* text, KeyboardKind kind) {
   return g_up;
 }
 
+void keyboard_close(void) {
+  if (g_up) sceImeDialogAbort();
+}
+
 int keyboard_up(void) { return g_up; }
 
 int keyboard_poll(const char** text) {
