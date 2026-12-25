@@ -206,15 +206,15 @@ const Set* Catalog::set(Part part, const std::string& name) const {
   return nullptr;
 }
 
-const Pack* Catalog::asked(const std::vector<std::string>& presets) const {
+const Pack* Catalog::asked(const std::vector<std::string>& presets, Mode mode) const {
   for (const auto& preset : presets)
-    if (const Pack* found = pack(preset)) return found;
+    if (const Pack* found = pack(preset); found && !(mode == Mode::DOUBLE && found->single_only)) return found;
   return nullptr;
 }
 
 Choice Catalog::choose(const std::vector<std::string>& presets, Mode mode, const Random& random, const Has& has) const {
   const Pack* from = mode == Mode::DAN ? pack("DAN") : mode == Mode::PRACTICE ? pack("PRACTICE") : nullptr;
-  if (!from && mode != Mode::DAN) from = asked(presets);
+  if (!from && mode != Mode::DAN) from = asked(presets, mode);
   // StageCatalog.Pick
   const auto pick = [&](Part part) -> std::string {
     const std::string wanted = from ? from->parts[part] : "";
@@ -230,7 +230,9 @@ Choice Catalog::choose(const std::vector<std::string>& presets, Mode mode, const
   };
   Choice choice;
   if (from) choice.preset = from->preset;
-  for (Part part : {HEADER, RENDA, SCENE, CLEAR, DANCERS, FOOTER, CROWD}) choice.parts[part] = pick(part);
+  choice.two = mode == Mode::DOUBLE;
+  for (Part part : {HEADER, RENDA, SCENE, CLEAR, DANCERS, FOOTER, CROWD})
+    if (part == HEADER || part == RENDA || !choice.two) choice.parts[part] = pick(part);
   return choice;
 }
 
@@ -241,6 +243,7 @@ std::vector<std::pair<Part, std::string>> Catalog::files(const Choice& choice) c
     if (name.empty() || name == "-") continue;
     if (part != DANCERS) {
       out.emplace_back(part, name);
+      if (part == HEADER && choice.two) out.emplace_back(part, name + "_2p");
     } else if (const Set* troupe = set(DANCERS, name)) {
       if (troupe->movie) out.emplace_back(part, name);
       else

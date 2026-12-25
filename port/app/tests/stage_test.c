@@ -178,8 +178,8 @@ static void play(const char* root) {
   // A drumroll's hits, at most one a frame, each within its clip's spread, for as long as the clip lasts.
   for (int i = 0; i < 40; ++i) {
     show(&v, 1040 + i / 60.0, 1, 0);
-    stage_renda_hit();
-    stage_renda_hit();
+    stage_renda_hit(0);
+    stage_renda_hit(0);
   }
   show(&v, 1040 + 40 / 60.0, 1, 0);
   want("a hit a frame", count(FILE_RENDA, -1), 40);
@@ -191,15 +191,15 @@ static void play(const char* root) {
   want("all over", count(FILE_RENDA, -1), 0);
 
   // Judged notes, where the set has chibi: here the drumroll's clips stand for them.
-  stage_judged(0, 150);
+  stage_judged(0, 0, 150);
   g_files[FILE_CHIBI] = g_files[FILE_RENDA];
   for (int i = 0; i < OTANIM_MOST_CLIPS; ++i) g_for[FILE_CHIBI][i] = i ? FOR_GOOD : FOR_BAD;
   g_files[FILE_RENDA] = NULL;
-  stage_judged(1, 240);
+  stage_judged(0, 1, 240);
   show(&v, 1050.25, 1, 0);
   want("a miss", count(FILE_CHIBI, 0), 1);
   want("at the song's tempo", one(FILE_CHIBI, FOR_BAD)->seconds, 0.5);
-  stage_judged(0, 0);
+  stage_judged(0, 0, 0);
   show(&v, 1050.5, 1, 0);
   want("a hit", count(FILE_CHIBI, -1) - count(FILE_CHIBI, 0), 1);
   want("without one, as it is", one(FILE_CHIBI, FOR_GOOD)->seconds, 0.25);
@@ -240,10 +240,58 @@ static void play(const char* root) {
   stage_shutdown();
 }
 
+// Play.Double: two headers, each with its own player, and what each one's drumrolls throw.
+static const Drawn* at_y(int file, int is, float y) {
+  for (int i = 0; i < s_count; ++i)
+    if (s_drawn[i].of == g_files[file] && g_for[file][s_drawn[i].clip] == is && s_drawn[i].y == y) return &s_drawn[i];
+  return NULL;
+}
+static void play_two(const char* root) {
+  stage_set_root(root);
+  StagePlan plan;
+  stage_choose_here(NULL, 0, STAGE_DOUBLE, &plan);
+  want("two lanes have no scene, dancers, stand or crowd", plan.two && plan.sets[STAGE_HEADER][0] && plan.sets[STAGE_RENDA][0] && !plan.sets[STAGE_SCENE][0] &&
+       !plan.sets[STAGE_CLEAR][0] && !plan.members && !plan.sets[STAGE_FOOTER][0] && !plan.sets[STAGE_CROWD][0], 1);
+  stage_use(&plan);
+  StageView v = {.running = 1, .bpm = 150, .header_shade = 1, .two = 1, .below = {1, 0.4f, 0.55f}};
+  show(&v, 1000, 0, 0);
+  const float upper = HEADER_AREA.y, lower = HEADER_AREA.y + 402;  // 804 of the design
+  want("the upper header", at_y(FILE_HEADER, FOR_NORMAL, upper) != NULL && !at_y(FILE_HEADER, FOR_CLEAR, upper), 1);
+  want("the lower one clears by itself", at_y(FILE_HEADER, FOR_CLEAR, lower) ? at_y(FILE_HEADER, FOR_CLEAR, lower)->alpha : -1, 0.4);
+  want("nothing else", count(FILE_HEADER, -1), s_count);
+  v.below.clear_alpha = 0, v.below.is_clear = 0;
+  show(&v, 1010, 1, 1);
+  want("the upper one, too", at_y(FILE_HEADER, FOR_CLEAR, upper) != NULL && !at_y(FILE_HEADER, FOR_CLEAR, lower), 1);
+  want("a full gauge brings nobody", count(FILE_HEADER, -1), s_count);
+  stage_renda_hit(1);
+  stage_renda_hit(1);
+  show(&v, 1010.01, 0, 0);
+  want("a roll of the lower lane", count(FILE_RENDA, -1), 1);
+  stage_renda_hit(0);
+  stage_renda_hit(1);
+  show(&v, 1010.03, 0, 0);
+  want("and of both in one frame", count(FILE_RENDA, -1), 3);
+  int high = 0, low = 0;  // they reach 40 px of their places at most, which are 402 apart
+  for (int i = 0; i < s_count; ++i) {
+    if (s_drawn[i].of != g_files[FILE_RENDA]) continue;
+    high += fabsf(s_drawn[i].y - RENDA_AREAS[0].y) <= plan.spread[0][1];
+    low += fabsf(s_drawn[i].y - RENDA_AREAS[1].y) <= plan.spread[0][1];
+  }
+  want("each about its own lane", high == 1 && low == 2, 1);
+  // A set with a header of 2P's own.
+  g_files[FILE_HEADER_2P] = g_files[FILE_RENDA];
+  for (int i = 0; i < OTANIM_MOST_CLIPS; ++i) g_for[FILE_HEADER_2P][i] = FOR_NORMAL;
+  g_files[FILE_RENDA] = NULL;
+  show(&v, 1020, 0, 0);
+  want("2P's own header takes the place of the other", at_y(FILE_HEADER_2P, FOR_NORMAL, lower) && !at_y(FILE_HEADER, FOR_NORMAL, lower) && at_y(FILE_HEADER, FOR_NORMAL, upper), 1);
+  stage_shutdown();
+}
+
 int main(int argc, char** argv) {
   if (argc < 3) return 2;
   dancers();
   play(argv[2]);
+  play_two(argv[2]);
   puts(s_fail ? "FAILED" : "all is well");
   return s_fail;
 }

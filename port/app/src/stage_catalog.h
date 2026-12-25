@@ -16,8 +16,9 @@ namespace stage {
 enum Part { HEADER, SCENE, CLEAR, DANCERS, FOOTER, CROWD, RENDA, PARTS, CHIBI = PARTS };
 extern const char* const PART_NAMES[PARTS + 1];
 
-// StageMode, but for two players and the tutorial, which the console has not.
-enum class Mode { SINGLE, DAN, PRACTICE };
+// StageMode, but for the tutorial, which the console has not. DOUBLE: two lanes, which get a header each and the
+// drumroll effect.
+enum class Mode { SINGLE, DAN, PRACTICE, DOUBLE };
 
 // StageSet; of dancers StageTroupe.
 struct Set {
@@ -43,6 +44,7 @@ struct Pack {
 struct Choice {
   std::string preset;
   std::array<std::string, PARTS> parts;
+  bool two = false;  // of Mode::DOUBLE
 };
 
 struct Wrong : std::runtime_error {
@@ -65,7 +67,7 @@ struct Catalog {
   const Pack* pack(const std::string& preset) const;  // letter case and outer spaces aside
   const Set* set(Part part, const std::string& name) const;
   // The first of the presets that is here: the chart's own comes first, then its folders' from the nearest outwards.
-  const Pack* asked(const std::vector<std::string>& presets) const;
+  const Pack* asked(const std::vector<std::string>& presets, Mode mode) const;
   Choice choose(const std::vector<std::string>& presets, Mode mode, const Random& random, const Has& has = {}) const;
   std::vector<std::pair<Part, std::string>> files(const Choice& choice) const;
   // Without which the set cannot be drawn: of a troupe the first dancer's.

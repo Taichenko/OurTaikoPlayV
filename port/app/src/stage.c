@@ -22,7 +22,7 @@ static int g_planned = 0;
 
 // The files in the order they are loaded in. They are read and unpacked on a thread of their own (stage_prepare),
 // which the console needs a second or two for; the game's makes the textures.
-enum { FILE_HEADER, FILE_SCENE, FILE_CLEAR, FILE_DANCERS, FILE_FOOTER = FILE_DANCERS + STAGE_DANCERS_MOST, FILE_CROWD, FILE_RENDA, FILE_CHIBI, FILES };
+enum { FILE_HEADER, FILE_SCENE, FILE_CLEAR, FILE_DANCERS, FILE_FOOTER = FILE_DANCERS + STAGE_DANCERS_MOST, FILE_CROWD, FILE_RENDA, FILE_CHIBI, FILE_HEADER_2P, FILES };
 static Otanim* g_files[FILES];
 static int g_there[FILES];   // whether it has been read, or cannot be
 static float g_scale[FILES]; // how much smaller its picture is made, for all of them to fit
@@ -44,11 +44,11 @@ static uint64_t g_wants;  // what the backdrop would take as it is, once measure
 // What a clip is for, by its name (StageBandView.AddLayers, StageRendaView.UseCharacters).
 enum { FOR_NOTHING, FOR_NORMAL, FOR_CLEAR, FOR_TOP, FOR_FULL, FOR_RELEASE, FOR_GOOD, FOR_BAD };
 static uint8_t g_for[FILES][OTANIM_MOST_CLIPS];
-static int g_header_hidden;  // nothing of the header's normal layers is seen under its clear ones
+static int g_header_hidden[2];  // nothing of a header's normal layers is seen under its clear ones: 1P's, 2P's own
 
 // How far a band is with its clips: StageBandView's seconds, from the first time it is drawn.
 static double g_started = NAN;
-static double g_clear_started = NAN;  // while the clear layers show
+static double g_clear_started[2] = {NAN, NAN};  // while a lane's clear layers show
 // The crowd's, which goes by the song's beats.
 static struct {
   int full;
@@ -67,9 +67,9 @@ typedef struct {
   int clip[THROWN_MOST];
   int next;  // the slots go round, so from here on they are in the order thrown
 } Thrown;
-static Thrown g_renda, g_chibi;
+static Thrown g_renda[2], g_chibi;
 static double g_now = 0.0;  // of the last frame drawn
-static double g_renda_last = -1.0;
+static double g_renda_last[2] = {-1.0, -1.0};
 static unsigned int g_seed = 0x9E3779B9u;
 
 static unsigned int stage_rand(void) {
@@ -97,16 +97,16 @@ static void throw_one(Thrown* t, int clip, double bpm_rate, const float spread[2
   t->dy[slot] = spread ? within(spread[1]) : 0.0f;
 }
 
-void stage_renda_hit(void) {
-  if (!g_dir[0] || g_renda_last == g_now) return;  // at most one a frame
-  g_renda_last = g_now;
+void stage_renda_hit(int below) {
+  if (!g_dir[0] || g_renda_last[below] == g_now) return;  // at most one a frame
+  g_renda_last[below] = g_now;
   if (g_made < FILES || !g_files[FILE_RENDA]) return;
   const int clip = (int)(stage_rand() % (unsigned)otanim_clip_count(g_files[FILE_RENDA]));
-  throw_one(&g_renda, clip, 1.0, g_plan.spreads ? g_plan.spread[clip % g_plan.spreads] : NULL);
+  throw_one(&g_renda[below], clip, 1.0, g_plan.spreads ? g_plan.spread[clip % g_plan.spreads] : NULL);
 }
 
-void stage_judged(int missed, double bpm) {
-  if (g_made < FILES || !g_files[FILE_CHIBI]) return;
+void stage_judged(int below, int missed, double bpm) {
+  if (below || g_made < FILES || !g_files[FILE_CHIBI]) return;
   int of[OTANIM_MOST_CLIPS], n = 0;
   for (int i = 0; i < otanim_clip_count(g_files[FILE_CHIBI]); ++i)
     if (g_for[FILE_CHIBI][i] == (missed ? FOR_BAD : FOR_GOOD)) of[n++] = i;
@@ -333,7 +333,7 @@ void stage_use(const StagePlan* plan) {
 // ---- the files ------------------------------------------------------------------------------
 static int part_of(int file) {
   static const uint8_t PARTS_OF[FILES] = {STAGE_HEADER, STAGE_SCENE, STAGE_CLEAR, STAGE_DANCERS, STAGE_DANCERS, STAGE_DANCERS, STAGE_DANCERS, STAGE_DANCERS,
-                                          STAGE_FOOTER, STAGE_CROWD, STAGE_RENDA, STAGE_CHIBI};
+                                          STAGE_FOOTER, STAGE_CROWD, STAGE_RENDA, STAGE_CHIBI, STAGE_HEADER};
   return PARTS_OF[file];
 }
 
@@ -341,9 +341,9 @@ static int part_of(int file) {
 static int find_file(int file, int place, char* path, size_t size) {
   const int part = part_of(file), dancer = file - FILE_DANCERS;
   char name[STAGE_NAME + 12];
-  if (!g_plan.sets[part][0] || (part == STAGE_DANCERS && dancer >= g_plan.members)) return -1;
+  if (!g_plan.sets[part][0] || (part == STAGE_DANCERS && dancer >= g_plan.members) || (file == FILE_HEADER_2P && !g_plan.two)) return -1;
   if (part == STAGE_DANCERS && !g_plan.movie) snprintf(name, sizeof name, "%.63s_%d", g_plan.sets[part], dancer);
-  else snprintf(name, sizeof name, "%.63s", g_plan.sets[part]);
+  else snprintf(name, sizeof name, "%.63s%s", g_plan.sets[part], file == FILE_HEADER_2P ? "_2p" : "");
   return stage_file(part, name, place, path, size);
 }
 
@@ -372,9 +372,9 @@ static void measure(void) {
 
 static int purpose(int file, const char* clip) {
   static const struct { const char* name; int files, is; } NAMES[] = {
-      {"normal", 1 << FILE_HEADER | 1 << FILE_SCENE | 1 << FILE_FOOTER, FOR_NORMAL},
-      {"clear", 1 << FILE_HEADER | 1 << FILE_SCENE | 1 << FILE_CLEAR, FOR_CLEAR},
-      {"top", 1 << FILE_HEADER | 1 << FILE_SCENE | 1 << FILE_FOOTER, FOR_TOP},
+      {"normal", 1 << FILE_HEADER | 1 << FILE_HEADER_2P | 1 << FILE_SCENE | 1 << FILE_FOOTER, FOR_NORMAL},
+      {"clear", 1 << FILE_HEADER | 1 << FILE_HEADER_2P | 1 << FILE_SCENE | 1 << FILE_CLEAR, FOR_CLEAR},
+      {"top", 1 << FILE_HEADER | 1 << FILE_HEADER_2P | 1 << FILE_SCENE | 1 << FILE_FOOTER, FOR_TOP},
       {"full", 1 << FILE_CROWD, FOR_FULL}, {"release", 1 << FILE_CROWD, FOR_RELEASE},
       {"good", 1 << FILE_CHIBI, FOR_GOOD}, {"bad", 1 << FILE_CHIBI, FOR_BAD}};
   for (size_t i = 0; i < sizeof NAMES / sizeof *NAMES; ++i) {
@@ -394,9 +394,9 @@ static Otanim* read_part(int file) {
   int hides = 0;
   for (int i = 0; i < otanim_clip_count(a); ++i) {
     g_for[file][i] = (uint8_t)purpose(file, otanim_clip_name(a, i));
-    if (file == FILE_HEADER && g_for[file][i] == FOR_CLEAR && !hides) hides = otanim_hides(a, i);
+    if (part_of(file) == STAGE_HEADER && g_for[file][i] == FOR_CLEAR && !hides) hides = otanim_hides(a, i);
   }
-  if (file == FILE_HEADER) g_header_hidden = hides;
+  if (part_of(file) == STAGE_HEADER) g_header_hidden[file == FILE_HEADER_2P] = hides;
   return a;
 }
 
@@ -430,12 +430,13 @@ void stage_prepare(void) {
 }
 
 void stage_restart(void) {
-  g_started = g_clear_started = NAN;
+  g_started = g_clear_started[0] = g_clear_started[1] = NAN;
   memset(&g_crowd, 0, sizeof g_crowd);
-  thrown_clear(&g_renda);
+  thrown_clear(&g_renda[0]);
+  thrown_clear(&g_renda[1]);
   thrown_clear(&g_chibi);
   g_now = 0.0;
-  g_renda_last = -1.0;
+  g_renda_last[0] = g_renda_last[1] = -1.0;
   dn_restart();
 }
 
@@ -463,6 +464,9 @@ int stage_load_step(void) {
 // ---- drawing --------------------------------------------------------------------------------
 typedef struct { float x, y, w, h; } Area;
 static const Area HEADER_AREA = {0, 2, 960, 138}, LOWER_AREA = {0, 272, 960, 270}, WHOLE_AREA = {0, 2, 960, 540};
+// Play.Double's StageUpper2P and StageRenda, StageRenda2P, with what the masks of these leave.
+static const Area HEADER_2P_AREA = {0, 404, 960, 138}, RENDA_AREAS[2] = {{0, -319, 960, 540}, {0, 83, 960, 540}};
+static const float RENDA_SHOWN[2][2] = {{2, 221}, {272, 542}};
 
 static void draw_clip(int file, int clip, double seconds, Area at, float alpha, float shade) {
   otanim_draw_clip(g_files[file], clip, seconds, at.x, at.y, at.w, at.h, alpha, shade, NULL, 0);
@@ -529,6 +533,26 @@ static void draw_dancers(const StageView* v) {
   }
 }
 
+// The band above a lane, whose clips reach beyond it; `below`: 2P's, for which a set may have a file of its own.
+// Returns for how long its lane has been clear.
+static double draw_header(double now, double seconds, int below, const StageHeader* h, int shown) {
+  const float clear_alpha = fminf(1.0f, fmaxf(0.0f, h->clear_alpha));
+  double* const started = &g_clear_started[below];
+  // A clear layer runs from the moment the line was crossed, and starts over once it has faded out.
+  if (h->is_clear && isnan(*started)) *started = now;
+  if (!h->is_clear && clear_alpha <= 0.0f) *started = NAN;
+  const double clear_seconds = isnan(*started) ? 0.0 : now - *started;
+  if (!shown) return clear_seconds;
+  const int own = below && g_files[FILE_HEADER_2P], file = own ? FILE_HEADER_2P : FILE_HEADER;
+  const Area at = below ? HEADER_2P_AREA : HEADER_AREA;
+  gfx_clip(at.y, at.y + at.h);
+  if (clear_alpha < 1.0f || !g_header_hidden[own]) draw_layers(file, FOR_NORMAL, seconds, at, 1.0f, h->shade);
+  draw_layers(file, FOR_CLEAR, g_plan.sync_clear ? seconds : clear_seconds, at, clear_alpha, h->shade);
+  draw_layers(file, FOR_TOP, seconds, at, 1.0f, h->shade);
+  if (!below) draw_thrown(&g_chibi, FILE_CHIBI, at);
+  return clear_seconds;
+}
+
 void stage_draw(const StageView* v) {
   if (!g_dir[0]) return;
   const float clear_alpha = fminf(1.0f, fmaxf(0.0f, v->clear_alpha));
@@ -538,26 +562,22 @@ void stage_draw(const StageView* v) {
     if (at < 0) usleep(1000);
 
   if (isnan(g_started)) g_started = v->now;
-  // A clear layer runs from the moment the line was crossed, and starts over once it has faded out.
-  if (v->is_clear && isnan(g_clear_started)) g_clear_started = v->now;
-  if (!v->is_clear && clear_alpha <= 0.0f) g_clear_started = NAN;
-  const double seconds = v->now - g_started, clear_seconds = isnan(g_clear_started) ? 0.0 : v->now - g_clear_started;
+  const int picture = g_picture && g_picture_on;
+  const double seconds = v->now - g_started;
+  const StageHeader above = {v->is_clear, v->clear_alpha, v->header_shade};
+  // over which the preset's characters come out
+  const double clear_seconds = draw_header(v->now, seconds, 0, &above, !picture);
+  if (v->two) draw_header(v->now, seconds, 1, &v->below, !picture);
 
-  if (g_picture && g_picture_on) {
+  if (picture) {
     // ChartBackdropView.Cover: the middle part of the picture with the play area's proportions.
     const float w = (float)gfx_texture_width(g_picture), h = (float)gfx_texture_height(g_picture);
     const float cw = w / h > 16.0f / 9.0f ? h * 16.0f / 9.0f : w;
     const float ch = w / h > 16.0f / 9.0f ? h : w * 9.0f / 16.0f;
     gfx_texture_draw_uv(g_picture, (w - cw) * 0.5f, (h - ch) * 0.5f, cw, ch, 0.0f, 2.0f, 960.0f, 540.0f,
                         OTPV_RGBA(255, 255, 255, 255));
-  } else {
-    // The band above the lane, over which the preset's characters come out. The clips of a band reach beyond it.
-    gfx_clip(HEADER_AREA.y, HEADER_AREA.y + HEADER_AREA.h);
-    if (clear_alpha < 1.0f || !g_header_hidden) draw_layers(FILE_HEADER, FOR_NORMAL, seconds, HEADER_AREA, 1.0f, v->header_shade);
-    draw_layers(FILE_HEADER, FOR_CLEAR, g_plan.sync_clear ? seconds : clear_seconds, HEADER_AREA, clear_alpha, v->header_shade);
-    draw_layers(FILE_HEADER, FOR_TOP, seconds, HEADER_AREA, 1.0f, v->header_shade);
-    draw_thrown(&g_chibi, FILE_CHIBI, HEADER_AREA);
-    // The scene below it, whose place the clear one takes; without one it may have clear layers of its own.
+  } else if (!v->two) {
+    // The scene below the lane, whose place the clear one takes; without one it may have clear layers of its own.
     gfx_clip(LOWER_AREA.y, LOWER_AREA.y + LOWER_AREA.h);
     const int own = !g_files[FILE_CLEAR] && !g_plan.clear_none;
     if (clear_alpha < 1.0f || !g_files[FILE_CLEAR]) draw_layers(FILE_SCENE, FOR_NORMAL, seconds, LOWER_AREA, 1.0f, 1.0f);
@@ -566,7 +586,15 @@ void stage_draw(const StageView* v) {
     gfx_clip_off();
   }
 
-  draw_thrown(&g_renda, FILE_RENDA, WHOLE_AREA);
+  if (v->two) {
+    for (int i = 0; i < 2; ++i) {
+      gfx_clip(RENDA_SHOWN[i][0], RENDA_SHOWN[i][1]);
+      draw_thrown(&g_renda[i], FILE_RENDA, RENDA_AREAS[i]);
+    }
+    gfx_clip_off();
+    return;
+  }
+  draw_thrown(&g_renda[0], FILE_RENDA, WHOLE_AREA);
   draw_dancers(v);
 
   gfx_clip(LOWER_AREA.y, LOWER_AREA.y + LOWER_AREA.h);

@@ -45,13 +45,21 @@ void stage_prepare(void);
 // thread is still at it. Drawing waits for whatever is left.
 int stage_load_step(void);
 
+// `below`: on the lower of two lanes.
 // StageRendaView.Hit: a drumroll hit throws one of the renda's clips, as far from its place as the catalog says.
-void stage_renda_hit(void);
-// StageView.Judged: a note was judged, which brings out one of the characters a preset may have.
-void stage_judged(int missed, double bpm);
+void stage_renda_hit(int below);
+// StageView.Judged: a note was judged, which brings out one of the characters a preset may have; on the upper lane alone.
+void stage_judged(int below, int missed, double bpm);
 
 // The stage as at a song's start: the dancers come anew and nothing is thrown.
 void stage_restart(void);
+
+// What the band above a lane follows of who plays there.
+typedef struct {
+  int is_clear;        // SoulGauge.IsClear
+  float clear_alpha;   // how far the band has turned to its clear clips
+  float shade;         // how bright it is
+} StageHeader;
 
 typedef struct {
   double now;          // seconds on the frames' clock, which the bands run on, in the pause menu too
@@ -63,6 +71,10 @@ typedef struct {
   int gauge_full;      // SoulGauge.IsGaugeFull
   float clear_alpha;   // how far the bands have turned to their clear clips
   float header_shade;  // how bright the header band is
+  // Play.Double: there is a lower lane too, whose band this is of. No scene shows between and below them, nor what
+  // stands in it, and each lane's drumrolls throw over its own half.
+  int two;
+  StageHeader below;
 } StageView;
 void stage_draw(const StageView* view);
 

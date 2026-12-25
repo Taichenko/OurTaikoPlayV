@@ -6,6 +6,7 @@
 typedef struct {
   int anim, frame, face, tint;
   float scale, turn;
+  int who;  // which Don's
 } DonPose;
 
 #define POSES_MOST 256

@@ -10,6 +10,7 @@
 #include "keyscheme.h"
 #include "lang.h"
 #include "pictures.h"
+#include "second_demo.h"
 #include "skin.h"
 #include "stage.h"
 #include "text.h"
@@ -192,6 +193,51 @@ static int title_page(const char* songs_dir, OtpvCallbacks cb) {
   return game.screen == OTPV_SCREEN_ENTRY && game.title.left;
 }
 
+// OTPV_SECOND=ghost, =partner or =alone: the first song of a Songs folder with somebody on the second lane (second_demo.c), from
+// Entry to the result, a picture each second. With OTPV_BELOW the player has the lower lane.
+static int second_lane(const char* who) {
+  char name[64];
+  while (game.cover) run(1);
+  press(OTPV_BTN_CIRCLE);
+  run(130);
+  press(OTPV_BTN_CIRCLE);
+  settle();
+  run(40);
+  for (int i = 0; i < 400 && wheel_focus(&game.wheel)->kind != WHEEL_SONG; ++i) {
+    press(wheel_focus(&game.wheel)->kind == WHEEL_FOLDER ? OTPV_BTN_CIRCLE : OTPV_BTN_RIGHT);
+    run(20);
+  }
+  run(60);
+  press(OTPV_BTN_CIRCLE);
+  run(60);
+  for (int i = 0; i < 6 && p1->diff_focus < 3; ++i) press(OTPV_BTN_RIGHT);
+  if (game.screen != OTPV_SCREEN_SELECT || p1->diff_focus != 3) return 30;
+  p1->auto_play = 1;
+  p1->opt_speed = 10;
+  if (strcmp(who, "alone")) second_demo(&game, !strcmp(who, "partner") ? SECOND_REMOTE : SECOND_GHOST, getenv("OTPV_BELOW") != NULL, 0);
+  for (int i = 0; i < 6 && game.screen == OTPV_SCREEN_SELECT; ++i) {
+    press(OTPV_BTN_CIRCLE);
+    run(10);
+  }
+  for (int i = 0; i < 1200 && game.screen != OTPV_SCREEN_PLAY; ++i) {
+    press(0);
+    game_prepare(&game);  // which dresses the other Don
+  }
+  if (!until(OTPV_SCREEN_PLAY)) return 31;
+  for (int at = 0; game.screen == OTPV_SCREEN_PLAY && at < 90000; at += 500) {
+    while (game.screen == OTPV_SCREEN_PLAY && game.song_ms < at) {
+      press(0);
+      game_prepare(&game);
+    }
+    snprintf(name, sizeof name, "%s_%05d.png", who, at);
+    shot(name);
+  }
+  settle();
+  const OtpvSeat* const p2 = &game.seats[1];
+  printf("theirs: score=%d good=%d ok=%d bad=%d rolls=%d max_combo=%d\n", p2->score, p2->good, p2->ok, p2->bad, p2->rolls, p2->max_combo);
+  return game.screen == OTPV_SCREEN_RESULT ? 0 : 32;
+}
+
 int main(int argc, char** argv) {
   if (argc > 1) out_dir = argv[1];
   const char* lang = getenv("OTPV_LANG");  // the pictures in "en" or "ja"; what is checked by a text is Chinese
@@ -222,6 +268,8 @@ int main(int argc, char** argv) {
   const char* songs_dir = (argc > 5) ? argv[5] : NULL;
   pictures_at_once();
   game_init(&game, songs_dir, NULL, NULL, cb);
+
+  if (getenv("OTPV_SECOND")) return second_lane(getenv("OTPV_SECOND"));
 
   // 1) Entry: the credit rows, the join, the mode list
   press(OTPV_BTN_CIRCLE);

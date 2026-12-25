@@ -15,6 +15,9 @@ typedef struct {
 // DonLook.Default of the first seat.
 #define DON_LOOK_DEFAULT {1, 0, 0, 0, 0, 0, 0, {{104, 191, 192}, {249, 71, 40}, {249, 240, 225}}}
 
+// And of the second.
+#define DON_LOOK_SECOND {1, 0, 0, 0, 0, 0, 0, {{249, 71, 40}, {104, 191, 192}, {249, 240, 225}}}
+
 int don_look_same(const DonLook* a, const DonLook* b);
 
 // The files a look is of.

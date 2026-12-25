@@ -4,8 +4,8 @@
 // plays are made here.
 // What the stage and the Don would have shown.
 static int s_shown;
-static void show_judged(int missed, double bpm) { (void)missed; (void)bpm; ++s_shown; }
-static void show_renda(void) { ++s_shown; }
+static void show_judged(int below, int missed, double bpm) { (void)below; (void)missed; (void)bpm; ++s_shown; }
+static void show_renda(int below) { (void)below; ++s_shown; }
 static void show_react(int id) { (void)id; ++s_shown; }
 static void show_balloon(double at, int hits, int total, int popped) { (void)at; (void)hits; (void)total; (void)popped; ++s_shown; }
 static void show_kusu(double at, int result) { (void)at; (void)result; ++s_shown; }

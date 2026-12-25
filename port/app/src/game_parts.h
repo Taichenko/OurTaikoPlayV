@@ -38,6 +38,8 @@ void run_options(OtpvSeat* seat, float dt_sec);
 void option_input(OtpvGame* g, OtpvSeat* seat, uint32_t pressed);
 void option_tap(OtpvGame* g, OtpvSeat* seat, int x, int y);
 void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat);
+// 良, 可 and 不可 of a seat, ms of the chart either way.
+void play_windows(const OtpvGame* g, const OtpvSeat* seat, double* good, double* ok, double* bad);
 // Where the song is for what a player's presses decide.
 double play_now_ms(const OtpvGame* g, const OtpvSeat* seat);
 // The two ways to play a seat that is `recorded` (replay.h, a player at another console), each at `ms` of the chart,

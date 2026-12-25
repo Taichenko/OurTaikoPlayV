@@ -86,6 +86,7 @@ add_executable(${PROJECT_NAME}
   src/audio_vita.c
   src/mp3_file.c
   src/game.c
+  src/kusudama.c
   src/dan_select.c
   src/dan_play.c
   src/dan_result.c
@@ -143,6 +144,7 @@ add_executable(${PROJECT_NAME}
   src/touch_panel.c
   src/touch_vita.c
   src/bench_vita.c
+  src/second_demo.c
   src/bench_line.c
   src/songlib.cpp
   src/charset.cpp

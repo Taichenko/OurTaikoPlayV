@@ -230,6 +230,7 @@ enum {
 };
 #define ONLINE_PLATE_ROWS 12
 typedef struct {
+  int side;         // whose badge it has: 0 1P's, 1 2P's
   char title[128];  // "" for none
   OnlinePlateRow rows[ONLINE_PLATE_ROWS];  // from the back
   int row_count;
@@ -240,8 +241,10 @@ typedef struct {
 
 // The interface has another language: the plate's title is worn in it, and asked for again.
 void online_language_changed(void);
-// What the player's plate is made of, when that is something else than `*version` says; it says so then.
-int online_plate(OnlinePlate* out, int* version);
+// What the player's plate is made of on a side (0 1P's, 1 2P's), when that is something else than `*version` says; it says so then.
+int online_plate(int side, OnlinePlate* out, int* version);
+// The plate of somebody of whom only the name is known (GhostMode.cs), on 1P's or 2P's side. 0 while there is no set.
+int online_plain_plate(int side, OnlinePlate* out);
 
 // ---- the look of the player's Don (DonDownloads) ----
 // What it wears, when that is something else than `*version` says; it says so then. Part of the sign-in.
