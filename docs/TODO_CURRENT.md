@@ -66,7 +66,6 @@ PR #4 停在第三十九轮：76,059,524 字节，SHA-256 `83d4ef0bf2386530cedca
 
 - [x] 菜单、输入号码、房间大厅、图章、房主的操作、断线和被请出时的文字、头像；只在主机工具和测试包里有，正式版没有入口
 - [x] M3 选曲与抽选：第五十九轮已做
-- [ ] 正式版接上入口时，把 nghttp2 的 MIT 许可（`port/app/src/third_party/nghttp2/COPYING`）放进包里，并去掉 `CMakeLists.txt` 里删 `room_bg.png`、`clock.png` 的一段
 - [x] M4 演奏、M5 结果：第六十轮已做，`refuse_round` 和 `draw_missing` 已删掉
 - [ ] 正式版接上入口时，把 nghttp2 的 MIT 许可（`port/app/src/third_party/nghttp2/COPYING`）放进包里，并去掉 `CMakeLists.txt` 里删 `room_bg.png`、`clock.png`、`bar.png` 的一段
 - [ ] **真机**（要用 `OTPV_BENCH=1` 的包，`ux0:data/ourtaiko/bench.txt` 写 `1 until 0 3000`、`3000ms rooms`、`60000ms note end`、`60 quit`，不登录）：一分钟内按「输入房间号」，用手指打几次 5 位号码，看会不会按错邻键；按「确定」应出现登录面板，× 关掉后写需要账号
