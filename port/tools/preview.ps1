@@ -5,7 +5,7 @@ $src="$port/app/src"
 New-Item -ItemType Directory -Force $Out | Out-Null
 New-Item -ItemType Directory -Force "$Assets/skin/pad" | Out-Null
 Copy-Item "$port/app/assets/pad/pad.png" "$Assets/skin/pad/"  # kept with the sources; pad_parts.h goes with it
-$objects=foreach($name in 'game','pack','work','song_ahead','song_measure','loudness','chart_offset','png_half','stage_pack','dan_select','dan_play','dan_result','practice','pause_menu','about','modes','friends','hints','title','main_host','gfx_soft','skin','stage','otanim','plate','don3d','branch','wheel','lumen','result_seq','ui_font','panel','text','curtain','search','settings','keyscheme','lang','stick','settings_overlay','pad_diagram','prompts','plates','room_parts','room_gallery','login','qr','touch_panel','gfx_cover','don_poses','don_model','don_look','ghost_select','kusudama','second_demo','remote_drum','multi_wire','room_link_none') {
+$objects=foreach($name in 'game','pack','work','song_ahead','song_measure','loudness','chart_offset','png_half','stage_pack','dan_select','dan_play','dan_result','practice','pause_menu','about','modes','friends','hints','title','main_host','gfx_soft','skin','stage','otanim','plate','don3d','branch','wheel','lumen','result_seq','ui_font','panel','text','curtain','search','settings','keyscheme','lang','stick','settings_overlay','pad_diagram','prompts','plates','room_parts','room_gallery','login','qr','touch_panel','gfx_cover','don_poses','don_model','don_look','ghost_select','ghost_battle','kusudama','second_demo','remote_drum','multi_wire','room_link_none') {
   $obj="$Out/$name.o"
   gcc -O2 "-I$src" -c "$src/$name.c" -o $obj
   if ($LASTEXITCODE) {throw "gcc: $name"}

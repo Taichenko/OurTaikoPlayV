@@ -460,7 +460,7 @@ static void entry(void) {
   want("and down", g.entry_focus, row);
 
   // The settings, which take a stick for itself where a button is waited for.
-  g.entry_focus = 4;
+  g.entry_focus = ENTRY_BOARDS - 3;  // without the two that are not announced
   press(OTPV_BTN_CIRCLE);
   frames(30);
   want("the settings", g.overlay.open, 1);

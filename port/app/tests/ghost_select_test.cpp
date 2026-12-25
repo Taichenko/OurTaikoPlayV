@@ -287,7 +287,6 @@ static void open_shelf(const char* server, const char* category) {
 
 // ---------------------------------------------------------------- nothing leads here
 static void entry_has_none() {
-  CHECK(!ghost_battle_begin);
   while (game.cover) frame();
   for (int i = 0; i < 60; ++i) frame();
   press(OTPV_BTN_CIRCLE);
@@ -556,7 +555,7 @@ static void fingers() {
 
 // ---------------------------------------------------------------- a battle
 static GhostMatch* s_match;
-static int s_refuses;
+static int s_refuses = 1;
 static int take_match(OtpvGame*, GhostMatch* match) {
   if (s_refuses) return 0;
   s_match = match;
@@ -576,8 +575,9 @@ static void picking() {
   const Case CASES[] = {
       {"pick_outdated", {200, old}, tr("该记录之后歌曲已更新，请选择其他记录。")}, {"pick_unreadable", {200, odd}, tr("当前版本无法读取该记录。")},
       {"pick_gone", {404, "{}"}, tr("该记录已不可用。")},                         {"pick_timeout", {0, "", "NETWORK_TIMEOUT"}, other},
-      {"pick_no_battle", {200, record_of(first)}, tr("无法开始对战。")},  // there is none yet
+      {"pick_no_battle", {200, record_of(first)}, tr("无法开始对战。")},
   };
+  ghost_battle_begin = take_match;
   for (const Case& c : CASES) {
     put("fanmade/scores/g0/replay", c.answer);
     hang = true;
@@ -604,8 +604,6 @@ static void picking() {
   CHECK(status() == tr("其服务器已离线。"));
   shot("pick_offline");
 
-  ghost_battle_begin = take_match;
-  s_refuses = 1;
   press(OTPV_BTN_CIRCLE);
   CHECK(settle() && status() == tr("无法开始对战。") && !s_resume.set);
   s_refuses = 0;
@@ -855,7 +853,7 @@ static void memory() {
   for (int i = 0; i < 30; ++i) frame(), draw();
   const long before = gfx_soft_bytes();
   long most = 0;
-  static const char* const ENTRY[] = {"entry/", "about/", "pad/"};
+  static const char* const ENTRY[] = {"entry/", "about/", "pad/", "ghost/ghost_board"};
   for (const char* folder : ENTRY) skin_evict(folder);
   const long bare = gfx_soft_bytes();
   open_screen();
@@ -879,7 +877,9 @@ static void memory() {
   for (int i = 0; i < 30; ++i) frame(), draw();
   const long after = gfx_soft_bytes();
   printf("textures: %ld KB on Entry before, %ld KB after\n", before / 1024, after / 1024);
-  for (const char* own : OWN) skin_evict(own);
+  static const char* const LEFT[] = {"ghost/ghost_bg", "ghost/ghost_mark", "ghost/ghost_face", "ghost/wisp", "ghost/vs", "multi/", "game/lane/lane_difficulty.png",
+                                     "result/score/max_combo_ja.png"};  // the boards are Entry's
+  for (const char* own : LEFT) skin_evict(own);
   CHECK(gfx_soft_bytes() == after);  // there were none left
   CHECK(labs(after - before) <= 64 * 1024);  // the letters' sheets may differ
 }

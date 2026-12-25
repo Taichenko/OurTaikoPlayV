@@ -35,7 +35,7 @@ typedef enum {
   OTPV_SCREEN_DAN_LOADING = 6,
   OTPV_SCREEN_DAN_RESULT = 7,
   OTPV_SCREEN_TITLE = 8,  // PresentedScene, the first one
-  OTPV_SCREEN_GHOST_SELECT = 9,  // ghost_select.h: nothing leads there yet
+  OTPV_SCREEN_GHOST_SELECT = 9,  // ghost_select.h
 } OtpvScreen;
 
 // Edge-triggered button mask for the current frame.
@@ -67,7 +67,7 @@ enum {
 };
 
 // Entry's boards in their order (Entry.unity); ENTRY_AUTO is the port's own.
-enum { ENTRY_ENSO, ENTRY_AUTO, ENTRY_DAN, ENTRY_PRACTICE, ENTRY_REMOTE, ENTRY_WORLD, ENTRY_SETTINGS, ENTRY_BOARDS };
+enum { ENTRY_ENSO, ENTRY_AUTO, ENTRY_DAN, ENTRY_PRACTICE, ENTRY_GHOST, ENTRY_REMOTE, ENTRY_WORLD, ENTRY_SETTINGS, ENTRY_BOARDS };
 
 typedef enum {
   OTPV_ACT_NONE = 0,
@@ -156,6 +156,12 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_DAN_GLAD,
   OTPV_ACT_SFX_DAN_POPUP,
   OTPV_ACT_SFX_VOICE_PRESENTED,
+  OTPV_ACT_SFX_VOICE_HIGH_SCORE_2P,  // the right board's, in the order of the left's
+  OTPV_ACT_SFX_VOICE_FULL_COMBO_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_MISS_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_NEAR_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_SUCCESS_2P,
+  OTPV_ACT_SFX_VOICE_RESULT_PERFECT_2P,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
@@ -488,6 +494,7 @@ typedef struct {
   float stage_sec;       // how long its files have been waited for
   int stage_said;        // and on the curtain
   int loading_over_play; // the curtain closes over the play screen (SceneSwitcher.SwitchPlayMode)
+  int loading_over_ghost;  // the same over the ghost screen: 2 until the curtain can be drawn, 1 while it closes, else 0
   int measure_wait;      // for the chart's offset (song_measure.h): 1 the curtain says so, 2 given up
   int loading_files;     // an online song's: 0 none to wait for, 1 on their way
   float loading_error;   // seconds a failure has been shown, -1 for none
@@ -519,6 +526,7 @@ typedef struct {
 
   // Result
   double res_ms;       // the scene's clock
+  int res_loops;           // boards that count on the one loop
   double res_reveal_at, res_fuji_at;  // on it, -1 before they come
   RatingPrompt rating;
   double rating_at;  // when it opened, by res_ms

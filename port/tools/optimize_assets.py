@@ -43,11 +43,9 @@ MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png",
 # And what ghost_select.c is.
 GHOST_MULTI_FILES = ["multi/inset.png", "multi/disc.png", "multi/ribbon.png", "multi/crown_clear.png", "multi/crown_fc.png", "multi/crown_dfc.png"]
 MULTI_FILES += GHOST_MULTI_FILES
-# Entry has no board for it.
-GHOST_UNUSED = ["ghost/ghost_board_closed.png", "ghost/ghost_board_open.png"]
 
 # Flip-book sheets that select_bake.py packs instead.
-SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"] + GHOST_UNUSED
+SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"]
 
 # Files the game draws whole, safe to store at half resolution (source size shown for reference).
 HALF_PNG_SUFFIXES = [
@@ -64,7 +62,8 @@ HALF_PNG_SUFFIXES = [
     "result/background/bg_sky_clear.png", "result/background/background_1p.png",
     "result/background/bg_header.png", "result/background/bg_fuji.png",
     "result/background/bg_fuji_clear.png", "result/background/footer_1p.png",
-    "result/score/overlay/0.png",
+    "result/background/footer_2p/0.png", "result/background/footer_2p/1.png",
+    "result/score/overlay/0.png", "result/score/overlay/1.png",
     "result/crown/gleam.png",
     "game/lane/1p_lane_cover.png", "game/lane/2p_lane_cover.png", "game/lane/drum.png", "game/lane/drum_don.png",
     "game/lane/drum_kat.png", "game/lane/lane_score_cover.png", "game/lane/lane_hit_circle.png",

@@ -136,6 +136,7 @@ typedef struct {
   int driven;              // by a play, not a menu
   int awaits;              // the motion asked for while the files are being read
   int below;               // its lane is the lower one
+  int mirrored;            // don3d_mirror
   // DonLaneDriver's state
   int full, tint_streak, tint_rainbow;
   int balloon_idle, balloon_visible;
@@ -491,6 +492,7 @@ void don3d_reset(void) {
   don->driven = 0;
   don->spot_x = k_home[don->below][0];
   don->spot_y = k_home[don->below][1];
+  don->mirrored = 0;
   set_pose(1.0f, DON_SKIN_ROT_Y);
   don->place_scale = 1.0f;
 }
@@ -499,6 +501,8 @@ void don3d_move(float x, float y) {
   don->spot_x = x;
   don->spot_y = y;
 }
+
+void don3d_mirror(void) { don->mirrored = 1; }
 
 void don3d_scale(float scale) {
   if (don->model != &g_plain) don->shown_by = scale / don->scale;
@@ -1818,7 +1822,7 @@ static void draw_puchi(float dx, float alpha) {
   const DonOutfit* const o = don->dress.worn;
   if (!o || (!o->puchi.w && !o->puchi_anim) || alpha <= 0.0f) return;
   const float s = 1.5f * don->scale * don->shown_by, size = 150.0f * s * 0.5f;
-  const float cx = (don->spot_x + dx - 90.0f * s) * 0.5f;
+  const float cx = (don->spot_x + dx + (don->mirrored ? 90.0f : -90.0f) * s) * 0.5f;
   float cy = (don->spot_y - 120.0f * s) * 0.5f + 2.0f;
   if (o->puchi_anim) {
     float w, h;
@@ -1854,10 +1858,12 @@ void don3d_draw_at(float dx, float alpha) {
     float x, y;
     area_origin(&x, &y);
     if (don->shown_ready) {
-      const float by = don->shown_by, shown_x = floorf(x) + dx * 0.5f + (don->spot_x * 0.5f - floorf(x)) * (1.0f - by);
+      const float by = don->shown_by;
+      float shown_x = floorf(x) + dx * 0.5f + (don->spot_x * 0.5f - floorf(x)) * (1.0f - by);
       const float shown_y = floorf(y) + (don->spot_y * 0.5f + 2.0f - floorf(y)) * (1.0f - by);
-      if (don->back.ready) gfx_model_show(back_picture_of(don), shown_x, shown_y, by, alpha);
-      gfx_model_show(picture_of(don), shown_x, shown_y, by, alpha);
+      if (don->mirrored) shown_x = don->spot_x + dx - shown_x;
+      if (don->back.ready) gfx_model_show(back_picture_of(don), shown_x, shown_y, by, alpha, don->mirrored);
+      gfx_model_show(picture_of(don), shown_x, shown_y, by, alpha, don->mirrored);
       draw_puchi(dx, alpha);
     }
     return;
@@ -1878,5 +1884,5 @@ void don3d_still(int which, float x, float y, float scale, float alpha) {
   float ax, ay;
   area_origin(&ax, &ay);
   gfx_model_show(DON3D_BACK + 1 + (s_still.of[which].plain ? 0 : 1 + which), x * 0.5f - (don->spot_x * 0.5f - floorf(ax)) * scale, y * 0.5f + 2.0f - (don->spot_y * 0.5f + 2.0f - floorf(ay)) * scale,
-                 scale, alpha);
+                 scale, alpha, 0);
 }

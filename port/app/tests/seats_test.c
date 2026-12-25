@@ -185,11 +185,11 @@ static void draw_page(int page) {
     draw_judge_counter(p2, &LANES[0]);
     draw_ending(&g, p2, &LANES[0]);
   }
-  if (page == 1) draw_result_score_page(&g, p2, 0, 1, result_clear(&g, p2));
+  if (page == 1) draw_result_score_page(&g, p2, 0, 1);
   if (page == 2) draw_result_timing_page(&g, p2, 0, 1);
   if (page == 3) {
     draw_option_panel(&g, p2);
-    draw_result_navigation(p2, 1);
+    draw_result_pager(p2, 1, (float)PAGER_X[0], (float)PAGER_Y[0]);
   }
 }
 // What is drawn of the second seat, in pictures. Words come with the second frame they are asked for in.

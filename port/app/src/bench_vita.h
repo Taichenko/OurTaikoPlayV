@@ -16,7 +16,8 @@
 //   <frames> ask                    Result's question about a chart comes up, which needs an account otherwise
 //   <frames> gallery [<page> <state> <language>]   the rooms' parts instead of the game (room_gallery.h); without a page the
 //                                   game again. The presses and touches after it are theirs.
-//   <frames> ghost [<score> <score>]   ghost_select.h's screen, which nothing leads to; with the scores, on its result
+//   <frames> ghost [<score> <score>]   ghost_select.h's screen; with the scores, on its result
+//   <frames> battle                     there: a battle on the first song, against a made-up record
 //   <frames> second ghost|partner [below]   on song select, with the course chosen: the next song has a second lane, of
 //                                   a made-up record or of a partner made of it (second_demo.h); below: the player's is the lower
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
