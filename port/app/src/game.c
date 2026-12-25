@@ -624,6 +624,17 @@ static int clear_cells(const OtpvGame* g) {
   return g->chart.level<=0 || id>=3 ? 40 : id==0 ? 30 : 35;
 }
 
+// The crown the song would have if it were over now, and when it is.
+static int crown_of(const OtpvGame* g) {
+  if (g->gauge < clear_cells(g) * 200) return 0;
+  if (g->bad || g->mines || !(g->good + g->ok)) return 1;
+  return g->ok ? 2 : 3;
+}
+
+static double ending_at_ms(const OtpvGame* g) {
+  return g->chart.duration_ms + 2000.0 + (g->auto_play ? 0.0 : fmax(0, g->played.judge_offset_ms * g->song_rate));
+}
+
 static int by_number(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
 
 // ResultScene.SaveScore for a server's song, with PlayScene's PlayRecord.
@@ -3305,7 +3316,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   // SongEnd (SongEnd.Of): last note/roll end + 2 s, then EndingView's clip precedes Result.
   if (g->practice_mode)
     g->practice.furthest = fmax(g->practice.furthest, practice_fraction(&g->practice.at, g->song_ms, g->chart.duration_ms));
-  if (g->song_ms > g->chart.duration_ms + 2000.0 + (g->auto_play ? 0.0 : fmax(0, g->played.judge_offset_ms * g->song_rate))) {
+  if (g->song_ms > ending_at_ms(g)) {
     if (g->practice_mode) {  // PracticeMode.Finish
       keep_review(g);
       pause_practice(g, 1);
@@ -3313,10 +3324,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       return;
     }
     g->res_clear = g->gauge >= clear_cells(g) * 200;
-    if (g->res_clear && g->bad == 0 && g->mines == 0 && g->ok == 0 && g->good > 0) g->res_crown = 3;
-    else if (g->res_clear && g->bad == 0 && g->mines == 0 && g->good + g->ok > 0) g->res_crown = 2;
-    else if (g->res_clear) g->res_crown = 1;
-    else g->res_crown = 0;
+    g->res_crown = crown_of(g);
     g->res_rank = score_rank_from_kiwami(g->score, g->kiwami_threshold);
     g->ending_crown = g->res_crown;
     g->ending_duration = (g->ending_crown >= 2) ? 5.4166665f : 3.0f;
@@ -5067,26 +5075,51 @@ float otpv_ending_sample(const OtpvEndClip* clip, int layer, int ch, float t) {
   return otpv_end_dequant(ch, v0 + (int)((v1 - v0) * u));
 }
 
+// The sprite and the alpha of a layer at `t`, NULL for none.
+static const char* ending_sprite(const OtpvGame* g, int crown, int layer, float t, float* alpha) {
+  const OtpvEndClip* clip = &otpv_end_clips[crown & 3];
+  if (otpv_ending_sample(clip, layer, OTPV_END_CH_ENABLED, t) < 0.5f) return NULL;
+  const int sp = (int)otpv_ending_sample(clip, layer, OTPV_END_CH_SPRITE, t);
+  if (sp < 0 || sp >= OTPV_END_NSPRITES) return NULL;
+  *alpha = otpv_ending_sample(clip, layer, OTPV_END_CH_ALPHA, t);
+  if (*alpha <= 0.004f) return NULL;
+  const char* sprite = otpv_end_sprites[sp];
+  if (!g->dan_mode) return sprite;
+  // EndingView.ShowDan
+  int number = 0;
+  sscanf(sprite, crown ? "game/ending/clear_s%d" : "game/ending/fail_s%d", &number);
+  if (crown && ((number >= 339 && number <= 359 && number % 2) || number == 420)) return NULL;
+  if (!crown && number == 365) return "game/ending/dan_fail.png";
+  if (!crown && number >= 367 && number <= 373) return "game/ending/dan_fail_drop.png";
+  return sprite;
+}
+
+// Every other frame of a clip has a new picture. They are decoded this long before, from the last note on.
+#define ENDING_AHEAD_SEC 0.6f
+static void ending_ahead(const OtpvGame* g) {
+  float t = g->ending_t, alpha;
+  int crown = g->ending_crown;
+  if (!g->ending_active) {
+    if (g->cover || g->paused || g->dan_mode || g->practice_mode || g->song_ms <= g->chart.duration_ms) return;
+    t = (float)((g->song_ms - ending_at_ms(g)) / 1000.0);
+    crown = crown_of(g);
+  }
+  if ((t += ENDING_AHEAD_SEC) < 0) return;
+  for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
+    const char* sprite = ending_sprite(g, crown, li, t, &alpha);
+    if (sprite) skin_expect_too(sprite);
+  }
+}
+
 static void draw_ending(const OtpvGame* g) {
   // EndingView.cs / ClipSampler.cs: the clip's own 26 layers, switched on/off and faded by their
   // keyframes; there is no extra global fade and no black wipe (the result scene fades itself in).
   const float t = g->ending_t;
   const OtpvEndClip* clip = &otpv_end_clips[g->ending_crown & 3];
   for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
-    if (otpv_ending_sample(clip, li, OTPV_END_CH_ENABLED, t) < 0.5f) continue;
-    const int sp = (int)otpv_ending_sample(clip, li, OTPV_END_CH_SPRITE, t);
-    if (sp < 0 || sp >= OTPV_END_NSPRITES) continue;
-    const float a = otpv_ending_sample(clip, li, OTPV_END_CH_ALPHA, t);
-    if (a <= 0.004f) continue;
-    const char* sprite = otpv_end_sprites[sp];
-    if (g->dan_mode) {  // EndingView.ShowDan
-      int number = 0;
-      sscanf(sprite, g->ending_crown ? "game/ending/clear_s%d" : "game/ending/fail_s%d", &number);
-      if (g->ending_crown && ((number >= 339 && number <= 359 && number % 2) || number == 420)) continue;
-      if (!g->ending_crown && number == 365) sprite = "game/ending/dan_fail.png";
-      else if (!g->ending_crown && number >= 367 && number <= 373) sprite = "game/ending/dan_fail_drop.png";
-    }
-    GfxTexture* tex = skin_get(sprite);
+    float a;
+    const char* sprite = ending_sprite(g, g->ending_crown, li, t, &a);
+    GfxTexture* tex = sprite ? skin_get(sprite) : NULL;
     if (!tex) continue;
     // RectTransform: rect = sizeDelta * localScale, placed by anchoredPosition around the pivot,
     // rotated by localEulerAngles.z; the Image stretches the sprite into the rect.
@@ -5769,6 +5802,7 @@ void render_play(const OtpvGame* g) {
   lyrics_draw(g->lyrics, (g->song_ms + g->played.audio_offset_ms * g->song_rate - g->chart.offset_ms) / 1000.0);
   draw_kusudama(g);
 
+  ending_ahead(g);
   if (g->ending_active) draw_ending(g);  // in the lane, under the HUD
   if (g->dan_mode) dan_draw_ending_text(g);
 
@@ -6449,11 +6483,13 @@ void game_prepare(const OtpvGame* g) {
   if (g->don_scene != OTPV_DON_NONE) don3d_prepare();
 }
 
+int game_unseen(const OtpvGame* g) { return (g->cover == 2 && g->cover_t < 0) || (g->intro_curtain && g->intro_curtain_t < 0); }
+
 void game_render(const OtpvGame* g) {
   if (!g->login.open && !g->search.open) gfx_glass_release();
   if (g->cover == 2 && g->cover_t < 0) draw_ahead_of_time(g, g->screen);
   // Where nothing is seen yet a frame may take longer.
-  text_hurry((g->cover == 2 && g->cover_t < 0) || (g->intro_curtain && g->intro_curtain_t < 0) ? 0 : 4000);
+  text_hurry(game_unseen(g) ? 0 : 4000);
   switch (g->screen) {
     case OTPV_SCREEN_ENTRY:   render_entry(g);   break;
     case OTPV_SCREEN_SELECT:  render_select(g);  break;

@@ -18,6 +18,7 @@
 #define PRIORITY_SOUND 64       // mixes and hands out what is heard
 #define PRIORITY_MUSIC 80       // decodes ahead of it
 #define PRIORITY_TOUCH 96       // looks at the touch panel, for a moment every few ms
+#define PRIORITY_DON 161        // its next poses: some ms of work a frame, until it is well ahead
 #define PRIORITY_PICTURES 162   // a screen waits for them
 #define PRIORITY_GLYPHS 164
 #define PRIORITY_COVERS 175     // songs' covers and what is not waited for

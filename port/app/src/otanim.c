@@ -8,6 +8,7 @@
 #include <zlib.h>
 
 #include "gfx.h"
+#include "gfx_cover.h"
 #include "pictures.h"
 
 typedef struct {
@@ -46,6 +47,7 @@ struct Otanim {
   OtClip clips[OTANIM_CLIPS];
   int nclips;
   uint32_t* px;  // the picture until there is a texture of it (otanim_open's alone)
+  GfxCover* cover;  // and what of it can be seen through
 };
 
 typedef struct {
@@ -298,6 +300,7 @@ static Otanim* load(const char* path, const char* const* names, int n, int keep)
       int w = 0, h = 0;
       if (keep) {
         a->px = pictures_decode(chunk, (int)count, &w, &h);
+        a->cover = gfx_cover_of(a->px, w, h, 1);
       } else {
         a->tex = gfx_texture_load_mem(chunk, (int)count);
         if (a->tex) {
@@ -350,6 +353,7 @@ void otanim_free(Otanim* a) {
     free(a->clips[i].data);
   }
   free(a->px);
+  gfx_cover_free(a->cover);
   free(a);
 }
 
@@ -403,6 +407,9 @@ void otanim_cover(const Otanim* a, int clip, int frame, uint8_t* cover, int w, i
 int otanim_make_texture(Otanim* a) {
   if (!a->tex) {
     a->tex = a->px ? gfx_texture_create(a->px, (int)a->tex_w, (int)a->tex_h) : NULL;
+    if (a->tex) gfx_texture_cover(a->tex, a->cover);
+    else gfx_cover_free(a->cover);
+    a->cover = NULL;
     free(a->px);
     a->px = NULL;
   }

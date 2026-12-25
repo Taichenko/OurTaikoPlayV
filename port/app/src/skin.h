@@ -31,6 +31,8 @@ void skin_expect(const char* screen);
 // Of what skin_expect asked for, makes a texture of one that is decoded: 0 once none is left. Call it every
 // frame while there is time before the screen begins.
 int skin_settle(void);
+// This one is about to be shown too: it is decoded after those, and forgotten when another screen is next.
+void skin_expect_too(const char* rel);
 // Whether skin_get would neither read nor wait.
 int skin_ready(const char* rel);
 void skin_frame(void);  // once a frame

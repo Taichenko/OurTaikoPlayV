@@ -20,6 +20,7 @@ typedef struct {
   int texture_kb, texture_kb_of, texture_blocks, ring_kb;
 } GfxVitaStats;
 void gfx_vita_stats(GfxVitaStats* out);
+int gfx_vita_gpu_us(void);  // what the GPU took for the frame it was through with last
 
 // Colors are packed as 0xAABBGGRR (matching libvita2d / little-endian RGBA).
 #define OTPV_RGBA(r, g, b, a) \
@@ -90,6 +91,10 @@ void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* 
                            uint32_t tint);
 // A texture of `w` x `h` colours, row by row; `px` may be NULL for a clear one.
 GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h);
+// What of it can be seen through (gfx_cover.h), found on any thread; it is the texture's from then on. One that is
+// written into later must have none.
+struct GfxCover;
+void gfx_texture_cover(GfxTexture* tex, struct GfxCover* cover);
 // Writes into a part of it that nothing drawn so far has used.
 void gfx_texture_write(GfxTexture* tex, int x, int y, int w, int h, const uint32_t* px);
 // Upright pieces of one texture, together: a text.
@@ -119,17 +124,19 @@ typedef struct {
 } GfxModelVertex;
 // 1 when the target exists (it is made at the first call); 0: draw the model some other way.
 int gfx_model_ready(void);
-// begin .. end draw outside gfx_vita_begin/end: they are GPU scenes of their own.
-void gfx_model_begin(void);
+// A pose is what the model consists of, where the GPU reads it: made once, on any thread, and drawn as often as is
+// wanted. How many there is room for (0: no target). One that was drawn must stay as it is for POSES_KEEP frames.
+int gfx_model_poses(void);
+void gfx_model_pose(int pose);  // starts a new one in the place of an old
 // Bilinear. A sheet with power-of-two sides repeats, as the source's do; another one clamps.
-void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
+void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts,
                         const uint16_t* idx, int nidx);
-void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
+void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
                      uint32_t color);
-// Ends the model and makes the composite, one texel a screen pixel: the footprint average, and the
-// black rim out of 16 taps `thickness` target pixels out. (fx, fy) is where in its first screen
-// pixel the area begins (0..1).
-void gfx_model_end(float thickness, float fx, float fy);
+// Draws it, outside gfx_vita_begin/end as these are GPU scenes of their own, and makes the composite, one texel a
+// screen pixel: the footprint average, and the black rim out of 16 taps `thickness` target pixels out. (fx, fy) is
+// where in its first screen pixel the area begins (0..1).
+void gfx_model_draw(int pose, float thickness, float fx, float fy);
 // Shows the composite with its first texel at screen (x, y), `scale` screen pixels to a texel, premultiplied,
 // faded by alpha.
 void gfx_model_show(float x, float y, float scale, float alpha);

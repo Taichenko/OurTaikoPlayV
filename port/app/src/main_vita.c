@@ -12,6 +12,7 @@
 
 #include "audio.h"
 #include "bench_vita.h"
+#include "frames_vita.h"
 #include "game.h"
 #include "game_parts.h"
 #include "gfx.h"
@@ -171,10 +172,11 @@ static void read_touch(int ours) {
 }
 
 int main(void) {
-  scePowerSetArmClockFrequency(444);
+  // The console's usual clocks, also where something had set others.
+  scePowerSetArmClockFrequency(333);
   scePowerSetBusClockFrequency(222);
-  scePowerSetGpuClockFrequency(222);
-  scePowerSetGpuXbarClockFrequency(166);
+  scePowerSetGpuClockFrequency(111);
+  scePowerSetGpuXbarClockFrequency(111);
 
   sceIoMkdir(DATA_ROOT, 0777);
   sceIoMkdir(SONGS_DIR, 0777);
@@ -329,10 +331,11 @@ int main(void) {
     if (pictures) sceClibPrintf("OTPV_BENCH unexpected %d on screen %d, %s\n", pictures, (int)g_game.screen, last_picture);
 #endif
 #ifdef OTPV_BENCH
-    bench_slow((int)g_game.screen, g_game.select_phase, (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
+    bench_slow((int)g_game.screen + 100 * game_unseen(&g_game), g_game.select_phase, (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
 #endif
     gfx_vita_end();
     bench_frame_done();
+    frames_done((int)g_game.screen, game_unseen(&g_game), (int)(prepare_us - frame_us), (int)(draw_us - prepare_us), (int)(done_us - draw_us));
   }
 
   game_fini(&g_game);

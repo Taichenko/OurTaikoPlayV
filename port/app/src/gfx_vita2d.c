@@ -1,9 +1,12 @@
 #include "gfx.h"
 #include "gfx_blur.h"
+#include "gfx_cover.h"
 #include "gfx_settle.h"
+#include "don_poses.h"
 #include "gpu_heap.h"
 #include "log_vita.h"
 #include "pictures.h"
+#include "threads_vita.h"
 
 #include <arm_neon.h>
 #include <math.h>
@@ -41,6 +44,7 @@ static SceGxmShaderPatcherId g_pid_color_f, g_pid_tex_f, g_pid_textint_f;
 struct GfxTexture {
   SceGxmTexture tex;
   GpuPiece* mem;  // NULL: of one of the blur's targets
+  GfxCover* cover;
   int w;
   int h;
 };
@@ -57,7 +61,7 @@ static void glass_take(void);
 static vita2d_texture* g_screen;
 static int g_lit;  // 0: no such surface, and all of it is of values
 static SceGxmOutputRegisterFormat g_output = SCE_GXM_OUTPUT_REGISTER_FORMAT_HALF4;
-static SceGxmFragmentProgram *g_fp_alpha, *g_fp_add, *g_fp_show;
+static SceGxmFragmentProgram *g_fp_alpha, *g_fp_add, *g_fp_solid, *g_fp_show;  // solid: not blended
 static SceGxmFragmentProgram* g_fp;
 static GfxTexture* g_white;
 
@@ -126,16 +130,17 @@ void gfx_vita_init(void) {
     g_fp_alpha = frame_program(&k_alpha);
     g_fp_add = frame_program(&k_add);
   }
+  g_fp_solid = frame_program(NULL);
   g_fp = g_fp_alpha;
   if (sceGxmShaderPatcherCreateFragmentProgram(patcher, g_pid_tex_f, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, NULL,
                                                &texture_v_gxp_start, &g_fp_show) < 0) g_fp_show = _vita2d_textureFragmentProgram;
   // What the GPU draws into comes first, the textures get what is left.
-  const int glass = g_lit && glass_targets(), model = gfx_model_ready(), ring = ring_init(), left = free_cdram_kb();
+  const int glass = g_lit && glass_targets(), model = gfx_model_poses(), ring = ring_init(), left = free_cdram_kb();
   heap_init();
   uint32_t white[64];
   memset(white, 0xFF, sizeof white);
   g_white = gfx_texture_create(white, 8, 8);
-  log_line("graphics: linear light %d, blur %d, model %d, vertices %d; video memory %d KB, %d after the display, %d after the targets, for textures %u",
+  log_line("graphics: linear light %d, blur %d, model poses %d, vertices %d; video memory %d KB, %d after the display, %d after the targets, for textures %u",
            g_lit, glass, model, ring, before, begun, left, (unsigned)(gpu_heap_size() / 1024));
 }
 
@@ -161,9 +166,12 @@ static float light_of(uint32_t value) {
 static struct { SceUID uid; char* base; } g_ring_mem;
 static SceGxmNotification g_fence[RINGS];  // written by the GPU at the end of the frame that used the part
 static int g_ring;                         // the part of the frame being drawn
-static unsigned g_ring_at, g_ring_most, g_frame;
+static unsigned g_ring_at, g_ring_end = RING_BYTES;  // free of it: from .. to
+static unsigned g_ring_most, g_frame;
 static int g_lost;                         // draws that found no room
 static int g_gpu_wait_us;
+
+static void gpu_look_start(void);
 
 static int ring_init(void) {
   void* base = NULL;
@@ -177,44 +185,274 @@ static int ring_init(void) {
     g_fence[i].value = 0;
     *g_fence[i].address = 0;
   }
+  region[RINGS] = region[RINGS + 1] = 0;  // the model's and the picture's
+  gpu_look_start();
   return 1;
 }
 
 static void ring_turn(void) {
   g_ring = (g_ring + 1) % RINGS;
-  if (g_ring_at > g_ring_most) g_ring_most = g_ring_at;
+  const unsigned used = g_ring_at + RING_BYTES - g_ring_end;
+  if (used > g_ring_most) g_ring_most = used;
   g_ring_at = 0;
+  g_ring_end = RING_BYTES;
   const uint64_t since = sceKernelGetProcessTimeWide();
   if (g_fence[g_ring].value && *g_fence[g_ring].address != g_fence[g_ring].value) sceGxmNotificationWait(&g_fence[g_ring]);
   g_gpu_wait_us += (int)(sceKernelGetProcessTimeWide() - since);
 }
 
+// ---------------------------------------------------------------- the GPU's time
+// A thread looks when it is through with what it was given. It takes one after the other, so each began when it was
+// handed over, or when the one before was done. What goes to the display itself waits for a refresh and is not counted.
+#define GPU_LOOK_US 400
+typedef struct { volatile unsigned* address; unsigned value, frame; int counts; uint64_t since; } GpuWork;
+static GpuWork g_gpu_work[8];
+static volatile unsigned g_gpu_given, g_gpu_stop;
+static volatile int g_gpu_us;
+static SceUID g_gpu_sema = -1;
+static pthread_t g_gpu_thread;
+
+static void* gpu_look(void* arg) {
+  (void)arg;
+  thread_be(PRIORITY_TOUCH, CORE_HELPERS);
+  uint64_t done = 0;
+  unsigned frame = 0;
+  int sum = 0;
+  for (unsigned at = 0;; ++at) {
+    sceKernelWaitSema(g_gpu_sema, 1, NULL);
+    if (g_gpu_stop) return NULL;
+    if (g_gpu_given - at >= 8) continue;  // it was held up, and this one is written over
+    const GpuWork w = g_gpu_work[at % 8];
+    while ((int)(*w.address - w.value) < 0 && !g_gpu_stop) sceKernelDelayThread(GPU_LOOK_US);
+    const uint64_t now = sceKernelGetProcessTimeWide(), from = w.since > done ? w.since : done;
+    if (w.frame != frame) {
+      g_gpu_us = sum;
+      sum = 0;
+      frame = w.frame;
+    }
+    if (w.counts) sum += (int)(now - from);
+    done = now;
+  }
+}
+
+static void gpu_given(const SceGxmNotification* n, unsigned frame, int counts) {
+  if (g_gpu_sema < 0) return;
+  g_gpu_work[g_gpu_given % 8] = (GpuWork){n->address, n->value, frame, counts, sceKernelGetProcessTimeWide()};
+  __sync_synchronize();
+  ++g_gpu_given;
+  sceKernelSignalSema(g_gpu_sema, 1);
+}
+
+static void gpu_look_start(void) {
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setstacksize(&attr, 16 * 1024);
+  g_gpu_sema = sceKernelCreateSema("otpv_gpu", 0, 0, 0x7FFFFFFF, NULL);
+  if (g_gpu_sema >= 0 && pthread_create(&g_gpu_thread, &attr, gpu_look, NULL)) {
+    sceKernelDeleteSema(g_gpu_sema);
+    g_gpu_sema = -1;
+  }
+  pthread_attr_destroy(&attr);
+}
+
+static void gpu_look_stop(void) {
+  if (g_gpu_sema < 0) return;
+  g_gpu_stop = 1;
+  sceKernelSignalSema(g_gpu_sema, 1);
+  pthread_join(g_gpu_thread, NULL);
+  sceKernelDeleteSema(g_gpu_sema);
+  g_gpu_sema = -1;
+}
+
+int gfx_vita_gpu_us(void) { return g_gpu_us; }
+
 // Ends the frame's last scene, which tells when all of the frame is drawn.
 static void ring_end_scene(void) {
   g_fence[g_ring].value = g_frame;
   sceGxmEndScene(vita2d_get_context(), NULL, &g_fence[g_ring]);
+  gpu_given(&g_fence[g_ring], g_frame, !g_lit);
 }
 
-static vita2d_texture_vertex* ring_take(int n) {
+// Corners are taken from the front, one after the other; what else a frame has for the GPU from the back. `spare`
+// bytes stay free.
+static vita2d_texture_vertex* ring_take(int n, unsigned spare) {
   const unsigned bytes = (unsigned)n * sizeof(vita2d_texture_vertex);
-  if (!g_ring_mem.base || g_ring_at + bytes > RING_BYTES) {
+  if (!g_ring_mem.base || g_ring_at + bytes + spare > g_ring_end) {
     ++g_lost;
     return NULL;
   }
   g_ring_at += bytes;
   return (vita2d_texture_vertex*)(g_ring_mem.base + g_ring * RING_BYTES + g_ring_at - bytes);
 }
+static inline int index_of(const vita2d_texture_vertex* v) { return (int)(v - (const vita2d_texture_vertex*)(g_ring_mem.base + g_ring * RING_BYTES)); }
+_Static_assert(RING_BYTES / sizeof(vita2d_texture_vertex) < 65536, "corners are told by 16 bits");
 
-// For `n` corners: in the GPU's memory, or, while shapes are cut, in the CPU's. The first is slow to read.
-static int g_clipping;
-#define UNCUT 4096
-static vita2d_texture_vertex g_uncut[UNCUT];
-static vita2d_texture_vertex* vertices(int n) {
-  if (g_clipping) return n <= UNCUT ? g_uncut : NULL;
-  return ring_take(n);
+static uint16_t* ring_take_indices(int n) {
+  const unsigned bytes = ((unsigned)n * sizeof(uint16_t) + 15) & ~15u;
+  if (!g_ring_mem.base || g_ring_at + bytes > g_ring_end) {
+    ++g_lost;
+    return NULL;
+  }
+  g_ring_end -= bytes;
+  return (uint16_t*)(g_ring_mem.base + g_ring * RING_BYTES + g_ring_end);
+}
+
+// ---------------------------------------------------------------- draws
+// The GPU shades every layer of what is blended, but of what is not only the one in front. So a scene is written
+// down and sent at its end: first what is solid, which hides one another, then the rest in its order, less what
+// is hidden. The depth tells who is in front: each solid draw is a step nearer than all before it, and what is
+// blended is as near as the last solid one. The picture is the one that drawing it all in order gives.
+#define SHOW_CORNERS 18  // show_screen's
+#define DEPTH_STEP (1.0f / 65536)  // of 0 (far) .. 1; the ring has no room for that many draws
+static int g_depth;
+static float depth(void) { return (float)g_depth * DEPTH_STEP; }
+
+// A draw costs the CPU about as much as a hundred corners. Those that follow one another with the same texture,
+// blending and colour are one, and so are all solid ones that share them; and what is set for a scene already is
+// not set again.
+typedef struct {
+  SceGxmTexture tex;
+  SceGxmFragmentProgram* fp;
+  float color[4];
+  int first, n;  // of the list's indices
+} Batch;
+#define BATCHES 512
+#define INDICES 24576
+typedef struct {
+  Batch of[BATCHES];
+  uint16_t index[INDICES];
+  int batches, n;
+} DrawList;
+static DrawList g_lists[2];  // blended, solid
+static DrawList* g_list = g_lists;  // the one of the draw that is being written down
+static struct {
+  int ready;  // the vertex program, its projection and the corners are
+  SceGxmFragmentProgram* fp;
+  SceGxmTexture tex;
+  int has_tex, has_color;
+  float color[4];
+} g_set;
+static int g_draws, g_calls, g_corners;
+
+// Another scene, or a draw of another kind: nothing is set.
+static void unset(void) { g_set.ready = g_set.has_tex = g_set.has_color = 0; g_set.fp = NULL; }
+
+static inline int same_words(const void* a, const void* b) {  // four of them
+  const uint32x4_t d = veorq_u32(vld1q_u32((const uint32_t*)a), vld1q_u32((const uint32_t*)b));
+  return !vget_lane_u64(vreinterpret_u64_u32(vorr_u32(vget_low_u32(d), vget_high_u32(d))), 0);
+}
+_Static_assert(sizeof(SceGxmTexture) == 16, "same_words");
+
+static inline int alike(const Batch* b, const SceGxmTexture* tex, const float* color, const SceGxmFragmentProgram* fp) {
+  return b->fp == fp && same_words(&b->tex, tex) && same_words(b->color, color);
+}
+
+static void send(const Batch* b, const uint16_t* index, int n) {
+  static float wvp[16];
+  SceGxmContext* ctx = vita2d_get_context();
+  void* buf = NULL;
+  if (!g_set.ready) {
+    if (wvp[15] == 0) matrix_init_orthographic(wvp, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, 0, 0, 1);
+    sceGxmSetVertexProgram(ctx, _vita2d_textureVertexProgram);
+    if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0) sceGxmSetUniformDataF(buf, _vita2d_textureWvpParam, 0, 16, wvp);
+    sceGxmSetVertexStream(ctx, 0, g_ring_mem.base + g_ring * RING_BYTES);
+    g_set.ready = 1;
+  }
+  if (g_set.fp != b->fp) {
+    sceGxmSetFragmentProgram(ctx, b->fp);
+    g_set.fp = b->fp;
+    g_set.has_color = 0;
+  }
+  if (!g_set.has_color || memcmp(g_set.color, b->color, sizeof g_set.color)) {
+    if (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) >= 0) sceGxmSetUniformDataF(buf, _vita2d_textureTintColorParam, 0, 4, b->color);
+    memcpy(g_set.color, b->color, sizeof g_set.color);
+    g_set.has_color = 1;
+  }
+  if (!g_set.has_tex || memcmp(&g_set.tex, &b->tex, sizeof g_set.tex)) {
+    sceGxmSetFragmentTexture(ctx, 0, &b->tex);
+    g_set.tex = b->tex;
+    g_set.has_tex = 1;
+  }
+  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, index, (unsigned)n);
+  ++g_draws;
+}
+
+// Before a scene's end; or in the midst of it, as what follows is as near as all of this or nearer.
+static void flush(void) {
+  const int all = g_lists[0].n + g_lists[1].n;
+  uint16_t* out = all ? ring_take_indices(all) : NULL;
+  if (out) {
+    DrawList* l = &g_lists[1];
+    for (int i = 0; i < l->batches; ++i) {
+      int n = 0;
+      for (int k = i; k < l->batches; ++k) {
+        Batch* b = &l->of[k];
+        if (!b->n || (k > i && !alike(b, &l->of[i].tex, l->of[i].color, l->of[i].fp))) continue;
+        memcpy(out + n, l->index + b->first, (size_t)b->n * sizeof *out);
+        n += b->n;
+        b->n = 0;
+      }
+      if (n) send(&l->of[i], out, n);
+      out += n;
+    }
+    l = &g_lists[0];
+    memcpy(out, l->index, (size_t)l->n * sizeof *out);
+    for (int i = 0; i < l->batches; ++i)
+      if (l->of[i].n) send(&l->of[i], out + l->of[i].first, l->of[i].n);
+  }
+  for (int k = 0; k < 2; ++k) g_lists[k].batches = g_lists[k].n = 0;
+}
+
+// With it there is always room for the indices of what is written down and of n corners more (three each at most), and
+// for the finished picture's way onto the display: when a frame has too much, it is only its last draws that are lost.
+static unsigned spare_for(int n) {
+  return (unsigned)(g_lists[0].n + g_lists[1].n + 3 * n) * sizeof(uint16_t) + 32 + SHOW_CORNERS * sizeof(vita2d_texture_vertex);
+}
+
+// Whether a shape of this colour hides what is under it, when its texture does.
+static int hides(uint32_t tint) { return tint >> 24 == 255 && g_fp == g_fp_alpha && g_fp_solid; }
+
+// A draw begins; its shapes follow. No texture: the colour alone. 0: there is nothing of it to be seen.
+static int draw_light(const SceGxmTexture* tex, const float color[4], SceGxmFragmentProgram* fp) {
+  if (!tex && g_white) tex = &g_white->tex;
+  if (!tex || !fp || color[3] <= 0.0f) return 0;
+  ++g_calls;
+  const int solid = fp == g_fp_solid;
+  g_depth += solid;
+  g_list = &g_lists[solid];
+  if (g_list->batches && alike(&g_list->of[g_list->batches - 1], tex, color, fp)) return 1;
+  if (g_list->batches == BATCHES) flush();
+  Batch* b = &g_list->of[g_list->batches++];
+  b->tex = *tex;
+  b->fp = fp;
+  memcpy(b->color, color, sizeof b->color);
+  b->first = g_list->n;
+  b->n = 0;
+  return 1;
+}
+
+static int draw(const SceGxmTexture* tex, uint32_t tint, int solid) {
+  const float color[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
+  return draw_light(tex, color, solid ? g_fp_solid : g_fp);
+}
+
+// Room for so many indices of the draw.
+static uint16_t* indices(int n) {
+  if (n > INDICES) return NULL;
+  if (g_list->n + n > INDICES) {
+    Batch b = g_list->of[g_list->batches - 1];
+    flush();
+    b.first = b.n = 0;
+    g_list->of[g_list->batches++] = b;
+  }
+  uint16_t* out = g_list->index + g_list->n;
+  g_list->n += n;
+  g_list->of[g_list->batches - 1].n += n;
+  return out;
 }
 
 // The GPU's own clipping goes by tiles of 32 pixels, so the shapes are cut here.
+static int g_clipping;
 static float g_clip_top, g_clip_bottom;
 void gfx_clip(float top, float bottom) {
   g_clipping = 1;
@@ -237,112 +475,29 @@ static int cut(const vita2d_texture_vertex* in, int n, float y, float keep, vita
   return count;
 }
 
-// Triangles cut to the rows and as triangles again, where the GPU reads them. NULL when nothing is left.
-static const vita2d_texture_vertex* clipped(const vita2d_texture_vertex* v, int* n) {
-  int inside = 1;
-  for (int i = 0; i < *n && inside; ++i) inside = v[i].y >= g_clip_top && v[i].y <= g_clip_bottom;
-  if (inside) {
-    vita2d_texture_vertex* same = ring_take(*n);
-    if (same) memcpy(same, v, (size_t)*n * sizeof *v);
-    return same;
-  }
-  const vita2d_texture_vertex* first = NULL;
-  int count = 0;
-  for (int i = 0; i + 3 <= *n; i += 3) {
-    vita2d_texture_vertex below[4], left[5];
-    const int k = cut(below, cut(v + i, 3, g_clip_top, 1, below), g_clip_bottom, -1, left);
-    if (k < 3) continue;
-    vita2d_texture_vertex* out = ring_take((k - 2) * 3);
-    if (!out) break;
-    if (!first) first = out;
-    for (int j = 1; j + 1 < k; ++j) {
-      *out++ = left[0];
-      *out++ = left[j];
-      *out++ = left[j + 1];
-      count += 3;
+// A convex shape by its corners in turn, as triangles from the first of them.
+#define CORNERS 40
+static void shape(const vita2d_texture_vertex* v, int n) {
+  vita2d_texture_vertex below[CORNERS + 1], left[CORNERS + 2];
+  if (g_clipping) {
+    int inside = 1;
+    for (int i = 0; i < n && inside; ++i) inside = v[i].y >= g_clip_top && v[i].y <= g_clip_bottom;
+    if (!inside) {
+      n = cut(below, cut(v, n, g_clip_top, 1, below), g_clip_bottom, -1, left);
+      v = left;
     }
   }
-  *n = count;
-  return first;
-}
-
-// ---------------------------------------------------------------- draws
-// A draw costs the CPU about as much as a hundred corners. Those that follow one another with the same
-// texture, blending and colour are one; and what is set for a scene already is not set again.
-static struct {
-  const SceGxmTexture* tex;
-  SceGxmFragmentProgram* fp;
-  float color[4];
-  const vita2d_texture_vertex* first;
-  int n;
-} g_batch;
-static struct {
-  int ready;  // the vertex program and its projection are
-  SceGxmFragmentProgram* fp;
-  SceGxmTexture tex;
-  int has_tex, has_color;
-  float color[4];
-} g_set;
-static int g_draws, g_calls, g_corners;
-
-// Another scene, or a draw of another kind: nothing is set.
-static void unset(void) { g_set.ready = g_set.has_tex = g_set.has_color = 0; g_set.fp = NULL; }
-
-static void flush(void) {
-  static float wvp[16];
-  if (!g_batch.n) return;
-  SceGxmContext* ctx = vita2d_get_context();
-  void* buf = NULL;
-  if (!g_set.ready) {
-    if (wvp[15] == 0) matrix_init_orthographic(wvp, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, 0, 0, 1);
-    sceGxmSetVertexProgram(ctx, _vita2d_textureVertexProgram);
-    if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0) sceGxmSetUniformDataF(buf, _vita2d_textureWvpParam, 0, 16, wvp);
-    g_set.ready = 1;
+  vita2d_texture_vertex* to = n < 3 ? NULL : ring_take(n, spare_for(n));
+  uint16_t* index = to ? indices((n - 2) * 3) : NULL;
+  if (!index) return;
+  memcpy(to, v, (size_t)n * sizeof *v);
+  const int first = index_of(to);
+  for (int i = 1; i + 1 < n; ++i) {
+    *index++ = (uint16_t)first;
+    *index++ = (uint16_t)(first + i);
+    *index++ = (uint16_t)(first + i + 1);
   }
-  if (g_set.fp != g_batch.fp) {
-    sceGxmSetFragmentProgram(ctx, g_batch.fp);
-    g_set.fp = g_batch.fp;
-    g_set.has_color = 0;
-  }
-  if (!g_set.has_color || memcmp(g_set.color, g_batch.color, sizeof g_set.color)) {
-    if (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) >= 0) sceGxmSetUniformDataF(buf, _vita2d_textureTintColorParam, 0, 4, g_batch.color);
-    memcpy(g_set.color, g_batch.color, sizeof g_set.color);
-    g_set.has_color = 1;
-  }
-  if (!g_set.has_tex || memcmp(&g_set.tex, g_batch.tex, sizeof g_set.tex)) {
-    sceGxmSetFragmentTexture(ctx, 0, g_batch.tex);
-    g_set.tex = *g_batch.tex;
-    g_set.has_tex = 1;
-  }
-  sceGxmSetVertexStream(ctx, 0, g_batch.first);
-  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, vita2d_get_linear_indices(), (unsigned)g_batch.n);
-  ++g_draws;
-  g_corners += g_batch.n;
-  g_batch.n = 0;
-}
-
-// Triangles with u, v of 0..1; no texture: the tint alone.
-static void draw_light(const SceGxmTexture* tex, const vita2d_texture_vertex* v, int n, const float color[4]) {
-  if (!tex && g_white) tex = &g_white->tex;
-  if (!tex || !g_fp || !v || n < 3 || color[3] <= 0.0f) return;
-  if (g_clipping && !(v = clipped(v, &n))) return;
-  ++g_calls;
-  if (g_batch.n && v == g_batch.first + g_batch.n && g_batch.n + n <= 60000 && tex == g_batch.tex && g_fp == g_batch.fp &&
-      !memcmp(color, g_batch.color, sizeof g_batch.color)) {
-    g_batch.n += n;
-    return;
-  }
-  flush();
-  g_batch.tex = tex;
-  g_batch.fp = g_fp;
-  memcpy(g_batch.color, color, sizeof g_batch.color);
-  g_batch.first = v;
-  g_batch.n = n;
-}
-
-static void draw(const SceGxmTexture* tex, const vita2d_texture_vertex* v, int n, uint32_t tint) {
-  const float color[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
-  draw_light(tex, v, n, color);
+  g_corners += n;
 }
 
 // Corners 0 1 2 3 around a shape as two triangles.
@@ -445,10 +600,12 @@ void gfx_vita_stats(GfxVitaStats* out) {
 void gfx_vita_fini(void) {
   free_now();
   vita2d_wait_rendering_done();
+  gpu_look_stop();
   model_fini();
   SceGxmShaderPatcher* patcher = vita2d_get_shader_patcher();
   if (g_fp_alpha) sceGxmShaderPatcherReleaseFragmentProgram(patcher, g_fp_alpha);
   if (g_fp_add) sceGxmShaderPatcherReleaseFragmentProgram(patcher, g_fp_add);
+  if (g_fp_solid) sceGxmShaderPatcherReleaseFragmentProgram(patcher, g_fp_solid);
   if (g_fp_show && g_fp_show != _vita2d_textureFragmentProgram) sceGxmShaderPatcherReleaseFragmentProgram(patcher, g_fp_show);
   sceGxmShaderPatcherUnregisterProgram(patcher, g_pid_color_f);
   sceGxmShaderPatcherUnregisterProgram(patcher, g_pid_tex_f);
@@ -472,14 +629,17 @@ void gfx_vita_fini(void) {
 }
 
 static int g_whole;  // gfx_whole_screen, for this frame
+#define COVER_CELLS 768
 void gfx_whole_screen(void) { g_whole = 1; }
 
 void gfx_vita_begin(void) {
   ++g_frame;
   g_whole = 0;
   ring_turn();
+  gfx_cover_frame(COVER_CELLS);
   free_older_than(FREE_AFTER);
   g_drawing = 1;
+  g_depth = 0;
   unset();
   gfx_set_blend(GFX_BLEND_ALPHA);
   if (!g_lit) {
@@ -498,7 +658,7 @@ static void show_screen(void) {
   static float wvp[16];
   SceGxmContext* ctx = vita2d_get_context();
   void* buf = NULL;
-  vita2d_texture_vertex* v = ring_take(18);
+  vita2d_texture_vertex* v = ring_take(SHOW_CORNERS, 0);
   if (!v) return;
   for (int k = 0; k < 18; ++k) {
     const int c = k_quad[k % 6], right = c == 1 || c == 2, low = c >= 2;
@@ -517,7 +677,11 @@ static void show_screen(void) {
 void gfx_vita_end(void) {
   flush();
   if (g_lit) {
-    vita2d_end_drawing();
+    static SceGxmNotification done;
+    done.address = sceGxmGetNotificationRegion() + RINGS + 1;
+    ++done.value;
+    sceGxmEndScene(vita2d_get_context(), NULL, &done);
+    gpu_given(&done, g_frame, 1);
     glass_take();
     vita2d_start_drawing_advanced(NULL, 0);
     show_screen();
@@ -562,20 +726,19 @@ static void glass_take(void) {
     const GfxBlurTap* taps = i < GFX_BLUR_DOWN ? k_blur_down : k_blur_up;
     const int n = i < GFX_BLUR_DOWN ? GFX_BLUR_DOWN_TAPS : GFX_BLUR_UP_TAPS;
     vita2d_start_drawing_advanced(g_blur[i], 0);
+    g_depth = 0;
     unset();
     gfx_set_blend(GFX_BLEND_ALPHA);
     gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGB(0, 0, 0));
     gfx_set_blend(GFX_BLEND_ADD);
     for (int t = 0; t < n; ++t) {
-      vita2d_texture_vertex* v = ring_take(6);
-      if (!v) break;
-      for (int k = 0; k < 6; ++k) {
-        const int c = k_quad[k];
-        const float right = c == 1 || c == 2, low = c >= 2;
-        v[k] = (vita2d_texture_vertex){right * OTPV_SCREEN_W, low * OTPV_SCREEN_H, 0.5f, right + taps[t].x / w, low + taps[t].y / h};
-      }
       const float weight[4] = {1, 1, 1, taps[t].weight};
-      draw_light(from, v, 6, weight);
+      vita2d_texture_vertex v[4];
+      for (int c = 0; c < 4; ++c) {
+        const float right = c == 1 || c == 2, low = c >= 2;
+        v[c] = (vita2d_texture_vertex){right * OTPV_SCREEN_W, low * OTPV_SCREEN_H, depth(), right + taps[t].x / w, low + taps[t].y / h};
+      }
+      if (draw_light(from, weight, g_fp)) shape(v, 4);
     }
     flush();
     vita2d_end_drawing();
@@ -604,12 +767,10 @@ static void glass_fini(void) {
 
 // ---------------------------------------------------------------- shapes
 void gfx_rect(float x, float y, float w, float h, uint32_t color) {
-  if (w <= 0.0f || h <= 0.0f) return;
-  const float xy[8] = {x, y, x + w, y, x + w, y + h, x, y + h};
-  vita2d_texture_vertex* v = vertices(6);
-  if (!v) return;
-  for (int i = 0; i < 6; ++i) v[i] = (vita2d_texture_vertex){xy[2 * k_quad[i]], xy[2 * k_quad[i] + 1], 0.5f, 0, 0};
-  draw(NULL, v, 6, color);
+  if (w <= 0.0f || h <= 0.0f || !draw(NULL, color, hides(color))) return;
+  const float z = depth();
+  const vita2d_texture_vertex v[4] = {{x, y, z, 0, 0}, {x + w, y, z, 0, 0}, {x + w, y + h, z, 0, 0}, {x, y + h, z, 0, 0}};
+  shape(v, 4);
 }
 
 // Triangles from one corner, so that a see-through fill never lies on itself.
@@ -619,22 +780,17 @@ void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color)
   if (r > w * 0.5f) r = w * 0.5f;
   if (r > h * 0.5f) r = h * 0.5f;
   enum { SEG = 8, N = (SEG + 1) * 4 };
-  float at[N][2];
-  vita2d_texture_vertex* v = vertices((N - 2) * 3);
-  if (!v) return;
+  vita2d_texture_vertex v[N];
+  _Static_assert(N <= CORNERS, "shape");
+  if (!draw(NULL, color, hides(color))) return;
   const float cx[4] = {x + w - r, x + r, x + r, x + w - r};
   const float cy[4] = {y + h - r, y + h - r, y + r, y + r};
   for (int c = 0, i = 0; c < 4; ++c)
     for (int s = 0; s <= SEG; ++s, ++i) {
       const float a = 1.5707963f * ((float)c + (float)s / SEG);
-      at[i][0] = cx[c] + cosf(a) * r;
-      at[i][1] = cy[c] + sinf(a) * r;
+      v[i] = (vita2d_texture_vertex){cx[c] + cosf(a) * r, cy[c] + sinf(a) * r, depth(), 0, 0};
     }
-  for (int i = 0; i < (N - 2) * 3; ++i) {
-    const float* p = at[i % 3 ? i / 3 + i % 3 : 0];
-    v[i] = (vita2d_texture_vertex){p[0], p[1], 0.5f, 0, 0};
-  }
-  draw(NULL, v, (N - 2) * 3, color);
+  shape(v, N);
 }
 
 void gfx_circle(float cx, float cy, float r, uint32_t color) { gfx_round_rect(cx - r, cy - r, 2 * r, 2 * r, r, color); }
@@ -796,6 +952,11 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   return g;
 }
 
+void gfx_texture_cover(GfxTexture* tex, GfxCover* cover) {
+  gfx_cover_free(tex->cover);
+  tex->cover = cover;
+}
+
 void gfx_texture_write(GfxTexture* tex, int x, int y, int w, int h, const uint32_t* px) {
   uint32_t* to = (uint32_t*)gpu_heap_at(tex->mem) + x;
   const int stride = stride_of(tex->w);
@@ -806,6 +967,7 @@ GfxTexture* gfx_texture_load_mem(const void* data, int size) {
   int w = 0, h = 0;
   uint32_t* px = data ? pictures_decode(data, size, &w, &h) : NULL;
   GfxTexture* g = px ? gfx_texture_create(px, w, h) : NULL;
+  if (g) gfx_texture_cover(g, gfx_cover_of(px, w, h, 0));
   free(px);
   return g;
 }
@@ -852,6 +1014,7 @@ static GfxTexture* averaged(const unsigned char* src, int stride, int bpp, int w
       px[y * w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
     }
   GfxTexture* g = gfx_texture_create(px, w, h);
+  if (g) gfx_texture_cover(g, gfx_cover_of(px, w, h, 0));
   free(px);
   return g;
 }
@@ -877,7 +1040,8 @@ GfxTexture* gfx_picture_load(const char* path) {
   } else {
     uint32_t* px = pictures_is_webp(data, size) ? NULL : pictures_decode(data, size, &w, &h);
     const int kx = w / OTPV_SCREEN_W, ky = h / 540, k = kx < ky ? kx : ky;
-    if (px) g = k < 2 ? gfx_texture_create(px, w, h) : averaged((const unsigned char*)px, w * 4, 4, w / k, h / k, k);
+    if (px && k > 1) g = averaged((const unsigned char*)px, w * 4, 4, w / k, h / k, k);
+    else if (px && (g = gfx_texture_create(px, w, h))) gfx_texture_cover(g, gfx_cover_of(px, w, h, 0));
     free(px);
   }
   free(data);
@@ -886,36 +1050,60 @@ GfxTexture* gfx_picture_load(const char* path) {
 
 void gfx_texture_free(GfxTexture* tex) {
   if (!tex) return;
-  flush();  // what waits to be drawn may be of it
-  g_set.has_tex = 0;
-  free_later(tex->mem);
+  free_later(tex->mem);  // what waits to be drawn may be of it
+  gfx_cover_free(tex->cover);
   free(tex);
 }
 
 int gfx_texture_width(const GfxTexture* tex) { return tex ? tex->w : 0; }
 int gfx_texture_height(const GfxTexture* tex) { return tex ? tex->h : 0; }
 
-static vita2d_texture_vertex* put_piece(vita2d_texture_vertex* o, const GfxTexture* tex, const GfxPiece* p) {
-  const float iw = 1.0f / (float)tex->w, ih = 1.0f / (float)tex->h;
-  const vita2d_texture_vertex a = {p->dx, p->dy, 0.5f, p->sx * iw, p->sy * ih};
-  const vita2d_texture_vertex b = {p->dx + p->dw, p->dy + p->dh, 0.5f, (p->sx + p->sw) * iw, (p->sy + p->sh) * ih};
-  const vita2d_texture_vertex c = {b.x, a.y, 0.5f, b.u, a.v}, d = {a.x, b.y, 0.5f, a.u, b.v};
-  *o++ = a;
-  *o++ = c;
-  *o++ = d;
-  *o++ = c;
-  *o++ = b;
-  *o++ = d;
-  return o;
+static void draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, uint32_t tint, int solid) {
+  if (n <= 0 || !draw(&tex->tex, tint, solid)) return;
+  const float iw = 1.0f / (float)tex->w, ih = 1.0f / (float)tex->h, z = depth();
+  while (!g_clipping && n > 0) {  // a text's worth at a time
+    const int some = n < 1024 ? n : 1024;
+    vita2d_texture_vertex* to = ring_take(4 * some, spare_for(4 * some));
+    uint16_t* index = to ? indices(6 * some) : NULL;
+    if (!index) return;
+    int first = index_of(to);
+    for (const GfxPiece* end = p + some; p < end; ++p, first += 4) {
+      const float x = p->dx + p->dw, y = p->dy + p->dh, u0 = p->sx * iw, v0 = p->sy * ih, u1 = (p->sx + p->sw) * iw, v1 = (p->sy + p->sh) * ih;
+      *to++ = (vita2d_texture_vertex){p->dx, p->dy, z, u0, v0};
+      *to++ = (vita2d_texture_vertex){x, p->dy, z, u1, v0};
+      *to++ = (vita2d_texture_vertex){x, y, z, u1, v1};
+      *to++ = (vita2d_texture_vertex){p->dx, y, z, u0, v1};
+      const uint32_t at = (uint32_t)first * 0x10001u;
+      const uint32_t three[3] = {at + 0x10000u, at + 2, at + 0x30002u};  // 0 1, 2 0, 2 3
+      memcpy(index, three, sizeof three);
+      index += 6;
+    }
+    g_corners += 4 * some;
+    n -= some;
+  }
+  for (; n > 0; --n, ++p) {
+    const float x = p->dx + p->dw, y = p->dy + p->dh, u0 = p->sx * iw, v0 = p->sy * ih, u1 = (p->sx + p->sw) * iw, v1 = (p->sy + p->sh) * ih;
+    const vita2d_texture_vertex v[4] = {{p->dx, p->dy, z, u0, v0}, {x, p->dy, z, u1, v0}, {x, y, z, u1, v1}, {p->dx, y, z, u0, v1}};
+    shape(v, 4);
+  }
 }
 
 void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, uint32_t tint) {
-  if (!tex || n <= 0) return;
-  if (!(tint >> 24)) return;
-  vita2d_texture_vertex *v = vertices(n * 6), *o = v;
-  if (!v) return;
-  for (int i = 0; i < n; ++i) o = put_piece(o, tex, &p[i]);
-  draw(&tex->tex, v, n * 6, tint);
+  if (!tex || !(tint >> 24)) return;
+  int whole = 0;  // those before p[i] that are drawn as they are
+  for (int i = 0; tex->cover && i < n; ++i) {
+    GfxCoverPlan plan;
+    if (!gfx_cover_plan(tex->cover, &p[i], hides(tint), &plan)) {
+      ++whole;
+      continue;
+    }
+    draw_pieces(tex, p + i - whole, whole, tint, 0);
+    whole = 0;
+    draw_pieces(tex, plan.soft, plan.softs, tint, 0);
+    draw_pieces(tex, plan.solid, plan.solids, tint, 1);
+  }
+  if (!tex->cover) whole = n;
+  draw_pieces(tex, p + n - whole, whole, tint, 0);
 }
 
 void gfx_texture_draw_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh,
@@ -932,33 +1120,26 @@ void gfx_texture_draw(const GfxTexture* tex, float dx, float dy, float dw, float
   gfx_texture_draw_uv(tex, 0.0f, 0.0f, (float)tex->w, (float)tex->h, dx, dy, dw, dh, tint);
 }
 
-static void draw_mesh(const GfxTexture* tex, const float* xy, const float* uv, int n, uint32_t tint) {
-  if (!(tint >> 24)) return;
-  vita2d_texture_vertex* v = vertices(n);
-  if (!v) return;
-  const float iw = tex ? 1.0f / (float)tex->w : 0, ih = tex ? 1.0f / (float)tex->h : 0;
-  for (int i = 0; i < n; ++i)
-    v[i] = (vita2d_texture_vertex){xy[2 * i], xy[2 * i + 1], 0.5f, tex ? uv[2 * i] * iw : 0, tex ? uv[2 * i + 1] * ih : 0};
-  draw(tex ? &tex->tex : NULL, v, n, tint);
+static void draw_mesh(const GfxTexture* tex, const float* xy, const float* uv, int n, int corners, uint32_t tint) {
+  if (!(tint >> 24) || !draw(tex ? &tex->tex : NULL, tint, !tex && hides(tint))) return;
+  const float iw = tex ? 1.0f / (float)tex->w : 0, ih = tex ? 1.0f / (float)tex->h : 0, z = depth();
+  for (int i = 0; i + corners <= n; i += corners) {
+    vita2d_texture_vertex v[4];
+    for (int k = 0; k < corners; ++k, xy += 2, uv += tex ? 2 : 0) v[k] = (vita2d_texture_vertex){xy[0], xy[1], z, tex ? uv[0] * iw : 0, tex ? uv[1] * ih : 0};
+    shape(v, corners);
+  }
 }
 
 void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float uv[8], uint32_t tint) {
-  float p[12], t[12];
-  for (int i = 0; i < 6; ++i) {
-    p[2 * i] = xy[2 * k_quad[i]];
-    p[2 * i + 1] = xy[2 * k_quad[i] + 1];
-    t[2 * i] = uv[2 * k_quad[i]];
-    t[2 * i + 1] = uv[2 * k_quad[i] + 1];
-  }
-  if (tex) draw_mesh(tex, p, t, 6, tint);
+  if (tex) draw_mesh(tex, xy, uv, 4, 4, tint);
 }
 
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts, uint32_t tint) {
-  if (tex && nverts >= 3) draw_mesh(tex, xy, uv, nverts, tint);
+  if (tex && nverts >= 3) draw_mesh(tex, xy, uv, nverts, 3, tint);
 }
 
 void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
-  if (nverts >= 3) draw_mesh(NULL, xy, NULL, nverts, color);
+  if (nverts >= 3) draw_mesh(NULL, xy, NULL, nverts, 3, color);
 }
 
 // ---------------------------------------------------------------- model target (3D Don)
@@ -968,12 +1149,16 @@ void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
 //   footprint  four taps a quarter screen pixel out, each at 0.25, added
 //   rim        sixteen taps `thickness` texels out, alpha only, kept by MAX
 //   show       One / OneMinusSrcAlpha
-// Geometry lives in a ring of its own: the model is drawn before the frame's part is begun. A frame has one
-// model at most, and the GPU is RINGS - 1 frames behind at most.
+// The model's own geometry is in the poses; the passes' in a ring, as the model is drawn before the frame's part is
+// begun. A frame has one model at most, and the GPU is RINGS - 1 frames behind at most.
 // The composite is made only where the model is; it is most of what the GPU has to do for the Don.
 #define MODEL_COMP (GFX_MODEL_SIZE / 2 + 8)
 #define MODEL_RING (RINGS + 1)
-#define MODEL_RING_BYTES (384 * 1024)
+#define MODEL_RING_BYTES (4 * 1024)
+#define POSE_BYTES (64 * 1024)  // the most that one of the Don's 1146 takes is 57 KB
+#define POSES 160               // as many as there is memory for, of these at most
+#define POSE_PARTS 4
+_Static_assert(POSES_KEEP > RINGS && POSES <= POSES_MOST, "a pose stays until the GPU has drawn it");
 
 enum { MP_CLEAR_MS, MP_SOLID_MS, MP_TEX_MS, MP_CLEAR, MP_ADD, MP_MAX, MP_SHOW, MP_COUNT };
 
@@ -983,7 +1168,7 @@ typedef struct {
 } GpuMem;
 
 static int g_model_state = 0;  // 0 not tried, 1 ready, -1 failed
-static GpuMem g_m_target, g_m_depth, g_m_comp, g_m_ring;
+static GpuMem g_m_target, g_m_depth, g_m_comp, g_m_ring, g_m_poses;
 static SceGxmTexture g_m_target_tex, g_m_comp_tex;
 static SceGxmColorSurface g_m_target_sfc, g_m_comp_sfc;
 static SceGxmDepthStencilSurface g_m_depth_sfc, g_m_comp_depth_sfc;
@@ -991,7 +1176,13 @@ static SceGxmRenderTarget *g_m_target_rt = NULL, *g_m_comp_rt = NULL;
 static SceGxmFragmentProgram* g_m_fp[MP_COUNT];
 static int g_model_ring = 0;
 static unsigned int g_model_used = 0;
-static float g_m_from[2], g_m_to[2];  // where the model is, in target pixels
+static struct {
+  struct { const GfxTexture* tex; const void* v; const uint16_t* index; int n; } part[POSE_PARTS];  // no texture: coloured
+  int parts;
+  unsigned used;
+  float from[2], to[2];  // where it is, in target pixels
+} g_poses[POSES];
+static int g_pose_count;
 static float g_m_area[4];             // and the composite, in its own: x0, y0, x1, y1
 
 static int gpu_mem_alloc(GpuMem* m, SceKernelMemBlockType type, unsigned int size) {
@@ -1047,6 +1238,8 @@ static int model_create(void) {
       !gpu_mem_alloc(&g_m_comp, SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, MODEL_COMP * MODEL_COMP * 4) ||
       !gpu_mem_alloc(&g_m_ring, SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, MODEL_RING * MODEL_RING_BYTES))
     return 0;
+  for (g_pose_count = POSES; !gpu_mem_alloc(&g_m_poses, SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, (unsigned)g_pose_count * POSE_BYTES);)
+    if ((g_pose_count /= 2) < 2 * POSES_KEEP) return 0;
   if (!model_target(GFX_MODEL_SIZE, SCE_GXM_MULTISAMPLE_4X, &g_m_target, &g_m_target_tex,
                     &g_m_target_sfc, &g_m_target_rt) ||
       !model_target(MODEL_COMP, SCE_GXM_MULTISAMPLE_NONE, &g_m_comp, &g_m_comp_tex, &g_m_comp_sfc,
@@ -1112,6 +1305,8 @@ static void model_release(void) {
   gpu_mem_free(&g_m_depth);
   gpu_mem_free(&g_m_comp);
   gpu_mem_free(&g_m_ring);
+  gpu_mem_free(&g_m_poses);
+  g_pose_count = 0;
 }
 
 static void model_fini(void) {
@@ -1153,19 +1348,19 @@ static void model_program(int program, float width, float height, float mul) {
   sceGxmSetFragmentProgram(ctx, g_m_fp[program]);
   if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0)
     sceGxmSetUniformDataF(buf, textured ? _vita2d_textureWvpParam : _vita2d_colorWvpParam, 0, 16, wvp);
-  if (program == MP_ADD || program == MP_SHOW) {
+  if (program == MP_ADD) {
     const float tint[4] = {mul, mul, mul, mul};
     if (sceGxmReserveFragmentDefaultUniformBuffer(ctx, &buf) >= 0)
       sceGxmSetUniformDataF(buf, _vita2d_textureTintColorParam, 0, 4, tint);
   }
 }
 
-static void model_clear(int program, float size) {
+static void model_clear(int program, float size, const float area[4]) {
   vita2d_color_vertex* v = (vita2d_color_vertex*)ring_alloc(4 * sizeof *v);
   if (!v) return;
   for (int i = 0; i < 4; ++i) {
-    v[i].x = (i & 1) ? size : 0.0f;
-    v[i].y = (i & 2) ? size : 0.0f;
+    v[i].x = area[(i & 1) ? 2 : 0];
+    v[i].y = area[(i & 2) ? 3 : 1];
     v[i].z = 0.0f;  // as far as the depth's background: everything drawn later is in front
     v[i].color = 0;
   }
@@ -1175,77 +1370,90 @@ static void model_clear(int program, float size) {
              vita2d_get_linear_indices(), 4);
 }
 
-void gfx_model_begin(void) {
-  if (g_model_state != 1) return;
-  SceGxmContext* ctx = vita2d_get_context();
-  g_model_ring = (g_model_ring + 1) % MODEL_RING;
-  g_model_used = 0;
-  g_m_from[0] = g_m_from[1] = GFX_MODEL_SIZE;
-  g_m_to[0] = g_m_to[1] = 0;
-  sceGxmBeginScene(ctx, 0, g_m_target_rt, NULL, NULL, NULL, &g_m_target_sfc, &g_m_depth_sfc);
-  sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
-  sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_ENABLED);
-  model_clear(MP_CLEAR_MS, (float)GFX_MODEL_SIZE);
+int gfx_model_poses(void) { return gfx_model_ready() ? g_pose_count : 0; }
+
+void gfx_model_pose(int pose) {
+  g_poses[pose].parts = 0;
+  g_poses[pose].used = 0;
+  g_poses[pose].from[0] = g_poses[pose].from[1] = GFX_MODEL_SIZE;
+  g_poses[pose].to[0] = g_poses[pose].to[1] = 0;
 }
 
-// Copies them for the GPU, `size` floats each: x, y, a z of 0.98 (near) to 0.02, and then u, v or, with four
-// floats, a colour. Notes how far they reach.
-static void model_vertices(float* out, int size, const GfxModelVertex* v, int n, uint32_t color) {
+static void* pose_alloc(int pose, unsigned size) {
+  const unsigned at = (g_poses[pose].used + 15u) & ~15u;
+  if (at + size > POSE_BYTES) return NULL;
+  g_poses[pose].used = at + size;
+  return (char*)g_m_poses.base + pose * POSE_BYTES + at;
+}
+
+// Copies what the triangles use for the GPU, `size` floats a corner: x, y, a z of 0.98 (near) to 0.02, and then u, v
+// or, with four floats, a colour. Notes how far they reach.
+static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
   static const float SCALE[4] = {1, 1, -0.96f, 1}, SHIFT[4] = {0, 0, 0.98f, 0};
   const float32x4_t scale = vld1q_f32(SCALE), shift = vld1q_f32(SHIFT);
-  float32x2_t from = vld1_f32(g_m_from), to = vld1_f32(g_m_to);
-  for (int i = 0; i < n; ++i, out += size) {
-    float32x4_t at = vld1q_f32(&v[i].x);
-    from = vmin_f32(from, vget_low_f32(at));
-    to = vmax_f32(to, vget_low_f32(at));
-    at = vmlaq_f32(shift, at, scale);
-    if (size == 4) at = vreinterpretq_f32_u32(vsetq_lane_u32(color, vreinterpretq_u32_f32(at), 3));
-    else memcpy(out + 4, &v[i].v, sizeof(float));
-    vst1q_f32(out, at);
+  const int size = tex ? 5 : 4;
+  enum { MOST = 4096 };
+  uint16_t place[MOST];
+  if (nidx < 3 || nverts > MOST || g_poses[pose].parts == POSE_PARTS) return;
+  uint16_t* index = (uint16_t*)pose_alloc(pose, (unsigned)nidx * sizeof *index);
+  float* out = index ? (float*)pose_alloc(pose, 0) : NULL;
+  if (!out) return;
+  memset(place, 0xFF, (size_t)nverts * sizeof *place);
+  const int most = (int)((POSE_BYTES - (unsigned)((char*)out - ((char*)g_m_poses.base + pose * POSE_BYTES))) / ((unsigned)size * sizeof(float)));
+  float32x2_t from = vld1_f32(g_poses[pose].from), to = vld1_f32(g_poses[pose].to);
+  const float* first = out;
+  int used = 0;
+  for (int i = 0; i < nidx; ++i) {
+    const int k = idx[i];
+    if (place[k] == 0xFFFF) {
+      if (used == most) return;
+      place[k] = (uint16_t)used++;
+      float32x4_t at = vld1q_f32(&v[k].x);
+      from = vmin_f32(from, vget_low_f32(at));
+      to = vmax_f32(to, vget_low_f32(at));
+      at = vmlaq_f32(shift, at, scale);
+      if (size == 4) at = vreinterpretq_f32_u32(vsetq_lane_u32(color, vreinterpretq_u32_f32(at), 3));
+      else memcpy(out + 4, &v[k].v, sizeof(float));
+      vst1q_f32(out, at);
+      out += size;
+    }
+    index[i] = place[k];
   }
-  vst1_f32(g_m_from, from);
-  vst1_f32(g_m_to, to);
+  pose_alloc(pose, (unsigned)(used * size) * sizeof(float));
+  vst1_f32(g_poses[pose].from, from);
+  vst1_f32(g_poses[pose].to, to);
+  const int part = g_poses[pose].parts++;
+  g_poses[pose].part[part].tex = tex;
+  g_poses[pose].part[part].v = first;
+  g_poses[pose].part[part].index = index;
+  g_poses[pose].part[part].n = nidx;
 }
-_Static_assert(sizeof(GfxModelVertex) == 20 && sizeof(vita2d_texture_vertex) == 20 && sizeof(vita2d_color_vertex) == 16, "model_vertices");
+_Static_assert(sizeof(GfxModelVertex) == 20 && sizeof(vita2d_texture_vertex) == 20 && sizeof(vita2d_color_vertex) == 16, "add_part");
 
-static uint16_t* ring_indices(const uint16_t* idx, int nidx) {
-  uint16_t* out = (uint16_t*)ring_alloc((unsigned int)nidx * sizeof(uint16_t));
-  if (out) memcpy(out, idx, (size_t)nidx * sizeof(uint16_t));
-  return out;
+void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx) {
+  if (tex) add_part(pose, tex, v, nverts, idx, nidx, 0);
 }
 
-void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
-                        const uint16_t* idx, int nidx) {
-  if (g_model_state != 1 || !tex || nverts <= 0 || nidx < 3) return;
+void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
+  add_part(pose, NULL, v, nverts, idx, nidx, color);
+}
+
+static void draw_part(int pose, int part) {
   SceGxmContext* ctx = vita2d_get_context();
-  vita2d_texture_vertex* out = (vita2d_texture_vertex*)ring_alloc((unsigned int)nverts * sizeof *out);
-  const uint16_t* ix = ring_indices(idx, nidx);
-  if (!out || !ix) return;
-  model_vertices(&out->x, 5, v, nverts, 0);
-  SceGxmTexture t = tex->tex;
-  sceGxmTextureSetGammaMode(&t, SCE_GXM_TEXTURE_GAMMA_NONE);
-  const int pot = !(tex->w & (tex->w - 1)) && !(tex->h & (tex->h - 1));
-  sceGxmTextureSetMinFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  sceGxmTextureSetMagFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR);
-  sceGxmTextureSetUAddrMode(&t, pot ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP);
-  sceGxmTextureSetVAddrMode(&t, pot ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP);
-  model_program(MP_TEX_MS, (float)GFX_MODEL_SIZE, (float)GFX_MODEL_SIZE, 1.0f);
-  sceGxmSetFragmentTexture(ctx, 0, &t);
-  sceGxmSetVertexStream(ctx, 0, out);
-  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ix, (unsigned int)nidx);
-}
-
-void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
-                     uint32_t color) {
-  if (g_model_state != 1 || nverts <= 0 || nidx < 3) return;
-  SceGxmContext* ctx = vita2d_get_context();
-  vita2d_color_vertex* out = (vita2d_color_vertex*)ring_alloc((unsigned int)nverts * sizeof *out);
-  const uint16_t* ix = ring_indices(idx, nidx);
-  if (!out || !ix) return;
-  model_vertices(&out->x, 4, v, nverts, color);
-  model_program(MP_SOLID_MS, (float)GFX_MODEL_SIZE, (float)GFX_MODEL_SIZE, 1.0f);
-  sceGxmSetVertexStream(ctx, 0, out);
-  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, ix, (unsigned int)nidx);
+  const GfxTexture* tex = g_poses[pose].part[part].tex;
+  model_program(tex ? MP_TEX_MS : MP_SOLID_MS, (float)GFX_MODEL_SIZE, (float)GFX_MODEL_SIZE, 1.0f);
+  if (tex) {
+    SceGxmTexture t = tex->tex;
+    sceGxmTextureSetGammaMode(&t, SCE_GXM_TEXTURE_GAMMA_NONE);
+    const int pot = !(tex->w & (tex->w - 1)) && !(tex->h & (tex->h - 1));
+    sceGxmTextureSetMinFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    sceGxmTextureSetMagFilter(&t, SCE_GXM_TEXTURE_FILTER_LINEAR);
+    sceGxmTextureSetUAddrMode(&t, pot ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP);
+    sceGxmTextureSetVAddrMode(&t, pot ? SCE_GXM_TEXTURE_ADDR_REPEAT : SCE_GXM_TEXTURE_ADDR_CLAMP);
+    sceGxmSetFragmentTexture(ctx, 0, &t);
+  }
+  sceGxmSetVertexStream(ctx, 0, g_poses[pose].part[part].v);
+  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, g_poses[pose].part[part].index, (unsigned)g_poses[pose].part[part].n);
 }
 
 // The composite's area, reading the target (dx, dy) target pixels away.
@@ -1264,20 +1472,32 @@ static void model_tap(float dx, float dy, float fx, float fy) {
              vita2d_get_linear_indices(), 4);
 }
 
-void gfx_model_end(float thickness, float fx, float fy) {
+void gfx_model_draw(int pose, float thickness, float fx, float fy) {
   if (g_model_state != 1) return;
   SceGxmContext* ctx = vita2d_get_context();
-  sceGxmEndScene(ctx, NULL, NULL);
-
+  g_model_ring = (g_model_ring + 1) % MODEL_RING;
+  g_model_used = 0;
   const float size = (float)MODEL_COMP;
+  float read[4];  // of the target, by the composite: the rest of it keeps what it had
   for (int k = 0; k < 2; ++k) {  // what the taps reach of it
     const float f = k ? fy : fx;
-    g_m_area[k] = fmaxf(0, floorf((g_m_from[k] - thickness - 1) * 0.5f + f - 1));
-    g_m_area[2 + k] = fmaxf(g_m_area[k], fminf(size, ceilf((g_m_to[k] + thickness + 1) * 0.5f + f + 1)));
+    g_m_area[k] = fmaxf(0, floorf((g_poses[pose].from[k] - thickness - 1) * 0.5f + f - 1));
+    g_m_area[2 + k] = fmaxf(g_m_area[k], fminf(size, ceilf((g_poses[pose].to[k] + thickness + 1) * 0.5f + f + 1)));
+    read[k] = fmaxf(0, floorf((g_m_area[k] - f) * 2 - thickness - 2));
+    read[2 + k] = fminf(GFX_MODEL_SIZE, ceilf((g_m_area[2 + k] - f) * 2 + thickness + 2));
   }
+  sceGxmBeginScene(ctx, 0, g_m_target_rt, NULL, NULL, NULL, &g_m_target_sfc, &g_m_depth_sfc);
+  sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
+  sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_ENABLED);
+  model_clear(MP_CLEAR_MS, (float)GFX_MODEL_SIZE, read);
+  for (int i = 0; i < g_poses[pose].parts; ++i) draw_part(pose, i);
+  sceGxmEndScene(ctx, NULL, NULL);
+
   sceGxmBeginScene(ctx, 0, g_m_comp_rt, NULL, NULL, NULL, &g_m_comp_sfc, &g_m_comp_depth_sfc);
   sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);
-  model_clear(MP_CLEAR, size);
+  // One more all round: shown between two pixels, the edge is read together with what is next to it.
+  const float about[4] = {fmaxf(0, g_m_area[0] - 1), fmaxf(0, g_m_area[1] - 1), fminf(size, g_m_area[2] + 1), fminf(size, g_m_area[3] + 1)};
+  model_clear(MP_CLEAR, size, about);
   model_program(MP_ADD, size, size, 0.25f);
   sceGxmSetFragmentTexture(ctx, 0, &g_m_target_tex);
   for (int k = 0; k < 4; ++k)
@@ -1288,24 +1508,23 @@ void gfx_model_end(float thickness, float fx, float fy) {
     const float a = 6.28318530718f * ((float)k + 0.5f) / 16.0f;
     model_tap(cosf(a) * thickness, sinf(a) * thickness, fx, fy);
   }
-  sceGxmEndScene(ctx, NULL, NULL);
+  static SceGxmNotification done;
+  done.address = sceGxmGetNotificationRegion() + RINGS;
+  ++done.value;
+  sceGxmEndScene(ctx, NULL, &done);
+  gpu_given(&done, g_frame + 1, 1);  // it is the coming frame's
   sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);  // vita2d leaves GXM's default
 }
 
 void gfx_model_show(float x, float y, float scale, float alpha) {
   if (g_model_state != 1 || alpha <= 0.0f) return;
-  flush();
-  vita2d_texture_vertex* v = ring_take(4);
-  if (!v) return;
-  for (int i = 0; i < 4; ++i) {
-    const float at[2] = {g_m_area[(i & 1) ? 2 : 0], g_m_area[(i & 2) ? 3 : 1]};
-    v[i] = (vita2d_texture_vertex){x + at[0] * scale, y + at[1] * scale, 0.5f, at[0] / (float)MODEL_COMP, at[1] / (float)MODEL_COMP};
+  if (alpha > 1.0f) alpha = 1.0f;
+  const float fade[4] = {alpha, alpha, alpha, alpha};
+  if (!draw_light(&g_m_comp_tex, fade, g_m_fp[MP_SHOW])) return;
+  vita2d_texture_vertex v[4];
+  for (int c = 0; c < 4; ++c) {
+    const float at[2] = {g_m_area[c == 1 || c == 2 ? 2 : 0], g_m_area[c >= 2 ? 3 : 1]};
+    v[c] = (vita2d_texture_vertex){x + at[0] * scale, y + at[1] * scale, depth(), at[0] / (float)MODEL_COMP, at[1] / (float)MODEL_COMP};
   }
-  unset();
-  SceGxmContext* ctx = vita2d_get_context();
-  model_program(MP_SHOW, (float)OTPV_SCREEN_W, (float)OTPV_SCREEN_H, alpha > 1.0f ? 1.0f : alpha);
-  sceGxmSetFragmentTexture(ctx, 0, &g_m_comp_tex);
-  sceGxmSetVertexStream(ctx, 0, v);
-  sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16,
-             vita2d_get_linear_indices(), 4);
+  shape(v, 4);
 }

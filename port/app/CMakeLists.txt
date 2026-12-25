@@ -72,6 +72,9 @@ add_compile_options(-O2 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -W
 add_executable(${PROJECT_NAME}
   src/main_vita.c
   src/gfx_vita2d.c
+  src/gfx_cover.c
+  src/frames_vita.c
+  src/don_poses.c
   src/audio_vita.c
   src/mp3_file.c
   src/game.c

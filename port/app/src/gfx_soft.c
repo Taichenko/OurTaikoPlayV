@@ -1,4 +1,5 @@
 #include "gfx.h"
+#include "gfx_cover.h"
 #include "gfx_blur.h"
 #include "gfx_settle.h"
 
@@ -11,8 +12,11 @@
 static float g_fb[OTPV_SCREEN_W * OTPV_SCREEN_H][3];
 static int g_blend = GFX_BLEND_ALPHA;
 
-// What a frame asks of the Vita's GPU, for gfx_soft_stats: draw calls, corners, pixels blended.
-static struct { int draws, corners; long pixels; int textures; long bytes, blocks; } g_stats;
+// What a frame asks of the Vita's GPU, for gfx_soft_stats: draw calls, corners, pixels, and how many of them the GPU
+// has to shade, as it leaves out what an opaque shape hides (gfx_vita2d.c).
+static struct { int draws, corners; long pixels; int textures; long bytes, blocks, unlike; } g_stats;
+static uint16_t g_layers[OTPV_SCREEN_W * OTPV_SCREEN_H];
+static int g_solid;  // what is being drawn is opaque
 
 static void count_draw(int corners) {
   ++g_stats.draws;
@@ -25,9 +29,11 @@ static void count_texture(int w, int h, int sign) {
   g_stats.blocks += sign * ((bytes + 0x3FFFF) & ~0x3FFFFL);  // a memory block each, as vita2d has them
 }
 void gfx_soft_stats(const char* name) {
-  printf("GFX %-28s draws %4d corners %6d screens blended %5.1f textures %3d, %6.1f MB, in blocks %6.1f MB\n", name, g_stats.draws,
-         g_stats.corners, (double)g_stats.pixels / (OTPV_SCREEN_W * OTPV_SCREEN_H), g_stats.textures, (double)g_stats.bytes / 1048576,
-         (double)g_stats.blocks / 1048576);
+  long shaded = 0;
+  for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i) shaded += g_layers[i];
+  printf("GFX %-28s draws %4d corners %6d screens drawn %5.2f shaded %5.2f textures %3d, %6.1f MB, in blocks %6.1f MB, plans %d%s\n", name, g_stats.draws,
+         g_stats.corners, (double)g_stats.pixels / (OTPV_SCREEN_W * OTPV_SCREEN_H), (double)shaded / (OTPV_SCREEN_W * OTPV_SCREEN_H),
+         g_stats.textures, (double)g_stats.bytes / 1048576, (double)g_stats.blocks / 1048576, gfx_cover_made, g_stats.unlike ? ", NOT OPAQUE" : "");
 }
 
 void gfx_set_blend(int mode) { g_blend = mode; }
@@ -54,6 +60,8 @@ const uint32_t* gfx_soft_pixels(void) { return (const uint32_t*)g_fb; }
 void gfx_soft_clear(uint32_t color) {
   g_stats.draws = g_stats.corners = 0;
   g_stats.pixels = 0;
+  gfx_cover_made = 0;
+  memset(g_layers, 0, sizeof g_layers);
   g_whole = 0;
   for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)
     for (int c = 0; c < 3; ++c) g_fb[i][c] = light_of(color >> (8 * c));
@@ -68,6 +76,11 @@ void gfx_clip_off(void) { gfx_clip(0, OTPV_SCREEN_H); }
 
 static inline void blend(int x, int y, const float rgb[3], float a) {
   if ((float)y + 0.5f < g_clip_top || (float)y + 0.5f >= g_clip_bottom) return;
+  g_layers[y * OTPV_SCREEN_W + x] = (uint16_t)(g_solid ? 1 : g_layers[y * OTPV_SCREEN_W + x] + 1);
+  if (g_solid) {
+    if (a < 0.995f) ++g_stats.unlike;
+    a = 1;
+  }
   float* d = g_fb[y * OTPV_SCREEN_W + x];
   const float keep = g_blend == GFX_BLEND_ALPHA ? 1.0f - a : 1.0f;
   for (int c = 0; c < 3; ++c) d[c] = fminf(1.0f, rgb[c] * a + d[c] * keep);
@@ -88,8 +101,10 @@ void gfx_rect(float x, float y, float w, float h, uint32_t color) {
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
   count_draw(4);
   if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
+  g_solid = g_blend == GFX_BLEND_ALPHA && color >> 24 == 255;
   for (int py = y0; py < y1; ++py)
     for (int px = x0; px < x1; ++px) blend_px(px, py, color);
+  g_solid = 0;
 }
 
 void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color) {
@@ -105,6 +120,7 @@ void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color)
   const float r2 = r * r;
   count_draw(36);
   if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
+  g_solid = g_blend == GFX_BLEND_ALPHA && color >> 24 == 255;
   for (int py = y0; py < y1; ++py) {
     for (int px = x0; px < x1; ++px) {
       const float fx = (float)px + 0.5f, fy = (float)py + 0.5f;
@@ -117,6 +133,7 @@ void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color)
       if (dx * dx + dy * dy <= r2) blend_px(px, py, color);
     }
   }
+  g_solid = 0;
 }
 
 void gfx_circle(float cx, float cy, float r, uint32_t color) {
@@ -292,6 +309,7 @@ int gfx_soft_save_png(const char* path) {
 
 struct GfxTexture {
   uint32_t* px;
+  GfxCover* cover;
   int w;
   int h;
 };
@@ -306,6 +324,11 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   t->h = h;
   count_texture(w, h, 1);
   return t;
+}
+
+void gfx_texture_cover(GfxTexture* t, GfxCover* cover) {
+  gfx_cover_free(t->cover);
+  t->cover = cover;
 }
 
 void gfx_texture_write(GfxTexture* t, int x, int y, int w, int h, const uint32_t* px) {
@@ -330,7 +353,10 @@ static void draw_texel(const GfxTexture* t, int x, int y, float u, float v, cons
     for (int i = 0; i < 3; ++i) c[i] += share * light_of(p >> (8 * i));
     a += share * (float)(p >> 24) / 255.0f;
   }
-  if (a <= 0) return;
+  if (a <= 0 && !g_solid) {
+    if ((float)y + 0.5f >= g_clip_top && (float)y + 0.5f < g_clip_bottom) ++g_layers[y * OTPV_SCREEN_W + x];
+    return;
+  }
   for (int i = 0; i < 3; ++i) c[i] *= tint[i];
   blend(x, y, c, a * tint[3]);
 }
@@ -352,6 +378,7 @@ GfxTexture* gfx_texture_load(const char* path) {
   }
   stbi_image_free(data);
   t->px = px; t->w = w; t->h = h;
+  t->cover = gfx_cover_of(px, w, h, 0);
   count_texture(w, h, 1);
   return t;
 }
@@ -376,6 +403,7 @@ GfxTexture* gfx_picture_load(const char* path) {
   count_texture(t->w, t->h, -1);
   t->w = w;
   t->h = h;
+  gfx_texture_cover(t, gfx_cover_of(t->px, w, h, 0));
   count_texture(w, h, 1);
   return t;
 }
@@ -384,6 +412,7 @@ void gfx_texture_free(GfxTexture* tex) {
   if (!tex) return;
   count_texture(tex->w, tex->h, -1);
   free(tex->px);
+  gfx_cover_free(tex->cover);
   free(tex);
 }
 
@@ -416,7 +445,17 @@ void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, ui
   if (!tex || !(tint >> 24)) return;
   count_draw(6 * n);
   const float k[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
-  for (; n > 0; --n) draw_piece(tex, p++, k);
+  for (; n > 0; --n, ++p) {
+    GfxCoverPlan plan;
+    if (!gfx_cover_plan(tex->cover, p, g_blend == GFX_BLEND_ALPHA && tint >> 24 == 255, &plan)) {
+      draw_piece(tex, p, k);
+      continue;
+    }
+    for (int i = 0; i < plan.softs; ++i) draw_piece(tex, &plan.soft[i], k);
+    g_solid = 1;
+    for (int i = 0; i < plan.solids; ++i) draw_piece(tex, &plan.solid[i], k);
+    g_solid = 0;
+  }
 }
 
 void gfx_texture_draw_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh,
@@ -496,10 +535,34 @@ static uint32_t g_mcomp[MODEL_COMP * MODEL_COMP];
 
 int gfx_model_ready(void) { return 1; }
 
-void gfx_model_begin(void) {
-  memset(g_mcol, 0, sizeof g_mcol);
-  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i)
-    for (int k = 0; k < 4; ++k) g_mz[i][k] = 1.0f;
+// The poses, as they were given.
+#define MODEL_POSES 8
+#define MODEL_PARTS 8
+static struct {
+  struct { const GfxTexture* tex; GfxModelVertex* v; uint16_t* idx; int n; uint32_t color; } part[MODEL_PARTS];
+  int parts;
+} g_poses[MODEL_POSES];
+
+int gfx_model_poses(void) { return MODEL_POSES; }
+
+void gfx_model_pose(int pose) {
+  for (int i = 0; i < g_poses[pose].parts; ++i) {
+    free(g_poses[pose].part[i].v);
+    free(g_poses[pose].part[i].idx);
+  }
+  g_poses[pose].parts = 0;
+}
+
+static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
+  if (g_poses[pose].parts == MODEL_PARTS || nidx < 3) return;
+  const int k = g_poses[pose].parts++;
+  g_poses[pose].part[k].tex = tex;
+  g_poses[pose].part[k].v = (GfxModelVertex*)malloc((size_t)nverts * sizeof *v);
+  g_poses[pose].part[k].idx = (uint16_t*)malloc((size_t)nidx * sizeof *idx);
+  memcpy(g_poses[pose].part[k].v, v, (size_t)nverts * sizeof *v);
+  memcpy(g_poses[pose].part[k].idx, idx, (size_t)nidx * sizeof *idx);
+  g_poses[pose].part[k].n = nidx;
+  g_poses[pose].part[k].color = color;
 }
 
 // Bilinear; (x, y) in texels. Outside the sheet it repeats or clamps.
@@ -587,21 +650,24 @@ static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxM
   }
 }
 
-void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
-                        const uint16_t* idx, int nidx) {
-  (void)nverts;
-  if (!tex) return;
-  for (int i = 0; i + 2 < nidx; i += 3) model_tri(tex, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], 0);
+void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx) {
+  if (tex) add_part(pose, tex, v, nverts, idx, nidx, 0);
 }
 
-void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
-                     uint32_t color) {
-  (void)nverts;
-  for (int i = 0; i + 2 < nidx; i += 3)
-    model_tri(NULL, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], color);
+void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color) {
+  add_part(pose, NULL, v, nverts, idx, nidx, color);
 }
 
-void gfx_model_end(float thickness, float fx, float fy) {
+void gfx_model_draw(int pose, float thickness, float fx, float fy) {
+  memset(g_mcol, 0, sizeof g_mcol);
+  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i)
+    for (int k = 0; k < 4; ++k) g_mz[i][k] = 1.0f;
+  for (int p = 0; p < g_poses[pose].parts; ++p) {
+    const GfxModelVertex* v = g_poses[pose].part[p].v;
+    const uint16_t* idx = g_poses[pose].part[p].idx;
+    for (int i = 0; i + 2 < g_poses[pose].part[p].n; i += 3)
+      model_tri(g_poses[pose].part[p].tex, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], g_poses[pose].part[p].color);
+  }
   for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i) {
     float sum[4] = {0, 0, 0, 0};
     for (int k = 0; k < 4; ++k)

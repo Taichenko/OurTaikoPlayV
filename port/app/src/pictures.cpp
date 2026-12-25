@@ -1,4 +1,5 @@
 #include "pictures.h"
+#include "gfx_cover.h"
 
 #include <pthread.h>
 
@@ -247,7 +248,9 @@ GfxTexture* pictures_webp(const char* path) {
   if (!webp || !decode(std::string(path), &picture) || picture.px.empty()) return nullptr;
   const int by = std::min(picture.w / OTPV_SCREEN_W, picture.h / 540);
   if (by >= 2) picture = shrunk(picture, 0, 0, picture.w / by * by, picture.h / by * by, picture.w / by, picture.h / by);
-  return gfx_texture_create(picture.px.data(), picture.w, picture.h);
+  GfxTexture* texture = gfx_texture_create(picture.px.data(), picture.w, picture.h);
+  if (texture) gfx_texture_cover(texture, gfx_cover_of(picture.px.data(), picture.w, picture.h, 0));
+  return texture;
 }
 
 void pictures_run(void (*job)(void*), void* arg) {

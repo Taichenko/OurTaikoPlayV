@@ -478,8 +478,11 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
   if (still) base = floorf(base * 4 + 0.5f) / 4;
   // Enough of this frame has gone: the thread makes the rest, and the text shows as soon as it is whole.
   if (g_threaded && !g_only_asked && g_most && g_spent >= g_most && !all_there(face, size, x, base, px, spacing, outline, !still, 1, utf8)) return;
-#ifdef OTPV_BENCH
   const char* const whole = utf8;
+  const float from = x;
+  int characters = 0;  // a short one, such as a number that changes, is finished in any case
+  for (const char* p = utf8; *p; ++p) characters += ((unsigned char)*p & 0xC0) != 0x80;
+#ifdef OTPV_BENCH
   const int made = bench_count(BENCH_GLYPH);
 #endif
   while (*utf8 && n[0] < 256 && n[1] < 256) {
@@ -491,6 +494,10 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
       if (p->state != HERE && !g_full) ask(p, c, how);
       x += advance(face, c) * px + spacing;
       continue;
+    }
+    if (characters > 8 && g_threaded && g_most && g_spent >= g_most && place_of(c, how)->state != HERE) {  // the same amid a text
+      all_there(face, size, from, base, px, spacing, outline, !still, 1, whole);
+      return;
     }
     const Picture* p = picture(c, how);
     if (p && p->w)

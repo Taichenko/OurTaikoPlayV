@@ -7,6 +7,7 @@
 
 #include "asset_io.h"
 #include "bench_vita.h"
+#include "gfx_cover.h"
 #include "log_vita.h"
 #include "pack.h"
 #include "pictures.h"
@@ -151,6 +152,7 @@ GfxTexture* skin_load(const char* rel) {
   int w = 0, h = 0;
   uint32_t* px = decode(rel, &w, &h);
   GfxTexture* t = px ? gfx_texture_create(px, w, h) : NULL;
+  if (t) gfx_texture_cover(t, gfx_cover_of(px, w, h, 0));
   free(px);
   return t;
 }
@@ -169,6 +171,7 @@ typedef struct {
   char rel[160];
   uint32_t* px;  // NULL: it cannot be read
   int w, h;
+  GfxCover* cover;
 } Ahead;
 static Ahead g_ahead[AHEAD];
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -210,6 +213,7 @@ static void* ahead_main(void* arg) {
     a->state = DECODING;  // and so nobody else changes it
     pthread_mutex_unlock(&g_lock);
     a->px = decode(a->rel, &a->w, &a->h);
+    a->cover = gfx_cover_of(a->px, a->w, a->h, 0);
     pthread_mutex_lock(&g_lock);
     if (a->px) g_waiting += (size_t)a->w * (size_t)a->h * 4;
     a->state = DECODED;
@@ -238,7 +242,9 @@ static void ahead_stop(void) {
   while (g_thread_count) pthread_join(g_threads[--g_thread_count], NULL);
   for (int i = 0; i < AHEAD; ++i) {
     free(g_ahead[i].px);
+    gfx_cover_free(g_ahead[i].cover);
     g_ahead[i].px = NULL;
+    g_ahead[i].cover = NULL;
     g_ahead[i].state = FREE;
   }
   g_waiting = 0;
@@ -254,6 +260,7 @@ static int ask(const char* rel, int wanted) {
     a->screen = g_screen;
     a->wanted = wanted;
     a->px = NULL;
+    a->cover = NULL;
     a->w = a->h = 0;
     a->state = ASKED;
     wake_threads();
@@ -262,22 +269,32 @@ static int ask(const char* rel, int wanted) {
   return 0;
 }
 
-// With the lock held: its pixels are the caller's, and its place is free.
+// With the lock held: its pixels and their cover are the caller's, and its place is free.
 static Ahead take(Ahead* a) {
   const Ahead taken = *a;
   if (a->px) g_waiting -= (size_t)a->w * (size_t)a->h * 4;
   a->px = NULL;
+  a->cover = NULL;
   a->state = FREE;
   wake_threads();
   return taken;
 }
 
-static GfxTexture* keep(const char* rel, uint32_t* px, int w, int h) {
+static void drop(Ahead got) {
+  free(got.px);
+  gfx_cover_free(got.cover);
+}
+
+static GfxTexture* keep(const char* rel, Ahead got) {
 #ifdef OTPV_BENCH
   const uint64_t since = bench_us();
 #endif
-  GfxTexture* t = px ? gfx_texture_create(px, w, h) : NULL;
-  free(px);
+  GfxTexture* t = got.px ? gfx_texture_create(got.px, got.w, got.h) : NULL;
+  if (t) {
+    gfx_texture_cover(t, got.cover);
+    got.cover = NULL;
+  }
+  drop(got);
 #ifdef OTPV_BENCH
   bench_spent(BENCH_TEXTURE, since);
 #endif
@@ -329,7 +346,7 @@ int skin_want(const char* rel) {
   else if (g_ahead[i].state == ASKED) g_ahead[i].wanted = 1;
   pthread_mutex_unlock(&g_lock);
   if (!got.state) return 0;
-  keep(rel, got.px, got.w, got.h);
+  keep(rel, got);
   return 1;
 }
 
@@ -354,9 +371,16 @@ void skin_expect(const char* screen) {
   }
   // What was expected of the one before and has not been asked for.
   for (int i = 0; i < AHEAD; ++i)
-    if (!g_ahead[i].wanted && g_ahead[i].screen != g_screen && (g_ahead[i].state == ASKED || g_ahead[i].state == DECODED)) free(take(&g_ahead[i]).px);
+    if (!g_ahead[i].wanted && g_ahead[i].screen != g_screen && (g_ahead[i].state == ASKED || g_ahead[i].state == DECODED)) drop(take(&g_ahead[i]));
   pthread_mutex_unlock(&g_lock);
   free(list);
+}
+
+void skin_expect_too(const char* rel) {
+  if (entry_of(rel) || !ahead_start()) return;
+  pthread_mutex_lock(&g_lock);
+  if (ahead_of(rel) < 0) ask(rel, 0);
+  pthread_mutex_unlock(&g_lock);
 }
 
 int skin_settle(void) {
@@ -372,8 +396,8 @@ int skin_settle(void) {
   }
   if (got.state) take(&g_ahead[ahead_of(got.rel)]);
   pthread_mutex_unlock(&g_lock);
-  if (got.state && !entry_of(got.rel)) keep(got.rel, got.px, got.w, got.h);
-  else free(got.px);
+  if (got.state && !entry_of(got.rel)) keep(got.rel, got);
+  else drop(got);
   return left;
 }
 
@@ -414,11 +438,12 @@ GfxTexture* skin_get(const char* rel) {
   }
   if (!got.state) {
     got.px = decode(rel, &got.w, &got.h);
+    got.cover = gfx_cover_of(got.px, got.w, got.h, 0);
     ++g_unexpected;
     snprintf(g_unexpected_last, sizeof g_unexpected_last, "%s", rel);
   }
 #ifdef OTPV_BENCH
   bench_spent(BENCH_PICTURE, since);
 #endif
-  return keep(rel, got.px, got.w, got.h);
+  return keep(rel, got);
 }

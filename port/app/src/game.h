@@ -500,6 +500,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
                  uint32_t pressed_mask);
 // Call before game_render, outside the frame's GPU scene: draws what has a target of its own.
 void game_prepare(const OtpvGame* g);
+int game_unseen(const OtpvGame* g);  // the cover is shut in front of what is drawn
 void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.
 void game_count_frame(OtpvGame* g, float sec);
