@@ -12,6 +12,7 @@
 #include "settings_overlay.h"
 #include "search.h"
 #include "about.h"
+#include "kusudama.h"
 #include "login.h"
 #include "prompts.h"
 #include "pause_menu.h"
@@ -273,6 +274,7 @@ typedef struct {
   int active_balloon_rem;
   int active_balloon_total;  // BalloonCounterView.RecordHit total (inflation = hits*6/total)
   int is_balloon_active;
+  int balloon_note;          // the note its counter was last of, -1 for none yet
   float balloon_timer;       // time since the last balloon hit (text stretch clip, up to 0.65 s)
 
   // OurTaikoPlay play-screen animation feedback
@@ -320,6 +322,7 @@ typedef struct {
   int pad_sounded;       // the first finger's sound is under way already: 1 don, 2 ka
 
   int ending_crown;    // EndingView: which clip plays over the lane
+  int no_ending;       // the song was over before their play was (PlayMode.PlaysEnding)
 
   // ResultBoard: what the play came to, and its page switch (ScorePage <-> TimingPage)
   int res_crown;
@@ -336,8 +339,9 @@ typedef struct {
   int don_result_miss;   // ResultBoard.donMissLoop
 } OtpvSeat;
 
-// 1P and 2P. Only the first plays so far.
+// The player at this console, and who plays on the second lane while there is one (second_seat.h).
 enum { OTPV_SEATS = 2 };
+typedef struct SecondSeat SecondSeat;
 
 typedef struct {
   OtpvScreen screen;
@@ -501,7 +505,11 @@ typedef struct {
   double end_timer;
   int last_beat_idx;
 
-  // Kusudama: one ball for whoever plays.
+  const SecondSeat* second;  // who plays beside the player, NULL in a play alone
+
+  // Kusudama: one ball for whoever plays. What two seats strike together is one of `balls`.
+  KusudamaBalls balls;
+  int kusudama_ball;         // which one that is, -1 in a play alone
   int kusudama_active;
   double kusudama_first_s, kusudama_last_s, kusudama_popped_s;
   int kusudama_popped, kusudama_rem;

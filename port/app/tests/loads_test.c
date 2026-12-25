@@ -143,29 +143,35 @@ static void song(void) {
   write_file("words.lrc", "[00:01.00]one\n[00:02.00]two\n");
   open_chart("LYRICS:words.lrc\nBGIMAGE:back.png\n", "1212,\n1111,", 1);
   const OtpvSongEntry s = g.songs[0];
+  const ChartAsk alone[2] = {{0, -1}, {-1, -1}}, both[2] = {{0, -1}, {0, 0}};
   SongAhead a, b;
-  song_ahead_begin(&s, 0, 1, NULL, NULL);
+  song_ahead_begin(&s, alone, 1, NULL, NULL);
   for (int i = 0; i < 4000 && !song_ahead_ready(); ++i) usleep(1000);
-  want("the chart is there", song_ahead_chart() != NULL, 1);
-  song_ahead_take(&s, 0, 1, NULL, NULL, &a);
-  want("and handed over once", song_ahead_chart() == NULL, 1);
+  want("the chart is there", song_ahead_chart(0) != NULL, 1);
+  song_ahead_take(&s, alone, 1, NULL, NULL, &a);
+  want("and handed over once", song_ahead_chart(0) == NULL, 1);
   want("with the rest", a.has_chart && a.lyrics && (a.picture.tex || a.picture.px), 1);
-  song_ahead_begin(&s, 0, 0, NULL, NULL);
-  song_ahead_take(&s, 0, 1, NULL, NULL, &b);  // the lyrics were off when it was begun
+  song_ahead_begin(&s, alone, 0, NULL, NULL);
+  song_ahead_take(&s, alone, 1, NULL, NULL, &b);  // the lyrics were off when it was begun
   want("another is not taken for it", b.has_chart && b.lyrics && (b.picture.tex || b.picture.px), 1);
-  want("the same chart", a.chart.note_count == b.chart.note_count && a.chart.note_count == 8, 1);
+  want("the same chart", a.charts[0].note_count == b.charts[0].note_count && a.charts[0].note_count == 8, 1);
   int same = 1;
-  for (int i = 0; i < a.chart.note_count; ++i) same &= a.chart.notes[i].time_ms == b.chart.notes[i].time_ms && a.chart.notes[i].kind == b.chart.notes[i].kind;
+  for (int i = 0; i < a.charts[0].note_count; ++i) same &= a.charts[0].notes[i].time_ms == b.charts[0].notes[i].time_ms && a.charts[0].notes[i].kind == b.charts[0].notes[i].kind;
   want("note by note", same, 1);
-  songlib_free_chart(&a.chart);
-  songlib_free_chart(&b.chart);
+  songlib_free_chart(&a.charts[0]);
+  songlib_free_chart(&b.charts[0]);
   lyrics_free(a.lyrics);
   lyrics_free(b.lyrics);
   stage_picture_free(&a.picture);
   stage_picture_free(&b.picture);
-  song_ahead_begin(&s, 0, 1, NULL, NULL);
+  song_ahead_begin(&s, both, 0, NULL, NULL);
+  song_ahead_take(&s, both, 0, NULL, NULL, &a);
+  want("two seats have a chart each", a.has_chart && a.charts[1].note_count == 8 && a.charts[1].notes != a.charts[0].notes, 1);
+  for (int i = 0; i < 2; ++i) songlib_free_chart(&a.charts[i]);
+  stage_picture_free(&a.picture);
+  song_ahead_begin(&s, both, 1, NULL, NULL);
   song_ahead_drop();
-  want("nothing is left", song_ahead_ready() && !song_ahead_chart(), 1);
+  want("nothing is left", song_ahead_ready() && !song_ahead_chart(0), 1);
 }
 
 static void stage(const char* root) {
