@@ -42,6 +42,7 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include "plate_set.h"
 #include "presence.h"
 #include "replay.h"
+#include "site_rooms.h"
 #include "stage_downloads.h"
 #include "tja.hpp"
 
@@ -2478,6 +2479,52 @@ Presence::Reply online_authorized(NetClient& net, const NetRequest& request, con
   return reply;
 }
 
+std::string online_room_session(NetClient& net, const std::string& player, bool renew, const std::atomic<bool>& cancel, std::string* session) {
+  std::string token;
+  {
+    Lock lock(g.mutex);
+    if (g.current.token.empty() || g.current.id != player) return "SIGN_IN_REQUIRED";
+    token = g.current.token;
+    *session = g.session;
+  }
+  // Without one, the site did not answer when the player signed in, or has refused the last.
+  if (!renew && !session->empty()) return "";
+  const Answer answer = trade(net, token, cancel, session);
+  Lock lock(g.mutex);
+  if (g.current.token != token) return "SIGN_IN_REQUIRED";
+  if (answer.status == 401) {  // OnlineManager.Expire
+    forget(g.current.id);
+    g.expired = g.plate_wanted = true;
+    g.wake.notify_all();
+  }
+  if (answer.outcome != OK) return "AUTH_REQUIRED";
+  g.session = *session;
+  return "";
+}
+
+bool online_read_chart(const std::string& source, const std::string& json, OtpvSongEntry* out) {
+  Catalog one;
+  one.id = source;
+  size_t at = 0;
+  JsonReader in([&](char* to, int size) {
+    const size_t n = json.copy(to, (size_t)size, at);
+    at += n;
+    return (int)n;
+  });
+  if (!read_chart(in, &one) || one.charts.empty()) return false;
+  OtpvSongEntry& e = one.charts[0].entry;
+  e.server = server_number(source);
+  e.search = one.charts[0].search.c_str();
+  songlib_name_songs(&e, 1);
+  e.search = nullptr;
+  memset(e.names, 0, sizeof e.names);
+  *out = e;
+  return true;
+}
+
+static std::atomic<void (*)(void)> at_stop{nullptr};
+void online_at_stop(void (*stop)(void)) { at_stop = stop; }
+
 extern "C" {
 
 int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret) {
@@ -2540,6 +2587,7 @@ void online_stop(void) {
   }
   stage_choose_stop();
   online_replays_stop();
+  if (void (*const stop)(void) = at_stop.exchange(nullptr)) stop();
   pthread_join(g.work_thread, nullptr);
   presence_stop();  // which that one begins
   pthread_join(g.song_thread, nullptr);

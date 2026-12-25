@@ -12,6 +12,8 @@
 #include <string.h>
 
 #include "grpc_line.h"
+#include "multi.h"
+#include "room_link.h"
 
 #define ECHO "/test.v1.Test/Echo"
 #define TOKEN "test-session"
@@ -110,6 +112,113 @@ void bench_line(const char* args) {
                   (int)((grpc_now() - began) * 1000), (int)(longest * 1e6), before, heap());
   }
   X509_STORE_free(g_store);
+}
+
+// ---- a room of grpc_server.py's (multi.cpp), as the card has no account to join one of the site's ----
+
+static char g_rooms[32];
+static const char* room_find(void* u, char* url, size_t size, int* protocol) {
+  (void)u;
+  snprintf(url, size, "%s", g_rooms);
+  *protocol = MULTI_PROTOCOL;
+  return "";
+}
+static const char* room_session(void* u, int renew, char* session, size_t size) { return (void)u, (void)renew, snprintf(session, size, TOKEN), ""; }
+static int room_stays(void* u) { return (void)u, !multi_giving_up(); }
+static void* room_open(void* u, const char* url, const char* session) {
+  return (void)u, room_link_open(url, "/ourtaiko.multiplay.v1.MultiEnso/Connect", session, 64 << 10);
+}
+static void room_send(void* u, void* link, const void* message, size_t size) { (void)u, room_link_send(link, message, size); }
+static int room_take(void* u, void* link, MultiHeard* out) {
+  GrpcEvent e;
+  (void)u;
+  if (!room_link_take(link, &e)) return 0;
+  memset(out, 0, sizeof *out);
+  out->ended = e.ended, out->data = e.data, out->size = e.size, out->at = e.at;
+  if (e.ended) snprintf(out->code, sizeof out->code, "%s", grpc_code_of(e.status, e.detail));
+  return 1;
+}
+static void room_close(void* u, void* link) { (void)u, room_link_close(link); }
+static double room_now(void* u) { return (void)u, grpc_now(); }
+static void room_log(void* u, const char* line) { (void)u, sceClibPrintf("OTPV_BENCH %s\n", line); }
+
+static const MultiState* room_until(int status, double sec) {
+  const MultiState* s = multi_look();
+  for (const double by = grpc_now() + sec; s->status != status && grpc_now() < by; s = multi_look()) sceKernelDelayThread(1000);
+  return s;
+}
+
+// By way of `number`: how long until there is a room, what it takes meanwhile and what is left of it.
+static void room_one(const char* number, int then) {
+  const int before = heap();
+  const double from = grpc_now();
+  multi_join(number);
+  const int started = (int)((grpc_now() - from) * 1e6);
+  const MultiState* s = room_until(MULTI_IN_ROOM, 10);
+  const int joined = (int)((grpc_now() - from) * 1000), during = heap(), members = s->room.member_count;
+  if (then) {  // the server is lost and found again
+    room_until(MULTI_RECONNECTING, 5);
+    s = room_until(MULTI_IN_ROOM, 10);
+  }
+  sceKernelDelayThread(500 * 1000);
+  s = multi_look();
+  const int phase = s->room.phase, status = s->status;
+  double longest = 0, all = 0;
+  for (int i = 0; i < 1000; ++i) {
+    MultiEvent e;
+    const double at = grpc_now();
+    multi_look(), multi_take(&e), multi_set_ready(i & 1);
+    const double took = grpc_now() - at;
+    all += took;
+    if (took > longest) longest = took;
+    if (!(i & 15)) sceKernelDelayThread(16000);
+  }
+  const double leaves = grpc_now();
+  multi_leave();
+  s = room_until(MULTI_OUT, 5);
+  const int left = (int)((grpc_now() - leaves) * 1000);
+  sceClibPrintf("OTPV_BENCH room %s: status %d, %d members, phase %d; started in %d us, there after %d ms; look, take and tell %d us, at most %d; left in %d ms \"%s\"; heap %d, %d", number, status,
+                members, phase, started, joined, (int)(all * 1e3), (int)(longest * 1e6), left, s->code, before, during);
+  multi_forget();
+  sceClibPrintf(", %d\n", heap());
+}
+
+void bench_room(const char* args) {
+  static const MultiServices SERVICES = {room_find, room_session, room_stays, room_open, room_send, room_take, room_close, room_now, room_log, NULL};
+  int port = 0;
+  if (sscanf(args, "%d", &port) != 1) return;
+  snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);
+  multi_use(&SERVICES);
+  // How much of a join is the thread's birth.
+  int births[5];
+  for (int i = 0; i < 5; ++i) {
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 512 * 1024);
+    const double from = grpc_now();
+    if (!pthread_create(&thread, &attr, nothing, NULL)) pthread_join(thread, NULL);
+    births[i] = (int)((grpc_now() - from) * 1e6);
+    pthread_attr_destroy(&attr);
+  }
+  sceClibPrintf("OTPV_BENCH room: a thread of 512 KB that does nothing, started and joined in %d, %d, %d, %d, %d us\n", births[0], births[1], births[2], births[3], births[4]);
+  sceClibPrintf("OTPV_BENCH room: a state is %d bytes\n", (int)sizeof(MultiState));
+  room_one("48213", 0);
+  room_one("10007", 0);
+  room_one("10006", 1);
+  room_one("10012", 0);
+  room_one("48213", 0);
+  const int before = heap();
+  double longest = 0;
+  for (int i = 0; i < 50; ++i) {  // ended at any moment
+    multi_create_private();
+    sceKernelDelayThread((SceUInt)i * 1500);
+    const double from = grpc_now();
+    multi_stop();
+    if (grpc_now() - from > longest) longest = grpc_now() - from;
+  }
+  sceClibPrintf("OTPV_BENCH room 50 times: ended in %d us at most; heap %d, %d\n", (int)(longest * 1e6), before, heap());
+  multi_use(NULL);
 }
 
 #endif  // OTPV_BENCH
