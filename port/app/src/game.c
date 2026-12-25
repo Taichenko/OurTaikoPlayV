@@ -6779,7 +6779,7 @@ static void draw_calibration(const OtpvGame* g, const OtpvSeat* seat, float ox, 
   }
   const char* status = tr("每次修正平均偏差的 ½ · 每项限本局一次");
   if (seat->calibration_failed[0] || seat->calibration_failed[1]) status = tr("保存失败，请重试");
-  else if (g->seats[0].auto_used) status = tr("自动演奏不提供偏移建议");
+  else if (seat->auto_used) status = tr("自动演奏不提供偏移建议");
   else if (!c->known) status = tr("暂无有效击打，无法推荐");
   else if (!calibration_matches(c, &g->settings)) status = tr("偏移设置已变化，请重新游玩");
   else if (done[0] || done[1]) {
