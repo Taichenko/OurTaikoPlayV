@@ -135,6 +135,7 @@ add_executable(${PROJECT_NAME}
   src/room_parts.c
   src/room_gallery.c
   src/ghost_select.c
+  src/room_screen.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c
@@ -253,6 +254,9 @@ target_link_libraries(${PROJECT_NAME}
 set(STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound" "${STAGE_DIR}/data/plate")
 file(COPY "${OTPV_SKIN_DIR}" DESTINATION "${STAGE_DIR}/data" PATTERN "tj_select" EXCLUDE PATTERN "select_nijiiro" EXCLUDE)
+if(NOT OTPV_BENCH)  # the rooms' screen (room_screen.h) is in no other build yet
+  file(REMOVE "${STAGE_DIR}/data/skin/multi/room_bg.png" "${STAGE_DIR}/data/skin/multi/clock.png")
+endif()
 file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "catalog.json")
 file(COPY "${OTPV_FONT_DIR}" DESTINATION "${STAGE_DIR}/data")
 # A guest's nameplate, for before the console has fetched its own (nameplate_fetch.py); a build without it goes on.
@@ -279,12 +283,16 @@ file(GLOB_RECURSE OTPV_PICTURES "${STAGE_DIR}/data/skin/*.png")
 file(REMOVE ${OTPV_PICTURES})
 file(COPY "${OTPV_PACK}" DESTINATION "${STAGE_DIR}/data/skin")
 set(SOUND_ARGS)
+set(ROOM_SOUNDS)
+if(OTPV_BENCH)
+  set(ROOM_SOUNDS song_select/entry_2p_add.ogg)
+endif()
 # What audio_vita.c's SKIN_SOUNDS and main_vita.c's MUSIC name.
 set(HIT_SOUNDS)
 foreach(n RANGE 20)  # settings.h: NEIRO_SETS
   list(APPEND HIT_SOUNDS hit_sounds/${n}/don.ogg hit_sounds/${n}/ka.ogg)
 endforeach()
-foreach(s ${HIT_SOUNDS}
+foreach(s ${HIT_SOUNDS} ${ROOM_SOUNDS}
   don.ogg ka.ogg balloon_pop.ogg kusudama_pop.ogg adlib.ogg entry/select_mode.ogg
   song_select/ura_switch.ogg song_select/cancel.ogg song_select/voice_start_song_1p.ogg
   combo/50_1p.ogg combo/100_1p.ogg combo/200_1p.ogg combo/300_1p.ogg combo/400_1p.ogg

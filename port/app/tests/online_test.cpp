@@ -175,6 +175,11 @@ static void put_page(const std::string& url, const std::string& data) {
   pages[url] = data;
 }
 
+static void put_file(const std::string& url, const std::string& data) {
+  std::lock_guard<std::mutex> lock(site_mutex);
+  files[url] = data;
+}
+
 static std::string chart(const std::string& id, const char* title, const char* category, const std::string& audio, const char* type = "audio/ogg") {
   const std::string tja = std::string("TITLE:") + title + "\nBPM:240\nWAVE:x.ogg\nOFFSET:-9\nCOURSE:Oni\nLEVEL:7\n#START P1\n1010,\n2020,\n#END\n#START P2\n3,\n#END\n"
                           "COURSE:Easy\nLEVEL:2\n#START\n1,\n#END\n";
@@ -443,6 +448,45 @@ static void lists_race(const std::string& dir, const std::string& seed) {
   }
   online_free_library(mine);
   online_stop();
+}
+
+// Other players' pictures: one after the other, never waited for, and a song's files go before them.
+static void portraits(const OtpvSongEntry& song) {
+  const std::string A = "https://pics.test/a.webp", B = "https://pics.test/b.png", NONE = "https://pics.test/none";
+  {
+    std::lock_guard<std::mutex> lock(site_mutex);
+    files[A] = "picture a", files[B] = "picture b";
+  }
+  char path[600] = "";
+  const auto all = [&](const std::string& url, int want) { return wait_until([&] { return online_picture(url.c_str(), path, sizeof path) == want; }); };
+  CHECK(online_picture("", path, sizeof path) == -1);
+  hold_ms = 300;
+  const auto from = std::chrono::steady_clock::now();
+  CHECK(!online_picture(A.c_str(), path, sizeof path) && !online_picture(B.c_str(), path, sizeof path) && !online_picture(A.c_str(), path, sizeof path));
+  CHECK(std::chrono::steady_clock::now() - from < std::chrono::milliseconds(100));
+  usleep(50000);
+  // a song is chosen meanwhile: what is on its way is broken off, and comes after it
+  OnlinePrepare p;
+
+  online_preview(&song);
+  hold_ms = 0;
+  CHECK(all(A, 1) && !access(path, R_OK));
+  const std::string first = path;
+  CHECK(all(B, 1) && first != path && times_asked("GET " + B) == 1);
+  CHECK(all(NONE, -1) && all("http://pics.test/a.webp", -1));
+  const int asked = times_asked("GET " + NONE);
+  for (int i = 0; i < 20; ++i) CHECK(online_picture(NONE.c_str(), path, sizeof path) == -1);
+  usleep(50000);
+  CHECK(times_asked("GET " + NONE) == asked && !times_asked("GET http://pics.test"));  // for good, until the game starts again
+  // a song that is about to be played breaks them all off; who still wants one asks again
+  const std::string late = "https://pics.test/late";
+  put_file(late, "picture c");
+  hold_ms = 300;
+  CHECK(!online_picture(late.c_str(), path, sizeof path));
+  usleep(20000);
+  online_prepare(&song);
+  hold_ms = 0;
+  CHECK(wait_until([&] { online_prepare_state(&p); return p.state != 0; }) && all(late, 1));
 }
 
 int main(int argc, char** argv) {
@@ -816,6 +860,7 @@ int main(int argc, char** argv) {
 
   // the next run: the kept lists and accounts, sealed
   online_free_library(lib);
+  portraits(one);
   online_stop();
   f = fopen((dir + "/online/account.dat").c_str(), "rb");
   CHECK(f != nullptr);
@@ -1093,20 +1138,20 @@ int main(int argc, char** argv) {
   CHECK(wheel_focus(&game.wheel)->song == game.local_songs);
   CHECK(wait_until([] { press(0); return game.preview_song == game.local_songs; }) && strstr(game.preview_path, sha("audio one").c_str()) && game.preview_start == 3);
   press(OTPV_BTN_CIRCLE, 80);
-  for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6 && game.seats[0].diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
-  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.chart.note_count == 4);
+  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.seats[0].chart.note_count == 4);
   // four presses the record has, and the play goes up from the result
   CHECK(files_in(dir + "/online/scores", ".json") == 0);
   for (int i = 0; i < 60 * 60 && game.screen == OTPV_SCREEN_PLAY; ++i)
     press(i == 60 ? OTPV_BTN_L : i == 70 ? OTPV_BTN_DOWN : i == 80 ? OTPV_BTN_CROSS : i == 90 ? OTPV_BTN_R : 0);
-  CHECK(game.screen == OTPV_SCREEN_RESULT && game.input_count == 4 && !game.auto_used);
-  CHECK(game.input_count == 4 && game.inputs[0].type == 0 && game.inputs[1].type == 1 && game.inputs[2].type == 2 && game.inputs[3].type == 3);
-  CHECK(game.input_count == 4 && fabs(game.inputs[3].ms - game.inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
-  CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":" + std::to_string(game.good) + ",\"ok\":" + std::to_string(game.ok) + ",\"bad\":" + std::to_string(game.bad)) == 1);
+  CHECK(game.screen == OTPV_SCREEN_RESULT && game.seats[0].input_count == 4 && !game.seats[0].auto_used);
+  CHECK(game.seats[0].input_count == 4 && game.seats[0].inputs[0].type == 0 && game.seats[0].inputs[1].type == 1 && game.seats[0].inputs[2].type == 2 && game.seats[0].inputs[3].type == 3);
+  CHECK(game.seats[0].input_count == 4 && fabs(game.seats[0].inputs[3].ms - game.seats[0].inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
+  CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":" + std::to_string(game.seats[0].good) + ",\"ok\":" + std::to_string(game.seats[0].ok) + ",\"bad\":" + std::to_string(game.seats[0].bad)) == 1);
   CHECK(wait_until([] { return online_my_vote() == 0; }));
-  for (int i = 0; i < 60 * 30 && !game.res_seq.message_done; ++i) press(0);
+  for (int i = 0; i < 60 * 30 && !game.seats[0].res_seq.message_done; ++i) press(0);
   press(OTPV_BTN_CIRCLE);
   CHECK(game.rating.open && !game.cover);
   press(OTPV_BTN_CIRCLE);  // one that was on its way answers nothing
@@ -1121,7 +1166,7 @@ int main(int argc, char** argv) {
   press(0, 60);
   for (int i = 0; i < 30 && (wheel_focus(&game.wheel)->kind != WHEEL_SONG || game.songs[wheel_focus(&game.wheel)->song].online_id != THIRD); ++i) press(OTPV_BTN_RIGHT, 40);
   press(OTPV_BTN_CIRCLE, 80);
-  for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6 && game.seats[0].diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.loading_error >= 0; }) && !strcmp(curtain_status_text(), "无法解码音频"));

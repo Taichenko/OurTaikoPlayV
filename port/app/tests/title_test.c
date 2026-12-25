@@ -22,6 +22,7 @@ static int starting(char* text, int size) {
 #include "../src/ui_font.h"
 
 static OtpvGame g;
+static OtpvSeat* const p1 = &g.seats[0];
 static int s_fail;
 static const char* s_dir;
 
@@ -157,7 +158,7 @@ static void whole(void) {
     fclose(f);
   }
   game_init(&g, s_dir, NULL, NULL, CB);
-  const int songs = g.song_count, folders = g.folder_count, boards = g.wheel.count, course = g.sel_course;
+  const int songs = g.song_count, folders = g.folder_count, boards = g.wheel.count, course = p1->sel_course;
   want("without it Entry comes first", g.screen == OTPV_SCREEN_ENTRY && !g.title.left, 1);
   want("and three songs at least", songs >= 3, 1);
 
@@ -195,7 +196,7 @@ static void whole(void) {
   want("all is ready behind it", g.title.step, TITLE_READY);
   want("and nothing is told", strlen(g.title.progress), 0);
   want("another thread was at it", s_elsewhere, 1);
-  want("the same songs", g.song_count == songs && g.folder_count == folders && g.wheel.count == boards && g.sel_course == course, 1);
+  want("the same songs", g.song_count == songs && g.folder_count == folders && g.wheel.count == boards && p1->sel_course == course, 1);
   go(1e6);
   want("it closes after nine seconds", g.title.left && g.cover == 1 && g.title.ms >= 9000 && g.title.ms < 9020, 1);
   want("for Entry", g.cover_to, OTPV_SCREEN_ENTRY);

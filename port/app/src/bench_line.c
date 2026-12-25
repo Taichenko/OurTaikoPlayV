@@ -185,8 +185,17 @@ static void room_one(const char* number, int then) {
   sceClibPrintf(", %d\n", heap());
 }
 
+static int room_signed_in(void) { return 1; }
+static const MultiServices SERVICES = {room_find, room_session, room_stays, room_open, room_send, room_take, room_close, room_now, room_log, NULL, room_signed_in};
+
+void bench_rooms(const char* args) {
+  int port = 0;
+  if (sscanf(args, "%d", &port) != 1 || !port) { multi_use(NULL); return; }
+  snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);
+  multi_use(&SERVICES);
+}
+
 void bench_room(const char* args) {
-  static const MultiServices SERVICES = {room_find, room_session, room_stays, room_open, room_send, room_take, room_close, room_now, room_log, NULL};
   int port = 0;
   if (sscanf(args, "%d", &port) != 1) return;
   snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);

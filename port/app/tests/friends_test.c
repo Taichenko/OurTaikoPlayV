@@ -131,14 +131,14 @@ static void scenes(void) {
   g.music_sec = 91.2;
   want("a server's is, for as long as it is and a minute", is("playing", "fanmade", CHART, "", "Oni", "single", 152), 1);
   g.practice_mode = 1;
-  g.chart.course_id = 4;
+  p1->chart.course_id = 4;
   want("Ura, in practice", is("playing", "fanmade", CHART, "", "Edit", "practice", 152), 1);
   g.practice_mode = 0;
   g.screen = OTPV_SCREEN_RESULT;
   song->server = 2;
   want("the result", is("result", "official", CHART, "", "Edit", "single", 0), 1);
   song->server = 0;
-  g.chart.course_id = 3;
+  p1->chart.course_id = 3;
 
   static DanScenes scenes;
   static DanCourse course;
@@ -236,7 +236,7 @@ static void pictures(void) {
   friends_update(&g, 0.1f);
   shot("friends_coming");
   // over the play itself
-  g.sel_song = g.sel_course = 0;
+  g.sel_song = p1->sel_course = 0;
   begin();
   for (int i = 0; i < 240; ++i) game_update(&g, 1.f / 60, 0, 0, 0);
   look();

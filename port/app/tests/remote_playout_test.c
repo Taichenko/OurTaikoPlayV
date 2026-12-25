@@ -18,28 +18,27 @@ static int below(int n) { return (int)(chance() * n); }
   "1212121211221122,\n3003400450000008,\n6000000850000008,\n#SECTION\n#BRANCHSTART p,60,85\n#N\n1111,\n1010,\n#E\n" \
   "12121212,\n7008,\n#M\n1212121212121212,\n1122,\n#BRANCHEND\n#SECTION\n#BRANCHSTART p,60,85\n#N\n1000,\n#E\n"      \
   "1200,\n#M\n1221,\n#BRANCHEND\n1121211270080000,\n9000000000000008,\nA0B0C0F0,\n1000,"
+static OtpvSeat* const p2 = &g.seats[1];
 static void open_partner(int offset) {
   open_chart(offset ? "BPM:150\nOFFSET:-1.25\nLEVEL:8\nBALLOON:4,6,8\n" : "BPM:150\nLEVEL:8\nBALLOON:4,6,8\n", BODY, 0);
+  p2->recorded = 1;
+  if (!songlib_load_chart(&g.songs[0], 0, &p2->chart)) puts("FAIL no chart for the partner"), s_fail = 1;
+  p2->has_chart = 1;
+  take_settings(&g, p2);
+  prepare_notes(&g, p2);
+  begin_seat(&g, p2, 0);
 }
 
-// What R4 calls on the second seat: b2-replay's strike_at (PlayerLane.ReplayHit), and the frame's judgment after it.
-static void judge_to(double ms) {
-  g.song_ms = ms;
-  g.late_ms = g.press_age_ms = 0;
-  play_advance(&g);
-}
-static void strike(double ms, int is_ka, int is_right) {
-  judge_to(ms);
-  handle_drum_hit(&g, is_ka, is_right);
-}
+static void judge_to(double ms) { advance_to(&g, p2, ms, 0); }
+static void strike(double ms, int is_ka, int is_right) { strike_at(&g, p2, ms, is_ka, is_right, 0); }
 
 static const char* state(void) {
   static char s[8192];
-  int n = snprintf(s, sizeof s, "%d %d/%d/%d rolls %d combo %d/%d gauge %.17g mines %d route", g.score, g.good, g.ok, g.bad, g.rolls, g.combo,
-                   g.max_combo, g.gauge, g.mines);
-  for (int i = 0; i < g.chart.branch_count; ++i) n += snprintf(s + n, sizeof s - (size_t)n, " %d", g.chart.branches[i].selected);
-  for (int i = 0; i < g.chart.note_count; ++i)
-    n += snprintf(s + n, sizeof s - (size_t)n, " %d%s.%d", g.chart.notes[i].state, g.chart.notes[i].missed ? "m" : "", g.chart.notes[i].roll_hits);
+  int n = snprintf(s, sizeof s, "%d %d/%d/%d rolls %d combo %d/%d gauge %.17g mines %d route", p2->score, p2->good, p2->ok, p2->bad, p2->rolls, p2->combo,
+                   p2->max_combo, p2->gauge, p2->mines);
+  for (int i = 0; i < p2->chart.branch_count; ++i) n += snprintf(s + n, sizeof s - (size_t)n, " %d", p2->chart.branches[i].selected);
+  for (int i = 0; i < p2->chart.note_count; ++i)
+    n += snprintf(s + n, sizeof s - (size_t)n, " %d%s.%d", p2->chart.notes[i].state, p2->chart.notes[i].missed ? "m" : "", p2->chart.notes[i].roll_hits);
   return s;
 }
 
@@ -48,7 +47,7 @@ typedef struct { double ms[MOST]; uint8_t types[MOST]; int count; double final_m
 
 static void hit_at(Drum* d, double chart_ms, int is_ka) {
   int i = d->count++;
-  const double ms = round(chart_ms - g.chart.offset_ms);
+  const double ms = round(chart_ms - p2->chart.offset_ms);
   for (; i > 0 && d->ms[i - 1] > ms; --i) d->ms[i] = d->ms[i - 1], d->types[i] = d->types[i - 1];
   d->ms[i] = ms;
   const int right = d->count % 2;
@@ -61,8 +60,8 @@ static void make_drum(Drum* d, uint64_t seed) {
   d->count = 0;
   double last = 0;
   int balloons = 0;
-  for (int i = 0; i < g.chart.note_count; ++i) {
-    const OtpvNote* n = &g.chart.notes[i];
+  for (int i = 0; i < p2->chart.note_count; ++i) {
+    const OtpvNote* n = &p2->chart.notes[i];
     const int is_long = n->end_ms > n->time_ms, balloon = n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA;
     last = fmax(last, is_long ? n->end_ms : n->time_ms);
     if (is_long && !balloon) {
@@ -79,10 +78,10 @@ static void make_drum(Drum* d, uint64_t seed) {
       const int is_ka = n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA;
       hit_at(d, n->time_ms + off, is_ka);
       if (n->kind == OTPV_NOTE_KADON) hit_at(d, n->time_ms + off + 4, 1);
-      if (i + 1 < g.chart.note_count && g.chart.notes[i + 1].time_ms - n->time_ms > 450 && !below(3)) hit_at(d, n->time_ms + 220, below(2));
+      if (i + 1 < p2->chart.note_count && p2->chart.notes[i + 1].time_ms - n->time_ms > 450 && !below(3)) hit_at(d, n->time_ms + 220, below(2));
     }
   }
-  d->final_ms = last + 2000 - g.chart.offset_ms;
+  d->final_ms = last + 2000 - p2->chart.offset_ms;
 }
 
 typedef struct {
@@ -142,9 +141,10 @@ static void run_line(RemoteInputs* in, const Drum* d, double now) {
 static int frame(RemotePlayout* p, double song_ms) {
   double at;
   int is_ka, is_right, struck = 0;
+  g.song_ms = song_ms;
   remote_playout_frame(p, song_ms);
-  while (remote_playout_take(p, &at, &is_ka, &is_right)) strike(at, is_ka, is_right), ++struck;
-  if (p->advances) judge_to(p->advance_ms);
+  while (remote_playout_take(p, &at, &is_ka, &is_right)) strike_at(&g, p2, at, is_ka, is_right, p->silent), ++struck;
+  if (p->advances) advance_to(&g, p2, p->advance_ms, p->restored);
   return struck;
 }
 
@@ -158,24 +158,24 @@ static void it_counts_as_the_whole_record_does(void) {
       for (uint64_t seed = 1; seed <= 4; ++seed) {
         open_partner(offset);
         make_drum(&d, seed);
-        for (int i = 0; i < d.count; ++i) strike(d.ms[i] + g.chart.offset_ms, d.types[i] == 0 || d.types[i] == 3, d.types[i] >= 2);
-        judge_to(d.final_ms + g.chart.offset_ms);
+        for (int i = 0; i < d.count; ++i) strike(d.ms[i] + p2->chart.offset_ms, d.types[i] == 0 || d.types[i] == 3, d.types[i] >= 2);
+        judge_to(d.final_ms + p2->chart.offset_ms);
         snprintf(whole, sizeof whole, "%s", state());
-        if (!g.good || !g.ok || !g.bad || !g.rolls) all = 0;
+        if (!p2->good || !p2->ok || !p2->bad || !p2->rolls) all = 0;
         for (size_t f = 0; f < sizeof FRAMES / sizeof *FRAMES; ++f) {
           RemoteInputs in;
           RemotePlayout p;
           open_partner(offset);
           make_line(&LINES[l], &d, seed);
           remote_inputs_make(&in);
-          remote_playout_make(&p, &in, LINES[l].delay / 1000, g.chart.offset_ms);
+          remote_playout_make(&p, &in, LINES[l].delay / 1000, p2->chart.offset_ms);
           int struck = 0;
           for (double ms = -1000; ms < 120000; ms += FRAMES[f]) {  // of the music
             const double before = p.judged_sec;
             run_line(&in, &d, ms);
-            struck += frame(&p, ms + g.chart.offset_ms);
+            struck += frame(&p, ms + p2->chart.offset_ms);
             if (p.judged_sec < before || p.judged_sec > fmin((ms - LINES[l].delay) / 1000, in.complete_ms / 1000) + 1e-12) never_early = 0;
-            if (remote_inputs_whole(&in) && remote_playout_reached(&p, d.final_ms + g.chart.offset_ms)) break;
+            if (remote_inputs_whole(&in) && remote_playout_reached(&p, d.final_ms + p2->chart.offset_ms)) break;
           }
           if (strcmp(state(), whole)) same = 0, printf("     seed %d, frame %g\n     %.300s\n     %.300s\n", (int)seed, FRAMES[f], state(), whole);
           if (struck != d.count) all = 0;
@@ -226,12 +226,12 @@ static void what_has_not_arrived_is_not_a_miss(void) {
   for (double ms = -1000; ms < 5000; ms += 1000 / 60.0) frame(&p, ms);
   want("batch 2 is missing", p.judged_sec, 0.1);
   want("it waits", p.starved, 1);
-  want("what has not arrived is not a miss", g.bad, 0);
+  want("what has not arrived is not a miss", p2->bad, 0);
   add(&in, 2, NULL, NULL, 0, 200);
   frame(&p, 5000);
   want("seconds late: brought level at once", p.restored, 1);
   want("level", p.judged_sec, 4.8);
-  want("and missed", g.bad > 10, 1);
+  want("and missed", p2->bad > 10, 1);
   remote_inputs_free(&in);
 }
 

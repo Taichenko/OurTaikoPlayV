@@ -86,6 +86,7 @@ struct RoomSite {        // the user of these services
   double looked = 0;
 };
 RoomServices room_site_services(RoomSite* site);
+bool room_signed_in(const RoomServices* chosen);  // IsSignedIn: a room takes an account
 
 // `Kind` has the types State, Said, Event, Session, Server and Channel (what else the two threads hand each other), and
 //   SAID, EVENTS             how many the rings hold
@@ -161,6 +162,7 @@ class RoomRun {
   }
   void use(const RoomServices* services) { services_ = services; }  // without `open`: only the site is another, and `user` not its own
   bool giving_up() const { return giving_up_; }
+  bool signed_in() const { return room_signed_in(services_); }
 
  private:
   struct Room {

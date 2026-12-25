@@ -120,7 +120,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_stop_sfx(SFX_COUNT_LOOP);
       break;
     default:
-      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_VOICE_PRESENTED)
+      if (act >= OTPV_ACT_SFX_SKIP && act <= OTPV_ACT_SFX_ROOM_JOINED)
         audio_play_sfx((OtSfxKind)(SFX_SKIP + (act - OTPV_ACT_SFX_SKIP)));
       break;
   }
@@ -200,7 +200,7 @@ static void read_touch(int ours, uint64_t now_us) {
   TouchSample samples[TOUCH_TAKEN];
   int sounded;
   const int count = touch_take(samples, now_us, &sounded);
-  g_game.pad_sounded = ours ? sounded : 0;
+  g_game.seats[0].pad_sounded = ours ? sounded : 0;
   touch_panel_read(&panel, &g_game, samples, count, ours);
 }
 
@@ -344,7 +344,7 @@ int main(void) {
     }
     g_game.music_over = audio_song_over();
     audio_set_volumes(g_game.settings.volume);
-    audio_use_hit_sounds(g_game.opt_neiro);
+    audio_use_hit_sounds(g_game.seats[0].opt_neiro);
     game_update(&g_game, dt, song_ms, clock_runs, edge);
     touch_judged();
     const int drum = keyboard_up() ? 0 : game_drum_now(&g_game);
@@ -354,7 +354,7 @@ int main(void) {
       // Until the music has begun half of the silence before it is there to meet it.
       const double pace = 1000.0 * g_game.song_rate;
       const double at = g_game.song_ms / pace + game_audio_offset_ms(&g_game) / 1000.0;
-      const double silence = g_game.chart.offset_ms / pace - at;
+      const double silence = g_game.seats[0].chart.offset_ms / pace - at;
       song_clock_start(&clock, (double)told_us / 1e6, at, silence > 0 ? fmin(2.0, silence / 2.0) : 2.0);
       clock_runs = 1;
     }

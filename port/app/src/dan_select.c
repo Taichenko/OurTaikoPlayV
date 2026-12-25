@@ -173,6 +173,7 @@ static void build_pages(OtpvGame* g) {
 }
 
 void dan_enter_select(OtpvGame* g, int from_entry) {
+  OtpvSeat* const seat = &g->seats[0];
   if (!g->dan) g->dan = (DanScenes*)calloc(1, sizeof *g->dan);
   if (!g->dan) {
     switch_scene(g, OTPV_SCREEN_ENTRY);
@@ -182,7 +183,7 @@ void dan_enter_select(OtpvGame* g, int from_entry) {
   dan_drop_songs(g);
   g->dan_mode = 1;
   g->practice_mode = 0;
-  g->option_open = g->option_closing = 0;
+  seat->option_open = seat->option_closing = 0;
   g->screen = OTPV_SCREEN_DAN_SELECT;
   g->sel_ms = 0;
   build_pages(g);
@@ -193,10 +194,11 @@ void dan_enter_select(OtpvGame* g, int from_entry) {
 }
 
 void dan_leave_select(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   if (!g->dan) return;
   g->dan->rank_max = g->dan->pages.rank_max;
   dan_free_pages(&g->dan->pages);
-  g->option_open = g->option_closing = 0;
+  seat->option_open = seat->option_closing = 0;
 }
 
 void dan_free(OtpvGame* g) {
@@ -358,6 +360,7 @@ static void close_code(OtpvGame* g) {
 }
 
 static void press_don(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
   if (d->flow.phase == DAN_BROWSING) {
     const DanCourse* c = chosen(d);
@@ -372,7 +375,7 @@ static void press_don(OtpvGame* g) {
       sfx(g, OTPV_ACT_SFX_CANCEL);
       return;
     }
-    reset_options(g);
+    reset_options(g, seat);
     sfx(g, OTPV_ACT_SFX_OK);
     sfx(g, OTPV_ACT_SFX_DAN_CONFIRM_BOX);
     sfx(g, OTPV_ACT_SFX_VOICE_DAN_CONFIRM);
@@ -381,7 +384,7 @@ static void press_don(OtpvGame* g) {
   switch (dan_select_decide(&d->flow, g->sel_ms)) {
     case DAN_CHOICE_OPTION:
       sfx(g, OTPV_ACT_SFX_OK);
-      open_options(g);
+      open_options(g, seat);
       break;
     case DAN_CHOICE_YES:
       sfx(g, OTPV_ACT_SFX_OK);
@@ -432,6 +435,7 @@ static void press_back(OtpvGame* g) {
 }
 
 void dan_update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  OtpvSeat* const seat = &g->seats[0];
   DanScenes* d = g->dan;
   g->sel_ms += dt_sec * 1000.0;
   run_intro(g);
@@ -443,7 +447,7 @@ void dan_update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
     if (!d->course) open_page(d, page, at < page_of(d)->count ? at : 0);
   }
   if (accepts(g) && pressed) {
-    if (d->flow.phase == DAN_OPTIONS) option_input(g, pressed);
+    if (d->flow.phase == DAN_OPTIONS) option_input(g, seat, pressed);
     else if (pressed & OTPV_BTN_CROSS) press_back(g);
     else if (d->code.open) {
       if (pressed & OTPV_BTN_CIRCLE) ask_code(g);
@@ -454,9 +458,9 @@ void dan_update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
     else if (pressed & OTPV_BTN_DOWN) turn_page(g, d->page + 1);
   }
   if (g->screen != OTPV_SCREEN_DAN_SELECT) return;
-  if (g->option_open) {
-    run_options(g, dt_sec);
-    if (!g->option_open) d->flow.phase = DAN_CONFIRM;
+  if (seat->option_open) {
+    run_options(seat, dt_sec);
+    if (!seat->option_open) d->flow.phase = DAN_CONFIRM;
   }
   if (d->flow.count && d->shown != d->flow.selected) {
     d->shown = d->flow.selected;
@@ -482,7 +486,7 @@ void dan_tap_select(OtpvGame* g, int x, int y) {
     return;
   }
   if (d->flow.phase == DAN_OPTIONS) {
-    option_tap(g, x, y);
+    option_tap(g, &g->seats[0], x, y);
     return;
   }
   if (d->flow.phase == DAN_CONFIRM) {
@@ -715,6 +719,7 @@ static void draw_code(const OtpvGame* g) {
 }
 
 void dan_draw_select(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
   const DanScenes* d = g->dan;
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGB(0, 0, 0));
   if (!d) return;
@@ -733,7 +738,7 @@ void dan_draw_select(const OtpvGame* g) {
   player_tag(g, 14, 908, 1);
   don3d_draw();
   draw_confirm(g);
-  if (g->option_open) draw_option_panel(g);
+  if (seat->option_open) draw_option_panel(g, seat);
   for (int p = 0; p < DAN_PAGES; ++p) {
     const float y = 24 + 48 * (float)p;
     const int on = p == d->page;

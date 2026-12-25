@@ -159,7 +159,7 @@ const OtpvSongEntry* remote_song(const RemoteState* s, const OtpvSongEntry* list
   return rooms_song_for(s->has_song ? &s->song : nullptr, s->described, there ? s->room.song.source : "", there ? s->room.song.chart : "", listed, count, code);
 }
 
-int remote_signed_in(void) { return online_enabled() && online_current(nullptr); }
+int remote_signed_in(void) { return run.signed_in(); }
 int remote_quick_match(void) { return start(REMOTE_JOIN_QUICK, ""); }
 int remote_create_private(void) { return start(REMOTE_JOIN_PRIVATE, ""); }
 int remote_join(const char* code) { return start(REMOTE_JOIN_CODE, code); }

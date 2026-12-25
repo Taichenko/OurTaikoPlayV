@@ -86,7 +86,7 @@ const OtpvSongEntry* multi_song(const MultiState* s, const OtpvSongEntry* listed
   return rooms_song_for(s->has_song ? &s->song : nullptr, s->described, there ? s->room.song.source : "", there ? s->room.song.chart : "", listed, count, code);
 }
 
-int multi_signed_in(void) { return online_enabled() && online_current(nullptr); }
+int multi_signed_in(void) { return run.signed_in(); }
 int multi_quick_match(void) { return start(MULTI_JOIN_QUICK, ""); }
 int multi_create_private(void) { return start(MULTI_JOIN_PRIVATE, ""); }
 int multi_join(const char* code) { return start(MULTI_JOIN_CODE, code); }

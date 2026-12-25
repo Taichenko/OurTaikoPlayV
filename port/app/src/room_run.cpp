@@ -3,6 +3,7 @@
 #include <cstdio>
 
 #include "net.h"
+#include "online.h"
 
 namespace {
 
@@ -68,5 +69,9 @@ void log_line(void*, const char* line) { net_log(line); }
 }  // namespace
 
 RoomServices room_site_services(RoomSite* site) {
-  return {find, session, stays, link_open, link_send, link_take, link_close, clock_now, log_line, site};
+  return {find, session, stays, link_open, link_send, link_take, link_close, clock_now, log_line, site, nullptr};
+}
+
+bool room_signed_in(const RoomServices* chosen) {
+  return chosen && chosen->signed_in ? chosen->signed_in() : online_enabled() && online_current(nullptr);
 }
