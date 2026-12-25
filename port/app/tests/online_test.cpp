@@ -17,6 +17,7 @@
 
 #include "../src/curtain.h"
 #include "../src/dan.h"
+#include "../src/don_looks.h"
 #include "../src/game.h"
 #include "../src/json.h"
 #include "../src/net.h"
@@ -230,6 +231,18 @@ static std::string dan(const char* id, bool official) {
 
 static std::string catalog_text;  // pages[CATALOG], as it is before gzip
 
+// The Don the account chose, as DonDownloadsTests has it: costume 77 in three colours, from the mirror.
+static const std::string DON = SITE + "/api/v2/users/0123456789abcdef0123456789abcdef/don", COSTUME(30000, 'G'), LOOK =
+    "{\"costume\":true,\"cos\":77,\"head\":0,\"body\":0,\"puchi\":0,\"colors\":[\"#112233\",\"#445566\",\"#778899\"]}";
+static std::string don_answer(const char* where, const std::string& hash) {
+  return "{\"look\":" + LOOK + ",\"files\":[{\"kind\":\"cos\",\"id\":77,\"" + where + "\":\"3dchara/cos/77.glb\",\"size\":30000,\"sha256\":\"" + hash + "\"}]}";
+}
+static void put_don(bool there) {
+  if (there) pages[DON] = don_answer("3dCharaPath", sha(COSTUME));
+  else pages.erase(DON);
+  files["https://mirror.example/3dchara/cos/77.glb"] = COSTUME;
+}
+
 static void build_site() {
   std::string charts = chart(FIRST, "One", "vocaloid", "audio one") + "," + chart(SECOND, "Two", "none", "audio two", "audio/mpeg") + "," +
                        chart(THIRD, "Three", "pop", "audio three", "audio/flac");
@@ -243,6 +256,7 @@ static void build_site() {
   const std::string score = "{\"id\":\"s\",\"songId\":\"" + FIRST + "\",\"course\":\"Oni\",\"side\":\"p1\",\"good\":2,\"ok\":1,\"bad\":1,\"drumroll\":5,\"max_combo\":2,";
   pages[SITE + "/api/v2/game/sources?parts=scores,playlists"] = gzip("{\"sources\":[{\"scores\":{\"scores\":[" + score + "\"score\":900000,\"ClearStatus\":3,\"scoreRank\":6,\"isLatest\":false}," +
       score + "\"score\":500000,\"ClearStatus\":1,\"scoreRank\":2}," + score + "\"score\":400000,\"ClearStatus\":1}]},\"playlists\":{\"playlists\":[" + OWN + "]},\"id\":\"fanmade\"},{\"id\":\"official\",\"playlists\":null,\"scores\":{\"scores\":[]}}]}");
+  put_don(true);
   pages[SITE + "/api/v2/distribution/source"] = "{\"baseUrl\":\"https://mirror.example/\"}";
 }
 
@@ -496,6 +510,12 @@ int main(int argc, char** argv) {
   CHECK(wait_until([&] { login_state(&login); return login.picture[0] != 0; }));
   online_sign_in(1);
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) && online_current(&who) && !strcmp(who.nickname, "太鼓 \"T\""));
+  // its Don was put on before the panel heard that it is in: downloaded, checked and remembered
+  DonDress don;
+  int don_version = 0;
+  CHECK(online_don(&don, &don_version) && don.look.costume && don.look.cos == 77 && don.look.color[0][1] == 0x22 && don.look.color[2][2] == 0x99);
+  CHECK(strstr(don.path[DON_FILE_MODEL], sha(COSTUME).c_str()) && !don.path[DON_FILE_HEAD][0] && !online_don(&don, &don_version));
+  CHECK(files_in(dir + "/online", ".don") == 1 && times_asked("GET https://mirror.example/3dchara/") == 1);
   // its game settings: what is not known follows the device, and they are there again without the site
   OnlineSettings own_settings;
   int settings_version = 0;
@@ -699,6 +719,85 @@ int main(int argc, char** argv) {
   expired = false;
   CHECK(lists_asked() && online_connected());  // else it asks again in half a minute, and the game has no servers
 
+  // ---- DonDownloadsTests, with the account anew
+  const auto in = [&](bool done = true) {
+    online_password("tester", "right \"one\"");
+    CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
+    online_sign_in(1);
+    CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) == done);
+  };
+  const auto wears = [&](int cos) { online_don(&don, &don_version); return don.look.cos == cos; };
+  const std::string costume_file = dir + "/online/" + sha(COSTUME) + ".don", looks = dir + "/online/don-looks.json";
+  const auto don_fetched = [] { return times_asked("GET https://mirror.example/3dchara/"); };
+  const int first_time = don_fetched();
+  CHECK(wears(0));  // whose sign-in ran out took it along
+  in();
+  CHECK(wears(77) && don_fetched() == first_time);  // here already
+  online_use_guest();
+  CHECK(wears(0));
+  // before it signs in the panel shows it as it last was, and nobody wears that
+  DonDress shown;
+  CHECK(online_last_don(who.id, &shown) && shown.look.cos == 77 && shown.path[DON_FILE_MODEL][0] && wears(0));
+  CHECK(!online_last_don("fedcba9876543210fedcba9876543210", &shown) && !online_last_don("", &shown));
+  // a file that broke on the card is no longer worn, and comes again
+  f = fopen(costume_file.c_str(), "r+b");
+  CHECK(f && fputc('x', f) != EOF && !fclose(f) && !online_last_don(who.id, &shown));
+  in();
+  CHECK(wears(77) && don_fetched() == first_time + 1 && online_last_don(who.id, &shown));
+  // the site does not know: the remembered look, also as version 1 of OurTaikoPlay wrote it down
+  online_use_guest();
+  put_page(DON, "not an answer");
+  f = fopen(looks.c_str(), "wb");
+  CHECK(f && fprintf(f, "{\"%s\":%s}", who.id, don_answer("url", sha(COSTUME)).c_str()) > 0 && !fclose(f));
+  in();
+  CHECK(wears(77));
+  // files that are not what they are said to be, or whose path leads elsewhere: the plain Don
+  online_use_guest();
+  remove(looks.c_str());
+  put_page(DON, don_answer("3dCharaPath", std::string(64, '0')));
+  in();
+  CHECK(wears(0) && files_in(dir + "/online", ".don") == 1 && !online_last_don(who.id, &shown));
+  online_use_guest();
+  put_page(DON, don_answer("path", sha(COSTUME)));
+  in();
+  CHECK(wears(0));
+  online_use_guest();
+  remove(looks.c_str());
+  remove(costume_file.c_str());
+  std::string elsewhere = don_answer("3dCharaPath", sha(COSTUME));
+  elsewhere.replace(elsewhere.find("3dchara/cos"), 7, "../..//");
+  put_page(DON, elsewhere);
+  in();
+  CHECK(wears(0) && files_in(dir + "/online", ".don") == 0);
+  // one that never chose: the plain one, and that is remembered
+  online_use_guest();
+  put_page(DON, "{\"look\":null,\"files\":[]}");
+  in();
+  CHECK(wears(0) && online_last_don(who.id, &shown) && !shown.look.cos);
+  // broken looks on the card are none, and are written anew
+  f = fopen(looks.c_str(), "wb");
+  CHECK(f && fputs("{\"012", f) != EOF && !fclose(f) && !online_last_don(who.id, &shown));
+  online_use_guest();
+  put_page(DON, don_answer("3dCharaPath", sha(COSTUME)));
+  // and the panel says how far it is
+  const int asked_before = times_asked("GET " + DON);
+  online_password("tester", "right \"one\"");
+  CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
+  hold_ms = 150;
+  online_sign_in(1);
+  CHECK(wait_until([&] { login_state(&login); return !strcmp(login.message, "正在准备 1P 的 3D 咚酱…"); }));
+  CHECK(wait_until([&] { login_state(&login); return !strcmp(login.message, "正在下载 1P 的 3D 咚酱… 0.00 / 0.03 MB"); }));
+  CHECK(wears(0) && login.state == ONLINE_LOGIN_WORKING);
+  // given up on the way: nothing of it is worn
+  online_login_cancel();
+  hold_ms = 0;
+  CHECK(!wait_until([&] { return !wears(0); }, 300) && !online_current(&who) && times_asked("GET " + DON) == asked_before + 1);
+  in();
+  CHECK(wears(77) && online_last_don("0123456789abcdef0123456789abcdef", &shown) && shown.look.cos == 77);
+  OnlineTask signing_out;
+  CHECK(online_begin_task(ONLINE_TASK_SIGN_OUT) && wait_until([&] { online_task(&signing_out); return !signing_out.running; }));
+  CHECK(wears(0) && !online_current(&who));
+
   // The site is out of reach as the game starts and there soon after: who sits down brings the lists, not the next
   // try half a minute later. Once online_starting is through, that wait has begun.
   auto start_without_site = [&] {
@@ -729,6 +828,22 @@ int main(int argc, char** argv) {
   down = false;
   CHECK(!wait_until([] { return online_connected() != 0; }, 1000));
   CHECK(wait_until([] { return online_connected() != 0; }, 9000) && times_asked("GET " + CATALOG) == tries + 2);
+
+  // LooksWithoutColoursKeepTheSeats
+  {
+    static const DonLook plain = DON_LOOK_DEFAULT;
+    const auto look = [](const char* text) {
+      Json v;
+      CHECK(json_parse(text, &v));
+      return don_look_from(v);
+    };
+    DonLook l = look("{\"costume\":false,\"cos\":3,\"head\":4,\"body\":5,\"puchi\":6,\"colors\":null}");
+    CHECK(!l.costume && l.cos == 3 && l.head == 4 && l.body == 5 && l.puchi == 6 && !l.paint && !l.background && !memcmp(l.color, plain.color, sizeof l.color));
+    CHECK(look("{\"costume\":true,\"cos\":3,\"paint\":7}").paint == 7 && look("{\"cos\":3,\"background\":4}").background == 4 && look("{\"cos\":3}").costume);
+    for (const char* bad : {"[\"#112233\",\"#445566\"]", "[\"#112233\",\"#445566\",\"#77889\"]", "[\"#112233\",\"#445566\",\"#77889g\"]", "[1,2,3]", "\"#112233\""})
+      CHECK(!memcmp(look((std::string("{\"colors\":") + bad + "}").c_str()).color, plain.color, sizeof plain.color));
+    CHECK(don_look_same(&(l = look("null")), &plain) && don_look_same(&(l = look("[]")), &plain) && !look("{\"cos\":1e300}").cos);
+  }
 
   // a guest's play is nobody's
   CHECK(!online_submit(&one, &play));

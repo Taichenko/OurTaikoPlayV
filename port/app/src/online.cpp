@@ -35,6 +35,7 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include <psp2/kernel/threadmgr.h>
 #endif
 
+#include "don_looks.h"
 #include "json.h"
 #include "net.h"
 #include "plate_set.h"
@@ -234,6 +235,9 @@ struct State {
   int plate_version = 0;
   bool plate_busy = false;             // the worker is at it
   bool plate_fresh = false;            // the set is the site's of today
+
+  DonDress don;                        // what the player's Don wears (DonDownloads.For)
+  int don_version = 0;
 
   std::vector<Account> accounts;       // those kept
   Account current;                     // token "" for a guest
@@ -685,9 +689,9 @@ std::string source_url(int server) { return site() + "/api/v2/sources/" + server
 
 std::string chart_url(const OtpvSongEntry& song) { return source_url(song.server) + "/charts/" + song.online_id; }
 
-Resource read_resource(const Json& v, long long limit) {
+Resource read_resource(const Json& v, long long limit, const char* where = "path") {
   Resource r;
-  const std::string& path = v["path"].text;
+  const std::string& path = v[where].text;
   // Distribution.ValidPath
   bool valid = !path.empty() && path.size() <= 1024 && path[0] != '/' && path.find_first_of("?#\\%:") == std::string::npos;
   for (unsigned char c : path) valid = valid && c > ' ' && c != 0x7F;
@@ -999,7 +1003,7 @@ bool file_is(const std::string& path, const Resource& r) {
 // already or not. With `finish_ms`, one that is nearly here comes even if it is cancelled.
 // Returns 0 when it is there, else the HTTP status, or -1 for anything else that went wrong.
 int fetch_file(NetClient& net, const Resource& r, const std::string& path, const std::atomic<bool>& cancel, const Report& report,
-               int finish_ms = 0) {
+               int finish_ms = 0, const std::function<void(long long)>& on_bytes = nullptr) {
   report(say(N_("校验中")));
   if (file_is(path, r)) {
     report(say(N_("已缓存")));
@@ -1023,6 +1027,7 @@ int fetch_file(NetClient& net, const Resource& r, const std::string& path, const
       got += (long long)n;
       if (got > (r.size ? r.size : 8LL << 20) || fwrite(data, 1, n, file) != n) return false;
       hash.add(data, n);
+      if (on_bytes) on_bytes(got);
       const int percent = r.size ? (int)(got * 100 / r.size) : shown;
       if (percent != shown) {
         shown = percent;
@@ -1492,6 +1497,82 @@ void use_settings(const std::string& text) {
   ++g.settings_version;
 }
 
+// ---------------------------------------------------------------- the Don's look (DonDownloads.cs)
+
+const long long DON_FILE_LIMIT = 8 << 20;  // the largest seen is under 1 MB
+std::string looks_path() { return g.dir + "/don-looks.json"; }
+
+// The path of one of an answer's files that is here and whole, else "". Where it came from does not matter: OurTaikoPlay
+// 1 remembered another address.
+std::string don_file(const Json& file) {
+  Resource r;
+  const double size = file["size"].number;
+  if (!is_hex(file["sha256"].text, 64) || !(size > 0 && size <= (double)DON_FILE_LIMIT)) return "";
+  r.hash = file["sha256"].text;
+  r.size = (long long)size;
+  const std::string path = object_path(r, ".don");
+  return file_is(path, r) ? path : "";
+}
+
+// The files of an answer that are not here (DownloadAsync). Any that cannot be had, or is no such file, is a failure.
+bool don_download(NetClient& net, const Json& answer, const std::atomic<bool>& cancel, const Report& report) {
+  std::vector<Resource> lacking;
+  long long all = 0, before = 0;
+  for (const DonFile& file : don_look_files(answer)) {
+    const Resource r = read_resource(*file.json, DON_FILE_LIMIT, "3dCharaPath");
+    if (r.hash.empty()) return false;
+    if (file_is(object_path(r, ".don"), r)) continue;
+    lacking.push_back(r);
+    all += r.size;
+  }
+  const auto megabytes = [](long long n) {
+    char out[24];
+    snprintf(out, sizeof out, "%.2f", (double)n / 1048576.0);
+    return std::string(out);
+  };
+  for (const Resource& r : lacking) {
+    const auto on_bytes = [&](long long got) {
+      report(say(N_("正在下载 %s 的 3D 咚酱… %s / %s MB"), {std::string("1P"), megabytes(before + got), megabytes(all)}));
+    };
+    on_bytes(0);
+    if (fetch_file(net, r, object_path(r, ".don"), cancel, [](const Line&) {}, 0, on_bytes)) return false;
+    before += r.size;
+  }
+  return true;
+}
+
+// DonDownloads.FetchAsync: what the account chose, or what it wore last if that cannot be had, or the plain Don.
+DonDress fetch_don(NetClient& net, const std::string& player, const std::atomic<bool>& cancel, const Report& report) {
+  static const DonDress PLAIN = {DON_LOOK_DEFAULT, {}};
+  DonDress dress;
+  if (!is_id(player)) return PLAIN;
+  report(say(N_("正在准备 %s 的 3D 咚酱…"), {std::string("1P")}));
+  NetRequest request;
+  request.url = site() + "/api/v2/users/" + player + "/don";
+  request.timeout_sec = 30;
+  request.limit = 64 * 1024;
+  const Answer answer = call(net, request, cancel);
+  if (answer.outcome == OK && don_download(net, answer.json, cancel, report) && don_look_dress(answer.json, don_file, &dress)) {
+    don_looks_remember(looks_path(), player, answer.json);
+    return dress;
+  }
+  if (!cancel) note("the Don of the player: " + (answer.outcome == OK ? std::string("a file could not be had") : answer.error));
+  const Json last = don_looks_recall(looks_path(), player);
+  return last.type == Json::OBJECT && don_look_dress(last, don_file, &dress) ? dress : PLAIN;
+}
+
+// With the mutex held.
+void wear_don(const DonDress& dress) {
+  if (g.don_version && !memcmp(&dress, &g.don, sizeof dress)) return;
+  g.don = dress;
+  ++g.don_version;
+}
+
+void forget_don() {  // DonDownloads.Forget
+  static const DonDress PLAIN = {DON_LOOK_DEFAULT, {}};
+  wear_don(PLAIN);
+}
+
 std::string settings_path(const std::string& player) { return g.dir + "/settings-" + player + ".json"; }
 
 // With the mutex held: the player who sat here leaves, and a sign-in for this once goes with them.
@@ -1508,6 +1589,7 @@ void unseat() {
   g.own_lists.clear();
   g.settings_wanted = false;
   use_settings("");
+  forget_don();
 }
 
 // With the mutex held: the account centre refuses the account, which is no longer kept.
@@ -1542,12 +1624,19 @@ void sign_in(NetClient& net, Account account, bool save) {
     account.nickname = now.nickname;
     account.avatar = now.avatar;
   }
+  // OnlineManager.FetchDonsAsync: the login panel waits for it.
+  const DonDress don = fetch_don(net, account.id, g.login_cancel, [](const Line& line) {
+    Lock lock(g.mutex);
+    if (!g.login_cancel) g.login_said = line;
+  });
   Lock lock(g.mutex);
   if (g.login_cancel) return;
+  g.login_said = Line();
   if (g.current.token != account.token) unseat();
   g.current = account;
   g.current_kept = save;
   g.session = session;
+  wear_don(don);
   g.last_guest = false;
   if (save) {
     long long last = 0;  // the Vita's clock may be wrong: an order is all that is needed
@@ -1878,7 +1967,12 @@ void check_account(NetClient& net) {
   }
   fetch_settings(net);
   load_bests(net);
+  const DonDress don = fetch_don(net, account.id, g.stop, [](const Line& line) {
+    Lock lock(g.mutex);
+    show_task(ONLINE_TASK_LOGIN, line, true);
+  });
   Lock lock(g.mutex);
+  if (g.current.token == account.token && !g.stop) wear_don(don);
   show_task(ONLINE_TASK_LOGIN, item(std::string("1P ") + SITE_NAME, say(N_("已登录为 %s"), {account.nickname})), false);
 }
 
@@ -2217,12 +2311,13 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   sync_make(g.mutex.native_handle(), nullptr);
   sync_make(g.publishing.native_handle(), nullptr);
   g.wake.make();
+  don_looks_prepare();
   if (!net_start(ca_file ? ca_file : "")) return 0;
   g.seed = seed_dir ? seed_dir : "";
   plates.set = PlateSet();
   plates.whole.clear();
   plates.opened = false;
-  g.plate_version = 0;
+  g.plate_version = g.don_version = 0;
   g.dir = std::string(data_dir) + "/online";
   g.secret = secret ? secret : "";
   otpv_mkdir(g.dir.c_str());
@@ -2694,6 +2789,21 @@ void online_language_changed(void) {
   Lock lock(g.mutex);
   g.plate_wanted = true;
   g.wake.notify_all();
+}
+
+int online_don(DonDress* out, int* version) {
+  if (!g.started) return 0;
+  Lock lock(g.mutex);
+  if (*version == g.don_version) return 0;
+  *out = g.don;
+  *version = g.don_version;
+  return 1;
+}
+
+int online_last_don(const char* account, DonDress* out) {
+  if (!g.started) return 0;
+  const Json last = don_looks_recall(looks_path(), account);
+  return last.type == Json::OBJECT && don_look_dress(last, don_file, out);
 }
 
 int online_plate(OnlinePlate* out, int* version) {

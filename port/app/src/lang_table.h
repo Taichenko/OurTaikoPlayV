@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 463
-static const char* const otpv_texts[463][3] = {
+#define OTPV_TEXTS 465
+static const char* const otpv_texts[465][3] = {
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d ％以上", "%d%% or more", "%d ％以上"},
     {"%s  ·  方向键调整，○ 确定，× 取消", "%s  ·  D-pad changes, ○ keeps, × cancels", "%s  ·  方向キーで変更、○ で決定、× で取り消し"},
@@ -286,10 +286,12 @@ static const char* const otpv_texts[463][3] = {
     {"歌曲已变更：%s", "Song has changed: %s", "曲が変更されました: %s"},
     {"歌曲搜索", "Song search", "曲をさがす"},
     {"歌词", "Lyrics", "歌詞"},
+    {"正在下载 %s 的 3D 咚酱… %s / %s MB", "Downloading %s's 3D Don… %s / %s MB", "%s の 3D どんちゃんをダウンロード中… %s / %s MB"},
     {"正在使用，占用了「暂停」和「重新开始」的按键，换回原来的类型即恢复", "In use: has the Pause and Restart buttons until you switch back", "使用中：ポーズとリスタートのボタンを使っています（元のタイプに戻すと復活）"},
     {"正在使用，占用了「暂停」的按键，换回原来的类型即恢复", "In use: has the Pause button until you switch back", "使用中：ポーズのボタンを使っています（元のタイプに戻すと復活）"},
     {"正在使用，占用了「重新开始」的按键，换回原来的类型即恢复", "In use: has the Restart button until you switch back", "使用中：リスタートのボタンを使っています（元のタイプに戻すと復活）"},
     {"正在使用，可在「按键」中逐个更改", "In use: change its buttons one by one under Controls", "使用中：「キー設定」でひとつずつ変更できます"},
+    {"正在准备 %s 的 3D 咚酱…", "Getting %s's 3D Don…", "%s の 3D どんちゃんを準備中…"},
     {"正在准备名牌…", "Getting the nameplates…", "ネームプレートを準備中…"},
     {"正在准备界面…", "Getting the screens ready…", "画面を準備中…"},
     {"正在准备谱面…", "Preparing the chart…", "譜面を準備中…"},

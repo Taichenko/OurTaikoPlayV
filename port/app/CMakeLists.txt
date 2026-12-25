@@ -100,6 +100,7 @@ add_executable(${PROJECT_NAME}
   src/don3d.c
   src/don_model.c
   src/don_look.c
+  src/don_looks.cpp
   src/don_outfit.cpp
   src/glb.cpp
   src/branch.c

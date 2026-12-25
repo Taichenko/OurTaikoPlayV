@@ -11,7 +11,7 @@ $objects=foreach($name in 'game','pack','work','song_ahead','dan_select','dan_pl
   if ($LASTEXITCODE) {throw "gcc: $name"}
   $obj
 }
-g++ -std=c++17 -O2 "-I$port/src/tja" "-I$src" "$src/songlib.cpp" "$src/charset.cpp" "$src/lyric_track.cpp" "$src/lyrics.cpp" "$src/dan.cpp" "$src/online.cpp" "$src/plate_set.cpp" "$src/pictures.cpp" "$src/webp.cpp" "$src/json.cpp" "$src/glb.cpp" "$src/don_outfit.cpp" "$src/net_none.cpp" "$port/src/tja/tja.cpp" @objects -lz -o "$Out/preview.exe"
+g++ -std=c++17 -O2 "-I$port/src/tja" "-I$src" "$src/songlib.cpp" "$src/charset.cpp" "$src/lyric_track.cpp" "$src/lyrics.cpp" "$src/dan.cpp" "$src/online.cpp" "$src/plate_set.cpp" "$src/pictures.cpp" "$src/webp.cpp" "$src/json.cpp" "$src/glb.cpp" "$src/don_outfit.cpp" "$src/don_looks.cpp" "$src/net_none.cpp" "$port/src/tja/tja.cpp" @objects -lz -o "$Out/preview.exe"
 if ($LASTEXITCODE) {throw 'preview link failed'}
 & "$Out/preview.exe" $Out "$Assets/skin" "$Assets/fonts" "$Assets/stage" $Songs
 if ($LASTEXITCODE) {throw "preview test failed: $LASTEXITCODE"}
