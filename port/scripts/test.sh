@@ -67,7 +67,7 @@ arguments() {
   esac
 }
 
-has_net() { [[ $1 == online_test || $1 == stage_downloads_test ]]; }  # a site of their own
+has_net() { [[ $1 == online_test || $1 == stage_downloads_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s

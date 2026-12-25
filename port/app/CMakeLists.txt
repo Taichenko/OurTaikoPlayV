@@ -161,6 +161,9 @@ target_include_directories(grpc_line PRIVATE src/third_party/nghttp2/lib/include
 target_compile_definitions(grpc_line PRIVATE NGHTTP2_STATICLIB
   HAVE_ARPA_INET_H HAVE_NETINET_IN_H HAVE_CLOCK_GETTIME HAVE_DECL_CLOCK_MONOTONIC=1)
 
+add_library(chart_digest STATIC src/chart_digest.cpp)  # likewise
+target_include_directories(chart_digest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja)
+
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
 # For runs nobody plays (port/scripts/run-vita3k.sh): presses, touches and pictures by a script.
@@ -184,6 +187,7 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceGxmBeginScene)
 
 target_link_libraries(${PROJECT_NAME}
   grpc_line
+  chart_digest
   curl
   ssl
   crypto
