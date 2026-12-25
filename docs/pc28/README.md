@@ -1855,10 +1855,10 @@ Windows 重新构建的 VPK：**77,020,049 字节，SHA-256
 
 | 内容 | 上游 | 移植版 |
 | --- | --- | --- |
-| 触摸带着自己的时刻 | `Input/InputManager.cs:335` `PollPads`（`touch.startTime`） | `touch_vita.c` 记下时刻，`TouchSample.age_ms` |
+| 触摸带着自己的时刻 | `Input/InputManager.cs:344` `PollPads`（`touch.startTime`） | `touch_vita.c` 记下时刻，`TouchSample.age_ms` |
 | 按下的时刻换算成谱面时刻，夹在上一帧与这一帧之间；卡顿后按这一帧算 | `Core/PressTimeMap.cs` `Frame`、`At` | `game.c` `press_age_ms`、`advanced_ms` |
 | 先判这次敲击，再让这一帧的时间越过音符 | `Play/PlayerLane.cs:222` `Advance` | `game.c`：按敲击时刻推进、判定，再推进到帧时刻 |
-| 输入延迟设置从按下时刻起算 | `Play/PlayerLane.cs:330` `HitFirstDrumPress` | `drum_presses` |
+| 输入延迟设置从按下时刻起算 | `Play/PlayerLane.cs:332` `HitFirstDrumPress` | `drum_presses` |
 | 鼓声与判定在同一帧响 | `Play/PlayerLane.cs:439` `Hit` | **有意不同**：触屏鼓的声音在看到手指时就响，不等帧 |
 
 最后一项与上游不同，因为上游默认 120 帧，等一帧的代价只有这里的一半。声音种类由同一个函数（`settings_drum_pad_zone`）决定；一帧只提前响第一下，与「一帧只判第一下」一致。下列情况照旧由那一帧来响：设了输入延迟、AUTO、暂停、没选鼓声、音色还没读完。
