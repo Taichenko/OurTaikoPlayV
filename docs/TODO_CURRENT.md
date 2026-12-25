@@ -1,8 +1,8 @@
 # OurTaikoPlayV 当前待办清单
 
-更新时间：2026-12-25。当前快照：0.53 + 第一批总安装包（分支 `test/first-batch`，合并 PR #3 到 #13），`OurTaikoPlayV.vpk` 76,201,209 字节，
-SHA-256 `a09adc1c96e8cc9ce92edd13f1b8cef668112fc3dc30354b012fd196bd225da5`，`eboot.bin` SHA-256 `8560296c73af82da65af3c14f86587ceab64e75735d5aa9087156f85decf2bf5`。在 macOS 上打的包，**没有在真机上跑过**。
-真机步骤见 `docs/reports/first-batch-steps.md`。每个 PR 自己的安装包写在 `docs/pc28/README.md` 的各轮里。
+更新时间：2026-12-25。当前快照：0.53 + 第二批总安装包（分支 `test/third-batch`，合并 PR #3 到 #26），`OurTaikoPlayV.vpk` 76,853,325 字节，
+SHA-256 `f14b2f0b082206b2513c00049274107f0fdcaef8e95c7d0f50198ebadeb9584e`，`eboot.bin` 3,743,944 字节，SHA-256 `ecfd2b5b10bc1de53b4980efd6f5aa94dac26cb386fc123275101b92c9f0b9c3`。在 macOS 上打的包，**没有在真机上跑过**。真机步骤见 `docs/reports/second-batch-steps.md`。
+第一批总安装包（分支 `test/first-batch`，PR #3 到 #13）：76,201,209 字节，SHA-256 `a09adc1c96e8cc9ce92edd13f1b8cef668112fc3dc30354b012fd196bd225da5`，步骤见 `docs/reports/first-batch-steps.md`。每个 PR 自己的安装包写在 `docs/pc28/README.md` 的各轮里。
 PR #3 停在第三十六轮：75,922,622 字节，SHA-256 `70271f506c6ed425c4b51e858c6ec69507650742e3761176cd92406a6064c93b`。
 PR #4 停在第三十九轮：76,059,524 字节，SHA-256 `83d4ef0bf2386530cedca1d7af02cb3066174a007e9fb21d8860c2a98b81af30`。
 
