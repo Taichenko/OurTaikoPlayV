@@ -107,6 +107,16 @@ void gfx_rect(float x, float y, float w, float h, uint32_t color) {
   g_solid = 0;
 }
 
+static int in_round_rect(float fx, float fy, float x, float y, float w, float h, float r) {
+  if (fx < x || fx > x + w || fy < y || fy > y + h) return 0;
+  float dx = 0.0f, dy = 0.0f;
+  if (fx < x + r) dx = (x + r) - fx;
+  else if (fx > x + w - r) dx = fx - (x + w - r);
+  if (fy < y + r) dy = (y + r) - fy;
+  else if (fy > y + h - r) dy = fy - (y + h - r);
+  return dx * dx + dy * dy <= r * r;
+}
+
 void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color) {
   if (r <= 0.5f) { gfx_rect(x, y, w, h, color); return; }
   if (r > w * 0.5f) r = w * 0.5f;
@@ -117,23 +127,35 @@ void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color)
   if (y0 < 0) y0 = 0;
   if (x1 > OTPV_SCREEN_W) x1 = OTPV_SCREEN_W;
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
-  const float r2 = r * r;
   count_draw(36);
   if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
   g_solid = g_blend == GFX_BLEND_ALPHA && color >> 24 == 255;
   for (int py = y0; py < y1; ++py) {
     for (int px = x0; px < x1; ++px) {
-      const float fx = (float)px + 0.5f, fy = (float)py + 0.5f;
-      if (fx < x || fx > x + w || fy < y || fy > y + h) continue;
-      float dx = 0.0f, dy = 0.0f;
-      if (fx < x + r) dx = (x + r) - fx;
-      else if (fx > x + w - r) dx = fx - (x + w - r);
-      if (fy < y + r) dy = (y + r) - fy;
-      else if (fy > y + h - r) dy = fy - (y + h - r);
-      if (dx * dx + dy * dy <= r2) blend_px(px, py, color);
+      if (in_round_rect((float)px + 0.5f, (float)py + 0.5f, x, y, w, h, r)) blend_px(px, py, color);
     }
   }
   g_solid = 0;
+}
+
+void gfx_shaded_box(uint32_t shade, float x, float y, float w, float h, float r, uint32_t color) {
+  if (color >> 24 == 255) {
+    gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, shade);
+    gfx_round_rect(x, y, w, h, r, color);
+    return;
+  }
+  const float under[4] = {light_of(shade), light_of(shade >> 8), light_of(shade >> 16), (float)(shade >> 24) / 255.0f};
+  const float over[4] = {light_of(color), light_of(color >> 8), light_of(color >> 16), (float)(color >> 24) / 255.0f};
+  float both[4];
+  gfx_cover_fold(under, over, both);
+  count_draw(16 + 4 * 10);
+  count_draw(36);
+  g_stats.pixels += (long)OTPV_SCREEN_W * OTPV_SCREEN_H;
+  for (int py = 0; py < OTPV_SCREEN_H; ++py)
+    for (int px = 0; px < OTPV_SCREEN_W; ++px) {
+      const float* c = in_round_rect((float)px + 0.5f, (float)py + 0.5f, x, y, w, h, r) ? both : under;
+      blend(px, py, c, c[3]);
+    }
 }
 
 void gfx_circle(float cx, float cy, float r, uint32_t color) {
@@ -312,6 +334,7 @@ struct GfxTexture {
   GfxCover* cover;
   int w;
   int h;
+  int opaque;
 };
 
 GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
@@ -325,6 +348,8 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   count_texture(w, h, 1);
   return t;
 }
+
+void gfx_texture_opaque(GfxTexture* t) { t->opaque = 1; }
 
 void gfx_texture_cover(GfxTexture* t, GfxCover* cover) {
   gfx_cover_free(t->cover);
@@ -517,7 +542,9 @@ void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts, uint32_t tint) {
   if (!tex) return;
   count_draw(nverts);
+  g_solid = tex->opaque && g_blend == GFX_BLEND_ALPHA && tint >> 24 == 255;
   for (int i = 0; i + 2 < nverts; i += 3) draw_tri(tex, &xy[2 * i], &uv[2 * i], tint);
+  g_solid = 0;
 }
 
 void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
@@ -758,8 +785,13 @@ int gfx_glass_ready(void) {
   }
   uint32_t* px = at.px ? malloc((size_t)(at.w * at.h) * sizeof *px) : NULL;
   if (px) {
-    for (int i = 0; i < at.w * at.h; ++i) px[i] = OTPV_RGB(value_of(at.px[i][0]), value_of(at.px[i][1]), value_of(at.px[i][2]));
+    const float share = (float)(GFX_GLASS_TINT >> 24) / 255.0f;
+    for (int i = 0; i < at.w * at.h; ++i) {
+      for (int c = 0; c < 3; ++c) at.px[i][c] = at.px[i][c] * (1 - share) + light_of(GFX_GLASS_TINT >> (8 * c)) * share;
+      px[i] = OTPV_RGB(value_of(at.px[i][0]), value_of(at.px[i][1]), value_of(at.px[i][2]));
+    }
     g_glass = gfx_texture_create(px, at.w, at.h);
+    if (g_glass) g_glass->opaque = 1;
   }
   free(px);
   free(at.px);

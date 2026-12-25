@@ -37,6 +37,9 @@ int gfx_cover_plan(GfxCover* c, const GfxPiece* piece, int opaque, GfxCoverPlan*
 // one; the others are drawn in one piece until a later frame has come to them. Without it there is no end to them.
 void gfx_cover_frame(int cells);
 
+// The one colour that does what `under` and `over` do one after the other: light, and an alpha.
+void gfx_cover_fold(const float under[4], const float over[4], float out[4]);
+
 #ifdef __cplusplus
 }
 #endif

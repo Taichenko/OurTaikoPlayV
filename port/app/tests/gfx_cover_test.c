@@ -126,6 +126,21 @@ int main(void) {
   assert(gfx_cover_plan(c, &one, 1, &p) && gfx_cover_plan(c, &three, 1, &p) && !gfx_cover_plan(c, &g, 1, &p));
   gfx_cover_free(c);
   assert(plans > 200 && solids > 200);
+  // Two colours one after the other are the one they are folded into, whatever is behind them.
+  for (int n = 0; n < 2000; ++n) {
+    float under[4], over[4], both[4];
+    for (int k = 0; k < 4; ++k) {
+      under[k] = any(0, 1);
+      over[k] = any(0, 1);
+    }
+    if (n % 50 < 2) under[3] = (float)(n % 50);
+    if (n % 70 < 2) over[3] = (float)(n % 70);
+    gfx_cover_fold(under, over, both);
+    for (int k = 0; k < 3; ++k) {
+      const float behind = any(0, 1), once = behind + (under[k] - behind) * under[3], twice = once + (over[k] - once) * over[3];
+      assert(fabsf(behind + (both[k] - behind) * both[3] - twice) < 1e-5f);
+    }
+  }
   printf("%d plans, of the pixels %.0f%% solid, %.0f%% blended\n", plans, 100.0 * (double)hard / (double)shown, 100.0 * (double)soft / (double)shown);
   return 0;
 }

@@ -293,3 +293,9 @@ int gfx_cover_plan(GfxCover* c, const GfxPiece* g, int opaque, GfxCoverPlan* out
   out->solids = within(p->solid, p->solids, p, &x, &y, out->solid);
   return 1;
 }
+
+void gfx_cover_fold(const float under[4], const float over[4], float out[4]) {
+  const float left = 1.0f - over[3], a = under[3] * left + over[3];
+  for (int c = 0; c < 3; ++c) out[c] = a > 0.0f ? (under[c] * under[3] * left + over[c] * over[3]) / a : 0;
+  out[3] = a;
+}

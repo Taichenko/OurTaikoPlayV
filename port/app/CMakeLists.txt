@@ -151,6 +151,8 @@ endif()
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton -Wl,--wrap=gethostbyname)
 # Room between the code and the data for what vita-elf-create puts there, or it may find none.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
+# gfx_vita2d.c gives vita2d's scene another surface.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceGxmBeginScene)
 
 target_link_libraries(${PROJECT_NAME}
   curl

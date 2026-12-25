@@ -38,6 +38,9 @@ int gfx_vita_gpu_us(void);  // what the GPU took for the frame it was through wi
 
 void gfx_rect(float x, float y, float w, float h, uint32_t color);
 void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color);
+// All of the screen in `shade` and that shape over it, as with the two above one after the other. But no pixel is
+// blended twice: the console's GPU has no time for a layer that covers the screen.
+void gfx_shaded_box(uint32_t shade, float x, float y, float w, float h, float r, uint32_t color);
 void gfx_circle(float cx, float cy, float r, uint32_t color);
 
 enum { GFX_BLEND_ALPHA = 0, GFX_BLEND_ADD = 1 };
@@ -95,6 +98,7 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h);
 // written into later must have none.
 struct GfxCover;
 void gfx_texture_cover(GfxTexture* tex, struct GfxCover* cover);
+void gfx_texture_opaque(GfxTexture* tex);  // nothing can be seen through it: a mesh of it need not be blended
 // Writes into a part of it that nothing drawn so far has used.
 void gfx_texture_write(GfxTexture* tex, int x, int y, int w, int h, const uint32_t* px);
 // Upright pieces of one texture, together: a text.
@@ -105,7 +109,9 @@ void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, ui
 // Asks for the picture behind a plate: the frame in which this is first called, once it is drawn, and
 // blurred. 0 in that frame, and the plate must stay out of it; 1 from the next one on.
 int gfx_glass_ready(void);
-// The picture, all of the screen at half its size; NULL where there is none (the plate is its tint).
+// The picture, all of the screen at half its size, with the plate's tint over it already: the plate is one opaque
+// layer. NULL where there is none (the plate is its tint).
+#define GFX_GLASS_TINT OTPV_RGBA(20, 26, 43, 230)
 const GfxTexture* gfx_glass(void);
 void gfx_glass_release(void);  // no plate is up: the next one takes a new picture
 
