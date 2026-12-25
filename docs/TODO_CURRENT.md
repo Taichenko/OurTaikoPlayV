@@ -15,7 +15,7 @@ SHA-256 `db12abfe9cda2e7c67d2186ad43fe9eddf53dfa0038f7120852f2dc0ccf3ffec`。
 - [x] AUTO 时不显示触屏鼓；演奏中 SELECT 不再切换 AUTO
 - [ ] **真机**：不改频率、不开超频插件，从标题页走到结算再返回选曲，打开一次设置和登录，带回 `ux0:data/ourtaiko/log.txt`（看 `on the display`、`held up`、`a long frame`、`free KB`）
 - [ ] **真机**：看画面颜色、最上和最下两行、文字有没有缺字
-- [ ] 段位模式走一遍
+- [ ] 段位模式从第一首打到第三首走一遍
 
 ## 第三十二轮：默认频率（2026-12-24，见 pc28/README.md 同名小节）
 
