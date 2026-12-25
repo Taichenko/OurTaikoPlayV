@@ -147,6 +147,7 @@ static void blocks() {
   body("1212,\u3000\n\u30001212,", "1212,\n1212,");
   body("12\u300012,\u00A0\u2003", "1212,");
   body("#SCROLL 2\u3000\n1,", "#SCROLL 2\n1,");
+  body("7[\u30003]008,", "7[3]008,");
   same("wide spaces in headers", song("1,", "TITLE:\u3000Own\u3000\nBPM:150\u3000\nCOURSE:Easy\u3000\n"), song("1,", "TITLE:Own\nBPM:150\nCOURSE:Easy\n"));
 }
 

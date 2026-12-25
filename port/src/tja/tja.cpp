@@ -116,8 +116,16 @@ std::string command_name(const std::string& line) {
   return upper(line.substr(1, sp - 1));
 }
 
+// The white space int.TryParse and double.TryParse let pass, which is less than Trim takes.
+std::string narrow_trim(const std::string& s) {
+  const char* const SPACE = " \t\n\v\f\r";
+  const std::size_t a = s.find_first_not_of(SPACE);
+  return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(SPACE) - a + 1);
+}
+
 // double.TryParse: a decimal number, infinity or nan, and nothing else.
-bool plain_double(const std::string& s, double* out) {
+bool plain_double(const std::string& written, double* out) {
+  const std::string s = narrow_trim(written);
   std::size_t i = 0, digits = 0;
   const auto run = [&] {
     const std::size_t from = i;
@@ -152,7 +160,7 @@ std::string plain_number(const std::string& s) {
 }
 
 // TjaNumber.TryParse.
-bool read_double(const std::string& s, double* out) { return plain_double(trim(plain_number(s)), out); }
+bool read_double(const std::string& s, double* out) { return plain_double(plain_number(s), out); }
 
 // For what upstream gives no chart without: where it does not read, the number it begins with, else `fallback`.
 double to_double(const std::string& s, double fallback) {
@@ -165,11 +173,11 @@ double to_double(const std::string& s, double fallback) {
 
 // A whole number and nothing else (int.TryParse, NumberStyles.Integer).
 bool whole_int(const std::string& s, int* out) {
-  const std::string t = trim(s);
+  const std::string t = narrow_trim(s);
   if (t.empty()) return false;
   char* end = nullptr;
-  const long v = std::strtol(t.c_str(), &end, 10);
-  if (end == t.c_str() || *end != 0) return false;
+  const long long v = std::strtoll(t.c_str(), &end, 10);
+  if (end == t.c_str() || *end != 0 || v < INT32_MIN || v > INT32_MAX) return false;
   *out = (int)v;
   return true;
 }
@@ -349,7 +357,7 @@ bool read_scroll(const std::string& s, double* x, double* y) {
         while (!part.empty() && part.back() == 'i') part.pop_back();
         if (part.empty() || part.back() == '+' || part.back() == '-') part += '1';
       }
-      if (!plain_double(trim(part), &read[k])) return false;
+      if (!plain_double(part, &read[k])) return false;
     }
   }
   *x = read[0];
@@ -1057,7 +1065,11 @@ struct Parser {
         const std::size_t close = l.find(']', i);
         if (close == std::string::npos) return refuse("a [ that is not closed: " + l);
         if (i == 0 || pending.empty() || pending.back().size() != 1) refuse("a [ without a note before it: " + l);
-        if (!pending.empty() && pending.back().size() == 1) pending.back().append(l.substr(i, close - i + 1));
+        if (!pending.empty() && pending.back().size() == 1)
+          for (std::size_t k = i; k <= close;) {
+            if (const std::size_t n = space_at(l, k)) k += n;
+            else pending.back() += l[k++];
+          }
         i = close;
         continue;
       }

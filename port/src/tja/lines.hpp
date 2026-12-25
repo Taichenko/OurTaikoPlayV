@@ -4,6 +4,7 @@
 #define OT_TJA_LINES_HPP
 
 #include <cstddef>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -113,6 +114,10 @@ class Lines {
     std::size_t to = from;
     while (to < size_ && text_[to] != '\n' && text_[to] != '\r') ++to;
     next_ = to + (at("\r\n", to, size_) ? 2 : 1);
+    if (!comment_ && !std::memchr(text_ + from, '/', to - from)) {  // as most are
+      *line = trim(std::string(text_ + from, to - from));
+      return true;
+    }
     line->clear();
     for (std::size_t i = from; i < to; ++i) {
       if (comment_) {
