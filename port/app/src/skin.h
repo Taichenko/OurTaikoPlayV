@@ -28,8 +28,8 @@ int skin_want(const char* rel);
 // The next screen is `screen`: what it begins with (pack_pictures.py's lists) is decoded on the threads from
 // now on. NULL: it has begun.
 void skin_expect(const char* screen);
-// Of what skin_expect asked for, takes in what the threads have made textures of, and makes one itself where they had no
-// room: 0 once none is left. Call it every frame while there is time before the screen begins.
+// Of what skin_expect asked for, takes in what the threads have made textures of, and makes some itself where they had no
+// room, for 10 ms or so: 0 once none is left, 1 while the threads have some, 2 when it could go on. Call it every frame while there is time before the screen begins.
 int skin_settle(void);
 // This one is about to be shown too: it is decoded after those, and forgotten when another screen is next.
 void skin_expect_too(const char* rel);

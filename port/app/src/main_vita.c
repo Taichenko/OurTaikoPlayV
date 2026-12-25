@@ -247,7 +247,7 @@ int main(void) {
       int starved, late;
       gfx_vita_stats(&gfx);
       audio_stats(&starved, &late);
-      const struct mallinfo heap = mallinfo();  // its `arena` is the most there has been
+      const struct mallinfo heap = mallinfo();  // its `arena` is what the C library holds of its 128 MB
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
                "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of %d | sound: starved %d late %d",

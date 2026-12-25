@@ -209,7 +209,7 @@ int preload_play(OtpvGame* g) {
   do {
     stage = stage_load_step();
     pictures = skin_settle();
-  } while ((stage > 0 || (pictures && skin_help())) && work_clock() - since < PRELOAD_US);
+  } while ((stage > 0 || pictures > 1 || (pictures && skin_help())) && work_clock() - since < PRELOAD_US);
   if (stage || pictures) return 1;
   for (int i = 0; i < PLAY_PICTURE_COUNT + 38; ++i) {
     play_picture(i, path);
@@ -636,7 +636,7 @@ static void read_song_ahead(const OtpvGame* g) {
 // are fetched first.
 static void open_loading(OtpvGame* g, int files) {
   g->screen = OTPV_SCREEN_LOADING;
-  g->loading_chart = 0;
+  g->loading_chart = g->settling = 0;
   g->loading_timer = 0.0f;
   g->loading_step = 0;
   g->loading_error = -1;
@@ -1232,14 +1232,14 @@ static void save_waiting(void* arg);
 static void hide_scene(OtpvGame* g) {
   g->hidden_sec = 0;
   g->hidden_frames = 0;
+  g->settling = 1;
   skin_missing();
   text_missing();
 }
 static int scene_whole(OtpvGame* g, float dt_sec) {
   ++g->hidden_frames;
   if (g->hidden_sec < 0) return 1;
-  skin_settle();
-  const int pictures = skin_missing(), texts = text_missing(), more = pictures || texts;
+  const int copies = skin_settle() > 1, pictures = skin_missing(), texts = text_missing(), more = copies || pictures || texts;
   g->hidden_sec += dt_sec;
   if (more && g->hidden_sec < WHOLE_WAIT_SEC) return 0;
   if (more) log_line("screen %d opens after %d ms with %d pictures and %d texts missing", (int)g->screen, (int)(g->hidden_sec * 1000), pictures, texts);
@@ -3205,11 +3205,16 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     g->intro_curtain_t += dt_sec;
     if (g->intro_curtain_t >= CURTAIN_SEC) {
       g->intro_curtain = 0;
-      skin_expect(NULL);
       curtain_free();
     }
   }
   if (g->screen == OTPV_SCREEN_PLAY && g->dan_mode) dan_run_covered(g, dt_sec);
+
+  // What the scene will show later on may still be coming when it has opened.
+  if (g->settling && !game_unseen(g) && !skin_settle() && !g->cover && !g->intro_curtain) {
+    g->settling = 0;
+    skin_expect(NULL);
+  }
 
   if (g->opt_nudge_timer > 0.0f) g->opt_nudge_timer = fmaxf(0.0f, g->opt_nudge_timer - dt_sec);
 
@@ -3226,7 +3231,6 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     }
     if (g->cover == 2 && g->cover_t >= COVER_OPEN_SEC) {
       g->cover = 0;
-      if (g->screen != OTPV_SCREEN_LOADING && g->screen != OTPV_SCREEN_DAN_LOADING) skin_expect(NULL);
     }
   }
 

@@ -73,6 +73,14 @@ static void pictures(void) {
   skin_missing();
   want("it has been looked for", skin_get("none.png") == NULL && skin_missing() == 0, 1);
   skin_evict("game_");
+  write_picture("b.png");
+  skin_expect_too("b.png");
+  for (int i = 0; i < 4000 && skin_settle(); ++i) usleep(1000);
+  skin_evict("b");
+  want("not what the next one begins with", skin_get("b.png") != NULL, 1);
+  skin_expect(NULL);
+  skin_evict("b");
+  want("until it has begun", skin_get("b.png") == NULL, 1);
   want("a scene's go with it", skin_get("game_b.png") == NULL, 1);
   skin_patient(was);
 }

@@ -52,7 +52,7 @@ void dan_begin(OtpvGame* g, int over_play) {
   d->load_status[0] = 0;
   d->load_picture = 0;
   d->open_sec = -1;
-  g->loading_step = 0;
+  g->loading_step = g->settling = 0;
   g->screen = OTPV_SCREEN_DAN_LOADING;
   expect_screen(OTPV_SCREEN_DAN_LOADING);
 }

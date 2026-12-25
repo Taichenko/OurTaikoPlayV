@@ -330,6 +330,7 @@ typedef struct {
   float opt_nudge_timer; // counts down from 0.25s
   float hidden_sec;      // how long the scene has been made ready behind the shut cover, -1 once it is whole
   int hidden_frames;     // and drawn
+  int settling;          // the threads may still have some of its pictures
   float loading_timer;   // SongLoadingScene rainbow curtain timer (closing + parked)
   int loading_step;      // of the play screen's pictures and stage: 0 to be begun with, -1 all there
   int loading_chart;     // those the chart itself needs have been asked for
