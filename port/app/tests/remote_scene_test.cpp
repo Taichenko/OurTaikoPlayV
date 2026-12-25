@@ -104,10 +104,12 @@ static void shot(const std::string& name) {
   gfx_soft_save_png((s_shots + "/" + s_part + "." + name + ".png").c_str());
 }
 
-// In real time, for the song goes by the session's clock. A frame in fifty is drawn.
+// In real time, for the song goes by the session's clock. A frame in fifty is drawn, or fewer where drawing is so slow
+// (ThreadSanitizer) that the drum would miss its notes.
 static double s_before;
 static void turn(uint32_t pressed = 0) {
   static int turns;
+  static double draw_from;
   const double now = grpc_now();
   const float dt = (float)fmin(now - s_before, 0.05);
   s_before = now;
@@ -115,7 +117,10 @@ static void turn(uint32_t pressed = 0) {
   game.held = pressed;
   const double clock = remote_play_clock_ms(&game);
   game_update(&game, dt, std::isnan(clock) ? 0 : clock, !std::isnan(clock), pressed);
-  if (++turns % 50 == 0) draw();
+  if (++turns % 50 == 0 && now >= draw_from) {
+    draw();
+    draw_from = grpc_now() + 8 * (grpc_now() - now);
+  }
   usleep(2000);
 }
 static void where() {  // for a check that fails
@@ -127,14 +132,23 @@ static void where() {  // for a check that fails
   for (const Bytes& m : duo.got) printf(" %d", kind_of(m));
   printf("; intro %d %.2f, prepared %d/%d\n", game.intro_curtain, game.intro_curtain_t, duo.me() ? duo.me()->prepared : -1, duo.other() ? duo.other()->prepared : -1);
 }
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+enum { SLOWER = 4 };
+#define OTPV_SLOWER
+#endif
+#endif
+#ifndef OTPV_SLOWER
+enum { SLOWER = 1 };
+#endif
 static bool until(const std::function<bool()>& done, double sec = 15, const std::function<uint32_t()>& presses = nullptr) {
-  for (const double by = grpc_now() + sec; grpc_now() < by;) {
+  for (const double by = grpc_now() + sec * SLOWER; grpc_now() < by;) {
     turn(presses ? presses() : 0);
     if (done()) return true;
   }
   return false;
 }
-static void wait(double sec) { until([] { return false; }, sec); }
+static void wait(double sec) { until([] { return false; }, sec / SLOWER); }
 
 static bool touch;
 static void finger(float x, float y) {
@@ -670,7 +684,7 @@ static void costs() {
 static const struct { const char* name; void (*run)(); } PARTS[] = {
     {"playing", playing}, {"costs", costs}, {"keys", [] { touch = false, whole(0); }}, {"fingers", [] { touch = true, whole(1); touch = false; }}, {"result", ended}, {"loading", loading},
     {"looks", looks}, {"left", left}, {"setup", setting_up}, {"choosing", choosing}, {"lines", lines}, {"guest", guest}};
-enum { PART_COUNT = sizeof PARTS / sizeof *PARTS, AT_ONCE = 4 };
+enum { PART_COUNT = sizeof PARTS / sizeof *PARTS, AT_ONCE = SLOWER > 1 ? 2 : 4 };
 
 // Songs take their time, so the parts run beside each other, each in a process and a folder of its own.
 static int all_parts(char** argv) {
