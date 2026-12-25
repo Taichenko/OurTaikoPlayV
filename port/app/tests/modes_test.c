@@ -254,7 +254,7 @@ static void boards(void) {
   press(A);
   frames(60);
   want("and the other its own", g.cover_to, s_remote_screen);
-  want("neither practises nor lets AUTO play", g.practice_mode || g.auto_play, 0);
+  want("neither practises nor lets AUTO play", g.practice_mode || p1->auto_play, 0);
   game_fini(&g);
 }
 

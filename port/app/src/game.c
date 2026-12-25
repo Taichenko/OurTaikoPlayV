@@ -58,10 +58,10 @@
 #define BAD_MS  108.442
 
 // PlaySession.JudgeWindows.Standard: Easy/Normal judge on wider windows than Hard/Oni/Edit.
-static void play_windows(const OtpvGame* g, double* good, double* ok, double* bad) {
-  const int cid = g->chart.course_id;
-  if (g->played.judge_custom) {  // PlaySettings.CustomJudgeWindows
-    *good = g->played.judge_ms[0]; *ok = g->played.judge_ms[1]; *bad = g->played.judge_ms[2];
+static void play_windows(const OtpvGame* g, const OtpvSeat* seat, double* good, double* ok, double* bad) {
+  const int cid = seat->chart.course_id;
+  if (seat->played.judge_custom) {  // PlaySettings.CustomJudgeWindows
+    *good = seat->played.judge_ms[0]; *ok = seat->played.judge_ms[1]; *bad = seat->played.judge_ms[2];
   } else if (cid == 0 || cid == 1) {  // Easy / Normal
     *good = 41.7083358764648; *ok = 108.441665649414; *bad = 125.125;
   } else {
@@ -73,13 +73,15 @@ static void play_windows(const OtpvGame* g, double* good, double* ok, double* ba
 }
 
 // PlayScene.audioOffset, but for the song's own.
-double game_audio_offset_ms(const OtpvGame* g) { return g->played.audio_offset_ms + (double)g->measured_offset_ms; }
+// There is one music, and it is moved for the player at this console.
+double game_audio_offset_ms(const OtpvGame* g) { return g->seats[0].played.audio_offset_ms + (double)g->measured_offset_ms; }
 
 // PlayScene.Start: two seconds, counted from when the curtain has opened (50 + 532 ms).
 // PlayScene.Begin: the countdown before the music, which starts once the curtain or the cover has opened.
 static double lead_in_ms(const OtpvGame* g) {
-  const double judge = g->auto_play ? 0.0 : g->played.judge_offset_ms;
-  const double lead = fmax(2000.0, g->chart.offset_ms + 2000.0 - game_audio_offset_ms(g) - fmin(0.0, judge));
+  const OtpvSeat* const seat = &g->seats[0];
+  const double judge = seat->auto_play ? 0.0 : seat->played.judge_offset_ms;
+  const double lead = fmax(2000.0, seat->chart.offset_ms + 2000.0 - game_audio_offset_ms(g) - fmin(0.0, judge));
   return g->dan_mode ? lead + DAN_BETWEEN_MS : lead;  // DanPlayScene.StartSong: after the doors
 }
 #define END_HOLD_SEC 2.0
@@ -284,11 +286,11 @@ int preload_play(OtpvGame* g) {
 }
 
 static OtpvSongEntry* song_played(const OtpvGame* g) { return g->dan_mode ? dan_song_entry(g) : &g->songs[g->sel_song]; }
-static int slot_played(const OtpvGame* g) { return g->dan_mode ? dan_song_slot(g) : g->sel_course; }
+static int slot_played(const OtpvGame* g, const OtpvSeat* seat) { return g->dan_mode ? dan_song_slot(g) : seat->sel_course; }
 // PlaySession.Combo: the song's own, where 段位道場's lane shows it with what it came with.
-static int own_combo(const OtpvGame* g) { return g->combo - g->combo_carried; }
+static int own_combo(const OtpvSeat* seat) { return seat->combo - seat->combo_carried; }
 
-static int clear_cells(const OtpvGame* g);
+static int clear_cells(const OtpvGame* g, const OtpvSeat* seat);
 // SoulGaugeRules.ForChart: LEVEL 0 uses the Oni clear line on any course.
 static int clear_cells_of(const OtpvLoadedChart* c) { return c->level <= 0 || c->course_id >= 3 ? 40 : c->course_id == 0 ? 30 : 35; }
 static void chart_pictures(const OtpvLoadedChart* c, int dan, void (*each)(const char* rel)) {
@@ -318,7 +320,7 @@ static void chart_pictures(const OtpvLoadedChart* c, int dan, void (*each)(const
   }
 }
 static void get_picture(const char* rel) { skin_get(rel); }
-void preload_for_chart(const OtpvGame* g) { chart_pictures(&g->chart, g->dan_mode, get_picture); }
+void preload_for_chart(const OtpvGame* g, const OtpvSeat* seat) { chart_pictures(&seat->chart, g->dan_mode, get_picture); }
 
 // The same for the other scenes, all at once under the shut cover: a picture that is first wanted in the
 // middle of an animation costs that animation frames. A `%d` stands for 0 up to the number after it.
@@ -338,6 +340,7 @@ static void load_pictures(const Pictures* p, int n) {
 #define LOAD_PICTURES(list) load_pictures(list, (int)(sizeof list / sizeof *list))
 
 static void preload_scene(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
   static const Pictures ENTRY[] = {
       {"entry/background/twinkle/%d.png", 2}, {"entry/side_select/credit_flash.png", 0}, {"entry/mode_select/box/0.png", 0},
       {"entry/mode_select/box/1.png", 0}, {"entry/mode_select/box/2.png", 0}, {"entry/mode_select/box/3.png", 0},
@@ -401,41 +404,41 @@ static void preload_scene(const OtpvGame* g) {
   else if (g->screen == OTPV_SCREEN_RESULT) {
     LOAD_PICTURES(RESULT);
     char rank[48];
-    snprintf(rank, sizeof rank, "game/rank_result_anim/s%d.png", 72 + 2 * g->res_rank);
-    if (g->res_rank > 0) skin_get(rank);
-    if (g->res_clear) LOAD_PICTURES(CLEAR);
-    if (g->gauge >= 10000.0) {
+    snprintf(rank, sizeof rank, "game/rank_result_anim/s%d.png", 72 + 2 * seat->res_rank);
+    if (seat->res_rank > 0) skin_get(rank);
+    if (seat->res_clear) LOAD_PICTURES(CLEAR);
+    if (seat->gauge >= 10000.0) {
       LOAD_PICTURES(FULL);
-      skin_get(g->chart.course_id == 0  ? "result/gauge/rainbow_easy.png"
-               : g->chart.course_id < 3 ? "result/gauge/rainbow_normal.png"
+      skin_get(seat->chart.course_id == 0  ? "result/gauge/rainbow_easy.png"
+               : seat->chart.course_id < 3 ? "result/gauge/rainbow_normal.png"
                                         : "result/gauge/rainbow_hard.png");
     }
     static const char* const CROWNS[3][2] = {
         {"result/crown/crown_clear.png", "result/crown/shine_clear.png"}, {"result/crown/crown_fc.png", "result/crown/shine_fc.png"},
         {"result/crown/crown_dfc.png", "result/crown/shine_dfc.png"}};
-    for (int i = 0; i < 2 && g->res_crown >= 1 && g->res_crown <= 3; ++i) skin_get(CROWNS[g->res_crown - 1][i]);
+    for (int i = 0; i < 2 && seat->res_crown >= 1 && seat->res_crown <= 3; ++i) skin_get(CROWNS[seat->res_crown - 1][i]);
   }
 }
 
 // ChartModifiers.Apply on the notes as they were written.
-static void apply_modifiers(OtpvGame* g) {
+static void apply_modifiers(OtpvGame* g, OtpvSeat* seat) {
   // PlayOptions/ChartModifiers: あべこべ first, then 気まぐれ / でたらめ colour flips.
   // (ドロン and speed are applied in the renderer, as in OurTaikoPlay.)
-  for (int i = 0; i < g->chart.note_count; ++i) {
-    OtpvNote* n = &g->chart.notes[i];
+  for (int i = 0; i < seat->chart.note_count; ++i) {
+    OtpvNote* n = &seat->chart.notes[i];
     n->kind = n->plain_kind;
     if (n->kind < 1 || n->kind > 4) continue;
-    if (g->opt_inverse) {
+    if (seat->opt_inverse) {
       if (n->kind == 1) n->kind = 2;
       else if (n->kind == 2) n->kind = 1;
       else if (n->kind == 3) n->kind = 4;
       else if (n->kind == 4) n->kind = 3;
     }
-    if (g->opt_random) {
+    if (seat->opt_random) {
       unsigned h = (unsigned)i * 2654435761u ^ (unsigned)((g->dan_mode ? g->dan->song : g->sel_song) + 1) * 40503u ^ g->practice.roll * 2654435769u;
       h ^= h >> 16; h *= 2246822519u; h ^= h >> 13;
       float r = (float)(h & 0xFFFFu) / 65535.0f;
-      float chance = (g->opt_random == 2) ? 0.5f : 0.3f;
+      float chance = (seat->opt_random == 2) ? 0.5f : 0.3f;
       if (r < chance) {
         if (n->kind == 1) n->kind = 2;
         else if (n->kind == 2) n->kind = 1;
@@ -444,10 +447,10 @@ static void apply_modifiers(OtpvGame* g) {
       }
     }
   }
-  songlib_assign_moji(&g->chart);
+  songlib_assign_moji(&seat->chart);
 }
 
-void set_rules(OtpvGame* g) {
+void set_rules(OtpvSeat* seat) {
   // ---- Core rules, taken from OurTaikoPlay's source rather than approximated ----------------
   // ShinuchiScoring.Of(chart) (TJAParser): c hits per second of drumroll by course; a roll's hit
   // budget ceil(9*floor(c*t)/8); balloons and kusudamas count min(BalloonHits, reserve(their
@@ -455,18 +458,18 @@ void set_rules(OtpvGame* g) {
   // 10; kiwami line = max(1e6, N*良 + A). No judged notes: 良 = 1,000,000.
   int route_notes[3] = {0, 0, 0};  // ShinuchiScoring.RouteNotes
   {
-    const int cid = g->chart.course_id;
+    const int cid = seat->chart.course_id;
     const double rate = cid == 0 ? 6.0 : cid == 1 ? 7.5 : cid == 2 ? 10.0 : 15.0;
     long long judgeable = 0, balloon_budget = 0;
     double roll_ms = 0.0;
-    for (int i = 0; i < g->chart.note_count; ++i) {
-      const OtpvNote* nt = &g->chart.notes[i];
+    for (int i = 0; i < seat->chart.note_count; ++i) {
+      const OtpvNote* nt = &seat->chart.notes[i];
       if (nt->kind == OTPV_NOTE_MINE || nt->kind == OTPV_NOTE_ADLIB) continue;  // ShinuchiScoring.IsJudgeable
       const int judged = !note_is_long(nt);
       if (judged)
-        for (int r = 0; r < 3; ++r) route_notes[r] += branch_on_route(&g->chart, nt->branch, nt->route, r);
+        for (int r = 0; r < 3; ++r) route_notes[r] += branch_on_route(&seat->chart, nt->branch, nt->route, r);
       // N, B and T count the common notes and each branch's Master route.
-      if (!branch_on_route(&g->chart, nt->branch, nt->route, OTPV_ROUTE_MASTER)) continue;
+      if (!branch_on_route(&seat->chart, nt->branch, nt->route, OTPV_ROUTE_MASTER)) continue;
       if (judged) { ++judgeable; continue; }
       const double dur = nt->end_ms - nt->time_ms;
       if (nt->kind == OTPV_NOTE_BALLOON || nt->kind == OTPV_NOTE_KUSUDAMA) {
@@ -489,9 +492,9 @@ void set_rules(OtpvGame* g) {
     long long kiwami = good * judgeable + budget;
     if (kiwami < 1000000LL) kiwami = 1000000LL;
     if (kiwami > 2147483647LL) kiwami = 2147483647LL;
-    g->base_good_score = (int)good;
-    g->base_ok_score = (int)ok;
-    g->kiwami_threshold = (int)kiwami;
+    seat->base_good_score = (int)good;
+    seat->base_ok_score = (int)ok;
+    seat->kiwami_threshold = (int)kiwami;
   }
 
   // SoulGaugeRules.ForChart(course, level) + SoulGauge's increments (OpenTaiko CAct演奏ゲージ共通):
@@ -499,7 +502,7 @@ void set_rules(OtpvGame* g) {
   // increments volume {1, .5, -damage} from 10000 / (N*GaugeRate/100) / 100, truncated to four
   // decimals (float, as MathF.Truncate in SoulGauge); N is the route's own note count.
   {
-    const int level = (int)floor(g->chart.level);
+    const int level = (int)floor(seat->chart.level);
     const float gauge_rate = level <= 7 ? 70.7f : level == 8 ? 70.0f : 75.0f;
     const float damage_rate = level <= 7 ? 0.625f : level == 8 ? 0.625f : 2.0f;
     const float volume[3] = {1.0f, 0.5f, -fabsf(damage_rate)};
@@ -512,126 +515,162 @@ void set_rules(OtpvGame* g) {
       if (!infinite) finite = (float)rank100;
       for (int j = 0; j < 3; ++j) {
         const float v = infinite ? finite * volume[j] * 3.0f : finite * volume[j];
-        g->gauge_inc[route][j] = truncf(v * 10000.0f) / 10000.0f;
+        seat->gauge_inc[route][j] = truncf(v * 10000.0f) / 10000.0f;
       }
     }
   }
 }
 
 // PlayerLane.ResetEffects, StopAttempt: nothing of what was hit goes on.
-static void clear_effects(OtpvGame* g) {
-  g->flash_l_don = g->flash_r_don = g->flash_l_ka = g->flash_r_ka = 0.0f;
-  g->last_judge = 0;
-  g->judge_timer = 0.0f;
-  g->timing_ms = -1e12;
-  g->ring_timer = 0.0f;
-  g->ring_kind = 0;
-  g->active_roll_idx = -1;
-  g->roll_counter = 0;
-  g->roll_counter_timer = 0.0f;
-  g->active_balloon_rem = 0;
-  g->active_balloon_total = 0;
-  g->balloon_timer = 0.0f;
-  g->is_balloon_active = 0;
-  g->last_hit_kind = 0;
-  g->hit_timer = 0.0f;
-  g->hit_judge = 0;
-  g->ray_ms = -1e12;
-  g->ray_good = 0;
-  g->combo_announce_timer = 0.0f;
-  g->combo_announce_val = 0;
-  g->fly_next = 0;
-  g->landed_timer = 0.0f;
-  g->landed_kind = 0;
-  g->balloon_pop_timer = 0.0f;
+static void clear_effects(OtpvGame* g, OtpvSeat* seat) {
+  seat->flash_l_don = seat->flash_r_don = seat->flash_l_ka = seat->flash_r_ka = 0.0f;
+  seat->last_judge = 0;
+  seat->judge_timer = 0.0f;
+  seat->timing_ms = -1e12;
+  seat->ring_timer = 0.0f;
+  seat->ring_kind = 0;
+  seat->active_roll_idx = -1;
+  seat->roll_counter = 0;
+  seat->roll_counter_timer = 0.0f;
+  seat->active_balloon_rem = 0;
+  seat->active_balloon_total = 0;
+  seat->balloon_timer = 0.0f;
+  seat->is_balloon_active = 0;
+  seat->last_hit_kind = 0;
+  seat->hit_timer = 0.0f;
+  seat->hit_judge = 0;
+  seat->ray_ms = -1e12;
+  seat->ray_good = 0;
+  seat->combo_announce_timer = 0.0f;
+  seat->combo_announce_val = 0;
+  seat->fly_next = 0;
+  seat->landed_timer = 0.0f;
+  seat->landed_kind = 0;
+  seat->balloon_pop_timer = 0.0f;
   g->kusudama_active = 0;
   g->kusudama_popped = 0;
   g->kusudama_rem = 0;
   g->kusudama_first_s = g->kusudama_last_s = g->kusudama_popped_s = 0.0;
-  g->drum_squeeze_timer = 0.0f;
-  memset(g->fly_notes, 0, sizeof g->fly_notes);
-  for (int i = 0; i < 16; ++i) g->trail_start_ms[i] = -1e12;
-  g->trail_next = 0;
-  g->miss_streak = 0;
+  seat->drum_squeeze_timer = 0.0f;
+  memset(seat->fly_notes, 0, sizeof seat->fly_notes);
+  for (int i = 0; i < 16; ++i) seat->trail_start_ms[i] = -1e12;
+  seat->trail_next = 0;
+  seat->miss_streak = 0;
   don3d_reset();
 }
 
 // PlayerLane.ResetAttempt, with a new PlaySession's counters.
-static void reset_attempt(OtpvGame* g) {
-  g->score = 0;
-  g->score_pop = 0;
-  g->score_pop_timer = 0.0f;
-  g->combo = g->combo_carried = g->combo_top = 0;
-  g->max_combo = 0;
-  g->good = 0;
-  g->ok = 0;
-  g->bad = 0;
-  g->rolls = 0;
-  g->gauge = 0.0;
-  g->adlib_good = g->adlib_ok = g->mines = 0;
-  g->play_rank = 0;
-  g->play_rank_changed_ms = 0.0;
+static void reset_attempt(OtpvGame* g, OtpvSeat* seat) {
+  seat->score = 0;
+  seat->score_pop = 0;
+  seat->score_pop_timer = 0.0f;
+  seat->combo = seat->combo_carried = seat->combo_top = 0;
+  seat->max_combo = 0;
+  seat->good = 0;
+  seat->ok = 0;
+  seat->bad = 0;
+  seat->rolls = 0;
+  seat->gauge = 0.0;
+  seat->adlib_good = seat->adlib_ok = seat->mines = 0;
+  seat->play_rank = 0;
+  seat->play_rank_changed_ms = 0.0;
   for (int i = 0; i < 16; ++i) {
-    g->score_adds[i].start_ms = -1e12;
-    g->score_adds[i].points = 0;
+    seat->score_adds[i].start_ms = -1e12;
+    seat->score_adds[i].points = 0;
   }
-  g->score_add_next = 0;
-  g->offset_sum = 0.0;
-  g->offset_count = 0;
-  g->hit_offset_count = 0;
-  g->input_count = 0;
-  g->auto_used = g->auto_play;
-  g->res_high_diff = 0;
-  g->res_page = 0;
-  g->res_page_t = 1.0f;
-  g->combo_pop = 0.0f;
-  g->full_gauge_sec = 0.0f;
-  g->gauge_prev_points = 0.0;
-  g->gauge_cell_changed_ms = -1e12;
-  g->expr_open_start = g->expr_fast_start = g->expr_angry_start = NAN;
-  g->auto_flash_right = 1;
-  g->press_count = g->pad_faces = 0;
-  g->press_age_ms = 0;
-  clear_effects(g);
+  seat->score_add_next = 0;
+  seat->offset_sum = 0.0;
+  seat->offset_count = 0;
+  seat->hit_offset_count = 0;
+  seat->input_count = 0;
+  seat->auto_used = seat->auto_play;
+  seat->res_high_diff = 0;
+  seat->res_page = 0;
+  seat->res_page_t = 1.0f;
+  seat->combo_pop = 0.0f;
+  seat->full_gauge_sec = 0.0f;
+  seat->gauge_prev_points = 0.0;
+  seat->gauge_cell_changed_ms = -1e12;
+  seat->expr_open_start = seat->expr_fast_start = seat->expr_angry_start = NAN;
+  seat->auto_flash_right = 1;
+  seat->press_count = seat->pad_faces = 0;
+  seat->press_age_ms = 0;
+  seat->judged_ms = g->song_ms;
+  clear_effects(g, seat);
 }
 
 // BranchLaneView.SetImmediate
-static void place_branch_lane(OtpvGame* g, double ms) {
-  g->lane_route = g->lane_prev_route = branch_display_at(&g->chart, ms);
-  g->lane_animating = 0;
-  g->lane_changed_ms = 0.0;
+static void place_branch_lane(OtpvSeat* seat, double ms) {
+  seat->lane_route = seat->lane_prev_route = branch_display_at(&seat->chart, ms);
+  seat->lane_animating = 0;
+  seat->lane_changed_ms = 0.0;
+}
+
+// The notes of a chart that was just read, as the seat's options have them.
+static void prepare_notes(OtpvGame* g, OtpvSeat* seat) {
+  for (int i = 0; i < seat->chart.note_count; ++i) seat->chart.notes[i].plain_kind = seat->chart.notes[i].kind;
+  if (seat->opt_inverse || seat->opt_random) apply_modifiers(g, seat);
+}
+
+// PlayScene.AddLane: what a play is judged by. A recorded one is judged as it was played: its times have the judge's
+// offset taken off, and only plays by the standard windows are kept.
+static void take_settings(const OtpvGame* g, OtpvSeat* seat) {
+  seat->played = g->settings;
+  if (!seat->recorded) return;
+  seat->played.judge_offset_ms = seat->played.judge_custom = 0;
+  seat->auto_play = 0;
+}
+
+// PlayerLane.Prepare: a chart that was just put on a seat, from its start. `next`: the lane is as a song of 段位道場 left it.
+static void begin_seat(OtpvGame* g, OtpvSeat* seat, int next) {
+  seat->ending_crown = 0;
+  seat->gogo_active = 0;
+  seat->cur_bpm = seat->chart.bpm > 0 ? seat->chart.bpm : 120.0;
+  set_rules(seat);
+  reset_attempt(g, seat);
+  branch_reset(&seat->branch, &seat->chart);
+  seat->kadon_waiting = -1;
+  seat->lane_route = seat->lane_prev_route = OTPV_ROUTE_NORMAL;
+  seat->lane_animating = 0;
+  seat->lane_changed_ms = 0.0;
+  seat->gogo_timer = -1.0f;  // no fireworks before the first #GOGOSTART
+  seat->prev_gogo = 0;
+  if (next) return;
+  seat->stage_clear_alpha = 0.0f;
+  seat->stage_shade = 1.0f;
 }
 
 static void enter_practice(OtpvGame* g);
 
 void start_song(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   if (g->song_count <= 0 && !g->dan_mode) return;
   const int next = g->dan_mode && g->dan->song > 0;  // on the lane as the song before left it
   const int was = work_on(WORK_CHART);
   evict_select_pictures();
-  if (g->has_chart) {
-    songlib_free_chart(&g->chart);
-    g->has_chart = 0;
+  if (seat->has_chart) {
+    songlib_free_chart(&seat->chart);
+    seat->has_chart = 0;
   }
   OtpvSongEntry* s = song_played(g);
   SongAhead read = {0};
   if (g->dan_mode) {
-    g->chart = g->dan->charts[g->dan->song];
+    seat->chart = g->dan->charts[g->dan->song];
     g->dan->has_chart[g->dan->song] = 0;
-    if (g->settings.lyrics) read.lyrics = lyrics_load(!s->server ? g->chart.lyrics : g->dan->lyrics[g->dan->song]);
+    if (g->settings.lyrics) read.lyrics = lyrics_load(!s->server ? seat->chart.lyrics : g->dan->lyrics[g->dan->song]);
   } else {
-    song_ahead_take(s, g->sel_course, g->settings.lyrics, s->server ? g->online_lyrics : NULL, s->server ? g->online_background : NULL, &read);
+    song_ahead_take(s, seat->sel_course, g->settings.lyrics, s->server ? g->online_lyrics : NULL, s->server ? g->online_background : NULL, &read);
     if (!read.has_chart) {
       work_on(was);
       return;
     }
-    g->chart = read.chart;
+    seat->chart = read.chart;
   }
-  g->has_chart = 1;
+  seat->has_chart = 1;
   if (!g->stage_chosen) {
     StagePlan plan;
     const char* presets[STAGE_ASKED];
-    ask_stage(g, g->chart.preset);
+    ask_stage(g, seat->chart.preset);
     for (int i = 0; i < g->stage_ask.count; ++i) presets[i] = g->stage_ask.presets[i];
     stage_choose_here(presets, g->stage_ask.count, g->stage_ask.mode, &plan);
     stage_leave(don3d_look_bytes());
@@ -645,11 +684,10 @@ void start_song(OtpvGame* g) {
   if (!g->keeps_picture) g->picture_on = g->settings.picture;
   g->keeps_picture = 0;
   stage_show_picture(g->picture_on);
-  preload_for_chart(g);
+  preload_for_chart(g, seat);
 
-  for (int i = 0; i < g->chart.note_count; ++i) g->chart.notes[i].plain_kind = g->chart.notes[i].kind;
   g->practice.roll = 0;
-  if (g->opt_inverse || g->opt_random) apply_modifiers(g);
+  prepare_notes(g, seat);
   work_on(was);
 
   g->screen = OTPV_SCREEN_PLAY;
@@ -665,38 +703,23 @@ void start_song(OtpvGame* g) {
   g->ending_active = 0;
   g->ending_t = 0.0f;
   g->ending_duration = 0.0f;
-  g->ending_crown = 0;
-  g->played = g->settings;
+  take_settings(g, seat);
   g->measured_offset_ms = 0;
   if (g->settings.auto_offset) song_measure_offset(s->ogg_path, &g->measured_offset_ms);
   g->options_played = 1;
   // PlayScene.ChartTime: offset A moves the chart against the music.
-  g->song_ms = g->chart.offset_ms - lead_in_ms(g) - game_audio_offset_ms(g);
+  g->song_ms = seat->chart.offset_ms - lead_in_ms(g) - game_audio_offset_ms(g);
   g->end_timer = 0.0;
   g->last_beat_idx = -100;
-  g->gogo_active = 0;
-  g->cur_bpm = g->chart.bpm > 0 ? g->chart.bpm : 120.0;
 
-  set_rules(g);
-  reset_attempt(g);
+  begin_seat(g, seat, next);
   if (g->dan_mode) dan_song_started(g);
-  branch_reset(&g->branch, &g->chart);
-  g->kadon_waiting = -1;
-  g->lane_route = g->lane_prev_route = OTPV_ROUTE_NORMAL;
-  g->lane_animating = 0;
-  g->lane_changed_ms = 0.0;
-  g->gogo_timer = -1.0f;  // no fireworks before the first #GOGOSTART
-  g->prev_gogo = 0;
-  if (!next) {
-    stage_restart();
-    g->stage_clear_alpha = 0.0f;
-    g->stage_shade = 1.0f;
-  }
+  if (!next) stage_restart();
   if (g->practice_mode) enter_practice(g);
 
   // Its clock stands until the curtain or the cover has opened (update_screen).
   emit(g, OTPV_ACT_START_SONG, s->ogg_path[0] ? s->ogg_path : NULL,
-       g->chart.offset_ms, s, slot_played(g), (int)(lead_in_ms(g) + 0.5), 0, 0);
+       seat->chart.offset_ms, s, slot_played(g, seat), (int)(lead_in_ms(g) + 0.5), 0, 0);
   emit(g, OTPV_ACT_PAUSE_SONG, NULL, 0, NULL, 0, 0, 0, 0);
 }
 
@@ -709,7 +732,7 @@ static int load_curtain(const OtpvGame* g, int wait) {
 // Has the song's own files read while the threads bring in the rest.
 static void read_song_ahead(const OtpvGame* g) {
   const OtpvSongEntry* s = song_played(g);
-  song_ahead_begin(s, slot_played(g), g->settings.lyrics, s->server ? g->online_lyrics : NULL, s->server ? g->online_background : NULL);
+  song_ahead_begin(s, slot_played(g, &g->seats[0]), g->settings.lyrics, s->server ? g->online_lyrics : NULL, s->server ? g->online_background : NULL);
   emit((OtpvGame*)g, OTPV_ACT_SONG_AHEAD, s->ogg_path[0] ? s->ogg_path : NULL, 0, NULL, 0, 0, 0, 0);
   song_measure_ask(&(MeasureAsk){.path = s->ogg_path, .song = g->settings.auto_offset ? s : NULL}, 1);
 }
@@ -742,43 +765,43 @@ static void open_loading(OtpvGame* g, int files) {
   if (files) online_prepare(&g->songs[g->sel_song]);
 }
 
-static int clear_cells(const OtpvGame* g) {
-  return g->dan_mode ? 50 : clear_cells_of(&g->chart);  // SoulGauge.Dan
+static int clear_cells(const OtpvGame* g, const OtpvSeat* seat) {
+  return g->dan_mode ? 50 : clear_cells_of(&seat->chart);  // SoulGauge.Dan
 }
 
 // The crown the song would have if it were over now, and when it is.
-static int crown_of(const OtpvGame* g) {
-  if (g->gauge < clear_cells(g) * 200) return 0;
-  if (g->bad || g->mines || !(g->good + g->ok)) return 1;
-  return g->ok ? 2 : 3;
+static int crown_of(const OtpvGame* g, const OtpvSeat* seat) {
+  if (seat->gauge < clear_cells(g, seat) * 200) return 0;
+  if (seat->bad || seat->mines || !(seat->good + seat->ok)) return 1;
+  return seat->ok ? 2 : 3;
 }
 
-static double ending_at_ms(const OtpvGame* g) {
-  return g->chart.duration_ms + 2000.0 + (g->auto_play ? 0.0 : fmax(0, g->played.judge_offset_ms * g->song_rate));
+static double ending_at_ms(const OtpvGame* g, const OtpvSeat* seat) {
+  return seat->chart.duration_ms + 2000.0 + (seat->auto_play ? 0.0 : fmax(0, seat->played.judge_offset_ms * g->song_rate));
 }
 
 static int by_number(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
 
 // ResultScene.SaveScore for a server's song, with PlayScene's PlayRecord.
-OnlinePlay make_play(const OtpvGame* g, int crown) {
-  const OtpvLoadedChart* c = &g->chart;
-  const int judge = g->played.judge_offset_ms;
+OnlinePlay make_play(const OtpvGame* g, const OtpvSeat* seat, int crown) {
+  const OtpvLoadedChart* c = &seat->chart;
+  const int judge = seat->played.judge_offset_ms;
   int* flipped = (int*)malloc(sizeof(int) * (size_t)(c->note_count + 1));
   int flips = 0;
   for (int i = 0; i < c->note_count; ++i) {
     const OtpvNote* n = &c->notes[i];
-    if (flipped && n->plain_kind >= 1 && n->plain_kind <= 4 && (n->kind != n->plain_kind) != (g->opt_inverse != 0)) flipped[flips++] = n->number;
+    if (flipped && n->plain_kind >= 1 && n->plain_kind <= 4 && (n->kind != n->plain_kind) != (seat->opt_inverse != 0)) flipped[flips++] = n->number;
   }
   if (flips) qsort(flipped, (size_t)flips, sizeof *flipped, by_number);
-  OnlineInput* inputs = flipped && g->input_count <= ONLINE_MAX_INPUTS ? (OnlineInput*)malloc(sizeof *inputs * (size_t)(g->input_count + 1)) : NULL;
-  if (inputs && g->input_count) memcpy(inputs, g->inputs, sizeof *inputs * (size_t)g->input_count);
+  OnlineInput* inputs = flipped && seat->input_count <= ONLINE_MAX_INPUTS ? (OnlineInput*)malloc(sizeof *inputs * (size_t)(seat->input_count + 1)) : NULL;
+  if (inputs && seat->input_count) memcpy(inputs, seat->inputs, sizeof *inputs * (size_t)seat->input_count);
   return (OnlinePlay){
-      .course = c->course_id, .good = g->good, .ok = g->ok, .bad = g->bad, .rolls = g->rolls, .max_combo = g->max_combo,
-      .crown = crown, .adlib_good = g->adlib_good, .adlib_ok = g->adlib_ok, .mines = g->mines,
+      .course = c->course_id, .good = seat->good, .ok = seat->ok, .bad = seat->bad, .rolls = seat->rolls, .max_combo = seat->max_combo,
+      .crown = crown, .adlib_good = seat->adlib_good, .adlib_ok = seat->adlib_ok, .mines = seat->mines,
       .inputs = inputs,
-      .input_count = g->input_count,
+      .input_count = seat->input_count,
       .audio_offset_ms = (int)rint(game_audio_offset_ms(g)) + judge, .visual_offset_ms = -judge,
-      .speed = g->opt_speed, .inverse = g->opt_inverse, .display = g->opt_display, .random = g->opt_random,
+      .speed = seat->opt_speed, .inverse = seat->opt_inverse, .display = seat->opt_display, .random = seat->opt_random,
       .flipped = flipped, .flipped_count = flips};
 }
 
@@ -803,214 +826,229 @@ static void submit_waiting(void* unused) {
   free_play(&s->play);
   free(s);
 }
-static void submit_play(OtpvGame* g, int crown) {
+static void submit_play(OtpvGame* g, OtpvSeat* seat, int crown) {
   submit_waiting(NULL);  // the play before, had its thread not come to it
   Submission* s = (Submission*)malloc(sizeof *s);
   if (!s) return;
   s->song = g->songs[g->sel_song];
-  s->play = make_play(g, crown);
+  s->play = make_play(g, seat, crown);
   __atomic_store_n(&s_submission, s, __ATOMIC_RELEASE);
   pictures_run(submit_waiting, NULL);
+}
+
+// PlayScene.ResultOf: how the play stands. The ending shows it, then the result.
+static void take_result(const OtpvGame* g, OtpvSeat* seat) {
+  seat->res_clear = seat->gauge >= clear_cells(g, seat) * 200;
+  seat->res_crown = crown_of(g, seat);
+  seat->res_rank = score_rank_from_kiwami(seat->score, seat->kiwami_threshold);
+}
+
+// A seat's play into the records and onto its board. 1: a server has it as a record.
+static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
+  take_result(g, seat);
+  // OurTaikoPlay: an AUTO play is not a player record; it must not touch the best score.
+  // ResultSequence.HighScore: the plate drops in only for a recordable improvement
+  // (ScoreDifference > 0), showing the difference, not the new best.
+  int prev_best = 0;
+  if (g->song_count > 0 && seat->sel_course >= 0 &&
+      seat->sel_course < g->songs[g->sel_song].num_courses)
+    prev_best = g->songs[g->sel_song].courses[seat->sel_course].best_score;
+  const int recordable = !seat->auto_used && !seat->played.judge_custom && !seat->recorded;  // PlayResult.IsRecordable
+  seat->res_high_diff = (recordable && seat->score > prev_best) ? seat->score - prev_best : 0;
+  // PlayResult.StoredCrown: a full combo is kept even when the gauge failed; the screen shows none.
+  const int full_combo = seat->bad == 0 && seat->mines == 0 && seat->good + seat->ok > 0;
+  const int stored = full_combo ? (seat->ok == 0 ? 3 : 2) : seat->res_crown;
+  // An account's bests come from its server, once that has the play; until they are here, and for a guest,
+  // the device's own are shown.
+  const int online = g->songs[g->sel_song].server;
+  if (recordable && online) submit_play(g, seat, stored);
+  const int counts[4] = {seat->good, seat->ok, seat->bad, seat->rolls};
+  memcpy(g->saved_counts, counts, sizeof counts);
+  if (recordable && !(online && online_has_bests())) {
+    note_best(g, &g->songs[g->sel_song]);
+    emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, &g->songs[g->sel_song], seat->sel_course,
+         seat->score, stored, seat->res_rank);
+  }
+  seat->res_success_at = -1;
+  seat->res_page_dir = 1;
+  result_seq_begin(&seat->res_seq, (int)fmin(50, floor(seat->gauge / 200.0 + 1e-4)), seat->res_clear,
+                   seat->gauge >= 10000.0, seat->res_rank > 0, seat->res_high_diff > 0);
+  seat->res_page = 0;
+  seat->res_page_t = 1.0f;
+  double sum = 0;
+  const int judged = seat->auto_used ? 0 : seat->hit_offset_count;
+  for (int i = 0; i < judged; ++i) sum += seat->hit_offsets[i];
+  calibration_begin(&seat->calibration, &seat->played, judged, judged ? sum / judged : 0);
+  seat->calibration_failed[0] = seat->calibration_failed[1] = 0;
+  return recordable && online;
 }
 
 static void finish_song(OtpvGame* g) {
   emit(g, OTPV_ACT_STOP_SONG, NULL, 0, NULL, 0, 0, 0, 0);
   // Free the stage animations (header/scene/dancers) before the result screen loads its own.
   stage_shutdown();
-  g->res_clear = g->gauge >= clear_cells(g)*200;
-  if (g->res_clear && g->bad == 0 && g->mines == 0 && g->ok == 0 && g->good > 0) g->res_crown = 3;
-  else if (g->res_clear && g->bad == 0 && g->mines == 0 && g->good + g->ok > 0) g->res_crown = 2;
-  else if (g->res_clear) g->res_crown = 1;
-  else g->res_crown = 0;
-
-  g->res_rank = score_rank_from_kiwami(g->score, g->kiwami_threshold);
-  // OurTaikoPlay: an AUTO play is not a player record; it must not touch the best score.
-  // ResultSequence.HighScore: the plate drops in only for a recordable improvement
-  // (ScoreDifference > 0), showing the difference, not the new best.
-  int prev_best = 0;
-  if (g->song_count > 0 && g->sel_course >= 0 &&
-      g->sel_course < g->songs[g->sel_song].num_courses)
-    prev_best = g->songs[g->sel_song].courses[g->sel_course].best_score;
-  const int recordable = !g->auto_used && !g->played.judge_custom;  // PlayResult.IsRecordable
-  g->res_high_diff = (recordable && g->score > prev_best) ? g->score - prev_best : 0;
-  // PlayResult.StoredCrown: a full combo is kept even when the gauge failed; the screen shows none.
-  const int full_combo = g->bad == 0 && g->mines == 0 && g->good + g->ok > 0;
-  const int stored = full_combo ? (g->ok == 0 ? 3 : 2) : g->res_crown;
-  // An account's bests come from its server, once that has the play; until they are here, and for a guest,
-  // the device's own are shown.
-  const int online = g->songs[g->sel_song].server;
-  if (recordable && online) submit_play(g, stored);
-  const int counts[4] = {g->good, g->ok, g->bad, g->rolls};
-  memcpy(g->saved_counts, counts, sizeof counts);
-  if (recordable && !(online && online_has_bests())) {
-    note_best(g, &g->songs[g->sel_song]);
-    emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, &g->songs[g->sel_song], g->sel_course,
-         g->score, stored, g->res_rank);
-  }
+  const int due = finish_seat(g, &g->seats[0]);
   g->ending_active = 0;
   g->pointer.down = 0;  // what rested on the drum is no tap here
   g->screen = OTPV_SCREEN_RESULT;
   g->end_timer = g->res_ms = 0;
-  g->res_reveal_at = g->res_success_at = g->res_fuji_at = -1;
-  g->res_page_dir = 1;
-  result_seq_begin(&g->res_seq, (int)fmin(50, floor(g->gauge / 200.0 + 1e-4)), g->res_clear,
-                   g->gauge >= 10000.0, g->res_rank > 0, g->res_high_diff > 0);
-  g->res_page = 0;
-  g->res_page_t = 1.0f;
-  double sum = 0;
-  const int judged = g->auto_used ? 0 : g->hit_offset_count;
-  for (int i = 0; i < judged; ++i) sum += g->hit_offsets[i];
-  calibration_begin(&g->calibration, &g->played, judged, judged ? sum / judged : 0);
-  g->calibration_failed[0] = g->calibration_failed[1] = 0;
-  // ResultScene.PrepareRating: whether the player has voted on the chart is asked right away.
+  g->res_reveal_at = g->res_fuji_at = -1;
+  // ResultScene.PrepareRating: whether the player has due on the chart is asked right away.
   g->rating.open = 0;
-  g->rating_due = recordable && online;
+  g->rating_due = due;
   if (g->rating_due) online_ask_vote(&g->songs[g->sel_song]);
   skin_evict("game/");
 }
 
-#define FLY_COUNT(g) ((int)(sizeof (g)->fly_notes / sizeof (g)->fly_notes[0]))
+#define FLY_COUNT(seat) ((int)(sizeof (seat)->fly_notes / sizeof (seat)->fly_notes[0]))
 
 // NoteExpression.cs tier capture (PlaySession.Resolve): when the combo lands on a tier, the note's
 // own beat rounded up starts that tier's open/close alternation. A miss and a rebuild restart it.
-static void note_expression_capture(OtpvGame* g, const OtpvNote* n) {
+static void note_expression_capture(OtpvSeat* seat, const OtpvNote* n) {
   const double beat = ceil(n->beat - 1e-7);
-  const int combo = own_combo(g);
-  if (combo == 10) g->expr_open_start = beat;
-  if (combo == 50) g->expr_fast_start = beat;
-  if (combo == 100) g->expr_angry_start = beat;
+  const int combo = own_combo(seat);
+  if (combo == 10) seat->expr_open_start = beat;
+  if (combo == 50) seat->expr_fast_start = beat;
+  if (combo == 100) seat->expr_angry_start = beat;
 }
 static void chart_judge_shift(const OtpvLoadedChart* c, double now_ms, double* out_x, double* out_y);
 #define TEXT_STRETCH_SEC 0.166f  // TextStretch.anim, what a combo or balloon digit grows by after a hit
 #define ARC_SECONDS .5001f
 // NoteArcView.Spawn: off from where #JPOSSCROLL has the judge; a large note leaves a trail of sparks.
-static void launch_note(OtpvGame* g, int kind) {
+static void launch_note(OtpvGame* g, OtpvSeat* seat, int kind) {
   double dx, dy;
-  chart_judge_shift(&g->chart, g->song_ms, &dx, &dy);
-  g->fly_notes[g->fly_next] = (OtpvFlyNote){.active=1, .kind=kind, .from={(float)dx, (float)dy}};
-  g->fly_next = (g->fly_next+1) % FLY_COUNT(g);
+  chart_judge_shift(&seat->chart, g->song_ms, &dx, &dy);
+  seat->fly_notes[seat->fly_next] = (OtpvFlyNote){.active=1, .kind=kind, .from={(float)dx, (float)dy}};
+  seat->fly_next = (seat->fly_next+1) % FLY_COUNT(seat);
   if (!note_is_big(kind)) return;
-  g->trail_start_ms[g->trail_next] = g->song_ms;
-  g->trail_from[g->trail_next][0] = (float)dx;
-  g->trail_from[g->trail_next][1] = (float)dy;
-  g->trail_next = (g->trail_next + 1) % 16;
+  seat->trail_start_ms[seat->trail_next] = g->song_ms;
+  seat->trail_from[seat->trail_next][0] = (float)dx;
+  seat->trail_from[seat->trail_next][1] = (float)dy;
+  seat->trail_next = (seat->trail_next + 1) % 16;
 }
 
 // PlayScoreRankView.ShowScore: the badge's clip starts over only when the score enters another rank.
-static void show_rank(OtpvGame* g) {
-  const int rank = score_rank_from_kiwami(g->score, g->kiwami_threshold);
-  if (rank == g->play_rank) return;
-  g->play_rank = rank;
-  g->play_rank_changed_ms = g->real_ms;
+static void show_rank(OtpvGame* g, OtpvSeat* seat) {
+  const int rank = score_rank_from_kiwami(seat->score, seat->kiwami_threshold);
+  if (rank == seat->play_rank) return;
+  seat->play_rank = rank;
+  seat->play_rank_changed_ms = g->real_ms;
 }
 
 // ScoreCounterView.Show: every increase starts a ScoreAdditionView row of its own (the rows
 // overlap; a decrease clears them). Each row lives for ScoreAddition.anim's 0.4467 s.
-static void score_add_push(OtpvGame* g, int points) {
+static void score_add_push(OtpvGame* g, OtpvSeat* seat, int points) {
   if (points <= 0) return;
-  const int i = g->score_add_next;
-  g->score_adds[i].start_ms = g->real_ms;
-  g->score_adds[i].points = points;
-  g->score_add_next = (i + 1) % 16;
+  const int i = seat->score_add_next;
+  seat->score_adds[i].start_ms = g->real_ms;
+  seat->score_adds[i].points = points;
+  seat->score_add_next = (i + 1) % 16;
 }
 
-static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
-  const int note_kind = g->chart.notes[note_idx].kind;
+static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms, int note_idx) {
+  const int note_kind = seat->chart.notes[note_idx].kind;
   const int mine = note_kind == OTPV_NOTE_MINE;  // PlaySession.Explode, shown as 不可
-  g->chart.notes[note_idx].state = kind;
+  seat->chart.notes[note_idx].state = kind;
   // PlayerLane.OnJudged: a note nobody hit says nothing; 不可 is drawn for a press only.
-  if (!g->chart.notes[note_idx].missed) {
-    g->last_judge = kind;
-    g->last_offset_ms = (float)offset_ms;
-    g->judge_timer = 0.25f;  // JudgmentFade.anim
-    // TimingDisplays.Shows; a press it does not show takes the text away.
-    const int shows = g->own.timing_display == TIMING_GOOD_AND_OK ? kind != 3 : g->own.timing_display == TIMING_OK && kind == 2;
-    g->timing_ms = (!g->auto_play || g->practice_mode) && !mine && shows ? g->real_ms : -1e12;  // ShowsAutoTiming
+  if (!seat->chart.notes[note_idx].missed) {
+    if (!seat->silent) {
+      seat->last_judge = kind;
+      seat->last_offset_ms = (float)offset_ms;
+      seat->judge_timer = 0.25f;  // JudgmentFade.anim
+      // TimingDisplays.Shows; a press it does not show takes the text away.
+      const int shows = g->own.timing_display == TIMING_GOOD_AND_OK ? kind != 3 : g->own.timing_display == TIMING_OK && kind == 2;
+      seat->timing_ms = (!seat->auto_play || g->practice_mode) && !mine && shows ? g->real_ms : -1e12;  // ShowsAutoTiming
+    }
     if (!mine) {
-      g->chart.notes[note_idx].timed = 1;
-      g->chart.notes[note_idx].offset_ms = (float)offset_ms;
+      seat->chart.notes[note_idx].timed = 1;
+      seat->chart.notes[note_idx].offset_ms = (float)offset_ms;
     }
   }
-  g->ring_kind = kind;
-  g->ring_timer = 0.25f;
+  if (!seat->silent) {
+    seat->ring_kind = kind;
+    seat->ring_timer = 0.25f;
+  }
 
   int add_score = 0;
-  const double* gauge_inc = g->gauge_inc[branch_gauge_route(&g->branch, &g->chart.notes[note_idx])];
+  const double* gauge_inc = seat->gauge_inc[branch_gauge_route(&seat->branch, &seat->chart.notes[note_idx])];
   // PlaySession.HitTimings: every press judged on a note, 不可 too
-  if (!g->auto_play && !mine && !g->chart.notes[note_idx].missed && g->hit_offset_count < 4096)
-    g->hit_offsets[g->hit_offset_count++] = (float)offset_ms;
-  const double prev_points = g->gauge;
+  if (!seat->auto_play && !mine && !seat->chart.notes[note_idx].missed && seat->hit_offset_count < 4096)
+    seat->hit_offsets[seat->hit_offset_count++] = (float)offset_ms;
+  const double prev_points = seat->gauge;
   if (kind == 1) {
-    if (note_kind == OTPV_NOTE_ADLIB) g->adlib_good++; else g->good++;
-    g->combo++;
-    add_score = g->base_good_score;
-    g->gauge = gauge_apply(g->gauge, gauge_inc[0]);
-    g->offset_sum += offset_ms;
-    g->offset_count++;
-    note_expression_capture(g, &g->chart.notes[note_idx]);
+    if (note_kind == OTPV_NOTE_ADLIB) seat->adlib_good++; else seat->good++;
+    seat->combo++;
+    add_score = seat->base_good_score;
+    seat->gauge = gauge_apply(seat->gauge, gauge_inc[0]);
+    seat->offset_sum += offset_ms;
+    seat->offset_count++;
+    note_expression_capture(seat, &seat->chart.notes[note_idx]);
   } else if (kind == 2) {
-    if (note_kind == OTPV_NOTE_ADLIB) g->adlib_ok++; else g->ok++;
-    g->combo++;
-    add_score = g->base_ok_score;
-    g->gauge = gauge_apply(g->gauge, gauge_inc[1]);
-    g->offset_sum += offset_ms;
-    g->offset_count++;
-    note_expression_capture(g, &g->chart.notes[note_idx]);
+    if (note_kind == OTPV_NOTE_ADLIB) seat->adlib_ok++; else seat->ok++;
+    seat->combo++;
+    add_score = seat->base_ok_score;
+    seat->gauge = gauge_apply(seat->gauge, gauge_inc[1]);
+    seat->offset_sum += offset_ms;
+    seat->offset_count++;
+    note_expression_capture(seat, &seat->chart.notes[note_idx]);
   } else {
-    if (mine) g->mines++; else g->bad++;
-    g->combo = g->combo_carried = 0;
-    g->gauge = gauge_apply(g->gauge, mine ? -4.0 : gauge_inc[2]);  // SoulGauge.MineDamage
+    if (mine) seat->mines++; else seat->bad++;
+    seat->combo = seat->combo_carried = 0;
+    seat->gauge = gauge_apply(seat->gauge, mine ? -4.0 : gauge_inc[2]);  // SoulGauge.MineDamage
   }
-  if (!mine) branch_count_judge(&g->branch, &g->chart.notes[note_idx], kind, add_score);
+  if (!mine) branch_count_judge(&seat->branch, &seat->chart.notes[note_idx], kind, add_score);
   // SoulGaugeView.SetPoints: previousPoints is the value before this judgment and a rise marks
   // cellChangedAt = time; any other change (a miss, or a judgment that raises nothing) puts it
   // out of reach, so a cell that was fading in becomes solid.
-  g->gauge_prev_points = prev_points;
-  if (g->gauge > prev_points) g->gauge_cell_changed_ms = g->song_ms;
-  else g->gauge_cell_changed_ms = -1e12;
-  if (g->gauge < 10000.0) g->full_gauge_sec = 0;
-  stage_judged(kind == 3, g->cur_bpm);
-  if (own_combo(g) > g->max_combo) g->max_combo = own_combo(g);
-  if (g->combo > g->combo_top) g->combo_top = g->combo;
+  seat->gauge_prev_points = prev_points;
+  if (seat->gauge > prev_points && !seat->silent) seat->gauge_cell_changed_ms = g->song_ms;
+  else seat->gauge_cell_changed_ms = -1e12;
+  if (seat->gauge < 10000.0) seat->full_gauge_sec = 0;
+  if (!seat->silent) stage_judged(kind == 3, seat->cur_bpm);
+  if (own_combo(seat) > seat->max_combo) seat->max_combo = own_combo(seat);
+  if (seat->combo > seat->combo_top) seat->combo_top = seat->combo;
   if (add_score > 0) {
-    g->score += add_score;
-    score_add_push(g, add_score);
-    g->score_pop = add_score;
-    g->score_pop_timer = 0.45f;
-    g->combo_pop = TEXT_STRETCH_SEC;
+    seat->score += add_score;
+    if (!seat->silent) {
+      score_add_push(g, seat, add_score);
+      seat->score_pop = add_score;
+      seat->score_pop_timer = 0.45f;
+      seat->combo_pop = TEXT_STRETCH_SEC;
+    }
   }
-  show_rank(g);
+  show_rank(g, seat);
   // PlayerLane.MissStreak + DonLaneDriver.OnJudged: Bad streaks drive Miss/Miss6, every tenth
   // non-long note outside GOGO plays the Combo cheer, and any Good/Ok ends the streak.
   if (kind == 3) {
-    g->miss_streak++;
-    if (!g->gogo_active && g->miss_streak <= 6)
-      don3d_react(g->miss_streak == 6 ? DON_ANIM_MISS6 : DON_ANIM_MISS);
+    seat->miss_streak++;
+    if (!seat->gogo_active && !seat->silent && seat->miss_streak <= 6)
+      don3d_react(seat->miss_streak == 6 ? DON_ANIM_MISS6 : DON_ANIM_MISS);
   } else if (kind == 1 || kind == 2) {
-    g->miss_streak = 0;
-    if (!g->gogo_active && g->combo > 0 && g->combo % 10 == 0) don3d_react(DON_ANIM_COMBO);
+    seat->miss_streak = 0;
+    if (!seat->gogo_active && !seat->silent && seat->combo > 0 && seat->combo % 10 == 0) don3d_react(DON_ANIM_COMBO);
   }
+  if (seat->silent) return;
   if (kind == 1 || kind == 2) {
-    g->last_hit_kind = note_kind;
+    seat->last_hit_kind = note_kind;
     // SpawnArc: an Ad-Lib flies as the small note of the struck drum, autoplay's as a don.
-    launch_note(g, note_kind != OTPV_NOTE_ADLIB ? note_kind : g->struck_ka && !g->auto_play ? OTPV_NOTE_KA : OTPV_NOTE_DON);
+    launch_note(g, seat, note_kind != OTPV_NOTE_ADLIB ? note_kind : seat->struck_ka && !seat->auto_play ? OTPV_NOTE_KA : OTPV_NOTE_DON);
     if (note_kind == OTPV_NOTE_ADLIB) emit(g, OTPV_ACT_SFX_ADLIB, NULL, 0, NULL, 0, 0, 0, 0);
     // HitFaceView.Play, HitRingView.Play: only 良 and 可 start them, only a large note the rays.
-    g->hit_timer = 0.35f;
-    g->hit_judge = kind;
+    seat->hit_timer = 0.35f;
+    seat->hit_judge = kind;
     if (note_is_big(note_kind)) {
-      g->ray_ms = g->song_ms;
-      g->ray_good = kind == 1;
+      seat->ray_ms = g->song_ms;
+      seat->ray_good = kind == 1;
     }
   }
-  if (g->combo == 50 || (g->combo >= 100 && g->combo % 100 == 0)) {
-    g->combo_announce_timer = 1.7667f;
-    g->combo_announce_val = g->combo;
+  if (seat->combo == 50 || (seat->combo >= 100 && seat->combo % 100 == 0)) {
+    seat->combo_announce_timer = 1.7667f;
+    seat->combo_announce_val = seat->combo;
     // Original combo voice files (Sounds/combo/{50,100,...}_1p.ogg).
-    if (g->combo == 50) emit(g, OTPV_ACT_SFX_COMBO_50, NULL, 0, NULL, 0, 0, 0, 0);
-    else if (g->combo >= 1000) emit(g, OTPV_ACT_SFX_COMBO_1000, NULL, 0, NULL, 0, 0, 0, 0);
+    if (seat->combo == 50) emit(g, OTPV_ACT_SFX_COMBO_50, NULL, 0, NULL, 0, 0, 0, 0);
+    else if (seat->combo >= 1000) emit(g, OTPV_ACT_SFX_COMBO_1000, NULL, 0, NULL, 0, 0, 0, 0);
     else {
-      switch (g->combo) {
+      switch (seat->combo) {
         case 100: emit(g, OTPV_ACT_SFX_COMBO_100, NULL, 0, NULL, 0, 0, 0, 0); break;
         case 200: emit(g, OTPV_ACT_SFX_COMBO_200, NULL, 0, NULL, 0, 0, 0, 0); break;
         case 300: emit(g, OTPV_ACT_SFX_COMBO_300, NULL, 0, NULL, 0, 0, 0, 0); break;
@@ -1027,32 +1065,47 @@ static void apply_judge(OtpvGame* g, int kind, double offset_ms, int note_idx) {
 }
 
 // PlaySession.Pending: not resolved yet, and on a route that is played.
-static int note_pending(const OtpvGame* g, const OtpvNote* n) {
-  return n->state == 0 && branch_active(&g->chart, n->branch, n->route);
+static int note_pending(const OtpvSeat* seat, const OtpvNote* n) {
+  return n->state == 0 && branch_active(&seat->chart, n->branch, n->route);
 }
 static int note_is_ka(const OtpvNote* n) { return n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA; }
 // The notes OpenTaiko judges from the nearest, whatever the colour.
 static int note_is_loose(const OtpvNote* n) { return n->kind == OTPV_NOTE_ADLIB || n->kind == OTPV_NOTE_MINE; }
 
 // PlaySession.HitLong and the views it feeds: one hit on a drumroll, balloon or kusudama.
-static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
+static void hit_long(OtpvGame* g, OtpvSeat* seat, OtpvNote* n, int is_ka) {
   n->roll_hits++;
-  g->rolls++;
-  g->score += 100;
-  score_add_push(g, 100);
-  show_rank(g);
-  g->score_pop = 100;
-  g->score_pop_timer = 0.45f;
-  branch_count_long(&g->branch, n, 100);
+  seat->rolls++;
+  seat->score += 100;
+  if (!seat->silent) score_add_push(g, seat, 100);
+  show_rank(g, seat);
+  branch_count_long(&seat->branch, n, 100);
+  if (seat->silent) {
+    // PlayerLane.ShowRestored: how the long note under way stands is seen all the same.
+    const int left = n->balloon_hits - n->roll_hits;
+    if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
+      seat->roll_counter = n->roll_hits;
+      seat->roll_counter_timer = 2.698f;
+    }
+    if (n->kind == OTPV_NOTE_BALLOON) {
+      seat->is_balloon_active = left > 0 || n->balloon_hits <= 0;
+      seat->active_balloon_total = n->balloon_hits;
+      seat->active_balloon_rem = left > 0 ? left : 0;
+    }
+    if ((n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA) && n->balloon_hits > 0 && left <= 0) n->state = 4;
+    return;
+  }
+  seat->score_pop = 100;
+  seat->score_pop_timer = 0.45f;
   if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
-    g->roll_counter = n->roll_hits;
+    seat->roll_counter = n->roll_hits;
     stage_renda_hit();
     // DrumrollCounterView: the clip (DrumrollCounter.anim) runs 2.698 s from the last hit;
     // the counter goes away when it has run out, and its last 166 ms fade the bubble.
-    g->roll_counter_timer = 2.698f;
-    g->ring_kind = 1;
-    g->ring_timer = 0.14f;
-    launch_note(g, (n->kind == OTPV_NOTE_BIG_ROLL ? 3 : 1) + !!is_ka);
+    seat->roll_counter_timer = 2.698f;
+    seat->ring_kind = 1;
+    seat->ring_timer = 0.14f;
+    launch_note(g, seat, (n->kind == OTPV_NOTE_BIG_ROLL ? 3 : 1) + !!is_ka);
     return;
   }
   const double now_s = g->song_ms * 0.001;
@@ -1068,27 +1121,27 @@ static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
   } else {
     // BalloonCounterView.RecordHit: total, remaining and the stretch clip restart; the
     // drumroll counter is a different view (PlayerLane sends rolls there only).
-    g->is_balloon_active = 1;
-    g->active_balloon_total = n->balloon_hits;
-    g->active_balloon_rem = n->balloon_hits - n->roll_hits;
-    if (g->active_balloon_rem < 0) g->active_balloon_rem = 0;
-    g->balloon_timer = 0.65f;
+    seat->is_balloon_active = 1;
+    seat->active_balloon_total = n->balloon_hits;
+    seat->active_balloon_rem = n->balloon_hits - n->roll_hits;
+    if (seat->active_balloon_rem < 0) seat->active_balloon_rem = 0;
+    seat->balloon_timer = 0.65f;
   }
-  g->ring_kind = 1;
-  g->ring_timer = 0.16f;
+  seat->ring_kind = 1;
+  seat->ring_timer = 0.16f;
   // BalloonCounterView.IsPopped = total > 0 && hits >= total: a BALLOON 0 never pops.
   const int popped = n->balloon_hits > 0 && n->roll_hits >= n->balloon_hits;
   if (popped) {
     if (n->kind == OTPV_NOTE_BALLOON) {
-      launch_note(g, OTPV_NOTE_BIG_DON);
-      g->is_balloon_active = 0;
-      g->balloon_pop_timer = 0.166f;
+      launch_note(g, seat, OTPV_NOTE_BIG_DON);
+      seat->is_balloon_active = 0;
+      seat->balloon_pop_timer = 0.166f;
     } else {
       g->kusudama_popped = 1;
       g->kusudama_popped_s = now_s;
     }
     n->state = 4;
-    if (g->opt_neiro >= 0) emit(g, n->kind == OTPV_NOTE_BALLOON ? OTPV_ACT_SFX_BALLOON : OTPV_ACT_SFX_KUSUDAMA, NULL, 0, NULL, 0, 0, 0, 0);
+    if (seat->opt_neiro >= 0) emit(g, n->kind == OTPV_NOTE_BALLOON ? OTPV_ACT_SFX_BALLOON : OTPV_ACT_SFX_KUSUDAMA, NULL, 0, NULL, 0, 0, 0, 0);
   }
   // DonLaneDriver: BalloonHit on every balloon hit (first hit brings the loop, the popping
   // hit ends with BalloonSuccess); KusudamaHit starts the pump, breaks into the failure.
@@ -1096,25 +1149,26 @@ static void hit_long(OtpvGame* g, OtpvNote* n, int is_ka) {
   else don3d_kusu_hit(g->real_ms, g->kusudama_popped ? 1 : 0);
 }
 
-static void drum_feedback(OtpvGame* g, int is_ka, int is_right) {
-  const int sounds = g->opt_neiro >= 0 && g->pad_sounded != 1 + is_ka;
-  g->pad_sounded = 0;
+static void drum_feedback(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right) {
+  const int sounds = seat->opt_neiro >= 0 && seat->pad_sounded != 1 + is_ka;
+  seat->pad_sounded = 0;
+  if (seat->silent) return;
   // DrumFlash.anim: the overlay is enabled for 0.12 s from its own hit, then off. The lane drum
   // itself never scales (it is the bottom touch DrumPad that squeezes, and only for a finger).
   if (is_ka) {
-    if (is_right) g->flash_r_ka = 0.12f; else g->flash_l_ka = 0.12f;
+    if (is_right) seat->flash_r_ka = 0.12f; else seat->flash_l_ka = 0.12f;
     if (sounds) emit(g, OTPV_ACT_SFX_KA, NULL, 0, NULL, 0, 0, 0, 0);
   } else {
-    if (is_right) g->flash_r_don = 0.12f; else g->flash_l_don = 0.12f;
+    if (is_right) seat->flash_r_don = 0.12f; else seat->flash_l_don = 0.12f;
     if (sounds) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);
   }
 }
 
 // PlaySession.NextInLane: the earliest pending don or ka note from `start` on; a Kadon is in both lanes.
-static int next_in_lane(const OtpvGame* g, int ka, int start) {
-  for (int i = start; i < g->chart.note_count; ++i) {
-    const OtpvNote* n = &g->chart.notes[i];
-    if (note_is_long(n) || note_is_loose(n) || !note_pending(g, n)) continue;
+static int next_in_lane(const OtpvSeat* seat, int ka, int start) {
+  for (int i = start; i < seat->chart.note_count; ++i) {
+    const OtpvNote* n = &seat->chart.notes[i];
+    if (note_is_long(n) || note_is_loose(n) || !note_pending(seat, n)) continue;
     if (note_is_ka(n) == ka || n->kind == OTPV_NOTE_KADON) return i;
   }
   return -1;
@@ -1122,133 +1176,134 @@ static int next_in_lane(const OtpvGame* g, int ka, int start) {
 
 // Where the song is for what a player's presses decide: by the clock, as they are read, and not by the time the frame
 // is told, which may be up to a refresh ahead or some behind. Nothing may run out before a press of the same frame.
-double play_now_ms(const OtpvGame* g) {
-  return g->auto_play ? g->song_ms : g->song_ms + (g->late_ms - g->press_age_ms) * g->song_rate;
+double play_now_ms(const OtpvGame* g, const OtpvSeat* seat) {
+  if (seat->recorded) return seat->judged_ms;
+  return seat->auto_play ? g->song_ms : g->song_ms + (g->late_ms - seat->press_age_ms) * g->song_rate;
 }
 
 // Offset B moves the judgment of a player's presses alone (PlaySession.Hit, AdvanceNotes).
-static double judge_ms(const OtpvGame* g) {
-  return g->auto_play ? g->song_ms : play_now_ms(g) - g->played.judge_offset_ms * g->song_rate;
+static double judge_ms(const OtpvGame* g, const OtpvSeat* seat) {
+  return seat->auto_play ? g->song_ms : play_now_ms(g, seat) - seat->played.judge_offset_ms * g->song_rate;
 }
 
 // PlaySession.KadonWaits: the first colour of Kadon `i` came less than KadonWait (50 ms) ago.
-static int kadon_waits(const OtpvGame* g, int i) {
-  return i >= 0 && g->kadon_waiting == i && note_pending(g, &g->chart.notes[i]) &&
-         judge_ms(g) - g->kadon_first_ms < 50.0 * g->song_rate;
+static int kadon_waits(const OtpvGame* g, const OtpvSeat* seat, int i) {
+  return i >= 0 && seat->kadon_waiting == i && note_pending(seat, &seat->chart.notes[i]) &&
+         judge_ms(g, seat) - seat->kadon_first_ms < 50.0 * g->song_rate;
 }
 
 // PlaySession.NearestTarget: an Ad-Lib or mine takes a press of either colour within 可. The latest
 // past one hides the older notes; a past note after it within 可 comes first; past and future then go
 // to the nearer when the past one is an Ad-Lib or mine, else to the past note unless only it is 不可.
 // -1 when the press goes to `target`.
-static int nearest_target(const OtpvGame* g, int target, double ok_ms, double bad_ms) {
-  const double now = judge_ms(g);
+static int nearest_target(const OtpvGame* g, const OtpvSeat* seat, int target, double ok_ms, double bad_ms) {
+  const double now = judge_ms(g, seat);
   int past = -1, future = -1;
-  for (int i = 0; i < g->chart.note_count && g->chart.notes[i].time_ms <= now + ok_ms; ++i) {
-    const OtpvNote* n = &g->chart.notes[i];
-    if (!note_is_loose(n) || !note_pending(g, n) || now - n->time_ms > ok_ms) continue;
+  for (int i = 0; i < seat->chart.note_count && seat->chart.notes[i].time_ms <= now + ok_ms; ++i) {
+    const OtpvNote* n = &seat->chart.notes[i];
+    if (!note_is_loose(n) || !note_pending(seat, n) || now - n->time_ms > ok_ms) continue;
     if (n->time_ms <= now) past = i;
     else if (future < 0) future = i;
   }
   if (past < 0 && future < 0) return -1;
-  const double offset = target >= 0 ? g->chart.notes[target].time_ms - now : 1e30;
+  const double offset = target >= 0 ? seat->chart.notes[target].time_ms - now : 1e30;
   const int note = fabs(offset) <= bad_ms;
   if (note && offset <= 0.0 && fabs(offset) <= ok_ms &&
-      (past < 0 || g->chart.notes[target].time_ms > g->chart.notes[past].time_ms))
+      (past < 0 || seat->chart.notes[target].time_ms > seat->chart.notes[past].time_ms))
     return -1;
   const int note_first = note && offset > 0.0 &&
-                         (future < 0 || g->chart.notes[target].time_ms < g->chart.notes[future].time_ms);
+                         (future < 0 || seat->chart.notes[target].time_ms < seat->chart.notes[future].time_ms);
   if (past < 0) return note_first ? -1 : future;
   if (!note_first && future < 0) return past;
-  const double ahead = note_first ? offset : g->chart.notes[future].time_ms - now;
-  return ahead < now - g->chart.notes[past].time_ms ? (note_first ? -1 : future) : past;
+  const double ahead = note_first ? offset : seat->chart.notes[future].time_ms - now;
+  return ahead < now - seat->chart.notes[past].time_ms ? (note_first ? -1 : future) : past;
 }
 
 // PlayerLane.Hit: every press goes into the record, whatever it hits. One more than a record may have says
 // that there is none. Upstream's times count from the start of the music (chart_song_ms), not from #START.
-static void record_input(OtpvGame* g, int is_ka, int is_right) {
-  if (g->practice_mode || !song_played(g)->server || g->input_count > ONLINE_MAX_INPUTS) return;
-  if (g->input_count == g->input_room) {
-    const int room = g->input_room ? g->input_room * 2 : 4096;
-    OnlineInput* more = (OnlineInput*)realloc(g->inputs, sizeof *more * (size_t)room);
+static void record_input(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right) {
+  if (g->practice_mode || !song_played(g)->server || seat->input_count > ONLINE_MAX_INPUTS) return;
+  if (seat->input_count == seat->input_room) {
+    const int room = seat->input_room ? seat->input_room * 2 : 4096;
+    OnlineInput* more = (OnlineInput*)realloc(seat->inputs, sizeof *more * (size_t)room);
     if (!more) {
-      g->input_count = ONLINE_MAX_INPUTS + 1;
+      seat->input_count = ONLINE_MAX_INPUTS + 1;
       return;
     }
-    g->inputs = more;
-    g->input_room = room;
+    seat->inputs = more;
+    seat->input_room = room;
   }
-  g->inputs[g->input_count++] = (OnlineInput){judge_ms(g) - g->chart.offset_ms, is_ka ? (is_right ? 3 : 0) : (is_right ? 2 : 1)};
+  seat->inputs[seat->input_count++] = (OnlineInput){judge_ms(g, seat) - seat->chart.offset_ms, is_ka ? (is_right ? 3 : 0) : (is_right ? 2 : 1)};
 }
 
 // PlaySession.Hit: don and ka are separate lanes, so a press judges the front of its own colour's
 // lane whatever waits in the other; a press no note takes counts for a long note under it.
-static void judge_press(OtpvGame* g, int is_ka) {
+static void judge_press(OtpvGame* g, OtpvSeat* seat, int is_ka) {
   double good_ms, ok_ms, bad_ms;
-  play_windows(g, &good_ms, &ok_ms, &bad_ms);
-  const double now = judge_ms(g);
-  int target = next_in_lane(g, is_ka, 0);
-  if (target >= 0 && now > g->chart.notes[target].time_ms + ok_ms) {
+  play_windows(g, seat, &good_ms, &ok_ms, &bad_ms);
+  const double now = judge_ms(g, seat);
+  int target = next_in_lane(seat, is_ka, 0);
+  if (target >= 0 && now > seat->chart.notes[target].time_ms + ok_ms) {
     // A front note already past 可 yields to the next one of its lane once that one is within 可,
     // unless any other pending note lies between them.
-    const int next = next_in_lane(g, is_ka, target + 1);
-    if (next >= 0 && now > g->chart.notes[next].time_ms - ok_ms) {
+    const int next = next_in_lane(seat, is_ka, target + 1);
+    if (next >= 0 && now > seat->chart.notes[next].time_ms - ok_ms) {
       int between = 0;
-      for (int i = target + 1; i < next; ++i) between |= note_pending(g, &g->chart.notes[i]);
+      for (int i = target + 1; i < next; ++i) between |= note_pending(seat, &seat->chart.notes[i]);
       if (!between) target = next;
     }
   }
   // The other colour within the wait completes a Kadon, judged at its first hit.
-  const int completes = kadon_waits(g, target) && g->kadon_first_ka != is_ka;
-  const int nearest = completes ? -1 : nearest_target(g, target, ok_ms, bad_ms);
+  const int completes = kadon_waits(g, seat, target) && seat->kadon_first_ka != is_ka;
+  const int nearest = completes ? -1 : nearest_target(g, seat, target, ok_ms, bad_ms);
   if (nearest >= 0) {
-    const double d = now - g->chart.notes[nearest].time_ms;
-    const int mine = g->chart.notes[nearest].kind == OTPV_NOTE_MINE;
-    apply_judge(g, mine ? 3 : fabs(d) <= good_ms ? 1 : 2, mine ? 0.0 : d, nearest);
+    const double d = now - seat->chart.notes[nearest].time_ms;
+    const int mine = seat->chart.notes[nearest].kind == OTPV_NOTE_MINE;
+    apply_judge(g, seat, mine ? 3 : fabs(d) <= good_ms ? 1 : 2, mine ? 0.0 : d, nearest);
     return;
   }
   if (target >= 0) {
-    const double d = (completes ? g->kadon_first_ms : now) - g->chart.notes[target].time_ms;
+    const double d = (completes ? seat->kadon_first_ms : now) - seat->chart.notes[target].time_ms;
     if (fabs(d) <= bad_ms) {
       const int result = fabs(d) <= good_ms ? 1 : fabs(d) <= ok_ms ? 2 : 3;
-      if (g->chart.notes[target].kind == OTPV_NOTE_KADON && !completes &&
-          (result != 3 || kadon_waits(g, target))) {
+      if (seat->chart.notes[target].kind == OTPV_NOTE_KADON && !completes &&
+          (result != 3 || kadon_waits(g, seat, target))) {
         // A 良 or 可 first hit waits; the same colour again is an empty hit. A wait that ran out
         // starts over, and the note is missed once its window passes.
-        if (!kadon_waits(g, target)) {
-          g->kadon_waiting = target;
-          g->kadon_first_ms = now;
-          g->kadon_first_ka = is_ka;
+        if (!kadon_waits(g, seat, target)) {
+          seat->kadon_waiting = target;
+          seat->kadon_first_ms = now;
+          seat->kadon_first_ka = is_ka;
         }
         return;
       }
-      if (g->kadon_waiting == target) g->kadon_waiting = -1;
-      apply_judge(g, result, d, target);
+      if (seat->kadon_waiting == target) seat->kadon_waiting = -1;
+      apply_judge(g, seat, result, d, target);
       return;
     }
   }
-  for (int i = 0; i < g->chart.note_count && g->chart.notes[i].time_ms <= now; ++i) {
-    OtpvNote* n = &g->chart.notes[i];
-    if (!note_is_long(n) || now > n->end_ms || !note_pending(g, n)) continue;
+  for (int i = 0; i < seat->chart.note_count && seat->chart.notes[i].time_ms <= now; ++i) {
+    OtpvNote* n = &seat->chart.notes[i];
+    if (!note_is_long(n) || now > n->end_ms || !note_pending(seat, n)) continue;
     if (is_ka && (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA)) continue;
-    hit_long(g, n, is_ka);
+    hit_long(g, seat, n, is_ka);
     return;
   }
 }
 
-static void handle_drum_hit(OtpvGame* g, int is_ka, int is_right) {
-  if (!g->has_chart) return;
-  g->struck_ka = is_ka;
-  drum_feedback(g, is_ka, is_right);
-  record_input(g, is_ka, is_right);
-  judge_press(g, is_ka);
+static void handle_drum_hit(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right) {
+  if (!seat->has_chart) return;
+  seat->struck_ka = is_ka;
+  drum_feedback(g, seat, is_ka, is_right);
+  record_input(g, seat, is_ka, is_right);
+  judge_press(g, seat, is_ka);
 }
 
 // Whether another long note of this kind is still being rolled.
-static int long_running(const OtpvGame* g, int kind) {
-  for (int j = 0; j < g->chart.note_count; ++j) {
-    const OtpvNote* m = &g->chart.notes[j];
-    if (m->kind == kind && note_pending(g, m) && g->song_ms >= m->time_ms && g->song_ms <= m->end_ms) return 1;
+static int long_running(const OtpvGame* g, const OtpvSeat* seat, int kind) {
+  for (int j = 0; j < seat->chart.note_count; ++j) {
+    const OtpvNote* m = &seat->chart.notes[j];
+    if (m->kind == kind && note_pending(seat, m) && g->song_ms >= m->time_ms && g->song_ms <= m->end_ms) return 1;
   }
   return 0;
 }
@@ -1268,21 +1323,21 @@ static int auto_long_hits(const OtpvGame* g, const OtpvNote* n, double ms) {
 
 // PlaySession.AdvanceNotes: autoplay strikes the notes reached by `ms`, a window that passed
 // makes a miss, and a long note is resolved the moment its end passes.
-static void advance_notes(OtpvGame* g, double ms) {
+static void advance_notes(OtpvGame* g, OtpvSeat* seat, double ms) {
   double good_ms, ok_ms, bad_ms;
-  play_windows(g, &good_ms, &ok_ms, &bad_ms);
-  if (!g->auto_play) ms -= g->played.judge_offset_ms * g->song_rate;
-  for (int i = 0; i < g->chart.note_count && g->chart.notes[i].time_ms <= ms; ++i) {
-    OtpvNote* n = &g->chart.notes[i];
-    if (!note_pending(g, n)) continue;
+  play_windows(g, seat, &good_ms, &ok_ms, &bad_ms);
+  if (!seat->auto_play) ms -= seat->played.judge_offset_ms * g->song_rate;
+  for (int i = 0; i < seat->chart.note_count && seat->chart.notes[i].time_ms <= ms; ++i) {
+    OtpvNote* n = &seat->chart.notes[i];
+    if (!note_pending(seat, n)) continue;
     if (!note_is_long(n)) {
-      if (g->auto_play && n->kind != OTPV_NOTE_MINE) {
+      if (seat->auto_play && n->kind != OTPV_NOTE_MINE) {
         // PlayerLane.OnJudged (AutoPlay): Feedback alternates the actual striking hands
         // (nextAutoRight), not the note index parity.
-        drum_feedback(g, note_is_ka(n), g->auto_flash_right);
-        if (n->kind == OTPV_NOTE_KADON) drum_feedback(g, 1, !g->auto_flash_right);  // both, with opposite hands
-        g->auto_flash_right = !g->auto_flash_right;
-        apply_judge(g, 1, 0.0, i);
+        drum_feedback(g, seat, note_is_ka(n), seat->auto_flash_right);
+        if (n->kind == OTPV_NOTE_KADON) drum_feedback(g, seat, 1, !seat->auto_flash_right);  // both, with opposite hands
+        seat->auto_flash_right = !seat->auto_flash_right;
+        apply_judge(g, seat, 1, 0.0, i);
       } else if (note_is_loose(n)) {
         // Nobody hit it: it just goes, never 不可 and never a miss. A mine scrolls on.
         if (ms - n->time_ms > ok_ms) {
@@ -1291,31 +1346,32 @@ static void advance_notes(OtpvGame* g, double ms) {
         }
       } else if (ms - n->time_ms > bad_ms) {
         n->missed = 1;
-        apply_judge(g, 3, bad_ms, i);
+        apply_judge(g, seat, 3, bad_ms, i);
       }
       continue;
     }
-    if (g->auto_play) {
+    if (seat->auto_play) {
       const int due = auto_long_hits(g, n, ms);
-      while (note_pending(g, n) && n->roll_hits < due) {
-        drum_feedback(g, 0, g->auto_flash_right);
-        g->auto_flash_right = !g->auto_flash_right;
-        hit_long(g, n, 0);
+      while (note_pending(seat, n) && n->roll_hits < due) {
+        drum_feedback(g, seat, 0, seat->auto_flash_right);
+        seat->auto_flash_right = !seat->auto_flash_right;
+        hit_long(g, seat, n, 0);
       }
-      if (!note_pending(g, n)) continue;
+      if (!note_pending(seat, n)) continue;
     }
     if (ms <= n->end_ms) continue;
     n->state = 4;
+    if (seat->silent && (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL)) seat->roll_counter_timer = 0;
     // BalloonCounterView.ShowTime: an unpopped balloon's counter goes away at once at
     // `time > endTime` (only a popped one fades for PopFadeSeconds 166 ms).
-    if (n->kind == OTPV_NOTE_BALLOON && g->is_balloon_active && !long_running(g, OTPV_NOTE_BALLOON)) {
-      g->is_balloon_active = 0;
-      g->active_balloon_rem = 0;
+    if (n->kind == OTPV_NOTE_BALLOON && seat->is_balloon_active && !long_running(g, seat, OTPV_NOTE_BALLOON)) {
+      seat->is_balloon_active = 0;
+      seat->active_balloon_rem = 0;
     }
     // KusudamaView.ShowTime: an unbroken ball goes away once no member is rolling any more
     // (Kusudama.IsRolling requires time >= Time && !Resolved; EndTime resolves it).
     if (n->kind == OTPV_NOTE_KUSUDAMA && g->kusudama_active && !g->kusudama_popped &&
-        !long_running(g, OTPV_NOTE_KUSUDAMA)) {
+        !long_running(g, seat, OTPV_NOTE_KUSUDAMA)) {
       g->kusudama_active = 0;
       g->kusudama_rem = 0;
     }
@@ -1324,45 +1380,47 @@ static void advance_notes(OtpvGame* g, double ms) {
 
 // PlaySession.Advance: a long frame is split at each #LEVELHOLD, branch decision and #SECTION;
 // the notes due by then are judged first.
-static void play_advance(OtpvGame* g) {
-  const double now = play_now_ms(g);
-  while (g->branch.next_event < g->chart.event_count &&
-         g->chart.events[g->branch.next_event].time_ms <= now) {
-    advance_notes(g, g->chart.events[g->branch.next_event].time_ms);
-    branch_apply_event(&g->branch, &g->chart);
+static void play_advance(OtpvGame* g, OtpvSeat* seat) {
+  const double now = play_now_ms(g, seat);
+  while (seat->branch.next_event < seat->chart.event_count &&
+         seat->chart.events[seat->branch.next_event].time_ms <= now) {
+    advance_notes(g, seat, seat->chart.events[seat->branch.next_event].time_ms);
+    branch_apply_event(&seat->branch, &seat->chart);
   }
-  advance_notes(g, now);
+  advance_notes(g, seat, now);
 }
 
-// PlayerLane.ReplayHit
-void strike_at(OtpvGame* g, double ms, int is_ka, int is_right) {
-  if (!g->has_chart) return;
-  const double song_ms = g->song_ms, late_ms = g->late_ms, age_ms = g->press_age_ms;
-  const int sounded = g->pad_sounded;  // that is a finger's
-  g->song_ms = ms;
-  g->late_ms = g->press_age_ms = 0.0;
-  g->pad_sounded = 0;
-  g->struck_ka = is_ka;
-  drum_feedback(g, is_ka, is_right);
-  play_advance(g);
-  judge_press(g, is_ka);
-  g->song_ms = song_ms;
-  g->late_ms = late_ms;
-  g->press_age_ms = age_ms;
-  g->pad_sounded = sounded;
+void advance_to(OtpvGame* g, OtpvSeat* seat, double ms, int silent) {
+  if (!seat->has_chart) return;
+  seat->judged_ms = ms;
+  seat->silent = silent;
+  play_advance(g, seat);
+  seat->silent = 0;
+}
+
+// PlayerLane.ReplayHit, RemoteHit
+void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right, int silent) {
+  if (!seat->has_chart) return;
+  seat->struck_ka = is_ka;
+  seat->judged_ms = ms;
+  seat->silent = silent;
+  drum_feedback(g, seat, is_ka, is_right);
+  play_advance(g, seat);
+  judge_press(g, seat, is_ka);
+  seat->silent = 0;
 }
 
 // BranchLaneView.Select / ShowTime: BranchChange.anim runs 1.392 s from a change of the route shown.
 #define BRANCH_CHANGE_MS 1392.0
-static void drive_branch_lane(OtpvGame* g) {
-  const int next = branch_display_at(&g->chart, play_now_ms(g));  // where play_advance has decided it
-  if (next != g->lane_route) {
-    g->lane_prev_route = g->lane_route;
-    g->lane_route = next;
-    g->lane_changed_ms = g->song_ms;
-    g->lane_animating = 1;
+static void drive_branch_lane(OtpvGame* g, OtpvSeat* seat) {
+  const int next = branch_display_at(&seat->chart, seat->recorded ? g->song_ms : play_now_ms(g, seat));  // where play_advance has decided it
+  if (next != seat->lane_route) {
+    seat->lane_prev_route = seat->lane_route;
+    seat->lane_route = next;
+    seat->lane_changed_ms = g->song_ms;
+    seat->lane_animating = 1;
   }
-  if (g->song_ms - g->lane_changed_ms >= BRANCH_CHANGE_MS) g->lane_animating = 0;
+  if (g->song_ms - seat->lane_changed_ms >= BRANCH_CHANGE_MS) seat->lane_animating = 0;
 }
 
 // SceneSwitcher: the cover closes over 0.9 s, the scenes change behind it, 50 ms later it opens over
@@ -1429,10 +1487,12 @@ static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_pa
   g->fps = -1;
   g->search_home = g->search_scope = -1;
   g->loading_error = -1;
-  reset_options(g);
   g->song_rate = 1.0;
-  g->diff_focus = 3;
-  g->last_course = -1;
+  for (int i = 0; i < OTPV_SEATS; ++i) {
+    reset_options(g, &g->seats[i]);
+    g->seats[i].diff_focus = 3;
+    g->seats[i].last_course = -1;
+  }
   g->sel_song = 0;
 }
 
@@ -1454,7 +1514,7 @@ void open_library(OtpvGame* g) {
   wheel_reset(&g->wheel, g->songs, g->folders, g->folder_count);
   // Prefer Oni when available so the Song Select preview looks iconic
   if (g->song_count > 0) {
-    g->sel_course = (g->songs[0].num_courses >= 4) ? 3 : (g->songs[0].num_courses - 1);
+    g->seats[0].sel_course = (g->songs[0].num_courses >= 4) ? 3 : (g->songs[0].num_courses - 1);
   }
 }
 
@@ -1492,19 +1552,20 @@ void game_fini(OtpvGame* g) {
   song_ahead_drop();
   lyrics_free(g->lyrics);
   g->lyrics = NULL;
-  if (g->has_chart) {
-    songlib_free_chart(&g->chart);
-    g->has_chart = 0;
-  }
   songlib_free_search(g->songs, g->local_songs);  // the servers' songs have theirs from g->online
   if (!g->online) free(g->songs);  // else they are in its block
   free(g->local_lists);
   free(g->found_folders);
   free(g->found_songs);
   online_free_library(g->online);
-  free(g->inputs);
-  g->inputs = NULL;
-  g->input_count = g->input_room = 0;
+  for (int i = 0; i < OTPV_SEATS; ++i) {
+    OtpvSeat* const seat = &g->seats[i];
+    if (seat->has_chart) songlib_free_chart(&seat->chart);
+    seat->has_chart = 0;
+    free(seat->inputs);
+    seat->inputs = NULL;
+    seat->input_count = seat->input_room = 0;
+  }
   g->songs = NULL;
   g->song_count = g->local_songs = 0;
 }
@@ -1585,43 +1646,43 @@ static int course_index(const OtpvSongEntry* s, int id) {
 }
 
 // DifficultyCursor.VisibleCourses: Oni and Ura share the fourth column.
-static int course_visible(const OtpvGame* g, int id) {
+static int course_visible(const OtpvGame* g, const OtpvSeat* seat, int id) {
   const OtpvSongEntry* s = &g->songs[g->sel_song];
-  return course_index(s, id) >= 0 && !(id == 3 && g->diff_ura) && !(id == 4 && !g->diff_ura);
+  return course_index(s, id) >= 0 && !(id == 3 && seat->diff_ura) && !(id == 4 && !seat->diff_ura);
 }
 
-static void focus_course(OtpvGame* g, int id) {
-  g->diff_focus = id;
-  if (id >= 0) g->sel_course = course_index(&g->songs[g->sel_song], id);
+static void focus_course(OtpvGame* g, OtpvSeat* seat, int id) {
+  seat->diff_focus = id;
+  if (id >= 0) seat->sel_course = course_index(&g->songs[g->sel_song], id);
 }
 
 // DifficultyCursor.Initial: the highest visible course not above the last one decided on, else the
 // lowest; Back before any was.
-static void new_course_cursor(OtpvGame* g) {
+static void new_course_cursor(OtpvGame* g, OtpvSeat* seat) {
   const OtpvSongEntry* s = &g->songs[g->sel_song];
-  g->diff_ura = course_index(s, 4) >= 0 && (g->diff_ura || course_index(s, 3) < 0);
-  const int desired = g->last_course > 3 ? 3 : g->last_course;
+  seat->diff_ura = course_index(s, 4) >= 0 && (seat->diff_ura || course_index(s, 3) < 0);
+  const int desired = seat->last_course > 3 ? 3 : seat->last_course;
   int pick = -2;
   // In a search the course it was for comes first.
   if (g->searching && (g->query.difficulty || g->query.level))
     for (int i = 0; i < s->num_courses; ++i) {
       const OtpvCourseInfo* c = &s->courses[i];
       if (g->query.difficulty ? c->course_id != g->query.difficulty - 1 : (int)c->level != g->query.level) continue;
-      if (c->course_id != 4 || pick < 0 || g->diff_ura) pick = c->course_id;
+      if (c->course_id != 4 || pick < 0 || seat->diff_ura) pick = c->course_id;
     }
-  if (pick >= 3) g->diff_ura = pick == 4;
+  if (pick >= 3) seat->diff_ura = pick == 4;
   if (pick >= 0) {
-    focus_course(g, pick);
+    focus_course(g, seat, pick);
     return;
   }
   if (desired >= 0) {
     for (int id = 0; id <= 4; ++id)
-      if (course_visible(g, id) && (id > 3 ? 3 : id) <= desired) pick = id;
+      if (course_visible(g, seat, id) && (id > 3 ? 3 : id) <= desired) pick = id;
     for (int id = 0; id <= 4 && pick < 0; ++id)
-      if (course_visible(g, id)) pick = id;
+      if (course_visible(g, seat, id)) pick = id;
   }
-  g->sel_course = 0;
-  focus_course(g, pick);
+  seat->sel_course = 0;
+  focus_course(g, seat, pick);
 }
 
 static int has_ura_switch(const OtpvGame* g) {
@@ -1653,15 +1714,16 @@ static void drop_ura_sheets(const OtpvCells* book, int from, int to) {
 }
 
 static void end_ura_flip(OtpvGame* g) {
-  const OtpvCells* book = ura_flip(g->diff_ura);
+  const OtpvCells* book = ura_flip(g->seats[0].diff_ura);
   if (g->diff_ura_frame >= 0) drop_ura_sheets(book, 0, cell_sheet(book, book->frames - 1) + 1);
   g->diff_ura_at = g->diff_ura_frame = -1;
 }
 
 static void run_ura_flip(OtpvGame* g, float dt_sec) {
+  OtpvSeat* const seat = &g->seats[0];
   if (g->select_phase == 1 || !has_ura_switch(g)) return;
   if (g->diff_ura_at >= 0) {
-    const OtpvCells* book = ura_flip(g->diff_ura);
+    const OtpvCells* book = ura_flip(seat->diff_ura);
     const double turn = g->sel_ms - g->diff_ura_at;
     if (turn >= URA_CHANGE_MS) {
       end_ura_flip(g);
@@ -1677,37 +1739,37 @@ static void run_ura_flip(OtpvGame* g, float dt_sec) {
   }
   if (g->select_phase == 2)
     for (int i = 0; i < 2 * URA_SHEETS_KEPT; ++i)
-      if (!want_ura_sheet(ura_flip((i & 1) ^ !g->diff_ura), i >> 1)) return;
+      if (!want_ura_sheet(ura_flip((i & 1) ^ !seat->diff_ura), i >> 1)) return;
 }
 
 // 1: it flips. Not again before the card has changed, so that a hasty second press does not undo the first.
-static int toggle_ura_course(OtpvGame* g) {
+static int toggle_ura_course(OtpvGame* g, OtpvSeat* seat) {
   if (!has_ura_switch(g) || (g->diff_ura_at >= 0 && g->sel_ms - g->diff_ura_at < URA_SWAP_MS)) return 0;
   end_ura_flip(g);
-  g->diff_ura = !g->diff_ura;
-  focus_course(g, g->diff_ura ? 4 : 3);
+  seat->diff_ura = !seat->diff_ura;
+  focus_course(g, seat, seat->diff_ura ? 4 : 3);
   g->diff_ura_at = g->sel_ms;
   run_ura_flip(g, 0);
   emit(g, OTPV_ACT_SFX_URA_SWITCH, NULL, 0, NULL, 0, 0, 0, 0);
   return 1;
 }
 
-static void course_left(OtpvGame* g) {
-  if (g->diff_focus == -2) return;
-  if (g->diff_focus == -1) { focus_course(g, -2); return; }
-  for (int id = g->diff_focus - 1; id >= 0; --id)
-    if (course_visible(g, id)) { focus_course(g, id); return; }
-  focus_course(g, -1);
+static void course_left(OtpvGame* g, OtpvSeat* seat) {
+  if (seat->diff_focus == -2) return;
+  if (seat->diff_focus == -1) { focus_course(g, seat, -2); return; }
+  for (int id = seat->diff_focus - 1; id >= 0; --id)
+    if (course_visible(g, seat, id)) { focus_course(g, seat, id); return; }
+  focus_course(g, seat, -1);
 }
 
-static void course_right(OtpvGame* g) {
-  if (g->diff_focus >= 3 && has_ura_switch(g)) {  // upstream flips the shared column on the tenth press
-    toggle_ura_course(g);
+static void course_right(OtpvGame* g, OtpvSeat* seat) {
+  if (seat->diff_focus >= 3 && has_ura_switch(g)) {  // upstream flips the shared column on the tenth press
+    toggle_ura_course(g, seat);
     return;
   }
-  if (g->diff_focus == -2) { focus_course(g, -1); return; }
-  for (int id = g->diff_focus + 1; id <= 4; ++id)
-    if (course_visible(g, id)) { focus_course(g, id); return; }
+  if (seat->diff_focus == -2) { focus_course(g, seat, -1); return; }
+  for (int id = seat->diff_focus + 1; id <= 4; ++id)
+    if (course_visible(g, seat, id)) { focus_course(g, seat, id); return; }
 }
 
 // PlayOptions.StepSpeed: 0.1 steps to 2.0, then 3.0 and 4.0, wrapping at both ends.
@@ -1729,22 +1791,22 @@ static int neiro_step(int neiro, int direction) {
   return (neiro + 1 + direction + NEIRO_SETS + 1) % (NEIRO_SETS + 1) - 1;
 }
 
-static void change_option_value(OtpvGame* g, int direction) {
-  if (g->option_closing) return;
-  switch (g->option_row) {
-    case 0: g->auto_play = !g->auto_play; break;
-    case 1: g->opt_speed = option_step_speed(g->opt_speed, direction); break;
-    case 2: g->opt_display = !g->opt_display; break;
-    case 3: g->opt_inverse = !g->opt_inverse; break;
-    case 4: g->opt_random = (g->opt_random + direction + 3) % 3; break;
+static void change_option_value(OtpvGame* g, OtpvSeat* seat, int direction) {
+  if (seat->option_closing) return;
+  switch (seat->option_row) {
+    case 0: seat->auto_play = !seat->auto_play; break;
+    case 1: seat->opt_speed = option_step_speed(seat->opt_speed, direction); break;
+    case 2: seat->opt_display = !seat->opt_display; break;
+    case 3: seat->opt_inverse = !seat->opt_inverse; break;
+    case 4: seat->opt_random = (seat->opt_random + direction + 3) % 3; break;
     case 5: return;  // 演奏スキップ is greyed in single play (OptionMenu.IsGreyed)
     case 6:
-      g->opt_neiro = neiro_step(g->opt_neiro, direction);
-      if (g->opt_neiro >= 0) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);  // OnOptionChanged: a taste of it
+      seat->opt_neiro = neiro_step(seat->opt_neiro, direction);
+      if (seat->opt_neiro >= 0) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);  // OnOptionChanged: a taste of it
       break;
   }
-  g->opt_nudge_dir = direction;
-  g->opt_nudge_timer = 0.25f;
+  seat->opt_nudge_dir = direction;
+  seat->opt_nudge_timer = 0.25f;
 }
 
 // ---------------------------------------------------------------- song select
@@ -1808,6 +1870,7 @@ static void enter_entry(OtpvGame* g) {
 // A new song select. `song` is the one it comes back from, -1 from Entry.
 static void read_ahead(OtpvGame* g);
 static void enter_select(OtpvGame* g, int song) {
+  OtpvSeat* const seat = &g->seats[0];
   g->dan_mode = 0;
   g->screen = OTPV_SCREEN_SELECT;
   show_bests(g);
@@ -1816,8 +1879,8 @@ static void enter_select(OtpvGame* g, int song) {
   g->sel_ms = 0;
   g->select_drawing = 0;
   g->select_repeat[0].stage = g->select_repeat[1].stage = 0;
-  g->option_open = g->option_closing = 0;
-  g->diff_ura = 0;
+  seat->option_open = seat->option_closing = 0;
+  seat->diff_ura = 0;
   g->preview_of = -1;
   g->wheel.shown = 0;
   g->diff_ura_at = g->diff_ura_frame = -1;
@@ -1942,30 +2005,31 @@ static void arrive(OtpvGame* g) {
 }
 
 // PlayerDefaults.ResetOptions: what was changed for a song left unplayed does not come along.
-void reset_options(OtpvGame* g) {
-  g->auto_play = g->entry_auto_mode;
-  g->opt_speed = g->own.speed;
-  g->opt_display = g->own.vanish;
-  g->opt_inverse = g->own.inverse;
-  g->opt_random = g->own.random;
-  g->opt_neiro = g->own.neiro;
+void reset_options(OtpvGame* g, OtpvSeat* seat) {
+  seat->auto_play = g->entry_auto_mode;
+  seat->opt_speed = g->own.speed;
+  seat->opt_display = g->own.vanish;
+  seat->opt_inverse = g->own.inverse;
+  seat->opt_random = g->own.random;
+  seat->opt_neiro = g->own.neiro;
   g->options_played = 0;
 }
 
 static void enter_courses(OtpvGame* g) {
-  reset_options(g);
+  OtpvSeat* const seat = &g->seats[0];
+  reset_options(g, seat);
   g->sel_song = wheel_focus(&g->wheel)->song;
   end_ura_flip(g);
-  new_course_cursor(g);
+  new_course_cursor(g, seat);
   g->select_phase = 2;
   wheel_enter_courses(&g->wheel, g->sel_ms);
 }
 
-void close_options(OtpvGame* g) {
-  g->option_row = 7;
-  g->option_closing = 1;
-  g->option_timer = 0;
-  g->don_option_down = 1;
+void close_options(OtpvSeat* seat) {
+  seat->option_row = 7;
+  seat->option_closing = 1;
+  seat->option_timer = 0;
+  seat->don_option_down = 1;
 }
 
 static void exit_courses(OtpvGame* g) {
@@ -2083,69 +2147,69 @@ void game_typed(OtpvGame* g, const char* text) {
   else search_panel_typed(&g->search, text);
 }
 
-void open_options(OtpvGame* g) {
-  g->option_open = 1;
-  g->option_closing = 0;
-  g->option_row = 0;
-  g->option_timer = g->opt_nudge_timer = 0;
+void open_options(OtpvGame* g, OtpvSeat* seat) {
+  seat->option_open = 1;
+  seat->option_closing = 0;
+  seat->option_row = 0;
+  seat->option_timer = seat->opt_nudge_timer = 0;
   sfx(g, OTPV_ACT_SFX_VOICE_OPTIONS);
 }
 
-void run_options(OtpvGame* g, float dt_sec) {
-  if (!g->option_open) return;
-  g->option_timer += dt_sec;
-  if (g->option_closing && g->option_timer >= OPTION_SLIDE_SEC) g->option_open = g->option_closing = 0;
+void run_options(OtpvSeat* seat, float dt_sec) {
+  if (!seat->option_open) return;
+  seat->option_timer += dt_sec;
+  if (seat->option_closing && seat->option_timer >= OPTION_SLIDE_SEC) seat->option_open = seat->option_closing = 0;
 }
 
 // OptionMenu.Confirm: to the next row, closing after the last.
-static void confirm_option(OtpvGame* g) {
+static void confirm_option(OtpvGame* g, OtpvSeat* seat) {
   sfx(g, OTPV_ACT_SFX_OK);
-  if (g->option_closing || ++g->option_row < 7) return;
-  close_options(g);
-  g->don_option_down = 0;  // SongSelectManager.Confirm raises no OptionsClosing: the Don stays as it is
+  if (seat->option_closing || ++seat->option_row < 7) return;
+  close_options(seat);
+  seat->don_option_down = 0;  // SongSelectManager.Confirm raises no OptionsClosing: the Don stays as it is
 }
 
-static void step_option(OtpvGame* g, int direction) {
+static void step_option(OtpvGame* g, OtpvSeat* seat, int direction) {
   sfx(g, OTPV_ACT_SFX_MOVE);
-  change_option_value(g, direction);
+  change_option_value(g, seat, direction);
 }
 
-void option_tap(OtpvGame* g, int x, int y) {
-  if (g->option_closing) return;
+void option_tap(OtpvGame* g, OtpvSeat* seat, int x, int y) {
+  if (seat->option_closing) return;
   if (x < 5 || x >= 425 || y < 532) {
     sfx(g, OTPV_ACT_SFX_OK);
-    close_options(g);
+    close_options(seat);
     return;
   }
   const int row = (y - 618) / 61;
   if (y < 618 || row > 6) return;
   if (x >= 208) {  // PlayOptions.prefab: Previous and Next, over the value's two halves
-    g->option_row = row;
-    step_option(g, x < 300 ? -1 : 1);
-  } else if (row != g->option_row) {
+    seat->option_row = row;
+    step_option(g, seat, x < 300 ? -1 : 1);
+  } else if (row != seat->option_row) {
     sfx(g, OTPV_ACT_SFX_MOVE);
-    g->option_row = row;
+    seat->option_row = row;
   } else {
-    confirm_option(g);
+    confirm_option(g, seat);
   }
 }
 
 // DanSelectScene.HandleInput with the panel open.
-void option_input(OtpvGame* g, uint32_t pressed) {
-  if (g->option_closing) return;
+void option_input(OtpvGame* g, OtpvSeat* seat, uint32_t pressed) {
+  if (seat->option_closing) return;
   const int row = !!(pressed & OTPV_BTN_DOWN) - !!(pressed & OTPV_BTN_UP);
   if (pressed & OTPV_BTN_CROSS) {
     sfx(g, OTPV_ACT_SFX_OK);
-    close_options(g);
+    close_options(seat);
   } else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_L)) {
-    step_option(g, -1);
+    step_option(g, seat, -1);
   } else if (pressed & (OTPV_BTN_RIGHT | OTPV_BTN_R)) {
-    step_option(g, 1);
+    step_option(g, seat, 1);
   } else if (row) {
-    g->option_row = (g->option_row + row + 7) % 7;
+    seat->option_row = (seat->option_row + row + 7) % 7;
     sfx(g, OTPV_ACT_SFX_MOVE);
   } else if (pressed & OTPV_BTN_CIRCLE) {
-    confirm_option(g);
+    confirm_option(g, seat);
   }
 }
 
@@ -2154,13 +2218,13 @@ static int select_accepts(const OtpvGame* g) {
   return g->select_phase == 1 || course_fade(g) >= 1.0f;  // ignored while the panel fades in
 }
 
-static void select_step(OtpvGame* g, int direction) {
+static void select_step(OtpvGame* g, OtpvSeat* seat, int direction) {
   if (!select_accepts(g)) return;
   sfx(g, OTPV_ACT_SFX_MOVE);
-  if (g->option_open) change_option_value(g, direction);
+  if (seat->option_open) change_option_value(g, seat, direction);
   else if (g->select_phase == 1) wheel_navigate(&g->wheel, direction, g->sel_ms);
-  else if (direction < 0) course_left(g);
-  else course_right(g);
+  else if (direction < 0) course_left(g, seat);
+  else course_right(g, seat);
 }
 
 // SongSelectManager.Ka skips seven boards on a ka while the wheel still scrolls. One thumb is not that quick on
@@ -2179,10 +2243,10 @@ static void draw_song(OtpvGame* g, int folder) {
   g->select_drawing = wheel_go_to_song(&g->wheel, f->songs[(seed >> 8) % (unsigned)f->song_count], g->sel_ms);
 }
 
-static void select_confirm(OtpvGame* g) {
+static void select_confirm(OtpvGame* g, OtpvSeat* seat) {
   if (!select_accepts(g)) return;
-  if (g->option_open) {
-    confirm_option(g);
+  if (seat->option_open) {
+    confirm_option(g, seat);
     return;
   }
   sfx(g, OTPV_ACT_SFX_OK);
@@ -2198,12 +2262,12 @@ static void select_confirm(OtpvGame* g) {
     else wheel_close_folder(&g->wheel, g->sel_ms);
     return;
   }
-  if (g->diff_focus == -2) {
+  if (seat->diff_focus == -2) {
     exit_courses(g);
-  } else if (g->diff_focus == -1) {
-    open_options(g);
+  } else if (seat->diff_focus == -1) {
+    open_options(g, seat);
   } else {
-    g->last_course = g->diff_focus;
+    seat->last_course = seat->diff_focus;
     g->select_phase = 3;
     g->voice_playing = 1;  // until the caller says otherwise
     sfx(g, OTPV_ACT_SFX_VOICE_START);
@@ -2211,10 +2275,11 @@ static void select_confirm(OtpvGame* g) {
 }
 
 static void select_back(OtpvGame* g) {
-  if (g->option_open) {
-    if (!select_accepts(g) || g->option_closing) return;
+  OtpvSeat* const seat = &g->seats[0];
+  if (seat->option_open) {
+    if (!select_accepts(g) || seat->option_closing) return;
     sfx(g, OTPV_ACT_SFX_OK);
-    close_options(g);
+    close_options(seat);
   } else if (g->select_phase == 1 && g->wheel.open_count) {
     if (!select_accepts(g)) return;
     sfx(g, OTPV_ACT_SFX_OK);
@@ -2244,6 +2309,7 @@ static int repeat_tick(OtpvGame* g, int side, int pressed) {
 }
 
 static void select_input(OtpvGame* g, uint32_t pressed) {
+  OtpvSeat* const seat = &g->seats[0];
   if (g->select_drawing) {
     if (wheel_scrolling(&g->wheel, g->sel_ms)) return;
     g->select_drawing = 0;
@@ -2268,16 +2334,16 @@ static void select_input(OtpvGame* g, uint32_t pressed) {
   }
   const int row = !!(pressed & OTPV_BTN_DOWN) - !!(pressed & OTPV_BTN_UP);
   if (skip) select_skip(g, skip);
-  else if (left) select_step(g, -1);
-  else if (right) select_step(g, 1);
-  else if (row && g->option_open && !g->option_closing && select_accepts(g)) {
-    g->option_row = (g->option_row + row + 7) % 7;
+  else if (left) select_step(g, seat, -1);
+  else if (right) select_step(g, seat, 1);
+  else if (row && seat->option_open && !seat->option_closing && select_accepts(g)) {
+    seat->option_row = (seat->option_row + row + 7) % 7;
     sfx(g, OTPV_ACT_SFX_MOVE);
-  } else if (pressed & OTPV_BTN_CIRCLE) select_confirm(g);
+  } else if (pressed & OTPV_BTN_CIRCLE) select_confirm(g, seat);
   else if ((pressed & OTPV_BTN_SELECT) && select_accepts(g)) {
     // The port's own shortcut for the first option row.
-    g->auto_play = !g->auto_play;
-    if (g->select_phase == 1) g->entry_auto_mode = g->auto_play;
+    seat->auto_play = !seat->auto_play;
+    if (g->select_phase == 1) g->entry_auto_mode = seat->auto_play;
     sfx(g, OTPV_ACT_SFX_MOVE);
   }
 }
@@ -2290,7 +2356,7 @@ static void animate_select(OtpvGame* g, float dt_sec);
 
 static void update_select(OtpvGame* g, float dt_sec, uint32_t pressed) {
   g->sel_ms += dt_sec * 1000.0;
-  run_options(g, dt_sec);
+  run_options(&g->seats[0], dt_sec);
   run_ura_flip(g, dt_sec);
   if (g->search.open) {
     g->search.shown_sec += dt_sec;
@@ -2549,7 +2615,7 @@ static void animate_select(OtpvGame* g, float dt_sec) {
   // ScoreTableView: the counts of the folder the player is in, gone while the options are open.
   int folder = wheel_current_folder(&g->wheel);
   if (folder < 0) folder = OTPV_MAX_FOLDERS;
-  if (g->option_open) folder = -1;
+  if (g->seats[0].option_open) folder = -1;
   same = folder >= 0 && g->table_folder == folder;
   g->table_alpha = move_towards(g->table_alpha, same ? 1.0f : 0.0f, step);
   if (g->table_alpha <= 0 && !same) {
@@ -2568,16 +2634,16 @@ static void animate_select(OtpvGame* g, float dt_sec) {
 
 // 3D Don (DonLaneDriver.Update): BPM/beat drive the motion, the gauge/gogo/clear/miss states
 // pick it. The beat is PlaySession.BeatAt.
-static void drive_play_don(OtpvGame* g) {
-  if (!g->has_chart) return;
+static void drive_play_don(OtpvGame* g, OtpvSeat* seat) {
+  if (!seat->has_chart) return;
   // Until the song's clock starts there is no beat, and the motion runs at Chara3D's own 100.
-  const double don_beat = g->song_running ? branch_beat_at(&g->chart, g->song_ms) : -1e18;
-  const double clear_points = (double)clear_cells(g) * 200.0;
-  const double gogo_in = g->song_running ? branch_gogo_changes_in(&g->chart, g->song_ms) : -1.0;
+  const double don_beat = g->song_running ? branch_beat_at(&seat->chart, g->song_ms) : -1e18;
+  const double clear_points = (double)clear_cells(g, seat) * 200.0;
+  const double gogo_in = g->song_running ? branch_gogo_changes_in(&seat->chart, g->song_ms) : -1.0;
   don3d_expect_gogo(gogo_in < 0.0 ? -1.0 : gogo_in / g->song_rate);
-  don3d_drive(g->real_ms, g->song_running ? g->cur_bpm : 100.0, don_beat, g->gogo_active, g->gauge >= 10000.0,
-              g->gauge >= clear_points, g->miss_streak,
-              (g->is_balloon_active || g->balloon_pop_timer > 0.0f) ? 1 : 0,
+  don3d_drive(g->real_ms, g->song_running ? seat->cur_bpm : 100.0, don_beat, seat->gogo_active, seat->gauge >= 10000.0,
+              seat->gauge >= clear_points, seat->miss_streak,
+              (seat->is_balloon_active || seat->balloon_pop_timer > 0.0f) ? 1 : 0,
               (g->kusudama_active && !g->kusudama_popped) ? 1 : 0);
 }
 
@@ -2599,6 +2665,7 @@ static float entry_don_drop(double ms) {
 
 // The menus' Don: placed when its screen comes on (DonStage.Place), then run on the clock.
 static void drive_menu_don(OtpvGame* g, float dt_sec) {
+  OtpvSeat* const seat = &g->seats[0];
   const int scene = g->screen == OTPV_SCREEN_ENTRY ? (g->entry_joined ? OTPV_DON_ENTRY : g->login.open ? OTPV_DON_LOGIN : OTPV_DON_NONE)
                   : g->screen == OTPV_SCREEN_SELECT ||
                             (g->screen == OTPV_SCREEN_LOADING && g->loading_timer < CURTAIN_SEC && !g->loading_over_play)
@@ -2617,7 +2684,7 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
   if (scene != g->don_scene) {
     g->don_scene = scene;
     g->don_ms = 0.0;
-    g->don_option_open = g->don_result_miss = 0;
+    seat->don_option_open = seat->don_result_miss = 0;
     if (scene == OTPV_DON_LOGIN) {
       don3d_place_still();
     } else if (scene == OTPV_DON_ENTRY) {
@@ -2632,7 +2699,7 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
       don3d_place(927.0f, 923.0f, 1.0f, DON_ANIM_FULL_COMBO);  // DanResultScene.CelebrationDon
     } else if (scene == OTPV_DON_RESULT) {
       don3d_place(238.0f, 919.0f, 0.865f, DON_ANIM_NORMAL);  // DonStage.Result, ResultScale
-      if (!g->res_clear) don3d_set_anim(DON_ANIM_MISS_NORMAL);
+      if (!seat->res_clear) don3d_set_anim(DON_ANIM_MISS_NORMAL);
     }
   } else {
     g->don_ms += dt_sec * 1000.0;
@@ -2650,15 +2717,15 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
       don3d_move(215.0f, 910.0f + entry_don_drop(g->don_ms));
     }
   } else if (scene == OTPV_DON_SELECT) {
-    const int open = g->option_open && !g->option_closing;
-    if (open != g->don_option_open) {
-      g->don_option_open = open;
+    const int open = seat->option_open && !seat->option_closing;
+    if (open != seat->don_option_open) {
+      seat->don_option_open = open;
       if (open) don3d_set_anim(DON_ANIM_SELECT_PANEL_UP);
-      else if (g->don_option_down) don3d_set_anim(DON_ANIM_SELECT_PANEL_DOWN);
+      else if (seat->don_option_down) don3d_set_anim(DON_ANIM_SELECT_PANEL_DOWN);
     }
-  } else if (scene == OTPV_DON_RESULT && !g->res_clear && !g->don_result_miss && g->res_seq.rows_landed >= RESULT_ROWS) {
+  } else if (scene == OTPV_DON_RESULT && !seat->res_clear && !seat->don_result_miss && seat->res_seq.rows_landed >= RESULT_ROWS) {
     // ResultBoard.DrawDon: a failed gauge sulks once the five rows have landed
-    g->don_result_miss = 1;
+    seat->don_result_miss = 1;
     don3d_set_anim(DON_ANIM_MISS6);
   }
   don3d_update(g->don_ms);
@@ -2666,18 +2733,18 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
 
 // ---------------------------------------------------------------- Result (ResultScene.cs)
 // How far the clear backdrop has come in.
-static float result_clear(const OtpvGame* g) {
-  if (g->res_success_at < 0) return 0.0f;
-  return lumen_sample(&otpv_success_a, OTPV_SUCCESS_START + (float)((g->res_ms - g->res_success_at) * 0.06), 1);
+static float result_clear(const OtpvGame* g, const OtpvSeat* seat) {
+  if (seat->res_success_at < 0) return 0.0f;
+  return lumen_sample(&otpv_success_a, OTPV_SUCCESS_START + (float)((g->res_ms - seat->res_success_at) * 0.06), 1);
 }
 
 // PlayResult.Message: 0 miss, 1 near, 2 success, 3 perfect
-static int result_message(const OtpvGame* g) {
-  return g->res_seq.full ? 3 : g->res_clear ? 2 : g->gauge > 3000.0 ? 1 : 0;
+static int result_message(const OtpvSeat* seat) {
+  return seat->res_seq.full ? 3 : seat->res_clear ? 2 : seat->gauge > 3000.0 ? 1 : 0;
 }
 
 // ResultScene.PlayCue
-static void play_result_cues(OtpvGame* g, unsigned cues) {
+static void play_result_cues(OtpvGame* g, OtpvSeat* seat, unsigned cues) {
   if (cues & RESULT_CUE_LOOP_START) sfx(g, OTPV_ACT_SFX_COUNT_LOOP);
   if (cues & RESULT_CUE_LOOP_STOP) sfx(g, OTPV_ACT_STOP_COUNT_LOOP);
   if (cues & RESULT_CUE_SOUL) sfx(g, OTPV_ACT_SFX_ACHIEVE_SOUL);
@@ -2686,22 +2753,22 @@ static void play_result_cues(OtpvGame* g, unsigned cues) {
   if (cues & RESULT_CUE_HIGH_SCORE) sfx(g, OTPV_ACT_SFX_VOICE_HIGH_SCORE);
   if (cues & RESULT_CUE_RANK) sfx(g, OTPV_ACT_SFX_SCORE_RANK);
   if (cues & RESULT_CUE_CROWN) {
-    sfx(g, g->res_crown == 3   ? OTPV_ACT_SFX_CROWN_DFC
-           : g->res_crown == 2 ? OTPV_ACT_SFX_CROWN_FC
+    sfx(g, seat->res_crown == 3   ? OTPV_ACT_SFX_CROWN_DFC
+           : seat->res_crown == 2 ? OTPV_ACT_SFX_CROWN_FC
                                : OTPV_ACT_SFX_CROWN_CLEAR);
-    if (g->res_crown >= 2) sfx(g, OTPV_ACT_SFX_VOICE_FULL_COMBO);
+    if (seat->res_crown >= 2) sfx(g, OTPV_ACT_SFX_VOICE_FULL_COMBO);
   }
   if (cues & RESULT_CUE_MESSAGE)
-    sfx(g, (OtpvActionType)(OTPV_ACT_SFX_VOICE_RESULT_MISS + result_message(g)));
+    sfx(g, (OtpvActionType)(OTPV_ACT_SFX_VOICE_RESULT_MISS + result_message(seat)));
   if (cues & RESULT_CUE_SUCCESS) {
-    g->res_success_at = g->res_ms;
+    seat->res_success_at = g->res_ms;
     sfx(g, OTPV_ACT_SFX_ATMOS_CLEAR);
   }
 }
 
-static int skip_result(OtpvGame* g) {
-  if (!result_seq_skip(&g->res_seq)) return 0;
-  play_result_cues(g, result_seq_update(&g->res_seq, g->res_seq.now));
+static int skip_result(OtpvGame* g, OtpvSeat* seat) {
+  if (!result_seq_skip(&seat->res_seq)) return 0;
+  play_result_cues(g, seat, result_seq_update(&seat->res_seq, seat->res_seq.now));
   sfx(g, OTPV_ACT_STOP_COUNT_LOOP);
   return 1;
 }
@@ -2731,19 +2798,20 @@ static void result_rated(OtpvGame* g, int vote) {
 }
 
 // ResultAnalysisView: one of the two suggestions goes into the settings, on the details page at rest.
-static void apply_calibration(OtpvGame* g, int which) {
-  if (g->cover || g->res_page != 1 || g->res_page_t < 1.0f || !calibration_can_apply(&g->calibration, &g->settings, which))
+static void apply_calibration(OtpvGame* g, OtpvSeat* seat, int which) {
+  if (g->cover || seat->res_page != 1 || seat->res_page_t < 1.0f || !calibration_can_apply(&seat->calibration, &g->settings, which))
     return;
   sfx(g, OTPV_ACT_SFX_OK);
-  g->calibration_failed[which] =
-      !calibration_apply(&g->calibration, &g->settings, which, g->settings_path[0] ? g->settings_path : NULL);
+  seat->calibration_failed[which] =
+      !calibration_apply(&seat->calibration, &g->settings, which, g->settings_path[0] ? g->settings_path : NULL);
 }
 
 // A don lands the whole reveal, and leaves once it is over.
 static void result_don(OtpvGame* g) {
-  if (g->cover || g->res_seq.now < RESULT_FADE_END_MS) return;
-  if (!g->res_seq.message_done) {
-    if (!skip_result(g)) return;
+  OtpvSeat* const seat = &g->seats[0];
+  if (g->cover || seat->res_seq.now < RESULT_FADE_END_MS) return;
+  if (!seat->res_seq.message_done) {
+    if (!skip_result(g, seat)) return;
     sfx(g, OTPV_ACT_SFX_OK);
     sfx(g, OTPV_ACT_SFX_DON_BIG);
   } else {
@@ -2752,25 +2820,26 @@ static void result_don(OtpvGame* g) {
 }
 
 // ShowPage: the first turn lands the reveal too.
-static void result_page(OtpvGame* g, int page, int direction) {
-  if (g->cover || g->res_seq.now < RESULT_FADE_END_MS || g->res_page_t < 1.0f || g->res_page == page) return;
-  if (!g->res_seq.message_done && !skip_result(g)) return;
-  g->res_page = page;
-  g->res_page_dir = direction;
-  g->res_page_t = 0.0f;
+static void result_page(OtpvGame* g, OtpvSeat* seat, int page, int direction) {
+  if (g->cover || seat->res_seq.now < RESULT_FADE_END_MS || seat->res_page_t < 1.0f || seat->res_page == page) return;
+  if (!seat->res_seq.message_done && !skip_result(g, seat)) return;
+  seat->res_page = page;
+  seat->res_page_dir = direction;
+  seat->res_page_t = 0.0f;
 }
 
 static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  OtpvSeat* const seat = &g->seats[0];
   g->res_ms += dt_sec * 1000.0;
-  if (g->res_page_t < 1.0f) g->res_page_t = fminf(1.0f, g->res_page_t + dt_sec / 0.16f);
-  if (g->res_fuji_at < 0 && result_clear(g) > 0) g->res_fuji_at = g->res_ms;
+  if (seat->res_page_t < 1.0f) seat->res_page_t = fminf(1.0f, seat->res_page_t + dt_sec / 0.16f);
+  if (g->res_fuji_at < 0 && result_clear(g, seat) > 0) g->res_fuji_at = g->res_ms;
   if (g->res_reveal_at < 0) {  // once the cover has opened
     if (g->cover) return;
     g->res_reveal_at = g->res_ms;
   }
   const double now = g->res_ms - g->res_reveal_at;
   g->end_timer = now / 1000.0;
-  play_result_cues(g, result_seq_update(&g->res_seq, now));
+  play_result_cues(g, seat, result_seq_update(&seat->res_seq, now));
   if (g->rating.open) {
     int moved = 0;
     if (!rating_listens(g, g->res_ms)) pressed &= ~(uint32_t)(OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START);
@@ -2779,10 +2848,10 @@ static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
     result_rated(g, vote);
     return;
   }
-  if (pressed & OTPV_BTN_TRI) apply_calibration(g, CALIBRATE_AUDIO);
-  else if (pressed & OTPV_BTN_SQUARE) apply_calibration(g, CALIBRATE_JUDGE);
-  else if (pressed & (OTPV_BTN_RIGHT | OTPV_BTN_R)) result_page(g, !g->res_page, 1);
-  else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_L)) result_page(g, !g->res_page, -1);
+  if (pressed & OTPV_BTN_TRI) apply_calibration(g, seat, CALIBRATE_AUDIO);
+  else if (pressed & OTPV_BTN_SQUARE) apply_calibration(g, seat, CALIBRATE_JUDGE);
+  else if (pressed & (OTPV_BTN_RIGHT | OTPV_BTN_R)) result_page(g, seat, !seat->res_page, 1);
+  else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_L)) result_page(g, seat, !seat->res_page, -1);
   else if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_CROSS | OTPV_BTN_START)) result_don(g);
 }
 
@@ -2963,7 +3032,7 @@ static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
   }
   if (g->entry_selected_at >= 0 && g->entry_ms - g->entry_selected_at >= ENTRY_FADE_MS) {
     const int board = entry_focused(g);
-    g->auto_play = g->entry_auto_mode = board == ENTRY_AUTO;
+    g->seats[0].auto_play = g->entry_auto_mode = board == ENTRY_AUTO;
     g->practice_mode = board == ENTRY_PRACTICE;
     g->practice.has_entry = 0;
     switch_scene(g, board == ENTRY_DAN      ? OTPV_SCREEN_DAN_SELECT
@@ -2978,43 +3047,43 @@ static void run_down(float* timer, float sec) { *timer = fmaxf(0.0f, *timer - se
 
 // What was hit goes on: `chart_sec` of the chart's clock, which stands in the pause menu, and `real_sec`
 // for what PlayerLane.ShowVisuals samples on the frame's (the judgment, the combo's jump, the drum).
-static void run_lane_effects(OtpvGame* g, float chart_sec, float real_sec) {
-  run_down(&g->flash_l_don, real_sec);
-  run_down(&g->flash_r_don, real_sec);
-  run_down(&g->flash_l_ka, real_sec);
-  run_down(&g->flash_r_ka, real_sec);
-  run_down(&g->judge_timer, real_sec);
-  run_down(&g->combo_pop, real_sec);
-  run_down(&g->ring_timer, chart_sec);
-  run_down(&g->roll_counter_timer, chart_sec);
-  run_down(&g->hit_timer, chart_sec);
-  run_down(&g->combo_announce_timer, chart_sec);
-  run_down(&g->balloon_pop_timer, chart_sec);
-  run_down(&g->balloon_timer, chart_sec);
-  if (g->gauge >= 10000) g->full_gauge_sec += chart_sec;
-  run_down(&g->landed_timer, chart_sec);
-  for (int i=0; i<FLY_COUNT(g); ++i) {
-    OtpvFlyNote* f = &g->fly_notes[(g->fly_next+i)%FLY_COUNT(g)];
+static void run_lane_effects(OtpvSeat* seat, float chart_sec, float real_sec) {
+  run_down(&seat->flash_l_don, real_sec);
+  run_down(&seat->flash_r_don, real_sec);
+  run_down(&seat->flash_l_ka, real_sec);
+  run_down(&seat->flash_r_ka, real_sec);
+  run_down(&seat->judge_timer, real_sec);
+  run_down(&seat->combo_pop, real_sec);
+  run_down(&seat->ring_timer, chart_sec);
+  run_down(&seat->roll_counter_timer, chart_sec);
+  run_down(&seat->hit_timer, chart_sec);
+  run_down(&seat->combo_announce_timer, chart_sec);
+  run_down(&seat->balloon_pop_timer, chart_sec);
+  run_down(&seat->balloon_timer, chart_sec);
+  if (seat->gauge >= 10000) seat->full_gauge_sec += chart_sec;
+  run_down(&seat->landed_timer, chart_sec);
+  for (int i=0; i<FLY_COUNT(seat); ++i) {
+    OtpvFlyNote* f = &seat->fly_notes[(seat->fly_next+i)%FLY_COUNT(seat)];
     if (!f->active) continue;
     f->age += chart_sec;
     if (f->age >= ARC_SECONDS) {
       f->active = 0;
-      g->landed_kind = f->kind;
-      g->landed_timer = .383f - (f->age-ARC_SECONDS);
+      seat->landed_kind = f->kind;
+      seat->landed_timer = .383f - (f->age-ARC_SECONDS);
     }
   }
 }
 
 // PlayScene.UpdatePlayVisuals, after the frame's judgments.
-static void show_play_visuals(OtpvGame* g) {
+static void show_play_visuals(OtpvGame* g, OtpvSeat* seat) {
   // GogoView goes by the time since the last #GOGOSTART; its fireworks outlast an early #GOGOEND.
   double start_ms;
-  g->gogo_active = branch_gogo_at(&g->chart, g->song_ms, &start_ms);
-  g->gogo_timer = (float)((g->song_ms - start_ms) * 0.001);
-  g->prev_gogo = g->gogo_active;
-  g->cur_bpm = branch_bpm_at(&g->chart, g->song_ms);
-  drive_play_don(g);
-  drive_branch_lane(g);
+  seat->gogo_active = branch_gogo_at(&seat->chart, g->song_ms, &start_ms);
+  seat->gogo_timer = (float)((g->song_ms - start_ms) * 0.001);
+  seat->prev_gogo = seat->gogo_active;
+  seat->cur_bpm = branch_bpm_at(&seat->chart, g->song_ms);
+  drive_play_don(g, seat);
+  drive_branch_lane(g, seat);
 }
 
 static float towards(float v, float target, float step) {
@@ -3025,34 +3094,36 @@ static float towards(float v, float target, float step) {
 // the clear clips and back (SoulGauge.IsClear is not latched), and as fast the header darkens in a streak of
 // PlayerLane.MissStreakDark misses.
 #define SHADE_SPAN 0.45f
-static void show_stage_state(OtpvGame* g, float dt_sec) {
+static void show_stage_state(OtpvGame* g, OtpvSeat* seat, float dt_sec) {
   const float step = dt_sec / 0.25f;
-  g->stage_clear_alpha = towards(g->stage_clear_alpha, g->gauge >= clear_cells(g) * 200.0 ? 1.0f : 0.0f, step);
-  g->stage_shade = towards(g->stage_shade, g->miss_streak >= 6 ? 0.55f : 1.0f, step * SHADE_SPAN);
+  seat->stage_clear_alpha = towards(seat->stage_clear_alpha, seat->gauge >= clear_cells(g, seat) * 200.0 ? 1.0f : 0.0f, step);
+  seat->stage_shade = towards(seat->stage_shade, seat->miss_streak >= 6 ? 0.55f : 1.0f, step * SHADE_SPAN);
 }
 
 // PlaySession.PracticeAt: what an attempt from `ms` on, or the paused lane's preview there, plays.
 static void practice_session(OtpvGame* g, double ms) {
-  for (int i = 0; i < g->chart.note_count; ++i) {
-    OtpvNote* n = &g->chart.notes[i];
+  OtpvSeat* const seat = &g->seats[0];
+  for (int i = 0; i < seat->chart.note_count; ++i) {
+    OtpvNote* n = &seat->chart.notes[i];
     n->skipped = (note_is_long(n) ? n->end_ms : n->time_ms) < ms - 1e-4;
     n->state = n->skipped ? 4 : 0;
     n->missed = n->skipped && !note_is_long(n);  // they still scroll out
     n->roll_hits = n->timed = 0;
   }
-  branch_force(&g->branch, &g->chart, g->practice.route, ms);
-  g->kadon_waiting = -1;
+  branch_force(&seat->branch, &seat->chart, g->practice.route, ms);
+  seat->kadon_waiting = -1;
   g->practice.start_ms = ms;
   g->song_rate = g->practice.at.speed / 10.0;
-  place_branch_lane(g, ms);
+  place_branch_lane(seat, ms);
 }
 
 static void practice_bars(OtpvGame* g) {
-  double* times = (double*)malloc(sizeof(double) * (size_t)(g->chart.bar_count + 1));
+  OtpvSeat* const seat = &g->seats[0];
+  double* times = (double*)malloc(sizeof(double) * (size_t)(seat->chart.bar_count + 1));
   int n = 0;
-  for (int i = 0; times && i < g->chart.bar_count; ++i) {
-    const OtpvBar* b = &g->chart.bars[i];
-    if (branch_active(&g->chart, b->branch, b->route)) times[n++] = b->time_ms;
+  for (int i = 0; times && i < seat->chart.bar_count; ++i) {
+    const OtpvBar* b = &seat->chart.bars[i];
+    if (branch_active(&seat->chart, b->branch, b->route)) times[n++] = b->time_ms;
   }
   practice_set_bars(&g->practice.at, times, n);
   free(times);
@@ -3065,12 +3136,13 @@ static void clear_review(OtpvGame* g) {
   g->practice.reviewed = 0;
 }
 static void keep_review(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   clear_review(g);
-  g->practice.review = calloc((size_t)g->chart.note_count + 1, sizeof *g->practice.review);
+  g->practice.review = calloc((size_t)seat->chart.note_count + 1, sizeof *g->practice.review);
   if (!g->practice.review) return;
-  g->practice.reviewed = g->chart.note_count;
-  for (int i = 0; i < g->chart.note_count; ++i) {
-    const OtpvNote* n = &g->chart.notes[i];
+  g->practice.reviewed = seat->chart.note_count;
+  for (int i = 0; i < seat->chart.note_count; ++i) {
+    const OtpvNote* n = &seat->chart.notes[i];
     g->practice.review[i].timed = n->timed;
     g->practice.review[i].offset_ms = n->offset_ms;
     g->practice.review[i].missed = n->missed && !n->skipped;
@@ -3078,14 +3150,15 @@ static void keep_review(OtpvGame* g) {
 }
 
 static void open_pause(OtpvGame* g) {
-  const OtpvLoadedChart* c = &g->chart;
+  OtpvSeat* const seat = &g->seats[0];
+  const OtpvLoadedChart* c = &seat->chart;
   PauseMenu* m = &g->pause;
   g->paused = 1;
   g->paused_ms = g->real_ms;
   m->practice = g->practice_mode;
   m->has_route = c->branch_count > 0;
   m->has_picture = g->has_picture;
-  g->press_count = g->pad_faces = 0;  // InputManager.DropDelayed
+  seat->press_count = seat->pad_faces = 0;  // InputManager.DropDelayed
   m->mode_offered = !g->dan_mode;
   m->back = g->dan_mode ? tr("返回") : NULL;
   for (int i = 0; i < c->branch_count; ++i)
@@ -3110,28 +3183,28 @@ static void pause_practice(OtpvGame* g, int first) {
   }
   practice_pause_at(&g->practice.at, position, g->real_ms);
   g->song_ms = position;
-  clear_effects(g);
+  clear_effects(g, &g->seats[0]);
   open_pause(g);
 }
 
-static OtpvPlayOptions play_options(const OtpvGame* g) {
-  return (OtpvPlayOptions){g->auto_play,  g->opt_speed,  g->opt_display,    g->opt_inverse,
-                           g->opt_random, g->opt_neiro, g->practice.roll};
+static OtpvPlayOptions play_options(const OtpvGame* g, const OtpvSeat* seat) {
+  return (OtpvPlayOptions){seat->auto_play, seat->opt_speed, seat->opt_display, seat->opt_inverse,
+                           seat->opt_random, seat->opt_neiro, g->practice.roll};
 }
-static void put_options(OtpvGame* g, const OtpvPlayOptions* o) {
-  g->auto_play = o->auto_play;
-  g->opt_speed = o->speed;
-  g->opt_display = o->display;
-  g->opt_inverse = o->inverse;
-  g->opt_random = o->random;
-  g->opt_neiro = o->neiro;
+static void put_options(OtpvGame* g, OtpvSeat* seat, const OtpvPlayOptions* o) {
+  seat->auto_play = o->auto_play;
+  seat->opt_speed = o->speed;
+  seat->opt_display = o->display;
+  seat->opt_inverse = o->inverse;
+  seat->opt_random = o->random;
+  seat->opt_neiro = o->neiro;
   g->practice.roll = o->roll;
 }
 
 // PracticeMode's start: the menu's changes are this practice's alone.
 static void enter_practice(OtpvGame* g) {
   clear_review(g);
-  g->practice.own = play_options(g);
+  g->practice.own = play_options(g, &g->seats[0]);
   g->practice.rewinding = 0;
   g->practice.furthest = 0.0;
   g->practice.at.speed = 10;
@@ -3140,9 +3213,10 @@ static void enter_practice(OtpvGame* g) {
 
 // PracticeMode.UseChart
 static void remake_practice_chart(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   clear_review(g);
-  apply_modifiers(g);
-  reset_attempt(g);
+  apply_modifiers(g, seat);
+  reset_attempt(g, seat);
 }
 static void preview_practice(OtpvGame* g, double ms) {
   practice_session(g, ms);
@@ -3152,13 +3226,14 @@ static void preview_practice(OtpvGame* g, double ms) {
 
 // A step of a row's value, whether it changed anything.
 static int step_pause_row(OtpvGame* g, PauseRow row, int step) {
+  OtpvSeat* const seat = &g->seats[0];
   PracticeProgress* at = &g->practice.at;
   const double target = at->target;
   const int speed = at->speed;
   switch (row) {
     case PAUSE_MEASURE:
       practice_move(at, step, g->real_ms);
-      place_branch_lane(g, at->target);
+      place_branch_lane(seat, at->target);
       return at->target != target;
     case PAUSE_SPEED:
       practice_change_speed(at, step);
@@ -3170,17 +3245,17 @@ static int step_pause_row(OtpvGame* g, PauseRow row, int step) {
       preview_practice(g, target);
       return 1;
     }
-    case PAUSE_OPT_AUTO: g->auto_play = !g->auto_play; return 1;
-    case PAUSE_OPT_NEIRO: g->opt_neiro = neiro_step(g->opt_neiro, step); return 1;
+    case PAUSE_OPT_AUTO: seat->auto_play = !seat->auto_play; return 1;
+    case PAUSE_OPT_NEIRO: seat->opt_neiro = neiro_step(seat->opt_neiro, step); return 1;
     case PAUSE_PICTURE:
       g->picture_on = !g->picture_on;
       stage_show_picture(g->picture_on);
       return 1;
-    case PAUSE_OPT_SPEED: g->opt_speed = option_step_speed(g->opt_speed, step); break;
-    case PAUSE_OPT_DISPLAY: g->opt_display = !g->opt_display; break;
-    case PAUSE_OPT_INVERSE: g->opt_inverse = !g->opt_inverse; break;
+    case PAUSE_OPT_SPEED: seat->opt_speed = option_step_speed(seat->opt_speed, step); break;
+    case PAUSE_OPT_DISPLAY: seat->opt_display = !seat->opt_display; break;
+    case PAUSE_OPT_INVERSE: seat->opt_inverse = !seat->opt_inverse; break;
     case PAUSE_OPT_RANDOM:
-      g->opt_random = (g->opt_random + step + 3) % 3;
+      seat->opt_random = (seat->opt_random + step + 3) % 3;
       ++g->practice.roll;
       break;
     default: return 0;
@@ -3193,7 +3268,7 @@ static int step_pause_row(OtpvGame* g, PauseRow row, int step) {
 static void note_pause_values(OtpvGame* g) {
   g->kept_picture = g->picture_on;
   if (!g->practice_mode) return;
-  g->practice.kept = play_options(g);
+  g->practice.kept = play_options(g, &g->seats[0]);
   g->practice.kept_target = g->practice.at.target;
   g->practice.kept_speed = g->practice.at.speed;
   g->practice.kept_route = g->practice.route;
@@ -3201,12 +3276,13 @@ static void note_pause_values(OtpvGame* g) {
 
 // PracticeMode.PutBack
 static void put_back_pause_values(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   g->picture_on = g->kept_picture;
   stage_show_picture(g->picture_on);
   if (!g->practice_mode) return;
-  const int remade = g->opt_speed != g->practice.kept.speed || g->opt_display != g->practice.kept.display ||
-                     g->opt_inverse != g->practice.kept.inverse || g->opt_random != g->practice.kept.random;
-  put_options(g, &g->practice.kept);
+  const int remade = seat->opt_speed != g->practice.kept.speed || seat->opt_display != g->practice.kept.display ||
+                     seat->opt_inverse != g->practice.kept.inverse || seat->opt_random != g->practice.kept.random;
+  put_options(g, seat, &g->practice.kept);
   g->practice.at.speed = g->practice.kept_speed;
   g->practice.route = g->practice.kept_route;
   if (remade) remake_practice_chart(g);
@@ -3230,7 +3306,7 @@ static void pause_act(OtpvGame* g, PauseEvent e) {
       if (g->practice_mode && e.row == PAUSE_RESTART) {  // the menu stays
         clear_review(g);
         g->practice.furthest = 0.0;
-        reset_attempt(g);
+        reset_attempt(g, &g->seats[0]);
         pause_practice(g, 1);
         break;
       }
@@ -3243,7 +3319,7 @@ static void pause_act(OtpvGame* g, PauseEvent e) {
 
 // PracticeProgress.PlaybackStart, on the chart's clock.
 static double playback_start(const OtpvGame* g) {
-  const double judge = g->auto_play ? 0.0 : g->played.judge_offset_ms;
+  const double judge = g->seats[0].auto_play ? 0.0 : g->seats[0].played.judge_offset_ms;
   return g->practice.at.target + (fmin(0.0, judge) - PRACTICE_LEAD_MS) * g->song_rate;
 }
 
@@ -3251,7 +3327,7 @@ static double playback_start(const OtpvGame* g) {
 // reading the file takes the console a while.
 static void begin_attempt(OtpvGame* g) {
   clear_review(g);
-  reset_attempt(g);
+  reset_attempt(g, &g->seats[0]);
   practice_session(g, g->practice.at.target);
   g->practice.rewinding = 1;
   practice_rewind(&g->practice.at, playback_start(g), g->real_ms);
@@ -3272,6 +3348,7 @@ static void restart_play(OtpvGame* g) {
 
 // What closed the menu happens once it is gone.
 static void leave_pause(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   if (g->pause_choice == PAUSE_RESUME && g->practice_mode) {
     begin_attempt(g);
   } else if (g->pause_choice == PAUSE_RESUME) {
@@ -3279,12 +3356,12 @@ static void leave_pause(OtpvGame* g) {
     // Meanwhile the lane was not shown: what it samples on the frame's clock comes back that much later.
     g->paused_ms = g->real_ms - g->paused_ms;
     const float away = (float)(g->paused_ms * 0.001);
-    run_down(&g->flash_l_don, away);
-    run_down(&g->flash_r_don, away);
-    run_down(&g->flash_l_ka, away);
-    run_down(&g->flash_r_ka, away);
-    run_down(&g->judge_timer, away);
-    run_down(&g->combo_pop, away);
+    run_down(&seat->flash_l_don, away);
+    run_down(&seat->flash_r_don, away);
+    run_down(&seat->flash_l_ka, away);
+    run_down(&seat->flash_r_ka, away);
+    run_down(&seat->judge_timer, away);
+    run_down(&seat->combo_pop, away);
     emit(g, OTPV_ACT_RESUME_SONG, NULL, 0, NULL, 0, 0, 0, 0);
   } else if (g->pause_choice == PAUSE_BACK) {
     emit(g, OTPV_ACT_STOP_SONG, NULL, 0, NULL, 0, 0, 0, 0);
@@ -3294,7 +3371,7 @@ static void leave_pause(OtpvGame* g) {
     // measure that was being played.
     g->practice.has_entry = !g->practice_mode;
     g->practice.entry_ms = g->song_ms;
-    g->practice.entry_route = branch_display_at(&g->chart, g->song_ms);
+    g->practice.entry_route = branch_display_at(&seat->chart, g->song_ms);
     emit(g, OTPV_ACT_STOP_SONG, NULL, 0, NULL, 0, 0, 0, 0);
     while (load_curtain(g, 1)) {}
     g->loading_over_play = 1;
@@ -3309,6 +3386,7 @@ static const char* option_on(int on) { return on ? TRC("options", "开") : TRC("
 static const char* option_random(int random) { return random == 2 ? tr("乱来") : random == 1 ? tr("随性") : option_on(0); }
 
 static void show_pause_values(OtpvGame* g) {
+  OtpvSeat* const seat = &g->seats[0];
   PauseMenu* m = &g->pause;
   snprintf(m->value[PAUSE_PICTURE], sizeof m->value[0], "%s", option_on(g->picture_on));
   if (!g->practice_mode) return;
@@ -3317,32 +3395,33 @@ static void show_pause_values(OtpvGame* g) {
   snprintf(m->value[PAUSE_MEASURE], sizeof m->value[0], "%d / %d", at->measure + 1, at->count);
   snprintf(m->value[PAUSE_SPEED], sizeof m->value[0], "%d.%d×", at->speed / 10, at->speed % 10);
   snprintf(m->detail, sizeof m->detail, tr("从第 %d 小节 · %d.%d× · 2 秒准备"), at->measure + 1, at->speed / 10, at->speed % 10);
-  snprintf(m->value[PAUSE_OPT_AUTO], sizeof m->value[0], "%s", option_on(g->auto_play));
-  snprintf(m->value[PAUSE_OPT_SPEED], sizeof m->value[0], "%d.%d", g->opt_speed / 10, g->opt_speed % 10);
-  snprintf(m->value[PAUSE_OPT_DISPLAY], sizeof m->value[0], "%s", option_on(g->opt_display));
-  snprintf(m->value[PAUSE_OPT_INVERSE], sizeof m->value[0], "%s", option_on(g->opt_inverse));
-  snprintf(m->value[PAUSE_OPT_RANDOM], sizeof m->value[0], "%s", option_random(g->opt_random));
-  snprintf(m->value[PAUSE_OPT_NEIRO], sizeof m->value[0], "%s", settings_neiro_name(g->opt_neiro));
+  snprintf(m->value[PAUSE_OPT_AUTO], sizeof m->value[0], "%s", option_on(g->seats[0].auto_play));
+  snprintf(m->value[PAUSE_OPT_SPEED], sizeof m->value[0], "%d.%d", seat->opt_speed / 10, seat->opt_speed % 10);
+  snprintf(m->value[PAUSE_OPT_DISPLAY], sizeof m->value[0], "%s", option_on(seat->opt_display));
+  snprintf(m->value[PAUSE_OPT_INVERSE], sizeof m->value[0], "%s", option_on(seat->opt_inverse));
+  snprintf(m->value[PAUSE_OPT_RANDOM], sizeof m->value[0], "%s", option_random(seat->opt_random));
+  snprintf(m->value[PAUSE_OPT_NEIRO], sizeof m->value[0], "%s", settings_neiro_name(seat->opt_neiro));
 }
 
 static void update_pause(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  OtpvSeat* const seat = &g->seats[0];
   if (g->practice_mode) {
     // The lane, GOGO and the stage are shown where the cursor is, or on its way there.
     double start_ms;
     practice_update(&g->practice.at, g->real_ms);
     g->song_ms = g->practice.at.position;
-    g->gogo_active = branch_gogo_at(&g->chart, g->song_ms, &start_ms);
-    g->gogo_timer = (float)((g->song_ms - start_ms) * 0.001);
-    g->cur_bpm = branch_bpm_at(&g->chart, g->song_ms);
+    seat->gogo_active = branch_gogo_at(&seat->chart, g->song_ms, &start_ms);
+    seat->gogo_timer = (float)((g->song_ms - start_ms) * 0.001);
+    seat->cur_bpm = branch_bpm_at(&seat->chart, g->song_ms);
   }
-  drive_play_don(g);  // DonView.LateUpdate
+  drive_play_don(g, seat);  // DonView.LateUpdate
   if (g->cover) return;  // closed already, and on its way to another scene
   if (g->practice.rewinding && g->practice_mode) {
     if (g->practice.at.scrolling) return;
     g->practice.rewinding = 0;
     g->paused = 0;
     g->last_beat_idx = -100;
-    place_branch_lane(g, g->song_ms);
+    place_branch_lane(seat, g->song_ms);
     emit(g, OTPV_ACT_RESUME_SONG, NULL, 0, NULL, 0, 0, 0, 0);
     return;
   }
@@ -3373,27 +3452,60 @@ static void pause_play(OtpvGame* g) {
 
 // InputManager.DrumDelay: the faces struck now, or as long ago as the settings have them wait. `age_ms`: how long
 // before the frame's time that was (InputPress.Time): a finger's, as buttons do not say.
-static int drum_presses(OtpvGame* g, uint32_t pressed, double* age_ms) {
-  int faces = g->pad_faces;  // with the finger that came first, STRUCK_FIRST
-  g->pad_faces = 0;
-  *age_ms = faces ? g->pad_age_ms : 0.0;
+static int drum_presses(OtpvGame* g, OtpvSeat* seat, uint32_t pressed, double* age_ms) {
+  int faces = seat->pad_faces;  // with the finger that came first, STRUCK_FIRST
+  seat->pad_faces = 0;
+  *age_ms = faces ? seat->pad_age_ms : 0.0;
   for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i)
     if (pressed & (uint32_t)g->settings.keys[i]) faces |= 1 << i;
-  if (!g->played.input_delay_ms) return faces;
+  if (!seat->played.input_delay_ms) return faces;
   const double now = g->real_ms + g->late_ms;  // the clock's
-  if (faces && g->press_count < (int)(sizeof g->presses / sizeof g->presses[0])) {
-    g->presses[g->press_count].due_ms = now - *age_ms + g->played.input_delay_ms;
-    g->presses[g->press_count++].faces = faces;
+  if (faces && seat->press_count < (int)(sizeof seat->presses / sizeof seat->presses[0])) {
+    seat->presses[seat->press_count].due_ms = now - *age_ms + seat->played.input_delay_ms;
+    seat->presses[seat->press_count++].faces = faces;
   }
-  if (!g->press_count || g->presses[0].due_ms > now) return 0;
-  faces = g->presses[0].faces;
-  *age_ms = now - g->presses[0].due_ms;
-  memmove(g->presses, g->presses + 1, sizeof g->presses[0] * (size_t)--g->press_count);
+  if (!seat->press_count || seat->presses[0].due_ms > now) return 0;
+  faces = seat->presses[0].faces;
+  *age_ms = now - seat->presses[0].due_ms;
+  memmove(seat->presses, seat->presses + 1, sizeof seat->presses[0] * (size_t)--seat->press_count);
   return faces;
 }
 
+// PlayerLane.Advance: a press is judged where the chart was when it happened, before the frame's own time passes the
+// notes it could still hit; no earlier than the frame before, and at the frame's where that is not its last step
+// (PressTimeMap).
+static void advance_seat(OtpvGame* g, OtpvSeat* seat, uint32_t pressed) {
+  if (seat->recorded) {  // its presses come by strike_at, ahead of this
+    advance_to(g, seat, g->song_ms, 0);
+    return;
+  }
+  double age_ms;
+  const int faces = drum_presses(g, seat, pressed, &age_ms);
+  const double step_ms = (play_now_ms(g, seat) - seat->advanced_ms) / g->song_rate;
+  seat->press_age_ms = step_ms > 0.0 && step_ms <= 500.0 ? fmax(0.0, fmin(age_ms, step_ms)) : 0.0;
+  play_advance(g, seat);
+
+  // PlayerLane.HitFirstDrumPress: a frame judges one press, later ones in it are dropped.
+  if (faces && !seat->auto_play && !(g->dan_mode && !dan_accepts_hits(g))) {
+    // The exception is the other colour when the first left a Kadon waiting for it. Buttons of one frame
+    // come in no order: ka before don, left before right.
+    const int left[2] = {1 << KEY_LEFT_DON, 1 << KEY_LEFT_KA}, right[2] = {1 << KEY_RIGHT_DON, 1 << KEY_RIGHT_KA};
+    const int first = (faces >> 4) - 1;
+    const int ka = first >= 0 ? first >= KEY_LEFT_KA : (faces & (left[1] | right[1])) != 0;
+    handle_drum_hit(g, seat, ka, first >= 0 ? first == KEY_RIGHT_DON || first == KEY_RIGHT_KA : !(faces & left[ka]));
+    if ((faces & (left[!ka] | right[!ka])) && kadon_waits(g, seat, seat->kadon_waiting) && seat->kadon_first_ka == ka)
+      handle_drum_hit(g, seat, !ka, !(faces & left[!ka]));
+  }
+  seat->pad_sounded = 0;
+  if (seat->press_age_ms > 0.0) {
+    seat->press_age_ms = 0.0;
+    play_advance(g, seat);
+  }
+  seat->advanced_ms = play_now_ms(g, seat);
+}
+
 // The port's own: AUTO strikes by itself, so there is no touch drum while it is on.
-static int drum_pad_shown(const OtpvGame* g) { return g->settings.drum_pad && !g->auto_play; }
+static int drum_pad_shown(const OtpvGame* g) { return g->settings.drum_pad && !g->seats[0].auto_play; }
 
 // DrumPad.enabled: not once the play is paused, over or being left (PlayScene.DisableDrumPads).
 static int drum_pad_enabled(const OtpvGame* g) {
@@ -3403,7 +3515,7 @@ static int drum_pad_enabled(const OtpvGame* g) {
 static int on_pause_button(int x, int y) { return (x - 60) * (x - 60) + (y - 36) * (y - 36) < 36 * 36; }
 
 int game_drum_now(const OtpvGame* g) {
-  if (!drum_pad_enabled(g) || !g->song_running || g->opt_neiro < 0 || g->played.input_delay_ms || (g->dan_mode && !dan_accepts_hits(g))) return 0;
+  if (!drum_pad_enabled(g) || !g->song_running || g->seats[0].opt_neiro < 0 || g->seats[0].played.input_delay_ms || (g->dan_mode && !dan_accepts_hits(g))) return 0;
   return 1 | (g->settings.drum_pad_sides ? 2 : 0) | g->settings.drum_pad_size << 2;
 }
 
@@ -3415,29 +3527,43 @@ int game_drum_sound(int drum, int x, int y) {
 
 // DrumPad.TryHit: wherever a finger comes down on the play screen, but on its button.
 int game_touch_drum(OtpvGame* g, int x, int y) {
+  OtpvSeat* const seat = &g->seats[0];
   if (!drum_pad_enabled(g)) return 0;
   if (on_pause_button(x, y)) return 0;
   const int face = settings_drum_pad_zone(g->settings.drum_pad_sides, g->settings.drum_pad_size, x, y);
   g->pad_at_ms[g->settings.drum_pad_sides && (face == KEY_RIGHT_DON || face == KEY_RIGHT_KA)] = g->real_ms;
   if (!g->song_running) return 1;  // behind the curtain, and between a course's songs, it only squeezes
-  if (!g->pad_faces) {
-    g->pad_faces = STRUCK_FIRST(face);
-    g->pad_age_ms = g->touch_age_ms;
+  if (!seat->pad_faces) {
+    seat->pad_faces = STRUCK_FIRST(face);
+    seat->pad_age_ms = g->touch_age_ms;
   }
-  g->pad_faces |= 1 << face;
+  seat->pad_faces |= 1 << face;
   return 1;
+}
+
+// EndingView.Begin: how long it runs, in seconds. The scene waits for the longest of them.
+static float begin_ending(OtpvGame* g, OtpvSeat* seat) {
+  take_result(g, seat);
+  seat->ending_crown = seat->res_crown;
+  don3d_ending(seat->res_clear, seat->bad);
+  if (seat->ending_crown == 0) emit(g, OTPV_ACT_SFX_ENDING_FAIL, NULL, 0, NULL, 0, 0, 0, 0);
+  else if (seat->ending_crown == 1) emit(g, OTPV_ACT_SFX_ENDING_CLEAR, NULL, 0, NULL, 0, 0, 0, 0);
+  else if (seat->ending_crown == 2) emit(g, OTPV_ACT_SFX_ENDING_FULLCOMBO, NULL, 0, NULL, 0, 0, 0, 0);
+  else emit(g, OTPV_ACT_SFX_ENDING_DONDERFUL, NULL, 0, NULL, 0, 0, 0, 0);
+  return seat->ending_crown >= 2 ? 5.4166665f : 3.0f;
 }
 
 static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, int use_external_clock,
                           uint32_t pressed) {
+  OtpvSeat* const seat = &g->seats[0];
   if (dt_sec > 0.05f) dt_sec = 0.05f;
   g->time_sec += dt_sec;
   g->frame_sec = dt_sec;
 
   if (g->screen == OTPV_SCREEN_PLAY) {
     g->real_ms += dt_sec * 1000.0;
-    if (g->score_pop_timer > 0.0f) g->score_pop_timer -= dt_sec;
-    show_stage_state(g, dt_sec);
+    if (seat->score_pop_timer > 0.0f) seat->score_pop_timer -= dt_sec;
+    show_stage_state(g, seat, dt_sec);
   }
   // The sticks are buttons of their own where they strike the drum, and where the settings wait for one to bind.
   const int raw = (g->screen == OTPV_SCREEN_PLAY && !g->paused) ||
@@ -3460,7 +3586,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     skin_expect(NULL);
   }
 
-  if (g->opt_nudge_timer > 0.0f) g->opt_nudge_timer = fmaxf(0.0f, g->opt_nudge_timer - dt_sec);
+  if (seat->opt_nudge_timer > 0.0f) seat->opt_nudge_timer = fmaxf(0.0f, seat->opt_nudge_timer - dt_sec);
 
   if (g->cover) {
     g->cover_t += dt_sec;
@@ -3502,7 +3628,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     // play scene gets 50 ms more, then it opens over that.
     if (g->loading_timer < CURTAIN_SEC && g->loading_over_play) {
       g->real_ms += dt_sec * 1000.0;
-      drive_play_don(g);
+      drive_play_don(g, seat);
     } else if (g->loading_timer < CURTAIN_SEC) {
       g->sel_ms += dt_sec * 1000.0;
       animate_select(g, dt_sec);
@@ -3510,7 +3636,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     if (g->cover) return;
     if (g->loading_over_play && g->loading_timer >= CURTAIN_SEC) {
       g->loading_over_play = 0;
-      if (g->practice_mode) put_options(g, &g->practice.own);
+      if (g->practice_mode) put_options(g, seat, &g->practice.own);
       g->practice_mode = !g->practice_mode;
     }
     const int shut = g->loading_timer >= CURTAIN_SEC;
@@ -3589,7 +3715,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 
   // ---------------------------------------------------------------- Play
   if (!g->song_running) {
-    drive_play_don(g);
+    drive_play_don(g, seat);
     if (g->cover || g->intro_curtain || (g->dan_mode && dan_covered(g))) return;
     g->song_running = 1;
     if (g->practice_mode) {
@@ -3604,8 +3730,8 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     // PlayScene.UpdateEnding: the play's visuals go on under the ending
     g->ending_t += dt_sec;
     g->song_ms += dt_sec * 1000.0;
-    run_lane_effects(g, dt_sec, dt_sec);
-    show_play_visuals(g);
+    run_lane_effects(seat, dt_sec, dt_sec);
+    show_play_visuals(g, seat);
     if (g->ending_t >= g->ending_duration) switch_scene(g, g->dan_mode ? OTPV_SCREEN_DAN_RESULT : OTPV_SCREEN_RESULT);
     return;
   }
@@ -3629,15 +3755,15 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   double previous_ms = g->song_ms;
   if (use_external_clock) g->song_ms = external_song_ms - game_audio_offset_ms(g) * g->song_rate;
   else g->song_ms += (double)dt_sec * 1000.0 * g->song_rate;
-  run_lane_effects(g, (float)fmax(0, (g->song_ms-previous_ms)/1000.0), dt_sec);
-  g->gogo_active = branch_gogo_at(&g->chart, g->song_ms, NULL);
-  g->cur_bpm = branch_bpm_at(&g->chart, g->song_ms);
+  run_lane_effects(seat, (float)fmax(0, (g->song_ms-previous_ms)/1000.0), dt_sec);
+  seat->gogo_active = branch_gogo_at(&seat->chart, g->song_ms, NULL);
+  seat->cur_bpm = branch_bpm_at(&seat->chart, g->song_ms);
 
   // Subtle metronome click when no BGM OGG is loaded
-  if (g->cur_bpm > 20.0) {
-    const double beat_ms = 60000.0 / g->cur_bpm;
+  if (seat->cur_bpm > 20.0) {
+    const double beat_ms = 60000.0 / seat->cur_bpm;
     const int beat_idx = (int)floor(g->song_ms / beat_ms);
-    if (beat_idx != g->last_beat_idx && g->song_ms <= g->chart.duration_ms + 500.0) {
+    if (beat_idx != g->last_beat_idx && g->song_ms <= seat->chart.duration_ms + 500.0) {
       g->last_beat_idx = beat_idx;
       if (beat_idx >= 0) {
         emit(g, (beat_idx % 4 == 0) ? OTPV_ACT_SFX_TICK_BAR : OTPV_ACT_SFX_TICK,
@@ -3646,33 +3772,8 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     }
   }
 
-  // PlayerLane.Advance: a press is judged where the chart was when it happened, before the frame's own time passes the
-  // notes it could still hit; no earlier than the frame before, and at the frame's where that is not its last step
-  // (PressTimeMap).
-  double age_ms;
-  const int faces = drum_presses(g, pressed, &age_ms);
-  const double step_ms = (play_now_ms(g) - g->advanced_ms) / g->song_rate;
-  g->press_age_ms = step_ms > 0.0 && step_ms <= 500.0 ? fmax(0.0, fmin(age_ms, step_ms)) : 0.0;
-  play_advance(g);
-
-  // PlayerLane.HitFirstDrumPress: a frame judges one press, later ones in it are dropped.
-  if (faces && !g->auto_play && !(g->dan_mode && !dan_accepts_hits(g))) {
-    // The exception is the other colour when the first left a Kadon waiting for it. Buttons of one frame
-    // come in no order: ka before don, left before right.
-    const int left[2] = {1 << KEY_LEFT_DON, 1 << KEY_LEFT_KA}, right[2] = {1 << KEY_RIGHT_DON, 1 << KEY_RIGHT_KA};
-    const int first = (faces >> 4) - 1;
-    const int ka = first >= 0 ? first >= KEY_LEFT_KA : (faces & (left[1] | right[1])) != 0;
-    handle_drum_hit(g, ka, first >= 0 ? first == KEY_RIGHT_DON || first == KEY_RIGHT_KA : !(faces & left[ka]));
-    if ((faces & (left[!ka] | right[!ka])) && kadon_waits(g, g->kadon_waiting) && g->kadon_first_ka == ka)
-      handle_drum_hit(g, !ka, !(faces & left[!ka]));
-  }
-  g->pad_sounded = 0;
-  if (g->press_age_ms > 0.0) {
-    g->press_age_ms = 0.0;
-    play_advance(g);
-  }
-  g->advanced_ms = play_now_ms(g);
-  show_play_visuals(g);
+  advance_seat(g, seat, pressed);
+  show_play_visuals(g, seat);
   if (g->dan_mode) {
     dan_run(g, dt_sec);
     return;
@@ -3680,26 +3781,17 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
 
   // SongEnd (SongEnd.Of): last note/roll end + 2 s, then EndingView's clip precedes Result.
   if (g->practice_mode)
-    g->practice.furthest = fmax(g->practice.furthest, practice_fraction(&g->practice.at, g->song_ms, g->chart.duration_ms));
-  if (g->song_ms > ending_at_ms(g)) {
+    g->practice.furthest = fmax(g->practice.furthest, practice_fraction(&g->practice.at, g->song_ms, seat->chart.duration_ms));
+  if (g->song_ms > ending_at_ms(g, seat)) {
     if (g->practice_mode) {  // PracticeMode.Finish
       keep_review(g);
       pause_practice(g, 1);
       show_pause_values(g);
       return;
     }
-    g->res_clear = g->gauge >= clear_cells(g) * 200;
-    g->res_crown = crown_of(g);
-    g->res_rank = score_rank_from_kiwami(g->score, g->kiwami_threshold);
-    g->ending_crown = g->res_crown;
-    g->ending_duration = (g->ending_crown >= 2) ? 5.4166665f : 3.0f;
+    g->ending_duration = begin_ending(g, seat);
     g->ending_active = 1;
-    don3d_ending(g->res_clear, g->bad);
     g->ending_t = 0.0f;
-    if (g->ending_crown == 0) emit(g, OTPV_ACT_SFX_ENDING_FAIL, NULL, 0, NULL, 0, 0, 0, 0);
-    else if (g->ending_crown == 1) emit(g, OTPV_ACT_SFX_ENDING_CLEAR, NULL, 0, NULL, 0, 0, 0, 0);
-    else if (g->ending_crown == 2) emit(g, OTPV_ACT_SFX_ENDING_FULLCOMBO, NULL, 0, NULL, 0, 0, 0, 0);
-    else emit(g, OTPV_ACT_SFX_ENDING_DONDERFUL, NULL, 0, NULL, 0, 0, 0, 0);
   }
 }
 
@@ -3761,7 +3853,7 @@ static void read_preferences(OtpvGame* g) {
   if ((!in_play && (asked || g->own.speed != before.speed || g->own.vanish != before.vanish || g->own.inverse != before.inverse ||
                     g->own.random != before.random || g->own.neiro != before.neiro)) ||
       (menu && g->options_played))
-    reset_options(g);
+    reset_options(g, &g->seats[0]);
 }
 
 // OnlineManager.NameFolders, SongDisplay on a change of the language: every title anew, where it is. Neither the lists
@@ -3803,6 +3895,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
 
 // SongSelectManager.SelectItem, SelectCourse, TapOptionRow: what a tap at (x, y) does.
 static void tap(OtpvGame* g, int x, int y) {
+  OtpvSeat* const seat = &g->seats[0];
   if (g->cover) return;
   const int on_hints = hints_bar_covers(y) || hints_bar_covers(g->pointer.start_y);  // and not on what is under them
   if (g->screen == OTPV_SCREEN_ENTRY && g->page_card.open) {
@@ -3835,15 +3928,15 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (g->screen == OTPV_SCREEN_RESULT) {
-    if (g->res_page && abs(y - 904) < 34 && abs(x - 272) < 192) { apply_calibration(g, CALIBRATE_AUDIO); return; }
-    if (g->res_page && abs(y - 904) < 34 && abs(x - 692) < 192) { apply_calibration(g, CALIBRATE_JUDGE); return; }
-    if (g->res_page && abs(y - 904) < 50 && abs(x - 482) < 418) return;  // just beside these two
+    if (seat->res_page && abs(y - 904) < 34 && abs(x - 272) < 192) { apply_calibration(g, seat, CALIBRATE_AUDIO); return; }
+    if (seat->res_page && abs(y - 904) < 34 && abs(x - 692) < 192) { apply_calibration(g, seat, CALIBRATE_JUDGE); return; }
+    if (seat->res_page && abs(y - 904) < 50 && abs(x - 482) < 418) return;  // just beside these two
     // ResultPointerControl: the page switch's four parts, with room around them for a finger. For upstream's button
     // there is the rest of the screen.
     if (abs(y - 1027) >= 48 || abs(x - 562) >= 210) result_don(g);
-    else if (x < 416) result_page(g, !g->res_page, -1);
-    else if (x >= 708) result_page(g, !g->res_page, 1);
-    else result_page(g, x >= 562, x >= 562 ? 1 : -1);
+    else if (x < 416) result_page(g, seat, !seat->res_page, -1);
+    else if (x >= 708) result_page(g, seat, !seat->res_page, 1);
+    else result_page(g, seat, x >= 562, x >= 562 ? 1 : -1);
     return;
   }
   if (g->screen == OTPV_SCREEN_PLAY) {
@@ -3861,8 +3954,8 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (!select_accepts(g)) return;
-  if (g->option_open) {  // whose panel stands over the hints
-    option_tap(g, x, y);
+  if (seat->option_open) {  // whose panel stands over the hints
+    option_tap(g, seat, x, y);
     return;
   }
   if (on_hints) return;
@@ -3872,7 +3965,7 @@ static void tap(OtpvGame* g, int x, int y) {
       const int i = g->wheel.near_rows[k];
       const WheelBoard* b = &g->wheel.boards[i];
       if (fabs(x - b->x) > 462 || fabs(y - b->y) > 64 + 94 * b->open) continue;
-      if (i == g->wheel.focused) { select_confirm(g); return; }
+      if (i == g->wheel.focused) { select_confirm(g, seat); return; }
       int delta = i - g->wheel.focused;
       if (delta > g->wheel.count / 2) delta -= g->wheel.count;
       else if (delta < -g->wheel.count / 2) delta += g->wheel.count;
@@ -3884,18 +3977,18 @@ static void tap(OtpvGame* g, int x, int y) {
   }
   const OtpvSongEntry* s = &g->songs[g->sel_song];
   if (has_ura_switch(g) && abs(x - 1390) < 125 && abs(y - 803) < 32) {
-    toggle_ura_course(g);
+    toggle_ura_course(g, seat);
     return;
   }
   int target = -3;
   if (abs(x - 440) < 64 && abs(y - 462) < 64) target = -2;
   else if (abs(x - 572) < 64 && abs(y - 462) < 64) target = -1;
   for (int slot = 0; slot < 4; ++slot)
-    if (abs(x - (745 + slot * 215)) < 100 && abs(y - 583) < 180) target = slot == 3 && g->diff_ura ? 4 : slot;
+    if (abs(x - (745 + slot * 215)) < 100 && abs(y - 583) < 180) target = slot == 3 && seat->diff_ura ? 4 : slot;
   if (target < -2 || (target >= 0 && course_index(s, target) < 0)) return;
-  const int there = g->diff_focus == target;
-  if (!there) focus_course(g, target);
-  if (there || target < 0) select_confirm(g);
+  const int there = seat->diff_focus == target;
+  if (!there) focus_course(g, seat, target);
+  if (there || target < 0) select_confirm(g, seat);
   else sfx(g, OTPV_ACT_SFX_MOVE);
 }
 
@@ -3914,6 +4007,7 @@ static int menu_takes(const OtpvGame* g) { return g->screen == OTPV_SCREEN_PLAY 
 #define RESULT_SWIPE_PX 60
 
 void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
+  OtpvSeat* const seat = &g->seats[0];
   const int dx = x - g->pointer.x, dy = y - g->pointer.y;
   if (phase == OTPV_POINTER_DOWN) {
     memset(&g->pointer, 0, sizeof g->pointer);
@@ -3987,7 +4081,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int x, int y) {
     // ResultPointerControl.OnPointerUp, not only on the board (SwipeArea): sideways it turns the page. What is
     // neither that nor a tap does nothing.
     const int mx = x - g->pointer.start_x, my = y - g->pointer.start_y;
-    if (abs(mx) >= RESULT_SWIPE_PX && abs(mx) > abs(my) * 1.25f) result_page(g, !g->res_page, mx < 0 ? 1 : -1);
+    if (abs(mx) >= RESULT_SWIPE_PX && abs(mx) > abs(my) * 1.25f) result_page(g, seat, !seat->res_page, mx < 0 ? 1 : -1);
     if (mx * mx + my * my >= DRAG_PX * DRAG_PX || g->res_ms - g->pointer.since > RESULT_TAP_MS) return;
   }
   if (!g->pointer.dragging && !g->pointer.spent) tap(g, x, y);
@@ -4353,11 +4447,11 @@ static void option_text_left(float x, float cy, float size, float max_w, uint32_
   text_draw(DSX(x), DSY(cy), (w > max_w ? size * max_w / w : size) * 0.5f, col, 1, s);
 }
 
-static const char* option_badge_path(const OtpvGame* g, int row) {
+static const char* option_badge_path(const OtpvSeat* seat, int row) {
   // PlayOptions.Badges / OptionPanel.Icon: only modified options carry a badge.
-  if (row == 0) return g->auto_play ? "song_select/modifier/mod_auto.png" : NULL;
-  if (row == 1 && g->opt_speed > 10) {
-    switch (g->opt_speed) {
+  if (row == 0) return seat->auto_play ? "song_select/modifier/mod_auto.png" : NULL;
+  if (row == 1 && seat->opt_speed > 10) {
+    switch (seat->opt_speed) {
       case 11: return "song_select/modifier/mod_speed_x1_1.png";
       case 12: return "song_select/modifier/mod_speed_x1_2.png";
       case 13: return "song_select/modifier/mod_speed_x1_3.png";
@@ -4375,20 +4469,20 @@ static const char* option_badge_path(const OtpvGame* g, int row) {
       default: break;
     }
   }
-  if (row == 2) return g->opt_display ? "song_select/modifier/mod_doron.png" : NULL;
-  if (row == 3) return g->opt_inverse ? "song_select/modifier/mod_abekobe.png" : NULL;
+  if (row == 2) return seat->opt_display ? "song_select/modifier/mod_doron.png" : NULL;
+  if (row == 3) return seat->opt_inverse ? "song_select/modifier/mod_abekobe.png" : NULL;
   if (row == 4) {
-    if (g->opt_random == 2) return "song_select/modifier/mod_detarame.png";
-    if (g->opt_random == 1) return "song_select/modifier/mod_kimagure.png";
+    if (seat->opt_random == 2) return "song_select/modifier/mod_detarame.png";
+    if (seat->opt_random == 1) return "song_select/modifier/mod_kimagure.png";
   }
   return NULL;
 }
 
-void draw_option_panel(const OtpvGame* g) {
+void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat) {
   // PlayOptions.prefab: root 1920x1080; Board (0,-532); Top at (215,-269) 420x538,
   // so at rest the panel spans design x=5..425, y=532..1070 (left edge of the screen).
-  const float ms = g->option_timer * 1000.0f;
-  const float py = g->option_closing ? 532.0f + option_slide_out_ms(ms) : 1080.0f - option_slide_in_ms(ms);
+  const float ms = seat->option_timer * 1000.0f;
+  const float py = seat->option_closing ? 532.0f + option_slide_out_ms(ms) : 1080.0f - option_slide_in_ms(ms);
   dtex_r("song_select/modifier/top.png", 5.0f, py, 420.0f, 538.0f);
   dtex_r("song_select/modifier/1p.png", 32.0f, py + 17.0f, 64.0f, 64.0f);
   sel_text_fit(215.0f, py + 49.0f, 32.0f, 330.0f, WHITE, 1, tr("演奏选项"));
@@ -4400,41 +4494,41 @@ void draw_option_panel(const OtpvGame* g) {
   const float opt_f = (float)fmod(g->sel_ms * 0.06, 60.0);
   const float opt_pulse = opt_f < 29.0f ? (1.0f - (1.0f - 0.1992f) * (opt_f / 29.0f))
                                         : (0.1992f + (1.0f - 0.1992f) * fminf(1.0f, (opt_f - 29.0f) / 30.0f));
-  const float nt = g->opt_nudge_timer > 0.0f ? (1.0f - g->opt_nudge_timer / 0.25f) : 1.0f;
-  const float nudge = g->opt_nudge_timer > 0.0f ? 5.0f * (1.0f - nt * (2.0f - nt)) : 0.0f;
+  const float nt = seat->opt_nudge_timer > 0.0f ? (1.0f - seat->opt_nudge_timer / 0.25f) : 1.0f;
+  const float nudge = seat->opt_nudge_timer > 0.0f ? 5.0f * (1.0f - nt * (2.0f - nt)) : 0.0f;
   for (int row = 0; row < 7; ++row) {
     const float cy = py + row_y[row];
     sel_tex("song_select/modifier/mod_bg.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, WHITE);
     if (row == 5) {  // OptionMenu.IsGreyed: 演奏スキップ
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, OTPV_RGB(166, 168, 171));
-    } else if (row == g->option_row) {
+    } else if (row == seat->option_row) {
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f,
               OTPV_RGBA(255, 255, 255, (uint32_t)(opt_pulse * 255.0f)));
     }
-    const char* badge = option_badge_path(g, row);
+    const char* badge = option_badge_path(seat, row);
     if (badge) dtex_r(badge, 165.0f, cy - 20.0f, 40.0f, 40.0f);
     option_text_left(44.0f, cy, 26.0f, row < 5 ? 118.0f : 158.0f, WHITE, tr(names[row]));  // up to the badge, the box
     // Draw mod_box first (yellow tint when off-default), then arrows on current row (OptionPanel.cs).
-    const int changed = (row == 0 && g->auto_play) || (row == 1 && g->opt_speed != 10) ||
-                        (row == 2 && g->opt_display) || (row == 3 && g->opt_inverse) ||
-                        (row == 4 && g->opt_random) || (row == 6 && g->opt_neiro);
+    const int changed = (row == 0 && seat->auto_play) || (row == 1 && seat->opt_speed != 10) ||
+                        (row == 2 && seat->opt_display) || (row == 3 && seat->opt_inverse) ||
+                        (row == 4 && seat->opt_random) || (row == 6 && seat->opt_neiro);
     sel_tex("song_select/modifier/mod_box.png", 208.0f, cy - 20.0f, 184.0f, 40.0f,
             changed ? OTPV_RGB(255, 255, 0) : WHITE);
-    if (row == g->option_row) {
-      const float la_dx = g->opt_nudge_dir < 0 ? -nudge : 0.0f;
-      const float ra_dx = g->opt_nudge_dir > 0 ? nudge : 0.0f;
+    if (row == seat->option_row) {
+      const float la_dx = seat->opt_nudge_dir < 0 ? -nudge : 0.0f;
+      const float ra_dx = seat->opt_nudge_dir > 0 ? nudge : 0.0f;
       dtex_r("song_select/modifier/blue_arrow.png", 214.0f + la_dx, cy - 16.0f, 32.0f, 32.0f);
       sel_flip("song_select/modifier/blue_arrow.png", 354.0f + ra_dx, cy - 16.0f, 32.0f, 32.0f, 1, WHITE);
     }
     val[0] = '\0';
     switch (row) {
-      case 0: snprintf(val, sizeof val, "%s", option_on(g->auto_play)); break;
-      case 1: snprintf(val, sizeof val, "%.1f", (g->opt_speed > 0 ? g->opt_speed : 10) / 10.0); break;
-      case 2: snprintf(val, sizeof val, "%s", option_on(g->opt_display)); break;
-      case 3: snprintf(val, sizeof val, "%s", option_on(g->opt_inverse)); break;
-      case 4: snprintf(val, sizeof val, "%s", option_random(g->opt_random)); break;
+      case 0: snprintf(val, sizeof val, "%s", option_on(seat->auto_play)); break;
+      case 1: snprintf(val, sizeof val, "%.1f", (seat->opt_speed > 0 ? seat->opt_speed : 10) / 10.0); break;
+      case 2: snprintf(val, sizeof val, "%s", option_on(seat->opt_display)); break;
+      case 3: snprintf(val, sizeof val, "%s", option_on(seat->opt_inverse)); break;
+      case 4: snprintf(val, sizeof val, "%s", option_random(seat->opt_random)); break;
       case 5: snprintf(val, sizeof val, "%s", option_on(0)); break;
-      case 6: snprintf(val, sizeof val, "%s", settings_neiro_name(g->opt_neiro)); break;
+      case 6: snprintf(val, sizeof val, "%s", settings_neiro_name(seat->opt_neiro)); break;
     }
     sel_text_fit(300.0f, cy, 26.0f, 170.0f, WHITE, 1, val);
     if (row == 5)  // the greyed row's scrim, over everything on it
@@ -4611,7 +4705,7 @@ static void draw_jacket(const OtpvGame* g) {
 
 // SongBestScoreView: Oni and Ura in turn, a second each, else the hardest lower course with a record.
 static void draw_best_score(const OtpvGame* g) {
-  if (g->best_song < 0 || g->option_open) return;
+  if (g->best_song < 0 || g->seats[0].option_open) return;
   const OtpvSongEntry* s = &g->songs[g->best_song];
   const OtpvCourseInfo* listed[2];
   int n = 0;
@@ -4654,11 +4748,12 @@ static void draw_ura_button(int shows_ura, float alpha) {
 }
 
 static void draw_course_panel(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
   const float fade = course_fade(g);
   if (fade <= 0) return;
   const OtpvSongEntry* s = &g->songs[g->sel_song];
   const uint32_t tint = white_a(fade);
-  const int focus = g->diff_focus, column = focus > 3 ? 3 : focus;
+  const int focus = seat->diff_focus, column = focus > 3 ? 3 : focus;
   char path[80];
   if (focus >= 0) {
     snprintf(path, sizeof path, "song_select/diff_select/diff_tower_shadow/%d.png", focus);
@@ -4667,21 +4762,21 @@ static void draw_course_panel(const OtpvGame* g) {
   snprintf(path, sizeof path, "song_select/diff_select/difficulty_back/%d.png", wheel_focus(&g->wheel)->genre);
   sel_tex(path, 324, 48, 1272, 784, tint);
   const int turning = g->diff_ura_at >= 0 && g->diff_ura_frame >= 0;
-  const int shows_ura = g->diff_ura_at >= 0 && g->sel_ms - g->diff_ura_at < URA_SWAP_MS ? !g->diff_ura : g->diff_ura;
+  const int shows_ura = g->diff_ura_at >= 0 && g->sel_ms - g->diff_ura_at < URA_SWAP_MS ? !seat->diff_ura : seat->diff_ura;
   const float x = column >= 0 ? 745.0f + 215.0f * (float)column : column == -1 ? 572.0f : 440.0f;
   const int hidden = column == 3 && turning;
   if (column < 0) sel_tex("song_select/yellow_box/s_crown_clear.png", x - 84, 378, 168, 168, tint);
   sel_tex("song_select/diff_select/back_ja.png", 376, 398, 128, 128, tint);
   sel_tex("song_select/diff_select/option_ja.png", 508, 398, 128, 128, tint);
-  if (g->auto_play) sel_tex("song_select/modifier/mod_auto.png", 596, 486, 40, 40, tint);
+  if (g->seats[0].auto_play) sel_tex("song_select/modifier/mod_auto.png", 596, 486, 40, 40, tint);
   if (column >= 0 && !hidden) sel_tex("song_select/diff_select/difficulty_select_bar.png", x - 124, 379, 248, 408, tint);
   for (int i = 0; i < 4; ++i)
     draw_course_card(s, i == 3 && shows_ura ? 4 : i, 745.0f + 215.0f * (float)i, i == 3 && turning, fade);
-  if (turning) draw_cell(ura_flip(g->diff_ura), g->diff_ura_frame, 1220, 373, fade);
+  if (turning) draw_cell(ura_flip(seat->diff_ura), g->diff_ura_frame, 1220, 373, fade);
   sel_text_fit(960, 178, 48, 1000, tint, 1, s->title);
   sel_text_fit(960, 242, 30, 1000, tint, 1, visible_subtitle(s->subtitle));
   if (!hidden) sel_tex("song_select/diff_select/1p_balloon.png", x - 62, 308, 124, 124, tint);
-  if (has_ura_switch(g) && !g->option_open) draw_ura_button(g->diff_ura, fade);
+  if (has_ura_switch(g) && !seat->option_open) draw_ura_button(seat->diff_ura, fade);
 }
 
 // SongSearchView.RefreshSummary: only while a search is on.
@@ -4696,6 +4791,7 @@ static void draw_search_summary(const OtpvGame* g) {
 }
 
 static void render_select(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
   if (!g->song_count) return;
   const Wheel* w = &g->wheel;
   draw_select_background(g);
@@ -4718,7 +4814,7 @@ static void render_select(const OtpvGame* g) {
   if (g->select_phase != 1) draw_course_panel(g);
   draw_score_table(g);
   draw_best_score(g);
-  if (g->auto_play && g->select_phase == 1) dtex_r("song_select/modifier/mod_auto.png", 384, 936, 40, 40);
+  if (g->seats[0].auto_play && g->select_phase == 1) dtex_r("song_select/modifier/mod_auto.png", 384, 936, 40, 40);
   if (g->practice_mode)  // SongSelectView.ShowPlayMode
     text_draw_spaced(DSX(960), DSY(48), 20, 1, WHITE, 1, tr("练习模式"));
   if (g->select_phase == 1 && !g->search.open) draw_search_summary(g);
@@ -4728,7 +4824,7 @@ static void render_select(const OtpvGame* g) {
     const int browsing = g->select_phase == 1;
     hints_bar(hints, browsing ? hints_wheel(g, hints) : hints_courses(g, hints), 1, browsing ? 1.0f : course_fade(g));
   }
-  if (g->option_open) draw_option_panel(g);
+  if (seat->option_open) draw_option_panel(g, seat);
   draw_fps(g);
   if (g->search.open && gfx_glass_ready()) search_panel_draw(&g->search);
 }
@@ -4904,7 +5000,7 @@ static void render_entry(const OtpvGame* g) {
 
 // ---------------------------------------------------------------- Play
 // SongClock's time: upstream's loops start at the music, the chart here at its first measure.
-static double chart_song_ms(const OtpvGame* g) { return g->song_ms - g->chart.offset_ms; }
+static double chart_song_ms(const OtpvGame* g, const OtpvSeat* seat) { return g->song_ms - seat->chart.offset_ms; }
 
 // PlayScene.RotateSubtitle: the subtitle and the maker by turns, 4 s each, through pauses too.
 static const char* play_subtitle(const OtpvGame* g, const OtpvSongEntry* s) {
@@ -4938,13 +5034,13 @@ static void draw_rate(int tenths, float right, float cy, float full) {
 }
 
 // JudgeCounter (LaneHud): 200x178 at scale .9 from (396,12) of the screen; the rows' own units below.
-static void draw_judge_counter(const OtpvGame* g) {
+static void draw_judge_counter(const OtpvSeat* seat) {
   const float k = 0.9f, x0 = 396.0f, y0 = 12.0f;
   // max_combo_ja's words, with their places from the sheet's top.
   static const struct { float sx, sy, sw, sh, cy, bar, w, h; } row[4] = {
       {13, 1, 42, 49, 55, 100, 25.2f, 29.4f}, {13, 66, 43, 47, 89, 100, 25.8f, 28.2f},
       {12, 129, 76, 47, 123, 100, 45.6f, 28.2f}, {8, 190, 123, 47, 157, 100, 73.8f, 28.2f}};
-  const int count[4] = {g->good, g->ok, g->bad, g->rolls};
+  const int count[4] = {seat->good, seat->ok, seat->bad, seat->rolls};
   sel_nineslice("game/judge_counter/panel.png", x0, y0, 200 * k, 178 * k, 24 * k, 64, 64, WHITE);
 #define BAR(cx, cy, w) sel_nineslice("game/judge_counter/bar.png", x0 + ((cx) - (w) * 0.5f) * k, \
                                      y0 + ((cy) - 15.0f) * k, (w) * k, 30 * k, 15 * k, 68, 34, WHITE)
@@ -4962,24 +5058,25 @@ static void draw_judge_counter(const OtpvGame* g) {
     score_digits(count[i], x0 + 192 * k, y0 + row[i].cy * k, 32 * k, 0, WHITE);
   }
 #undef BAR
-  const long total = (long)g->good + g->ok + g->bad;
-  draw_rate(total ? (int)((g->good * 2L + g->ok) * 500 / total) : 1000, x0 + 192 * k, y0 + 21 * k, 36 * k);
+  const long total = (long)seat->good + seat->ok + seat->bad;
+  draw_rate(total ? (int)((seat->good * 2L + seat->ok) * 500 / total) : 1000, x0 + 192 * k, y0 + 21 * k, 36 * k);
 }
 
 // Play.Practice: the panel of judgments, the band under the lane with the speed and the measure, and how
 // far the play is and has been.
 static void draw_practice_hud(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
   static const struct { float y, bar, sx, sy, sw, sh, w, h; } row[4] = {
       {130, 130, 13, 1, 42, 49, 50.4f, 58.8f}, {208, 130, 13, 66, 43, 47, 51.6f, 56.4f},
       {286, 130, 12, 129, 76, 47, 91.2f, 56.4f}, {390, 130, 8, 190, 123, 47, 147.6f, 56.4f}};
-  const int count[4] = {g->good, g->ok, g->bad, g->rolls};
-  const long total = (long)g->good + g->ok + g->bad;
+  const int count[4] = {seat->good, seat->ok, seat->bad, seat->rolls};
+  const long total = (long)seat->good + seat->ok + seat->bad;
   const float top = 588;
   sel_nineslice("game/judge_counter/panel.png", 0, top, 489, 492, 24, 64, 64, WHITE);
   sel_nineslice("game/judge_counter/bar.png", 25, top + 36, 150, 60, 17, 68, 34, WHITE);
   const char rate[] = "良率";  // lang: keep, the panel is Japanese art
   text_draw_in(GFX_FONT_TITLE, DSX(100) - text_width_in(GFX_FONT_TITLE, 26, rate) * 0.5f, DSY(top + 66), 26, WHITE, 1, rate);
-  draw_rate(total ? (int)((g->good * 2L + g->ok) * 500 / total) : 1000, 465, top + 66, 72);
+  draw_rate(total ? (int)((seat->good * 2L + seat->ok) * 500 / total) : 1000, 465, top + 66, 72);
   for (int i = 0; i < 4; ++i) {
     const float cy = top + row[i].y + 30;
     sel_nineslice("game/judge_counter/bar.png", 80 - row[i].bar * 0.5f, cy - 30, row[i].bar, 60, 17, 68, 34, WHITE);
@@ -5001,7 +5098,7 @@ static void draw_practice_hud(const OtpvGame* g) {
   }
 
   const float left = 501, bar = 551, w = 1335, h = 27;
-  const float now = (float)practice_fraction(at, g->song_ms, g->chart.duration_ms);
+  const float now = (float)practice_fraction(at, g->song_ms, seat->chart.duration_ms);
   gfx_rect(DSX(left), DSY(bar), DSW(w), DSH(h), OTPV_RGB(101, 102, 101));
   if (g->practice.furthest > 0)
     gfx_rect(DSX(left), DSY(bar), DSW(w * (float)g->practice.furthest), DSH(h), OTPV_RGB(205, 204, 205));
@@ -5017,20 +5114,20 @@ static void draw_practice_hud(const OtpvGame* g) {
                         (uint32_t)(anim_curve(blue, 4, t) * 255 + 0.5f)));
     }
   }
-  for (int i = 0; i < g->chart.gogo_count; ++i) {
-    const OtpvGogo* s = &g->chart.gogos[i];
+  for (int i = 0; i < seat->chart.gogo_count; ++i) {
+    const OtpvGogo* s = &seat->chart.gogos[i];
     if (!s->on || (s->branch >= 0 && s->route != g->practice.route)) continue;
     sel_tex("game/practice/gogo_marker.png",
-            left + w * (float)practice_fraction(at, s->time_ms, g->chart.duration_ms) - 42 * 0.49583334f,
+            left + w * (float)practice_fraction(at, s->time_ms, seat->chart.duration_ms) - 42 * 0.49583334f,
             bar + 27 - 49 * (1 - 0.87142855f), 42, 49, WHITE);
   }
 }
 
-static void draw_soul(const OtpvGame* g, float lane_top, int clear) {
+static void draw_soul(const OtpvGame* g, const OtpvSeat* seat, float lane_top, int clear) {
   // SoulGaugeView.ShowSoul: from the full gauge on, whether or not its last cell is in yet. The fire is
   // 320x320 at .75 about (1877,-73) (SoulGauge.prefab), a frame every 50 ms of the song.
-  const int full = g->gauge >= 10000.0;
-  const int flame = (int)(fmax(0, chart_song_ms(g)) / 50) % 8;
+  const int full = seat->gauge >= 10000.0;
+  const int flame = (int)(fmax(0, chart_song_ms(g, seat)) / 50) % 8;
   if (full) {
     char fire[64];
     snprintf(fire, sizeof fire, "game/gauge/tamashii_fire/%d.png", flame);
@@ -5044,13 +5141,13 @@ static void draw_soul(const OtpvGame* g, float lane_top, int clear) {
 }
 
 // SoulGauge.prefab as SoulGaugeView.Dan has it: all of it one bar, gold once it is where the course wants it.
-static void draw_dan_gauge(const OtpvGame* g, float lane_top);
-static void draw_soul_gauge(const OtpvGame* g, float lane_top) {
+static void draw_dan_gauge(const OtpvGame* g, const OtpvSeat* seat, float lane_top);
+static void draw_soul_gauge(const OtpvGame* g, const OtpvSeat* seat, float lane_top) {
   if (g->dan_mode) {
-    draw_dan_gauge(g, lane_top);
+    draw_dan_gauge(g, seat, lane_top);
     return;
   }
-  const int clear_cell = clear_cells(g);
+  const int clear_cell = clear_cells(g, seat);
   const float shift = (float)(clear_cell - 30) * 21.0f;
 
   GfxTexture* empty = skin_get("game/gauge/1p_unfilled.png");
@@ -5072,16 +5169,16 @@ static void draw_soul_gauge(const OtpvGame* g, float lane_top) {
   // previousPoints is still fading in over CellFade.anim's 450 ms, so it is hidden from the
   // solid runs and the fade sprite (one bar's width, the clear cell's capFade or the gold
   // cells' goldFade) is drawn over it instead.
-  const int filled = (int)(g->gauge / 200.0);  // 0..50 cells of 2%
+  const int filled = (int)(seat->gauge / 200.0);  // 0..50 cells of 2%
   const int length = filled > 50 ? 50 : filled;
-  const double cell_elapsed = (g->song_ms - g->gauge_cell_changed_ms) * 0.001;
-  const int prev_filled = (int)(g->gauge_prev_points / 200.0);
+  const double cell_elapsed = (g->song_ms - seat->gauge_cell_changed_ms) * 0.001;
+  const int prev_filled = (int)(seat->gauge_prev_points / 200.0);
   const int pending = length > prev_filled && cell_elapsed >= 0.0 && cell_elapsed < 0.45;
   const int solid = pending ? length - 1 : length;
   for (int cell = 0; cell < solid && cell < clear_cell - 1; ++cell) {
     dtex_r("game/gauge/1p_bar.png", 738.0f + (float)cell * 21.0f, lane_top - 27.0f, 21.0f, 33.0f);
   }
-  if (g->gauge >= clear_cell * 200 && !(pending && length == clear_cell)) {
+  if (seat->gauge >= clear_cell * 200 && !(pending && length == clear_cell)) {
     dtex_r("game/gauge/bar_clear_transition.png", 738.0f + (float)(clear_cell - 1) * 21.0f,
            lane_top - 63.0f, 24.0f, 72.0f);
   }
@@ -5100,7 +5197,7 @@ static void draw_soul_gauge(const OtpvGame* g, float lane_top) {
     const char* rainbow = clear_cell == 30 ? "game/gauge/rainbow_easy.png"
                         : clear_cell == 35 ? "game/gauge/rainbow_normal.png"
                                            : "game/gauge/rainbow_hard.png";
-    float rt = g->full_gauge_sec;
+    float rt = seat->full_gauge_sec;
     if (rt >= 1.2f) rt = 0.6f + fmodf(rt - 0.6f, 0.6f);
     const int k = (int)(rt / 0.075f);
     const float u = rt / 0.075f - (float)k;
@@ -5139,21 +5236,21 @@ static void draw_soul_gauge(const OtpvGame* g, float lane_top) {
     }
   }
 
-  const int clear = g->gauge >= clear_cell*200;
+  const int clear = seat->gauge >= clear_cell*200;
   dtex_r(clear ? "game/gauge/clear_ja.png" : "game/gauge/clear_dark_ja.png", 1350.0f + shift,
          lane_top - 74.0f, 200.0f, 70.0f);
-  draw_soul(g, lane_top, clear);
+  draw_soul(g, seat, lane_top, clear);
 }
 
-static void draw_dan_gauge(const OtpvGame* g, float lane_top) {
+static void draw_dan_gauge(const OtpvGame* g, const OtpvSeat* seat, float lane_top) {
   static const float HOUSING[4][3] = {{0, 20, 20}, {20, 28, 1042}, {28, 54, 26}, {54, 62, 112}};  // columns, drawn that wide
   static const char HOUSE[] = "game/gauge_dan/border.png", RAINBOW[] = "game/gauge_dan/rainbow.png";
   const float x = 738, y = lane_top - 27, h = 33;
   int border = dan_border_cell(g);
   if (border <= 0 || border > 50) border = 50;
-  const int length = (int)(g->gauge / 200) < 50 ? (int)(g->gauge / 200) : 50, lit = length >= border;
-  const double since = (g->song_ms - g->gauge_cell_changed_ms) * 0.001;
-  const int pending = length > (int)(g->gauge_prev_points / 200) && since >= 0 && since < 0.45;
+  const int length = (int)(seat->gauge / 200) < 50 ? (int)(seat->gauge / 200) : 50, lit = length >= border;
+  const double since = (g->song_ms - seat->gauge_cell_changed_ms) * 0.001;
+  const int pending = length > (int)(seat->gauge_prev_points / 200) && since >= 0 && since < 0.45;
   const int solid = pending ? length - 1 : length, width = solid * 21 < 1044 ? solid * 21 : 1044;
   for (int i = 0, at = 720; i < 4; at += (int)HOUSING[i++][2]) {
     const float in = i % 2 ? 2 : 0;  // clear of the columns beside the run
@@ -5162,7 +5259,7 @@ static void draw_dan_gauge(const OtpvGame* g, float lane_top) {
   gfx_rect(DSX(x), DSY(y), DSW(20.88f * (float)border), DSH(h), OTPV_RGB(105, 0, 0));
   if (width > 0) sel_tex(lit ? "game/gauge/bar_clear_top.png" : "game/gauge/1p_bar.png", x, y, (float)width, h, WHITE);
   if (length == 50) {
-    float t = g->full_gauge_sec;
+    float t = seat->full_gauge_sec;
     if (t >= 1.2f) t = 0.6f + fmodf(t - 0.6f, 0.6f);
     const int k = (int)(t / 0.075f);
     const float u = t / 0.075f - (float)k, next = t >= 0.45f ? u : (u * u + (float)k * u) / 6;
@@ -5178,7 +5275,7 @@ static void draw_dan_gauge(const OtpvGame* g, float lane_top) {
     const float w = (float)gfx_texture_width(tick), th = (float)gfx_texture_height(tick) - 33;
     gfx_texture_draw_uv(tick, 0, 33, w, th, DSX(732 + (float)cell * 21), DSY(lane_top - 27), DSW(w), DSH(th), OTPV_RGBA(255, 255, 255, 173));
   }
-  draw_soul(g, lane_top, lit);
+  draw_soul(g, seat, lane_top, lit);
 }
 
 // NoteLaneRenderer.RenderMoji: the text under a note, 123 design px below it. Moji0..11 occupy rows
@@ -5228,14 +5325,14 @@ static const char* arc_sprite(int kind) {
   return kind == OTPV_NOTE_KADON ? "Note16" : kind >= 1 && kind <= 4 ? small[kind - 1] : NULL;
 }
 
-static void draw_flights(const OtpvGame* g) {
+static void draw_flights(const OtpvGame* g, const OtpvSeat* seat) {
   // NoteArcView.ShowTrails: a big note's trail lives 5 + 8*3 + 13 frames (60 fps, ~0.7 s); at
   // frames 5 + 3 j (j = 0..8) it leaves a firework burst at the arc point the note reached at
   // frame 2.58 + 3.085 j, each burst cycling the thirteen 256 px frames of firework.png.
   // Each spark and each trail is put under those there already (SetAsFirstSibling).
   for (int k = 0; k < 16; ++k) {
-    const int t_i = (g->trail_next + 15 - k) % 16;
-    const double start = g->trail_start_ms[t_i];
+    const int t_i = (seat->trail_next + 15 - k) % 16;
+    const double start = seat->trail_start_ms[t_i];
     if (start <= -1e11) continue;
     const double frame = (g->song_ms - start) * 0.001 / 0.01667;
     if (frame < 0.0 || frame >= 5.0 + 8.0 * 3.0 + 13.0) continue;
@@ -5243,7 +5340,7 @@ static void draw_flights(const OtpvGame* g) {
       const double age = frame - (5.0 + 3.0 * j);
       if (age < 0.0 || age >= 13.0) continue;
       double px, py;
-      note_arc_pos((2.58 + 3.085 * j) / 30.0, g->trail_from[t_i], &px, &py);
+      note_arc_pos((2.58 + 3.085 * j) / 30.0, seat->trail_from[t_i], &px, &py);
       const int f = (int)age;
       dtex_uv("game/hit_effect/firework.png", (float)(f % 4) * 256.0f, (float)(f / 4) * 256.0f,
               256.0f, 256.0f, (float)px - 128.0f, 276.0f + (float)py - 128.0f, 256.0f, 256.0f,
@@ -5251,8 +5348,8 @@ static void draw_flights(const OtpvGame* g) {
     }
   }
   // NoteArcView.Spawn: the flying note head along NoteArcPath.
-  for (int i=0; i<FLY_COUNT(g); ++i) {
-    const OtpvFlyNote* f = &g->fly_notes[(g->fly_next+i)%FLY_COUNT(g)];
+  for (int i=0; i<FLY_COUNT(seat); ++i) {
+    const OtpvFlyNote* f = &seat->fly_notes[(seat->fly_next+i)%FLY_COUNT(seat)];
     const char* sprite = arc_sprite(f->kind);
     if (!f->active || !sprite) continue;
     const double t = fminf(1.0, f->age / ARC_SECONDS);
@@ -5260,12 +5357,12 @@ static void draw_flights(const OtpvGame* g) {
     note_arc_pos(t, f->from, &fx, &fy);
     atlas_sprite(NOTES_ATLAS,sprite,(float)fx-96,(float)(276.0+fy)-96,WHITE);
   }
-  const char* landed = arc_sprite(g->landed_kind);
-  if (g->landed_timer<=0 || !landed) return;
-  float t = .383f-g->landed_timer;
+  const char* landed = arc_sprite(seat->landed_kind);
+  if (seat->landed_timer<=0 || !landed) return;
+  float t = .383f-seat->landed_timer;
   float size = 185.6f+162.4f*fminf(1,fmaxf(0,(t-.1167f)/.266f));
   int cel = t<.0333f ? 0 : t<.0666f ? 1 : 2;
-  uint32_t oa = (unsigned)(255*fminf(1,g->landed_timer/.083f));
+  uint32_t oa = (unsigned)(255*fminf(1,seat->landed_timer/.083f));
   // GaugeHitEffect.anim: each colour channel is stepped (Infinity tangents) at 0.1167 or 0.1547 s; an Image
   // without a material.
   uint32_t burst_tint = (t < 0.1167f) ? OTPV_RGBA(253, 249, 0, oa)
@@ -5350,15 +5447,15 @@ static void note_place(const LaneClock* k, const OtpvNote* n, float* x, float* y
 
 // NoteLaneRenderer.Render's `alive`: the route shown, #SUDDEN's appearance, and only a hit removes a
 // note: a drumroll resolved at its tail and a note missed by timeout scroll on out of the lane.
-static int note_alive(const OtpvGame* g, const OtpvNote* n) {
+static int note_alive(const OtpvGame* g, const OtpvSeat* seat, const OtpvNote* n) {
   if (n->skipped && !(g->paused && !g->practice.rewinding)) return 0;  // PracticeMode.Notes: the preview alone shows them
-  if (g->opt_display || n->kind == OTPV_NOTE_ADLIB) return 0;  // ドロン hides the notes, not the bars
+  if (seat->opt_display || n->kind == OTPV_NOTE_ADLIB) return 0;  // ドロン hides the notes, not the bars
   const int drumroll = n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL;
   if (n->state != 0 && !n->missed && !drumroll) return 0;
   // ChartNote.SuddenHidesRoll: an appearance without a move time hides long notes.
   if (n->sudden_show < 1e29 && n->sudden_move >= 1e29 && note_is_long(n)) return 0;
   if (g->song_ms < n->time_ms - n->sudden_show * 1000.0) return 0;
-  return branch_shown(&g->chart, &g->branch, n->branch, n->route);
+  return branch_shown(&seat->chart, &seat->branch, n->branch, n->route);
 }
 
 static void chart_judge_shift(const OtpvLoadedChart* c, double now_ms,
@@ -5406,7 +5503,7 @@ static void chart_judge_shift(const OtpvLoadedChart* c, double now_ms,
 
 
 static void draw_kusudama(const OtpvGame* g) {
-  if (!g->kusudama_active || !g->has_chart) return;
+  if (!g->kusudama_active || !g->seats[0].has_chart) return;
   const double now_s = g->song_ms * 0.001;
   const float shown = (float)(now_s - g->kusudama_first_s);
   const float hit = (float)(now_s - g->kusudama_last_s);
@@ -5515,19 +5612,20 @@ static const char* ending_sprite(const OtpvGame* g, int crown, int layer, float 
 
 // Every other frame of a clip has a new picture. They are decoded this long before, from the last note on.
 #define ENDING_AHEAD_SEC 0.6f
-static void ending_ahead(const OtpvGame* g) {
+static void ending_ahead(const OtpvGame* g, const OtpvSeat* seat) {
   float t = g->ending_t, alpha;
-  int crown = g->ending_crown;
+  int crown = seat->ending_crown;
   if (!g->ending_active) {
-    if (g->cover || g->paused || g->dan_mode || g->practice_mode || g->song_ms <= g->chart.duration_ms) return;
-    t = (float)((g->song_ms - ending_at_ms(g)) / 1000.0);
-    crown = crown_of(g);
+    if (g->cover || g->paused || g->dan_mode || g->practice_mode || g->song_ms <= seat->chart.duration_ms) return;
+    t = (float)((g->song_ms - ending_at_ms(g, seat)) / 1000.0);
+    crown = crown_of(g, seat);
   }
   // A picture may be shown for a frame only: after a long one, look at those left out too.
-  static float seen;
+  static float seen_to[OTPV_SEATS];
+  float* const seen = &seen_to[seat - g->seats];
   const float to = t + ENDING_AHEAD_SEC, frame = 1.0f / 60.0f;
   if (to < 0) return;
-  for (t = to > seen && to - seen < 8 * frame ? seen + frame : to; ; t += frame) {
+  for (t = to > *seen && to - *seen < 8 * frame ? *seen + frame : to; ; t += frame) {
     if (t > to - 0.5f * frame) t = to;
     for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
       const char* sprite = ending_sprite(g, crown, li, t, &alpha);
@@ -5535,17 +5633,17 @@ static void ending_ahead(const OtpvGame* g) {
     }
     if (t >= to) break;
   }
-  seen = to;
+  *seen = to;
 }
 
-static void draw_ending(const OtpvGame* g) {
+static void draw_ending(const OtpvGame* g, const OtpvSeat* seat) {
   // EndingView.cs / ClipSampler.cs: the clip's own 26 layers, switched on/off and faded by their
   // keyframes; there is no extra global fade and no black wipe (the result scene fades itself in).
   const float t = g->ending_t;
-  const OtpvEndClip* clip = &otpv_end_clips[g->ending_crown & 3];
+  const OtpvEndClip* clip = &otpv_end_clips[seat->ending_crown & 3];
   for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
     float a;
-    const char* sprite = ending_sprite(g, g->ending_crown, li, t, &a);
+    const char* sprite = ending_sprite(g, seat->ending_crown, li, t, &a);
     GfxTexture* tex = sprite ? skin_get(sprite) : NULL;
     if (!tex) continue;
     // RectTransform: rect = sizeDelta * localScale, placed by anchoredPosition around the pivot,
@@ -5588,7 +5686,7 @@ static void draw_ending(const OtpvGame* g) {
 // BranchLaneView with BranchChange.anim (NoteLane.prefab BranchIndicator): the route's colour on the
 // lane, its label, and on a change the old label leaving, the new one arriving from the side the
 // route changed to, and a level-up or level-down badge above the drum.
-static void draw_branch_lane(const OtpvGame* g, float lane_top, uint32_t background) {
+static void draw_branch_lane(const OtpvGame* g, const OtpvSeat* seat, float lane_top, uint32_t background) {
   static const char* const labels[3] = {"game/branch/normal.png", "game/branch/expert.png",
                                         "game/branch/master.png"};
 
@@ -5597,33 +5695,34 @@ static void draw_branch_lane(const OtpvGame* g, float lane_top, uint32_t backgro
   static const float background_a[3][2] = {{0.0f, 0.0f}, {0.1f, 0.0f}, {0.1665f, 1.0f}};  // of its 0.5
   static const float badge_a[4][2] = {{0.0f, 0.0f}, {0.116f, 1.0f}, {1.276f, 1.0f}, {1.392f, 0.0f}};
   static const float badge_s[3][2] = {{0.0f, 1.0f}, {0.116f, 1.2f}, {0.232f, 1.0f}};
-  const float t = g->lane_animating ? (float)((g->song_ms - g->lane_changed_ms) * 0.001) : 10.0f;
-  const float dir = g->lane_route > g->lane_prev_route ? 1.0f : -1.0f;
+  const float t = seat->lane_animating ? (float)((g->song_ms - seat->lane_changed_ms) * 0.001) : 10.0f;
+  const float dir = seat->lane_route > seat->lane_prev_route ? 1.0f : -1.0f;
   // Each move slows down to a stop: previousOffset 0 -> 30 -> -75, currentOffset 105 -> 0.
   const float out = fminf(1.0f, t / 0.1f), in = fminf(1.0f, fmaxf(0.0f, t - 0.1f) / 0.133f);
   const float slow_out = out * (2.0f - out), slow_in = in * (2.0f - in);
   const float previous_y = 30.0f * slow_out - 105.0f * slow_in, current_y = 105.0f * (1.0f - slow_in);
   const float label_y = lane_top + 64.5f;
 
-  if (g->lane_route != OTPV_ROUTE_NORMAL) {
+  if (seat->lane_route != OTPV_ROUTE_NORMAL) {
     const uint32_t a = (uint32_t)((float)(background >> 24) * anim_curve(background_a, 3, t) + 0.5f);
-    sel_tex(g->lane_route == OTPV_ROUTE_MASTER ? "game/branch/master_bg.png" : "game/branch/expert_bg.png",
+    sel_tex(seat->lane_route == OTPV_ROUTE_MASTER ? "game/branch/master_bg.png" : "game/branch/expert_bg.png",
             498.0f, lane_top + 7.0f, 1422.0f, 200.0f, OTPV_RGBA(255, 255, 255, a));
   }
-  if (g->lane_animating) {
+  if (seat->lane_animating) {
     const float s = anim_curve(badge_s, 3, t);
     sel_tex(dir > 0.0f ? "game/branch/level_up.png" : "game/branch/level_down.png", 376.5f - 132.0f * s,
             lane_top - 42.0f - 42.0f * s, 264.0f * s, 84.0f * s,
             OTPV_RGBA(255, 255, 255, (uint32_t)(255.0f * anim_curve(badge_a, 4, t) + 0.5f)));
     if (t < 0.233f)
-      sel_tex(labels[g->lane_prev_route], 1606.5f, label_y + dir * previous_y, 264.0f, 84.0f,
+      sel_tex(labels[seat->lane_prev_route], 1606.5f, label_y + dir * previous_y, 264.0f, 84.0f,
               OTPV_RGBA(255, 255, 255, (uint32_t)(255.0f * anim_curve(previous_a, 3, t) + 0.5f)));
   }
-  sel_tex(labels[g->lane_route], 1606.5f, label_y + dir * current_y, 264.0f, 84.0f,
+  sel_tex(labels[seat->lane_route], 1606.5f, label_y + dir * current_y, 264.0f, 84.0f,
           OTPV_RGBA(255, 255, 255, (uint32_t)(255.0f * anim_curve(current_a, 3, t) + 0.5f)));
 }
 
 void render_play(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
   // Behind the shut curtain only once, for the pictures it has yet to load.
   if (g->intro_curtain && g->intro_curtain_t > -COVER_WAIT_SEC && curtain_covers(g->intro_curtain_t, 1)) {
     curtain_draw(g->intro_curtain_t, 1);
@@ -5634,11 +5733,11 @@ void render_play(const OtpvGame* g) {
   // StageView.Show: Gauge = GaugePoints / (MaximumPoints * ClearThreshold) = Points / ClearPoints;
   // Clear = SoulGauge.IsClear (the same current-gauge test the header/scene crossfade uses).
   {
-    const double clear_points = (double)clear_cells(g) * 200.0;
-    const int play_clear = g->gauge >= clear_points;
+    const double clear_points = (double)clear_cells(g, seat) * 200.0;
+    const int play_clear = seat->gauge >= clear_points;
     const StageView view = {.now = g->real_ms / 1000.0, .song = g->song_ms / 1000.0, .running = g->song_running,
-                            .bpm = g->cur_bpm, .gauge_ratio = g->gauge / clear_points, .is_clear = play_clear, .gauge_full = g->gauge >= 10000.0,
-                            .clear_alpha = g->stage_clear_alpha, .header_shade = g->stage_shade};
+                            .bpm = seat->cur_bpm, .gauge_ratio = seat->gauge / clear_points, .is_clear = play_clear, .gauge_full = seat->gauge >= 10000.0,
+                            .clear_alpha = seat->stage_clear_alpha, .header_shade = seat->stage_shade};
     stage_draw(&view);
   }
 
@@ -5647,7 +5746,7 @@ void render_play(const OtpvGame* g) {
   const float NOTE = 192.0f;
   const double now_ms = g->song_ms;
   double judge_dx = 0.0, judge_dy = 0.0;
-  chart_judge_shift(&g->chart, now_ms, &judge_dx, &judge_dy);
+  chart_judge_shift(&seat->chart, now_ms, &judge_dx, &judge_dy);
   const float judge_x = JUDGE_X_D + (float)judge_dx;
   const float judge_y = JUDGE_Y_D + (float)judge_dy;
   // NoteExpression.cs Frame(beat, combo, openStart, fastStart, angryStart): below 10 combo the
@@ -5656,14 +5755,14 @@ void render_play(const OtpvGame* g) {
   // (the 100-combo open face is the angry one). The beat is PlaySession.BeatAt.
   int face = 0;  // 0 Rest, 1 Open, 2 Angry, 3 Closed
   {
-    const double beat = branch_beat_at(&g->chart, now_ms);
+    const double beat = branch_beat_at(&seat->chart, now_ms);
     double start = 0.0; int per_beat = 0, tier_face = 0;
-    if (own_combo(g) >= 100 && !isnan(g->expr_angry_start) && beat >= g->expr_angry_start) {
-      start = g->expr_angry_start; per_beat = 4; tier_face = 2;
-    } else if (own_combo(g) >= 50 && !isnan(g->expr_fast_start) && beat >= g->expr_fast_start) {
-      start = g->expr_fast_start; per_beat = 4; tier_face = 1;
-    } else if (own_combo(g) >= 10 && !isnan(g->expr_open_start) && beat >= g->expr_open_start) {
-      start = g->expr_open_start; per_beat = 2; tier_face = 1;
+    if (own_combo(seat) >= 100 && !isnan(seat->expr_angry_start) && beat >= seat->expr_angry_start) {
+      start = seat->expr_angry_start; per_beat = 4; tier_face = 2;
+    } else if (own_combo(seat) >= 50 && !isnan(seat->expr_fast_start) && beat >= seat->expr_fast_start) {
+      start = seat->expr_fast_start; per_beat = 4; tier_face = 1;
+    } else if (own_combo(seat) >= 10 && !isnan(seat->expr_open_start) && beat >= seat->expr_open_start) {
+      start = seat->expr_open_start; per_beat = 2; tier_face = 1;
     }
     if (per_beat > 0) {
       const int step = (int)floor((beat - start + 1e-7) * per_beat);
@@ -5699,7 +5798,7 @@ void render_play(const OtpvGame* g) {
 
   // Lane strip. #LANE_ALPHA (PlayerLane.ShowLaneAlpha) fades it together with the tints drawn on it,
   // the branch route's and GOGO's; the notes, the judge circle and the HUD stay.
-  const float lane_alpha = (float)branch_lane_alpha_at(&g->chart, now_ms);
+  const float lane_alpha = (float)branch_lane_alpha_at(&seat->chart, now_ms);
   const uint32_t half_tint = OTPV_RGBA(255, 255, 255, (uint32_t)(128.0f * lane_alpha + 0.5f));
   {
     GfxTexture* lb = skin_get(LANE_BG);
@@ -5713,11 +5812,11 @@ void render_play(const OtpvGame* g) {
     gfx_rect(0, DSY(LANE_TOP_D), DSX(LANE_LEFT_D), DSH(LANE_H_D), OTPV_RGB(23, 23, 23));
   }
 
-  if (g->chart.has_branch) draw_branch_lane(g, LANE_TOP_D, half_tint);
+  if (seat->chart.has_branch) draw_branch_lane(g, seat, LANE_TOP_D, half_tint);
 
-  if (g->gogo_active) {
+  if (seat->gogo_active) {
     static const float gogo_h[2][2] = {{0.0f, 0.0f}, {0.1334f, 1.0f}};
-    const float gh = 195.0f * anim_curve(gogo_h, 2, g->gogo_timer);
+    const float gh = 195.0f * anim_curve(gogo_h, 2, seat->gogo_timer);
     if (gh > 0.5f) {
       sel_tex("game/gogo_time/lane_effect.png", 496.0f, LANE_TOP_D + 109.5f - gh * 0.5f,
               1424.0f, gh, half_tint);
@@ -5729,10 +5828,10 @@ void render_play(const OtpvGame* g) {
 
   // GOGO fire (8 cels of 440x440 in a 4x2 sheet, UI Additive.mat). GogoEntry.anim: in 0.03334 s, smoothly,
   // from scale 1.351 to 3.474 and alpha .699 to .82; from 0.06668 to 0.3334 back, the scale slowing down.
-  if (g->gogo_active) {
+  if (seat->gogo_active) {
     GfxTexture* fire = skin_get("game/gogo_time/fire.png");
     if (fire) {
-      const float t = g->gogo_timer;
+      const float t = seat->gogo_timer;
       const float in = smooth01(t / 0.03334f), back = fminf(1.0f, fmaxf(0.0f, (t - 0.06668f) / 0.26672f));
       const float side = 440.0f * (1.351f + 2.123f * in * (1.0f - back) * (1.0f - back));
       const float fa = 0.699f + 0.121f * in * (1.0f - smooth01(back));
@@ -5748,8 +5847,8 @@ void render_play(const OtpvGame* g) {
   }
 
   // Fireworks under the lane when GOGO starts (30 frames at 60 fps, six positions).
-  if (g->gogo_timer >= 0.0f && g->gogo_timer < 0.5f) {
-    const int cel = (int)(g->gogo_timer / 0.01667f);
+  if (seat->gogo_timer >= 0.0f && seat->gogo_timer < 0.5f) {
+    const int cel = (int)(seat->gogo_timer / 0.01667f);
     if (cel >= 0 && cel < 30) {
       char epath[64];
       snprintf(epath, sizeof epath, "game/gogo_time/explosion/explosion_%d.png", cel);
@@ -5766,16 +5865,16 @@ void render_play(const OtpvGame* g) {
         turned_uv(epath, 0, 0, bw, bh, px[i], py[i], i < 4 ? 392.0f : -392.0f, 762.0f, 0.5f, turn[i], WHITE);
     }
   }
-  draw_soul_gauge(g, LANE_TOP_D);  // PlayScene.SoulGaugeOrder: over the lane, under the notes
+  draw_soul_gauge(g, seat, LANE_TOP_D);  // PlayScene.SoulGaugeOrder: over the lane, under the notes
   if (g->dan_mode) dan_draw_gauge_border(g);
 
   // Bar lines and notes (NoteScroll.cs). NoteLane.prefab masks nothing: what is left of the lane goes
   // under the player's cover, and a note moved up or down leaves the lane.
-  const float note_speed = (g->opt_speed > 0) ? (float)g->opt_speed / 10.0f : 1.0f;
-  if (g->hit_timer > 0.0f) {
-    const float t = 0.35f - g->hit_timer;
-    const int big = note_is_big(g->last_hit_kind);
-    const char* f = (g->hit_judge == 1)
+  const float note_speed = (seat->opt_speed > 0) ? (float)seat->opt_speed / 10.0f : 1.0f;
+  if (seat->hit_timer > 0.0f) {
+    const float t = 0.35f - seat->hit_timer;
+    const int big = note_is_big(seat->last_hit_kind);
+    const char* f = (seat->hit_judge == 1)
                         ? (big ? "game/hit_effect/hit_effect_good_big.png" : "game/hit_effect/hit_effect_good.png")
                         : (big ? "game/hit_effect/hit_effect_ok_big.png" : "game/hit_effect/hit_effect_ok.png");
     // HitFace.anim (upstream a7a5480): alpha 1 at the hit, linear to 0 at 0.2833 s, clip ends.
@@ -5786,11 +5885,11 @@ void render_play(const OtpvGame* g) {
     }
   }
 
-  if (g->has_chart && g->song_running) {  // PlayScene.UpdatePlayVisuals shows nothing of the chart before
-    const LaneClock clock = lane_clock(&g->chart, now_ms, note_speed);
-    for (int i = 0; i < g->chart.bar_count; ++i) {
-      const OtpvBar* b = &g->chart.bars[i];
-      if (!b->visible || !branch_shown(&g->chart, &g->branch, b->branch, b->route)) continue;
+  if (seat->has_chart && g->song_running) {  // PlayScene.UpdatePlayVisuals shows nothing of the chart before
+    const LaneClock clock = lane_clock(&seat->chart, now_ms, note_speed);
+    for (int i = 0; i < seat->chart.bar_count; ++i) {
+      const OtpvBar* b = &seat->chart.bars[i];
+      if (!b->visible || !branch_shown(&seat->chart, &seat->branch, b->branch, b->route)) continue;
       float x, y;
       lane_place(&clock, b->scroll_mode, b->scroll, b->scroll_y, b->bpm, b->branch < 0 ? 0 : b->route,
                  b->time_ms, b->clock16, b->time_ms, b->clock16, 0.0, &x, &y);
@@ -5802,9 +5901,9 @@ void render_play(const OtpvGame* g) {
       gfx_rect(DSX(x - w * 0.5f), DSY(y - 96.0f), DSW(w), DSH(200.0f),
                b->branch_start ? OTPV_RGBA(255, 204, 51, 204) : OTPV_RGBA(255, 255, 255, 89));
     }
-    for (int i = g->chart.note_count-1; i >= 0; --i) {
-      const OtpvNote* n = &g->chart.notes[i];
-      if (!note_alive(g, n)) continue;
+    for (int i = seat->chart.note_count-1; i >= 0; --i) {
+      const OtpvNote* n = &seat->chart.notes[i];
+      if (!note_alive(g, seat, n)) continue;
       float x, ny, tail_x, tail_y;
       note_place(&clock, n, &x, &ny, &tail_x, &tail_y);
       x += judge_x; tail_x += judge_x;
@@ -5868,9 +5967,9 @@ void render_play(const OtpvGame* g) {
                    (float)x - NOTE * 0.5f, ny - NOTE * 0.5f, WHITE);
     }
     // Draw all moji captions after notes so neighbouring notes never cover them.
-    for (int i = g->chart.note_count-1; i >= 0; --i) {
-      const OtpvNote* n = &g->chart.notes[i];
-      if (!note_alive(g, n)) continue;
+    for (int i = seat->chart.note_count-1; i >= 0; --i) {
+      const OtpvNote* n = &seat->chart.notes[i];
+      if (!note_alive(g, seat, n)) continue;
       float x, y, tail_x, tail_y;
       note_place(&clock, n, &x, &y, &tail_x, &tail_y);
       if (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA) {
@@ -5890,8 +5989,8 @@ void render_play(const OtpvGame* g) {
     // SpeedBadgeValue), doron, abekobe, and kimagure/detarame. Sizes are the sprites' own.
     const char* bd[6];
     int nb = 0;
-    if (g->auto_play) bd[nb++] = SEL "mod_auto.png";
-    if (g->opt_speed > 10) {
+    if (seat->auto_play) bd[nb++] = SEL "mod_auto.png";
+    if (seat->opt_speed > 10) {
       static const int sbv[14] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 30, 35, 40};
       static const char* const sbd[14] = {
           "game/lane/mod_speed_x1_1.png", "game/lane/mod_speed_x1_2.png",
@@ -5902,13 +6001,13 @@ void render_play(const OtpvGame* g) {
           "game/lane/mod_speed_x2_5.png", "game/lane/mod_speed_x3.png",
           "game/lane/mod_speed_x3_5.png", "game/lane/mod_speed_x4.png"};
       int best = -1;
-      for (int i = 0; i < 14; ++i) if (sbv[i] <= g->opt_speed) best = i;
+      for (int i = 0; i < 14; ++i) if (sbv[i] <= seat->opt_speed) best = i;
       if (best >= 0) bd[nb++] = sbd[best];
     }
-    if (g->opt_display) bd[nb++] = "game/lane/mod_doron.png";
-    if (g->opt_inverse) bd[nb++] = "game/lane/mod_abekobe.png";
-    if (g->opt_random == 1) bd[nb++] = "game/lane/mod_kimagure.png";
-    else if (g->opt_random == 2) bd[nb++] = "game/lane/mod_detarame.png";
+    if (seat->opt_display) bd[nb++] = "game/lane/mod_doron.png";
+    if (seat->opt_inverse) bd[nb++] = "game/lane/mod_abekobe.png";
+    if (seat->opt_random == 1) bd[nb++] = "game/lane/mod_kimagure.png";
+    else if (seat->opt_random == 2) bd[nb++] = "game/lane/mod_detarame.png";
     for (int i = 0; i < nb; ++i) {
       GfxTexture* bt = skin_get(bd[i]);
       if (!bt) continue;
@@ -5920,21 +6019,21 @@ void render_play(const OtpvGame* g) {
   {
     GfxTexture* ld = skin_get("game/lane/lane_difficulty.png");
     if (ld) {
-      const int cid = (g->has_chart && g->chart.course_id >= 0 && g->chart.course_id <= 4) ? g->chart.course_id : 3;
+      const int cid = (seat->has_chart && seat->chart.course_id >= 0 && seat->chart.course_id <= 4) ? seat->chart.course_id : 3;
       cel_uv("game/lane/lane_difficulty.png", 0.0f, (float)cid * 96.0f, 132.0f, 96.0f, 29.0f, LANE_TOP_D + 70.0f, 132.0f,
              96.0f, WHITE);
     }
   }
   // Outer hit ring, over the cover and under the drum (LaneForeground; HitRing.prefab uses UI Additive.mat): 4 cels of 336x336, first 0.2 s.
-  if (g->hit_timer > 0.0f) {
-    const float t = 0.35f - g->hit_timer;
-    const int big = note_is_big(g->last_hit_kind);
+  if (seat->hit_timer > 0.0f) {
+    const float t = 0.35f - seat->hit_timer;
+    const int big = note_is_big(seat->last_hit_kind);
     // HitRingGood/Ok: 0.2 s clip, cels at 0/0.0545/0.0727/0.0909, alpha 1 to 0.1667 then to 0.
     // HitRingGoodBig/OkBig: 0.25 s clip, cels at 0/0.04/0.06/0.08, alpha 1 to 0.15 then to 0.
     const float ring_dur = big ? 0.25f : 0.2f;
     if (t < ring_dur) {
       const char* sheet;
-      if (g->hit_judge == 1)
+      if (seat->hit_judge == 1)
         sheet = big ? "game/hit_effect/outer_good_big.png" : "game/hit_effect/outer_good.png";
       else
         sheet = big ? "game/hit_effect/outer_ok_big.png" : "game/hit_effect/outer_ok.png";
@@ -5956,9 +6055,9 @@ void render_play(const OtpvGame* g) {
   // then a good-only echo 0.1..0.3 s (.247 -> .856). outer_effect_good/ok.png. A small note's ring
   // that follows leaves them.
   {
-    const float t = (float)((now_ms - g->ray_ms) * 0.001);
+    const float t = (float)((now_ms - seat->ray_ms) * 0.001);
     if (t >= 0.0f && t < 0.3f) {
-      const char* ray = g->ray_good ? "game/hit_effect/outer_effect_good.png"
+      const char* ray = seat->ray_good ? "game/hit_effect/outer_effect_good.png"
                                            : "game/hit_effect/outer_effect_ok.png";
       gfx_set_blend(GFX_BLEND_ADD);
       if (t >= 0.0f && t < 0.1167f) {
@@ -5969,7 +6068,7 @@ void render_play(const OtpvGame* g) {
           dtex_uv(ray, 0.0f, 0.0f, 336.0f, 336.0f, judge_x - s * 0.5f, judge_y - s * 0.5f, s, s,
                   OTPV_RGBA(255, 255, 255, (uint32_t)(fminf(1.0f, ra) * 255.0f)));
       }
-      if (g->ray_good && t >= 0.1f && t < 0.3f) {
+      if (seat->ray_good && t >= 0.1f && t < 0.3f) {
         const float u = (t - 0.1f) / 0.2f;
         const float s = (0.247f + 0.609f * (u * (2.0f - u))) * 336.0f;
         const float ra = 1.0f - fabsf(t - 0.2f) / 0.1f;
@@ -5987,23 +6086,23 @@ void render_play(const OtpvGame* g) {
     // 0.12 s) from its own hit; the right pair is the left's mirrored.
     const float dx = 262.0f, dy = LANE_TOP_D - 18.0f, dw = 276.0f, dh = 304.0f;
     dtex_r("game/lane/drum.png", dx, dy, dw, dh);
-    if (g->flash_l_don > 0.0f) dtex_r("game/lane/drum_don.png", dx, dy, dw, dh);
-    if (g->flash_r_don > 0.0f) sel_flip("game/lane/drum_don.png", dx, dy, dw, dh, 1, WHITE);
-    if (g->flash_l_ka > 0.0f) dtex_r("game/lane/drum_kat.png", dx, dy, dw, dh);
-    if (g->flash_r_ka > 0.0f) sel_flip("game/lane/drum_kat.png", dx, dy, dw, dh, 1, WHITE);
+    if (seat->flash_l_don > 0.0f) dtex_r("game/lane/drum_don.png", dx, dy, dw, dh);
+    if (seat->flash_r_don > 0.0f) sel_flip("game/lane/drum_don.png", dx, dy, dw, dh, 1, WHITE);
+    if (seat->flash_l_ka > 0.0f) dtex_r("game/lane/drum_kat.png", dx, dy, dw, dh);
+    if (seat->flash_r_ka > 0.0f) sel_flip("game/lane/drum_kat.png", dx, dy, dw, dh, 1, WHITE);
   }
 
   // Combo
-  if (g->combo >= 10) {
-    const char* sheet = (g->combo >= 100) ? "game/combo/counter_gold.png"
-                      : (g->combo >= 50) ? "game/combo/counter_100.png"
+  if (seat->combo >= 10) {
+    const char* sheet = (seat->combo >= 100) ? "game/combo/counter_gold.png"
+                      : (seat->combo >= 50) ? "game/combo/counter_100.png"
                       : "game/combo/counter.png";
     char buf[16];
-    snprintf(buf, sizeof buf, "%d", g->combo);
+    snprintf(buf, sizeof buf, "%d", seat->combo);
     const int n = (int)strlen(buf);
     GfxTexture* ct = skin_get(sheet);
     if (ct) {
-      const float st = TEXT_STRETCH_SEC - g->combo_pop;
+      const float st = TEXT_STRETCH_SEC - seat->combo_pop;
       const float grown = text_stretch(st);
       for (int i = 0; i < n; ++i) {
         const int d = buf[i] - '0';
@@ -6012,13 +6111,13 @@ void render_play(const OtpvGame* g) {
                             DSY(LANE_TOP_D + 58.0f - grown), DSW(64.0f), DSH(80.0f + grown), WHITE);
       }
     }
-    dtex_r(g->combo >= 100 ? "game/combo/combo_100_ja.png" : "game/combo/combo_ja.png",
+    dtex_r(seat->combo >= 100 ? "game/combo/combo_100_ja.png" : "game/combo/combo_ja.png",
            320.0f, LANE_TOP_D + 136.0f, 160.0f, 40.0f);
     // ComboGlimmer.anim: 3 staggered rows of gleams rising over combo >= 100, Images without a material.
-    if (g->combo >= 100) {
+    if (seat->combo >= 100) {
       static const float gl_pos[3][2] = {{17.5f, 0.0f}, {-20.0f, 30.0f}, {55.0f, 30.0f}};
       static const float gl_a[2][2] = {{0.086f, 1.0f}, {0.25f, 0.0f}};
-      const double sec = fmax(0.0, chart_song_ms(g) * 0.001);
+      const double sec = fmax(0.0, chart_song_ms(g, seat) * 0.001);
       for (int row = 0; row < 3; ++row) {
         const float t = (float)fmod(sec - (double)row / 6.0 + 6.0, 0.5);
         const float a = anim_curve(gl_a, 2, t);
@@ -6036,11 +6135,11 @@ void render_play(const OtpvGame* g) {
   }
 
   // Judge image (hit_effect/judge_*.png) over the judge (0.25 s, TextStretch upward pop).
-  if (g->judge_timer > 0.0f && g->last_judge > 0) {
-    const char* img = (g->last_judge == 1) ? "game/hit_effect/judge_good.png"
-                    : (g->last_judge == 2) ? "game/hit_effect/judge_ok.png"
+  if (seat->judge_timer > 0.0f && seat->last_judge > 0) {
+    const char* img = (seat->last_judge == 1) ? "game/hit_effect/judge_good.png"
+                    : (seat->last_judge == 2) ? "game/hit_effect/judge_ok.png"
                     : "game/hit_effect/judge_bad.png";
-    const float t = 0.25f - g->judge_timer;
+    const float t = 0.25f - seat->judge_timer;
     const float h = 80.0f * (1.0f + text_stretch(t) / 80.0f);
     // JudgmentFade.anim (upstream): alpha holds 1 until 0.1667 s, then fades to 0 by 0.25 s.
     const float fade = (t < 0.1667f) ? 1.0f : fmaxf(0.0f, 1.0f - (t - 0.1667f) / 0.0833f);
@@ -6051,13 +6150,13 @@ void render_play(const OtpvGame* g) {
   // Score
   dtex_r("game/lane/lane_score_cover.png", 0.0f, LANE_TOP_D + 12.0f, 304.0f, 52.0f);
   {
-    const int score = g->score;
+    const int score = seat->score;
     char buf[16];
     snprintf(buf, sizeof buf, "%d", score < 0 ? 0 : score);
     const int n = (int)strlen(buf);
     GfxTexture* st = skin_get("game/lane/score_number.png");
     if (st) {
-      const float stt = g->score_pop_timer > 0.0f ? 0.45f - g->score_pop_timer : 1.0f;
+      const float stt = seat->score_pop_timer > 0.0f ? 0.45f - seat->score_pop_timer : 1.0f;
       const float grown = text_stretch(stt);
       for (int i = 0; i < n; ++i) {
         const int d = buf[i] - '0';
@@ -6072,19 +6171,19 @@ void render_play(const OtpvGame* g) {
   // the HUD, whose canvases follow in their order.
   if (don3d_holding_balloon()) don3d_draw();
 
-  draw_flights(g);
+  draw_flights(g, seat);
   if (g->practice_mode) draw_practice_hud(g);
-  else if (g->own.judge_counter) draw_judge_counter(g);
+  else if (g->own.judge_counter) draw_judge_counter(seat);
   // Combo called out on a scroll at 50 and each hundred (ComboAnnounceView).
-  if (g->combo_announce_timer > 0.0f) {
-    const float t = 1.7667f - g->combo_announce_timer;
+  if (seat->combo_announce_timer > 0.0f) {
+    const float t = 1.7667f - seat->combo_announce_timer;
     float a = (t < 0.1f) ? t / 0.1f : (t < 1.6667f ? 1.0f : (1.7667f - t) / 0.1f);
     if (a < 0.0f) a = 0.0f;
     if (a > 1.0f) a = 1.0f;
     const uint32_t tint = OTPV_RGBA(255, 255, 255, (uint32_t)(a * 255.0f));
     dtex_uv("game/combo/announce_bg_1p.png", 0.0f, 0.0f, 560.0f, 240.0f, 362.0f, 12.0f, 560.0f, 240.0f, tint);
     char buf[16];
-    snprintf(buf, sizeof buf, "%d", g->combo_announce_val);
+    snprintf(buf, sizeof buf, "%d", seat->combo_announce_val);
     const int n = (int)strlen(buf);
     const float scale = (n <= 3) ? 1.0f : (n == 4 ? 0.85f : 0.85f * 4.0f / (float)n);
     const float pitch = (n <= 3) ? 64.0f : (n == 4 ? 54.0f : 54.0f * 4.0f / (float)n);
@@ -6105,15 +6204,15 @@ void render_play(const OtpvGame* g) {
   // InflationFrames[min(5, hits*6/total)]; popped: frame 7 fading over PopFadeSeconds (166 ms).
   // An unpopped balloon and its counter vanish the moment its EndTime passes (is_balloon_active
   // is cleared by the long-note expiry above); only a popped one fades.
-  if ((g->is_balloon_active || g->balloon_pop_timer > 0.0f) && g->has_chart) {
-    const float alpha = g->is_balloon_active ? 1.0f : fmaxf(0.0f, g->balloon_pop_timer / 0.166f);
+  if ((seat->is_balloon_active || seat->balloon_pop_timer > 0.0f) && seat->has_chart) {
+    const float alpha = seat->is_balloon_active ? 1.0f : fmaxf(0.0f, seat->balloon_pop_timer / 0.166f);
     const uint32_t tint = OTPV_RGBA(255, 255, 255, (uint32_t)(alpha * 255.0f));
     const float jx = (float)judge_dx, jy = (float)judge_dy;
     int frame = 7;
-    if (g->is_balloon_active) {
+    if (seat->is_balloon_active) {
       static const int map[6] = {0, 2, 3, 4, 5, 6};
-      const int rem = g->active_balloon_rem > 0 ? g->active_balloon_rem : 0;
-      const int total = g->active_balloon_total;
+      const int rem = seat->active_balloon_rem > 0 ? seat->active_balloon_rem : 0;
+      const int total = seat->active_balloon_total;
       const int hits = total - rem;
       int stage = (total > 0 && hits > 0) ? (hits * 6 / total) : 0;
       if (stage > 5) stage = 5;
@@ -6123,10 +6222,10 @@ void render_play(const OtpvGame* g) {
             384.0f, 360.0f, 645.0f + jx, LANE_TOP_D - 81.0f + jy, 384.0f, 360.0f, tint);
     sel_tex("game/balloon/bubble.png", 589.0f + jx, LANE_TOP_D - 253.0f + jy, 280.0f, 256.0f, tint);
     char bbuf[16];
-    const int bn = snprintf(bbuf, sizeof bbuf, "%d", g->is_balloon_active ? g->active_balloon_rem : 0);
+    const int bn = snprintf(bbuf, sizeof bbuf, "%d", seat->is_balloon_active ? seat->active_balloon_rem : 0);
     GfxTexture* dt = skin_get("game/drumroll_counter/counter.png");
     if (dt) {
-      const float grown = text_stretch(fmaxf(0.0f, 0.65f - g->balloon_timer));
+      const float grown = text_stretch(fmaxf(0.0f, 0.65f - seat->balloon_timer));
       for (int i = 0; i < bn; ++i) {
         const int d = bbuf[i] - '0';
         const float lx = 723.0f - (float)bn * 32.0f + (float)i * 64.0f;
@@ -6136,16 +6235,16 @@ void render_play(const OtpvGame* g) {
     }
   }
 
-  if (g->roll_counter_timer > 0.0f) {
+  if (seat->roll_counter_timer > 0.0f) {
     // DrumrollCounterView + DrumrollCounter.anim: alpha holds 1 until 2.532 s and fades over
     // the last 166 ms; the digits stretch via TextStretch.anim from the last hit.
-    const float re = 2.698f - g->roll_counter_timer;
+    const float re = 2.698f - seat->roll_counter_timer;
     const float ra = re < 2.532f ? 1.0f : fmaxf(0.0f, (2.698f - re) / 0.166f);
     if (ra > 0.0f) {
       const uint32_t rtint = OTPV_RGBA(255, 255, 255, (uint32_t)(ra * 255.0f));
       sel_tex("game/drumroll_counter/bubble.png", 296.0f, LANE_TOP_D - 271.0f, 464.0f, 272.0f, rtint);
       char buf[16];
-      snprintf(buf, sizeof buf, "%d", g->roll_counter);
+      snprintf(buf, sizeof buf, "%d", seat->roll_counter);
       const int n = (int)strlen(buf);
       GfxTexture* dt = skin_get("game/drumroll_counter/counter.png");
       if (dt) {
@@ -6171,8 +6270,8 @@ void render_play(const OtpvGame* g) {
   static const float sa_y[4][2] = {{0.2794f, -58.5f}, {0.3454f, -61.5f}, {0.3667f, -61.5f}, {0.4467f, -76.5f}};
   GfxTexture* st = skin_get("game/lane/score_number.png");
   for (int ai = 0; ai < 16 && st; ++ai) {
-    const double start = g->score_adds[ai].start_ms;
-    const int pts = g->score_adds[ai].points;
+    const double start = seat->score_adds[ai].start_ms;
+    const int pts = seat->score_adds[ai].points;
     if (start <= -1e11 || pts <= 0) continue;
     const float t = (float)((g->real_ms - start) * 0.001);
     if (t < 0.0f || t >= 0.4467f) continue;
@@ -6191,12 +6290,12 @@ void render_play(const OtpvGame* g) {
   }
 
   // Timing feedback over drum (player.rs: x=356, y=LANE_TOP-59, #379bff early / #ff4b41 late).
-  if (g->real_ms - g->timing_ms < 450.0) {
+  if (g->real_ms - seat->timing_ms < 450.0) {
     // TimingFeedbackView.cs: the offset text lives .45 s and fades over its last .12 s; the
     // offset's sign is kept even when it rounds to zero (TimingOffsetText.Format, round away
     // from zero); the colour is EarlyColor < 0, LateColor > 0, white at 0.
-    const float talpha = fminf(1.0f, (float)(0.45 - (g->real_ms - g->timing_ms) * 0.001) / 0.12f);
-    const double off = g->last_offset_ms;
+    const float talpha = fminf(1.0f, (float)(0.45 - (g->real_ms - seat->timing_ms) * 0.001) / 0.12f);
+    const double off = seat->last_offset_ms;
     const int mag = (int)(fabs(off) + 0.5);
     char tbuf[24];
     snprintf(tbuf, sizeof tbuf, "%s%dms", off < 0.0 ? "-" : "+", mag);
@@ -6211,13 +6310,13 @@ void render_play(const OtpvGame* g) {
   // PlayScoreRank clip runs 2.6833 s: the badge drifts up 0..54.7 px over 2.6667 s, its alpha
   // rises over the first ~0.23 s and fades out by the end. The prefab's ScoreRankAnimation
   // shows the rank icon at its last frame, 5 px below the root's centre.
-  if (!g->dan_mode && g->play_rank >= 1 && g->play_rank <= 7) {
-    const float pt = (float)((g->real_ms - g->play_rank_changed_ms) * 0.001);
+  if (!g->dan_mode && seat->play_rank >= 1 && seat->play_rank <= 7) {
+    const float pt = (float)((g->real_ms - seat->play_rank_changed_ms) * 0.001);
     if (pt >= 0.0f && pt < 2.6834f) {
       const float pa = anim_step(otpv_play_rank_alpha, OTPV_PLAY_RANK_ALPHA_N, pt);
       const float py = anim_step(otpv_play_rank_y, OTPV_PLAY_RANK_Y_N, pt);
       char rp[64];
-      snprintf(rp, sizeof rp, "game/rank_result_anim/s%d.png", 72 + 2 * g->play_rank);
+      snprintf(rp, sizeof rp, "game/rank_result_anim/s%d.png", 72 + 2 * seat->play_rank);
       const float side = 208.0f * anim_step(otpv_play_rank_scale, OTPV_PLAY_RANK_SCALE_N, pt);
       sel_tex(rp, 152.0f - side * 0.5f, LANE_TOP_D - 118.0f - py - side * 0.5f, side, side,
               OTPV_RGBA(255, 255, 255, (uint32_t)(fminf(1.0f, fmaxf(0.0f, pa)) * 255.0f)));
@@ -6226,11 +6325,11 @@ void render_play(const OtpvGame* g) {
 
   player_tag(g, -44, 437, 1);
   // PlayScene.HeardTime: from the audio's start.
-  lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->chart.offset_ms) / 1000.0);
+  lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - seat->chart.offset_ms) / 1000.0);
   draw_kusudama(g);
 
-  ending_ahead(g);
-  if (g->ending_active) draw_ending(g);  // in the lane, under the HUD
+  ending_ahead(g, seat);
+  if (g->ending_active) draw_ending(g, seat);  // in the lane, under the HUD
   if (g->dan_mode) dan_draw_ending_text(g);
 
   if (drum_pad_shown(g)) {  // TouchDrum, over the HUD; one that is disabled stays in sight, at rest
@@ -6323,9 +6422,9 @@ static void draw_rot_sprite(const char* rel, float px, float py, float w, float 
 // Kiwami). Layer rows are drawn from the root (181.1, 500.7) in design pixels; a row with any of
 // the seven rank-icon shapes draws this rank's icon (s74..s86), 36/46 draw s36/s46; pivot, size,
 // anchored position, scale and rotation (-rot) all come from the table. Kiwami shifts +17,-5.
-static void draw_rank_anim(const OtpvGame* g, float score_ox, float alpha) {
-  const int rank = g->res_rank;
-  const ResultSeq* q = &g->res_seq;
+static void draw_rank_anim(const OtpvSeat* seat, float score_ox, float alpha) {
+  const int rank = seat->res_rank;
+  const ResultSeq* q = &seat->res_seq;
   if (rank < 1 || rank > 7 || q->rank_ms < 0 || q->now < q->rank_ms) return;
   const OtpvRankAnim* anim = &otpv_rank_anims[rank == 7 ? 1 : 0];
   int fi = q->skipped ? anim->nframes - 1 : (int)((q->now - q->rank_ms) * 0.06);
@@ -6421,10 +6520,10 @@ static void result_sprite(const char* rel, int cell, int cells, float cx, float 
 }
 
 // ResultBoard.DrawGauge, on the play lane's empty cells at 0.7.
-static void draw_result_soul_gauge(const OtpvGame* g, float ox, float alpha) {
-  const ResultSeq* q = &g->res_seq;
+static void draw_result_soul_gauge(const OtpvSeat* seat, float ox, float alpha) {
+  const ResultSeq* q = &seat->res_seq;
   // By the difficulty alone (ResultBoard's `art`), also where the play's gauge went by the level.
-  const int id = g->chart.course_id, art = id == 0 ? 0 : id >= 3 ? 2 : 1, clear_cell = 30 + 5 * art;
+  const int id = seat->chart.course_id, art = id == 0 ? 0 : id >= 3 ? 2 : 1, clear_cell = 30 + 5 * art;
   const float scale = 0.7f, unit = 21.0f * scale, shift = (float)(clear_cell - 30) * 21.0f;
   const float gx = 74.0f + ox, gy = 209.0f, bar_x = 87.0f + ox;
   const uint32_t tint = white_a(alpha);
@@ -6511,16 +6610,16 @@ static void draw_result_soul_gauge(const OtpvGame* g, float ox, float alpha) {
 }
 
 // ResultBoard.DrawCrown: crown_mc from its start, then crown_loop's shine sweep.
-static void draw_result_crown(const OtpvGame* g, float ox, float alpha) {
+static void draw_result_crown(const OtpvSeat* seat, float ox, float alpha) {
   static const char* const CROWNS[3] = {"result/crown/crown_clear.png", "result/crown/crown_fc.png",
                                         "result/crown/crown_dfc.png"};
   static const char* const SHINES[3] = {"result/crown/shine_clear.png", "result/crown/shine_fc.png",
                                         "result/crown/shine_dfc.png"};
-  const ResultSeq* q = &g->res_seq;
-  if (!q->cleared || g->res_crown < 1 || q->crown_ms < 0 || q->now < q->crown_ms) return;
+  const ResultSeq* q = &seat->res_seq;
+  if (!q->cleared || seat->res_crown < 1 || q->crown_ms < 0 || q->now < q->crown_ms) return;
   const float t = (float)((q->now - q->crown_ms) * 0.06), f = OTPV_CROWN_START + t;
   const float cx = 392 + ox, cy = 509;
-  result_sprite(CROWNS[g->res_crown - 1], 0, 1, cx, cy, 168, 168, lumen_sample(&otpv_crown_sx, f, 1),
+  result_sprite(CROWNS[seat->res_crown - 1], 0, 1, cx, cy, 168, 168, lumen_sample(&otpv_crown_sx, f, 1),
                 lumen_sample(&otpv_crown_a, f, 1) * alpha);
   if (t >= 13 && t <= 42)
     result_sprite("result/crown/crown_fade.png", 0, 1, cx, cy, 168, 168, lumen_sample(&otpv_cfx_sx, f, 1),
@@ -6541,7 +6640,7 @@ static void draw_result_crown(const OtpvGame* g, float ox, float alpha) {
     const float k = floorf(fmodf(f - (OTPV_CROWN_END - 5.0f), span));
     for (int i = 0; i < 3; ++i)
       if (k >= otpv_loop_win[i][0] && k <= otpv_loop_win[i][1])
-        result_sprite(SHINES[g->res_crown - 1], i, 3, cx, cy, 320, 320, 1, alpha);
+        result_sprite(SHINES[seat->res_crown - 1], i, 3, cx, cy, 320, 320, 1, alpha);
   }
 }
 
@@ -6555,8 +6654,8 @@ static void result_digits(const char* sheet, int first, int cells, int value, fl
 }
 
 #define RESULT_LINE_EM 1.277f  // PangWa SDF.asset: m_LineHeight 81.75 at m_PointSize 64
-static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, float clear) {
-  const ResultSeq* q = &g->res_seq;
+static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, float ox, float alpha, float clear) {
+  const ResultSeq* q = &seat->res_seq;
   const float now = (float)q->now;
   const uint32_t tint = white_a(alpha);
   if (clear > 0) sel_tex("result/background/footer_1p.png", 76 + ox, 176, 1796, 896, white_a(clear * alpha));
@@ -6567,12 +6666,12 @@ static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, flo
   const char* badges[4];
   int shown = 0;
   for (int row = 1; row <= 4; ++row) {
-    const char* badge = option_badge_path(g, row);
+    const char* badge = option_badge_path(seat, row);
     if (badge) badges[shown++] = badge;
   }
   if (shown)
     result_sprite("result/score/mod_sanbai.png", shown - 1, 5, 382 + ox, 209, 268, 64, 1, alpha);
-  const int course = g->has_chart ? g->chart.course_id : 3;
+  const int course = seat->has_chart ? seat->chart.course_id : 3;
   result_sprite("result/score/difficulty.png", course < 0 ? 0 : course > 4 ? 4 : course, 5, 167 + ox, 204, 320, 96, 1, alpha);
   for (int i = 0; i < shown; ++i)
     result_sprite(badges[i], 0, 1, 299.5f + 43.0f * (float)i + ox, 209, 39, 38, 1, alpha);
@@ -6580,7 +6679,7 @@ static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, flo
   static const float LABELS[5][6] = {  // max_combo_ja.png's rects (y up) and where they stand
       {13, 250, 42, 49, 527, 288}, {13, 187, 43, 47, 527, 353}, {12, 124, 76, 47, 526, 416},
       {8, 63, 123, 47, 522, 477}, {10, 1, 204, 48, 524, 538}};
-  const int values[5] = {g->good, g->ok, g->bad, g->rolls, g->max_combo};
+  const int values[5] = {seat->good, seat->ok, seat->bad, seat->rolls, seat->max_combo};
   for (int r = 0; r < 5; ++r) {
     const float* l = LABELS[r];
     dtex_uv("result/score/max_combo_ja.png", l[0], 300 - l[1] - l[3], l[2], l[3], l[4] + ox, l[5], l[2], l[3], tint);
@@ -6591,22 +6690,22 @@ static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, flo
   sel_tex("result/score/score_shinuchi_ja.png", 74 + ox, 274, 420, 48, tint);
   if (q->now >= RESULT_FADE_END_MS && q->score_ms >= 0) {  // the outlines under the fills
     const float s = lumen_pop(&otpv_score_sx, (float)q->score_ms, now);
-    result_digits("result/score/score_num.png", 0, 20, g->score, 424 + ox, 363, 64, 82, 46, s, alpha);
-    result_digits("result/score/score_num.png", 10, 20, g->score, 424 + ox, 363, 64, 82, 46, s, alpha);
+    result_digits("result/score/score_num.png", 0, 20, seat->score, 424 + ox, 363, 64, 82, 46, s, alpha);
+    result_digits("result/score/score_num.png", 10, 20, seat->score, 424 + ox, 363, 64, 82, 46, s, alpha);
   }
   if (q->high_score_ms >= 0) {  // best_score: drops in, rebounds and settles
     const float f = OTPV_HS_START + (float)((q->now - q->high_score_ms) * 0.06);
     const float y = lumen_sample(&otpv_hs_ty, f, 0), a = lumen_sample(&otpv_hs_a, f, 1) * alpha;
     sel_tex("result/score/high_score.png", 64 + ox, 266 + y, 448, 64, white_a(a));
     sel_text_fit(218.4f + ox, 292.6f + y, 24, 230, white_a(a), 1, tr("最高分更新！"));
-    result_digits("result/score/high_score_num.png", 0, 10, g->res_high_diff, 457 + ox, 296 + y, 16, 20, 14, 1, a);
+    result_digits("result/score/high_score_num.png", 0, 10, seat->res_high_diff, 457 + ox, 296 + y, 16, 20, 14, 1, a);
   }
 
-  draw_rank_anim(g, ox, alpha);
-  draw_result_crown(g, ox, alpha);
+  draw_rank_anim(seat, ox, alpha);
+  draw_result_crown(seat, ox, alpha);
   if (q->message_done) {  // result_msg: half size to an overshoot, settled at 150 ms
     static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
-    const int message = result_message(g);
+    const int message = result_message(seat);
     const float f = OTPV_MSG_START + (float)((q->now - q->message_ms) * 0.06);
     const float s = lumen_sample(&otpv_msg_sx, f, 1), a = lumen_sample(&otpv_msg_a, f, 1) * alpha;
     char path[64];
@@ -6616,7 +6715,7 @@ static void draw_result_score_page(const OtpvGame* g, float ox, float alpha, flo
     for (int i = 0; i < 2 && TEXTS[message][i]; ++i)
       sel_text_c(670 + ox, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(TEXTS[message][i]));
   }
-  draw_result_soul_gauge(g, ox, alpha);
+  draw_result_soul_gauge(seat, ox, alpha);
   player_tag(g, 2 + ox, 922, alpha);
   don3d_draw_at(ox, alpha);
 }
@@ -6668,8 +6767,8 @@ static int draw_timing_histogram(float x, float y, float w, float h, const float
 }
 
 // TimingCalibration's two buttons and what there is to say about them.
-static void draw_calibration(const OtpvGame* g, float ox, float alpha) {
-  const TimingCalibration* c = &g->calibration;
+static void draw_calibration(const OtpvGame* g, const OtpvSeat* seat, float ox, float alpha) {
+  const TimingCalibration* c = &seat->calibration;
   static const char* const TITLES[2] = {N_("调整 A（音频偏移）"), N_("调整 B（判定偏移）")};
   const int done[2] = {c->audio_applied, c->judge_applied};
   char text[160], ms[24];
@@ -6689,8 +6788,8 @@ static void draw_calibration(const OtpvGame* g, float ox, float alpha) {
     sel_text_fit(middle, 918, 23, room, white_a(a), 1, c->known ? text : "—");
   }
   const char* status = tr("每次修正平均偏差的 ½ · 每项限本局一次");
-  if (g->calibration_failed[0] || g->calibration_failed[1]) status = tr("保存失败，请重试");
-  else if (g->auto_used) status = tr("自动演奏不提供偏移建议");
+  if (seat->calibration_failed[0] || seat->calibration_failed[1]) status = tr("保存失败，请重试");
+  else if (seat->auto_used) status = tr("自动演奏不提供偏移建议");
   else if (!c->known) status = tr("暂无有效击打，无法推荐");
   else if (!calibration_matches(c, &g->settings)) status = tr("偏移设置已变化，请重新游玩");
   else if (done[0] || done[1]) {
@@ -6701,23 +6800,23 @@ static void draw_calibration(const OtpvGame* g, float ox, float alpha) {
 }
 
 // ResultAnalysisView's details page.
-static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
+static void draw_result_timing_page(const OtpvGame* g, const OtpvSeat* seat, float ox, float alpha) {
   const uint32_t ink = with_alpha(OTPV_RGB(44, 37, 31), alpha), cream = with_alpha(OTPV_RGB(255, 250, 232), alpha);
-  const int n = g->auto_used ? 0 : g->hit_offset_count;
+  const int n = seat->auto_used ? 0 : seat->hit_offset_count;
   double mean = 0, m2 = 0, absolute = 0, windows[3];
   int early = 0, late = 0, missed = 0;
   for (int i = 0; i < n; ++i) {
-    const double v = g->hit_offsets[i], delta = v - mean;
+    const double v = seat->hit_offsets[i], delta = v - mean;
     mean += delta / (i + 1);
     m2 += delta * (v - mean);
     absolute += fabs(v);
     early += v < 0;
     late += v > 0;
   }
-  if (!g->auto_used && g->has_chart)
-    for (int i = 0; i < g->chart.note_count; ++i)
-      missed += g->chart.notes[i].missed && g->chart.notes[i].kind != OTPV_NOTE_MINE;
-  play_windows(g, &windows[0], &windows[1], &windows[2]);
+  if (!seat->auto_used && seat->has_chart)
+    for (int i = 0; i < seat->chart.note_count; ++i)
+      missed += seat->chart.notes[i].missed && seat->chart.notes[i].kind != OTPV_NOTE_MINE;
+  play_windows(g, seat, &windows[0], &windows[1], &windows[2]);
   const double half = TIMING_BIN_MS / 2;
   const double range = fmax(132.5, half + (floor((windows[2] - half) / TIMING_BIN_MS) + 1) * TIMING_BIN_MS);
 
@@ -6738,7 +6837,7 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
     sel_text_c(204 + 278 * (float)i + ox, 379, 40, ink, 0, value[i]);
   }
 
-  const int top = draw_timing_histogram(135 + ox, 460, 744, 248, g->auto_used ? NULL : g->hit_offsets, n, mean,
+  const int top = draw_timing_histogram(135 + ox, 460, 744, 248, seat->auto_used ? NULL : seat->hit_offsets, n, mean,
                                         windows, range, alpha);
   sel_text_c(112 + ox, 432, 24, ink, 0, tr("次数"));
   for (int i = 0; i <= 4; ++i) {
@@ -6767,49 +6866,50 @@ static void draw_result_timing_page(const OtpvGame* g, float ox, float alpha) {
   }
   const char* legend = !n ? tr("虚线：平均偏差") : mean < 0 ? tr("虚线：平均偏差 · 偏早") : mean > 0 ? tr("虚线：平均偏差 · 偏晚") : tr("虚线：平均偏差 · 居中");
   sel_text_fit(676 + ox, 432, 23, 368, with_alpha(OTPV_RGB(133, 38, 135), alpha), 0, legend);
-  snprintf(text, sizeof text, g->played.judge_custom ? tr("有效击打 %d    漏打 %d    自定义判定 不计成绩") : tr("有效击打 %d    漏打 %d"), n, missed);
+  snprintf(text, sizeof text, seat->played.judge_custom ? tr("有效击打 %d    漏打 %d    自定义判定 不计成绩") : tr("有效击打 %d    漏打 %d"), n, missed);
   sel_text_fit(482 + ox, 815, 28, 824, ink, 0, text);
   if (n > early + late) snprintf(text, sizeof text, tr("早 %d    晚 %d    零偏差 %d"), early, late, n - early - late);
   else snprintf(text, sizeof text, tr("早 %d    晚 %d"), early, late);
   sel_text_fit(482 + ox, 850, 28, 824, ink, 0, text);
   if (!n)
-    sel_text_c(507 + ox, 584, 32, ink, 0, g->auto_used ? tr("自动演奏不统计手动偏差") : tr("暂无有效击打"));
-  draw_calibration(g, ox, alpha);
+    sel_text_c(507 + ox, 584, 32, ink, 0, seat->auto_used ? tr("自动演奏不统计手动偏差") : tr("暂无有效击打"));
+  draw_calibration(g, seat, ox, alpha);
 }
 
 // ResultNavigation: the page switch, and in words what its button did, which a tap anywhere does here (tap).
-static void draw_result_navigation(const OtpvGame* g, float ease) {
+static void draw_result_navigation(const OtpvSeat* seat, float ease) {
   const uint32_t ink = OTPV_RGB(44, 37, 31);
-  const float marker = 489 + 146 * (g->res_page ? ease : 1 - ease);
+  const float marker = 489 + 146 * (seat->res_page ? ease : 1 - ease);
   result_box(562, 1031, 380, 56, 28, OTPV_RGBA(0, 0, 0, 77));
   result_box(562, 1027, 380, 56, 28, ink);
   result_box(562, 1027, 372, 48, 24, OTPV_RGB(255, 250, 232));
   result_box(marker, 1027, 140, 40, 20, OTPV_RGB(238, 82, 39));
   hint_icon(HINT_LEFT_SMALL, 398, 1027, 1);
   hint_icon(HINT_RIGHT_SMALL, 726, 1027, 1);
-  sel_text_fit(489, 1027, 24, 128, g->res_page ? ink : WHITE, 0, tr("成绩"));
-  sel_text_fit(635, 1027, 24, 128, g->res_page ? WHITE : ink, 0, tr("判定详情"));
-  hint_text(HINT_CIRCLE, 984, 1028, 30, WHITE, 1, g->res_seq.message_done ? tr("/ 点击屏幕  返回选曲") : tr("/ 点击屏幕  跳过演出"));
+  sel_text_fit(489, 1027, 24, 128, seat->res_page ? ink : WHITE, 0, tr("成绩"));
+  sel_text_fit(635, 1027, 24, 128, seat->res_page ? WHITE : ink, 0, tr("判定详情"));
+  hint_text(HINT_CIRCLE, 984, 1028, 30, WHITE, 1, seat->res_seq.message_done ? tr("/ 点击屏幕  返回选曲") : tr("/ 点击屏幕  跳过演出"));
 }
 
 static void render_result(const OtpvGame* g) {
-  const float clear = result_clear(g);
+  const OtpvSeat* const seat = &g->seats[0];
+  const float clear = result_clear(g, seat);
   // FadeIn: a copy of the backdrop over everything, gone 100 + 316.67 ms into the reveal
   const float cover = g->res_reveal_at < 0 ? 1.0f
-      : 1.0f - (float)fmax(0, fmin(1, (g->res_seq.now - RESULT_FADE_DELAY_MS) / RESULT_FADE_MS));
+      : 1.0f - (float)fmax(0, fmin(1, (seat->res_seq.now - RESULT_FADE_DELAY_MS) / RESULT_FADE_MS));
   // Under the shut cover, for its letters: made as the page turns, they would cost the turn its frames.
-  if (g->cover == 2 && g->cover_t < 0) draw_result_timing_page(g, 0, 1);
+  if (g->cover == 2 && g->cover_t < 0) draw_result_timing_page(g, seat, 0, 1);
   draw_result_background(g, clear, 1);
   if (cover >= 1.0f) return;
   if (g->song_count > 0)
     sel_text_fit(960, 82, 56, 1730, WHITE, 1, g->songs[g->sel_song].title);
 
   // ResultAnalysisView.DrawPages: CubicOut over 0.16 s and 65 px
-  const float left = 1.0f - fminf(1.0f, fmaxf(0.0f, g->res_page_t)), ease = 1.0f - left * left * left;
-  const float in = (float)g->res_page_dir * (1 - ease) * 65, out = -(float)g->res_page_dir * ease * 65;
-  if (!g->res_page || ease < 1) draw_result_score_page(g, g->res_page ? out : in, g->res_page ? 1 - ease : ease, clear);
-  if (g->res_page || ease < 1) draw_result_timing_page(g, g->res_page ? in : out, g->res_page ? ease : 1 - ease);
-  draw_result_navigation(g, ease);
+  const float left = 1.0f - fminf(1.0f, fmaxf(0.0f, seat->res_page_t)), ease = 1.0f - left * left * left;
+  const float in = (float)seat->res_page_dir * (1 - ease) * 65, out = -(float)seat->res_page_dir * ease * 65;
+  if (!seat->res_page || ease < 1) draw_result_score_page(g, seat, seat->res_page ? out : in, seat->res_page ? 1 - ease : ease, clear);
+  if (seat->res_page || ease < 1) draw_result_timing_page(g, seat, seat->res_page ? in : out, seat->res_page ? ease : 1 - ease);
+  draw_result_navigation(seat, ease);
   if (cover > 0) draw_result_background(g, clear, cover);
   draw_fps(g);
   if (g->rating.open) rating_draw(&g->rating);
@@ -6861,7 +6961,7 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     search_panel_open(&search, &g->query);
     search.shown_sec = 1;
     search_panel_draw(&search);
-    draw_option_panel(g);
+    draw_option_panel(g, &g->seats[0]);
     char path[64];
     const int genre = wheel_focus(&g->wheel)->genre;
     snprintf(path, sizeof path, "song_select/box/box_chara/%d.png", genre < 9 ? genre : 9);

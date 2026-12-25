@@ -1093,20 +1093,20 @@ int main(int argc, char** argv) {
   CHECK(wheel_focus(&game.wheel)->song == game.local_songs);
   CHECK(wait_until([] { press(0); return game.preview_song == game.local_songs; }) && strstr(game.preview_path, sha("audio one").c_str()) && game.preview_start == 3);
   press(OTPV_BTN_CIRCLE, 80);
-  for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6 && game.seats[0].diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
-  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.chart.note_count == 4);
+  CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_PLAY; }) && game.seats[0].chart.note_count == 4);
   // four presses the record has, and the play goes up from the result
   CHECK(files_in(dir + "/online/scores", ".json") == 0);
   for (int i = 0; i < 60 * 60 && game.screen == OTPV_SCREEN_PLAY; ++i)
     press(i == 60 ? OTPV_BTN_L : i == 70 ? OTPV_BTN_DOWN : i == 80 ? OTPV_BTN_CROSS : i == 90 ? OTPV_BTN_R : 0);
-  CHECK(game.screen == OTPV_SCREEN_RESULT && game.input_count == 4 && !game.auto_used);
-  CHECK(game.input_count == 4 && game.inputs[0].type == 0 && game.inputs[1].type == 1 && game.inputs[2].type == 2 && game.inputs[3].type == 3);
-  CHECK(game.input_count == 4 && fabs(game.inputs[3].ms - game.inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
-  CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":" + std::to_string(game.good) + ",\"ok\":" + std::to_string(game.ok) + ",\"bad\":" + std::to_string(game.bad)) == 1);
+  CHECK(game.screen == OTPV_SCREEN_RESULT && game.seats[0].input_count == 4 && !game.seats[0].auto_used);
+  CHECK(game.seats[0].input_count == 4 && game.seats[0].inputs[0].type == 0 && game.seats[0].inputs[1].type == 1 && game.seats[0].inputs[2].type == 2 && game.seats[0].inputs[3].type == 3);
+  CHECK(game.seats[0].input_count == 4 && fabs(game.seats[0].inputs[3].ms - game.seats[0].inputs[0].ms - 500) < 1e-3 && wait_until([&] { return times_asked(POST) == 6; }));
+  CHECK(times_asked(POST + "{\"difficultyId\":1,\"good\":" + std::to_string(game.seats[0].good) + ",\"ok\":" + std::to_string(game.seats[0].ok) + ",\"bad\":" + std::to_string(game.seats[0].bad)) == 1);
   CHECK(wait_until([] { return online_my_vote() == 0; }));
-  for (int i = 0; i < 60 * 30 && !game.res_seq.message_done; ++i) press(0);
+  for (int i = 0; i < 60 * 30 && !game.seats[0].res_seq.message_done; ++i) press(0);
   press(OTPV_BTN_CIRCLE);
   CHECK(game.rating.open && !game.cover);
   press(OTPV_BTN_CIRCLE);  // one that was on its way answers nothing
@@ -1121,7 +1121,7 @@ int main(int argc, char** argv) {
   press(0, 60);
   for (int i = 0; i < 30 && (wheel_focus(&game.wheel)->kind != WHEEL_SONG || game.songs[wheel_focus(&game.wheel)->song].online_id != THIRD); ++i) press(OTPV_BTN_RIGHT, 40);
   press(OTPV_BTN_CIRCLE, 80);
-  for (int i = 0; i < 6 && game.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6 && game.seats[0].diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE, 2);
   CHECK(wait_until([] { press(0); return game.screen == OTPV_SCREEN_LOADING; }));  // once its curtain is there
   CHECK(wait_until([] { press(0); return game.loading_error >= 0; }) && !strcmp(curtain_status_text(), "无法解码音频"));
