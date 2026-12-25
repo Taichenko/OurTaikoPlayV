@@ -3044,6 +3044,12 @@ int online_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index) {
   return 1;
 }
 
+int online_best_of(const OtpvSongEntry* song, int course, int side) {
+  Lock lock(g.mutex);
+  const auto at = g.bests.find(best_key(song->server, song->online_id, course, side));
+  return at == g.bests.end() ? 0 : at->second.score;
+}
+
 int online_has_bests(void) {
   Lock lock(g.mutex);
   return g.bests_ready;

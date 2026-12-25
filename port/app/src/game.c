@@ -909,12 +909,13 @@ static void submit_waiting(void* unused) {
   free_play(&s->play);
   free(s);
 }
-static void submit_play(OtpvGame* g, OtpvSeat* seat, int crown) {
+static void submit_play(OtpvGame* g, OtpvSeat* seat, int crown, int side) {
   submit_waiting(NULL);  // the play before, had its thread not come to it
   Submission* s = (Submission*)malloc(sizeof *s);
   if (!s) return;
   s->song = *song_played(g);
   s->play = make_play(g, seat, crown);
+  s->play.side = side;
   if (g->second && g->second->match) {
     snprintf(s->match, sizeof s->match, "%s", g->second->match);
     s->play.match = s->match;
@@ -963,16 +964,20 @@ static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   int prev_best = 0, slot = seat->sel_course;
   OtpvSongEntry* const song = song_of_bests(g, &slot);
   if (song && slot >= 0 && slot < song->num_courses) prev_best = song->courses[slot].best_score;
+  // One side of a course for two is no play of what the list has under that course.
+  const int other_side = g->second && !is_second(g, seat) && g->second->own_side > 0 && song && slot < song->num_courses && song->courses[slot].side != g->second->own_side
+                             ? g->second->own_side : 0;
+  if (other_side) prev_best = online_best_of(song, song->courses[slot].course_id, other_side);
   const int recordable = !seat->auto_used && !seat->played.judge_custom && !seat->recorded;  // PlayResult.IsRecordable
   seat->res_high_diff = (recordable && seat->score > prev_best) ? seat->score - prev_best : 0;
   const int stored = stored_crown(seat);
   // An account's bests come from its server, once that has the play; until they are here, and for a guest,
   // the device's own are shown.
   const int online = song_played(g)->server;
-  if (recordable && online) submit_play(g, seat, stored);
+  if (recordable && online) submit_play(g, seat, stored, other_side);
   const int counts[4] = {seat->good, seat->ok, seat->bad, seat->rolls};
   if (!is_second(g, seat)) memcpy(g->saved_counts, counts, sizeof counts);
-  if (recordable && !(online && online_has_bests())) {
+  if (recordable && !other_side && !(online && online_has_bests())) {
     if (song != song_played(g) || !has_own_song(g)) note_best(g, song);
     emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, song, slot,
          seat->score, stored, seat->res_rank);

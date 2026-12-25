@@ -167,6 +167,7 @@ int online_submit_dan(int server, const char* course, int verdict, int count, co
 // are none to go by: a guest, or they have not come yet.
 int online_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
 int online_has_bests(void);
+int online_best_of(const OtpvSongEntry* song, int course, int side);  // the score of one block's, OnlineBlock's side; 0 for none
 int online_bests_version(void);  // another one once they changed
 
 // ---- accounts (AccountStore, AccountCenter) ----
