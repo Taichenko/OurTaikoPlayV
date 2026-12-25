@@ -32,14 +32,19 @@ SKIN_DIRS = [
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
     "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
-    "rating", "multi",
+    "rating", "multi", "ghost",
     "dan_select", "dan_loading", "dan_result", "game/dan_info", "game/gauge_dan", "song_select/dan_transition",
 ]
 # Of multi/ (the online rooms' art) only what ChartRatingPrompt and the cards of friends who came are drawn with.
 MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png"]
+# And what ghost_select.c is.
+GHOST_MULTI_FILES = ["multi/inset.png", "multi/disc.png", "multi/ribbon.png", "multi/crown_clear.png", "multi/crown_fc.png", "multi/crown_dfc.png"]
+MULTI_FILES += GHOST_MULTI_FILES
+# Entry has no board for it.
+GHOST_UNUSED = ["ghost/ghost_board_closed.png", "ghost/ghost_board_open.png"]
 
 # Flip-book sheets that select_bake.py packs instead.
-SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"]
+SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"] + GHOST_UNUSED
 
 # Files the game draws whole, safe to store at half resolution (source size shown for reference).
 HALF_PNG_SUFFIXES = [
@@ -78,7 +83,9 @@ HALF_PNG_PREFIXES = [
     # 段位道場: every picture is drawn whole, each digit is one of its own
     "dan_select/", "dan_loading/", "dan_result/", "game/dan_info/", "game/gauge_dan/", "game/lane/dan_",
     "song_select/dan_transition/",
+    "ghost/",
 ]
+HALF_PNG_SUFFIXES += GHOST_MULTI_FILES
 
 # ChartRatingPrompt's faces, 512 x 512 in the skin and drawn 204 design px wide: two texels to a pixel of the
 # console, as they stand half a pixel off its rows.

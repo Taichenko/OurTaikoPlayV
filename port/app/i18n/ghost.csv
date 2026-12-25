@@ -1,0 +1,23 @@
+context,zh,en,ja,upstream,comment
+,该记录之后歌曲已更新，请选择其他记录。,This song was changed after that play; pick another.,このプレイのあとで曲が変更されました。ほかのプレイをえらんでください。,Play/ghostSelect.outdated,
+,该记录已不可用。,That play is no longer available.,このプレイはもう利用できません。,Play/ghostSelect.unavailable,
+,当前版本无法读取该记录。,That recording cannot be read by this version.,このバージョンでは読み込めない記録です。,Play/ghostSelect.unreadable,
+,其服务器已离线。,Its server is offline.,サーバーがオフラインです。,Play/ghostSelect.serverOffline,
+,无法加载该记录（%s）。,Could not load that play (%s).,プレイを読み込めませんでした（%s）。,,Play/ghostSelect.loadFailed: %s is a code from the server
+,无法开始对战。,Could not start the battle.,バトルを開始できませんでした。,Play/ghostSelect.startFailed,
+,%d 条,%d plays,%d 件,,Play/ghostSelect.count
+,正在加载 %s 的游玩记录…,Loading %s's play…,%s のプレイを読み込み中…,,Play/ghostSelect.loadingPlay
+,没有在线的服务器，无法进行幽灵对战。,"No server is online, so there are no ghosts to battle.",オンラインのサーバーがないため、ゴーストバトルはできません。,Play/ghostSelect.noServer,
+,连接中…,Connecting…,接続中…,Play/ghostSelect.connecting,
+,加载中…,Loading…,読み込み中…,Common/loading,
+,没有回放列表,no replay list,リプレイ一覧がありません,Online/replays.noList,
+,该分类还没有游玩记录。,No recorded plays in this category yet.,このカテゴリにはまだプレイの記録がありません。,Play/ghostSelect.noPlaysCategory,
+,该服务器还没有任何游玩记录。,No one has recorded a play on this server yet.,このサーバーにはまだプレイの記録がありません。,Play/ghostSelect.noPlaysServer,
+,上一页,Previous,まえへ,Play/ghostSelect.prev,
+,下一页,Next,つぎへ,Play/ghostSelect.next,
+,幽灵,Ghost,ゴースト,Play/ghost.defaultName,
+,对战结果,Battle Result,対戦結果,Play/ghostResult.heading,
+,幽灵对战,Ghost Battle,ゴーストバトル,Play/ghostSelect.heading,
+,选择服务器,Choose a server,サーバーをえらぶ,Play/ghostSelect.pickServer,
+,选择分类,Choose a category,カテゴリをえらぶ,Play/ghostSelect.pickCategory,
+plate,确定,OK,OK,Common/ok,

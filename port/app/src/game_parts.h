@@ -15,6 +15,7 @@ void switch_scene(OtpvGame* g, OtpvScreen to);  // under the cover
 void note_best(OtpvGame* g, const OtpvSongEntry* song);  // the device is to keep one of it (OTPV_ACT_SAVE_SCORE)
 void read_library(OtpvGame* g);                   // the device's songs, on any thread while nothing uses them
 void open_library(OtpvGame* g);                   // afterwards, on the game's own
+int take_online_library(OtpvGame* g);             // the servers' lists, when newer ones are here: g->songs moves
 // Asks for the pictures and characters Entry will show, a part (from 0) at a time, under what is drawn next.
 #define ENTRY_AHEAD_PARTS 5
 void draw_entry_ahead(const OtpvGame* g, int part);
