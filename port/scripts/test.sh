@@ -54,7 +54,7 @@ arguments() {
     dan_play_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
     don_ahead_test) echo "$assets/skin" ;;
-    loads_test) echo "$dir $assets/stage" ;;
+    loads_test | stage_catalog_test | stage_downloads_test | stage_test) echo "$dir $assets/stage" ;;
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     title_test) echo "$dir $assets/skin $assets/fonts" ;;
@@ -64,6 +64,8 @@ arguments() {
     *) echo ;;
   esac
 }
+
+has_net() { [[ $1 == online_test || $1 == stage_downloads_test ]]; }  # a site of their own
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
@@ -75,10 +77,10 @@ run() {
   # A test that includes a source for its statics brings that one along, and a fake of the network its own.
   for s in "${sources[@]}"; do
     grep -qs "/src/$(basename "$s") \|/src/$(basename "$s")\$" "$out/obj/$name.d" && continue
-    [[ $name == online_test && $s == */net_none.cpp ]] && continue
+    [[ $s == */net_none.cpp ]] && has_net "$name" && continue
     objects+=("$out/obj/$(basename "$s").o")
   done
-  if [[ $name == online_test ]]; then
+  if has_net "$name"; then
     compile "$src/net_crypto.cpp" "$out/obj/net_crypto.cpp.o" || { echo "FAILED  $name (net_crypto)"; return 1; }
     objects+=("$out/obj/net_crypto.cpp.o")
     [[ $(uname) == Darwin ]] || libraries+=(-lcrypto)

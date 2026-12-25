@@ -97,6 +97,11 @@ add_executable(${PROJECT_NAME}
   src/otanim.c
   src/plate.c
   src/stage.c
+  src/stage_catalog.cpp
+  src/stage_downloads.cpp
+  src/stage_library.cpp
+  src/stage_pack.c
+  src/png_half.c
   src/don3d.c
   src/branch.c
   src/wheel.c
@@ -206,7 +211,7 @@ target_link_libraries(${PROJECT_NAME}
 set(STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound" "${STAGE_DIR}/data/plate")
 file(COPY "${OTPV_SKIN_DIR}" DESTINATION "${STAGE_DIR}/data" PATTERN "tj_select" EXCLUDE PATTERN "select_nijiiro" EXCLUDE)
-file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "crowd" EXCLUDE)
+file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "catalog.json")
 file(COPY "${OTPV_FONT_DIR}" DESTINATION "${STAGE_DIR}/data")
 # A guest's nameplate, for before the console has fetched its own (nameplate_fetch.py); a build without it goes on.
 set(PLATE_ARGS)

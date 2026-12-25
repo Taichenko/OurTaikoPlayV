@@ -38,6 +38,7 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include "json.h"
 #include "net.h"
 #include "plate_set.h"
+#include "stage_downloads.h"
 #include "version.h"
 
 namespace {
@@ -196,7 +197,7 @@ struct State {
   Line task_said;                      // OnlineTask.text
 
   // What the worker is to do, the first of these first.
-  bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, stars_wanted = false;
+  bool prepare_wanted = false, plate_wanted = false, stages_wanted = false, vote_ask_wanted = false, stars_wanted = false;
   bool preview_wanted = false, cover_wanted = false;  // the song thread's
   enum LoginJob { NO_LOGIN, PASSWORD, USE_ACCOUNT, SIGN_IN, CHECK } login_job = NO_LOGIN;
   std::string username, password;      // of a sign-in that is about to begin; wiped as it does
@@ -957,6 +958,7 @@ void* catalog_main(void*) {
     if (error.empty()) {
       g.connected = true;
       if (!g.plate_fresh) g.plate_wanted = true;
+      g.stages_wanted = !stage::has_index();
     }
     g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
@@ -1979,7 +1981,7 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
 
 // With the mutex held.
 bool wants_worker() {
-  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
@@ -2068,6 +2070,13 @@ void* work_main(void*) {
       lock.lock();
       g.plate_busy = false;
       if (g.plate_cancel) g.plate_wanted = true;  // something more pressing came: again after it
+    } else if (g.stages_wanted) {  // StageDownloads.RefreshAsync
+      g.stages_wanted = false;
+      g.plate_cancel = false;
+      lock.unlock();
+      stage::refresh(net, g.plate_cancel);
+      lock.lock();
+      if (g.plate_cancel) g.stages_wanted = true;
     } else if (g.settings_wanted) {
       g.settings_wanted = false;
       lock.unlock();
@@ -2213,6 +2222,9 @@ void begin_login(State::LoginJob job, int state) {
 
 }  // namespace
 
+const char* const ONLINE_DISTRIBUTION = DISTRIBUTION;
+std::string online_distribution_root(NetClient& net, const std::atomic<bool>& cancel) { return distribution_root(net, cancel); }
+
 extern "C" {
 
 int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret) {
@@ -2242,7 +2254,7 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   for (Excerpt& e : g.excerpts) e = Excerpt();
   g.bests.clear();
   g.own_lists.clear();
-  g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = false;
+  g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = g.stages_wanted = false;
   g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
   g.plate_wanted = true;
   g.plate_busy = false;
@@ -2270,6 +2282,7 @@ void online_stop(void) {
     g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = true;
     g.wake.notify_all();
   }
+  stage_choose_stop();
   pthread_join(g.work_thread, nullptr);
   pthread_join(g.song_thread, nullptr);
   pthread_join(g.catalog_thread, nullptr);

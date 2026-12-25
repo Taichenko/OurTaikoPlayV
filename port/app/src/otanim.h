@@ -23,6 +23,17 @@ Otanim* otanim_load_clips(const char* dir, const char* name, const char* const* 
 // A NULL name is the file's first clip.
 #define OTANIM_CLIPS 8
 Otanim* otanim_open(const char* path, const char* const* clips, int n);
+// All of its clips, in the file's order. `scale` below 1 makes the picture's sides that much smaller.
+#define OTANIM_MOST_CLIPS 64
+enum { OTANIM_HALVED, OTANIM_WHOLE };  // the picture is halved already, or it is a player's own file and is not
+Otanim* otanim_open_all(const char* path, int picture, float scale);
+int otanim_clip_count(const Otanim* a);
+const char* otanim_clip_name(const Otanim* a, int clip);
+// How many bytes the picture will take, by the file's first ones; 0 for no such file.
+uint32_t otanim_picture_bytes(const char* path, int picture);
+// Whether nothing can be seen through the clip, as far as a look at some places in some frames tells. Before
+// otanim_make_ahead and otanim_make_texture.
+int otanim_hides(const Otanim* a, int clip);
 int otanim_make_texture(Otanim* a);  // now rather than then; 0: it cannot be had
 // The same by the thread that opened it, once otanim_cover is not asked any more: where there is room.
 void otanim_make_ahead(Otanim* a);
