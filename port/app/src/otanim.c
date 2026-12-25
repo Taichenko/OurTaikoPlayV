@@ -798,6 +798,8 @@ void otanim_draw_other(Otanim* a, int clip, double seconds, float area_x, float 
   a->tex = first;
 }
 
+uint32_t otanim_texture_bytes(const Otanim* a) { return (uint32_t)a->px_w * (uint32_t)a->px_h * 4 * (a->other || a->other_px ? 2 : 1); }
+
 void otanim_view(const Otanim* a, float* w, float* h) {
   *w = a->vx1 - a->vx0;
   *h = a->vy1 - a->vy0;

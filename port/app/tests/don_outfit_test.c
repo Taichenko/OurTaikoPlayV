@@ -377,6 +377,14 @@ static void changes_clothes(void) {
     CHECK(until_dressed());
     of[i] = held(DON_ANIM_NORMAL, 6);
   }
+  don3d_wear(&s_wardrobe[2]);
+  CHECK(until_dressed() && don3d_look_bytes() >= GFX_MODEL_PICTURE_BYTES);
+  const unsigned standing = don3d_look_bytes();
+  don3d_wear(&s_wardrobe[1]);
+  CHECK(until_dressed() && don3d_look_bytes() > 0);
+  printf("look bytes: %u with a wall, %u with a puchichara\n", standing, don3d_look_bytes());
+  don3d_wear(NULL);
+  CHECK(until_dressed() && don3d_look_bytes() == 0);
   CHECK(of[1] != of[0] && of[2] != of[0] && of[2] != of[1] && of[3] != of[0] && of[4] != of[0]);
   don3d_reset();
   double now = 2e6;

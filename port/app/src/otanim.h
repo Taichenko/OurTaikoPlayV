@@ -57,6 +57,7 @@ void otanim_draw_clip(Otanim* a, int clip, double seconds, float area_x, float a
                       float area_h, float alpha, float shade, const float (*cuts)[4], int ncuts);
 void otanim_draw_other(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w, float area_h, float alpha);
 void otanim_view(const Otanim* a, float* w, float* h);
+uint32_t otanim_texture_bytes(const Otanim* a);  // of its pictures, there already or not
 int otanim_clip_frames(const Otanim* a, int clip);
 int otanim_clip_loop(const Otanim* a, int clip);  // the frame it goes back to at its end, -1: it does not
 float otanim_clip_fps(const Otanim* a, int clip);

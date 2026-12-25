@@ -18,6 +18,9 @@ void stage_shutdown(void);
 // What the backdrop is made of, StageView.Use: another than before drops the files. Without it the first draw chooses
 // one out of what is here.
 void stage_use(const StagePlan* plan);
+// So many bytes of the backdrop's textures are needed for something else: what the player's Don wears. Before
+// stage_use; files that were read for another number are read anew where that makes a difference.
+void stage_leave(uint32_t bytes);
 
 // ChartBackdropView: the chart's BGIMAGE, which takes the place of the header band and the scene and
 // covers the play area; the dancers, the drumroll effect and the footer stay over it.

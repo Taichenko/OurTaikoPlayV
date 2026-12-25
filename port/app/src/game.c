@@ -202,6 +202,7 @@ static int stage_comes(OtpvGame* g) {
   }
   StagePlan plan;
   if (!stage_choose_done(&plan)) return 1;
+  stage_leave(don3d_look_bytes());
   stage_use(&plan);
   stage_prepare();
   g->stage_chosen = 1;
@@ -617,6 +618,7 @@ void start_song(OtpvGame* g) {
     ask_stage(g, g->chart.preset);
     for (int i = 0; i < g->stage_ask.count; ++i) presets[i] = g->stage_ask.presets[i];
     stage_choose_here(presets, g->stage_ask.count, g->stage_ask.mode, &plan);
+    stage_leave(don3d_look_bytes());
     stage_use(&plan);
     g->stage_chosen = 1;
   }

@@ -57,6 +57,8 @@ void don3d_wear(const DonDress* dress);
 int don3d_dressed(void);  // whether it wears what it was told to
 void don3d_show(int on);  // display.chara3D: off, nothing of it is drawn
 
+// The textures that the look takes beside the plain Don's, which stay.
+unsigned don3d_look_bytes(void);
 // A new play: the Don at its spot under the lane, in the skin's pose (23 degrees).
 void don3d_reset(void);
 // DonStage.Place: a menu's Don with its feet at (x, y) of the 1920x1080 layout, at a draw scale, in

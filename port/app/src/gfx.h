@@ -166,6 +166,7 @@ void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16
 // pixels out. (fx, fy) is where in its first screen pixel the area begins (0..1). `behind`: a pose that is not drawn
 // but hides what is behind it (DonModel.shader's masks), or -1. The composite is kept as one of these pictures: 0, or
 // one more that is taken from the textures' memory. 0: there is no room for it.
+#define GFX_MODEL_PICTURE_BYTES ((GFX_MODEL_SIZE / 2 + 8) * (GFX_MODEL_SIZE / 2 + 8) * 4)  // of each but the first
 #define GFX_MODEL_PICTURES 10
 int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx, float fy);
 void gfx_model_forget(int picture);  // not 0

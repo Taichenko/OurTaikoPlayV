@@ -34,6 +34,7 @@ DonOutfit* don_outfit_read(const DonDress* dress, const DonModel* plain, const D
 // cannot be had.
 int don_outfit_ready(DonOutfit* o);
 void don_outfit_free(DonOutfit* o);
+unsigned don_outfit_texture_bytes(const DonOutfit* o);
 
 #ifdef __cplusplus
 }

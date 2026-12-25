@@ -826,6 +826,11 @@ int don_outfit_ready(DonOutfit* o) {
   return !o->puchi_anim || otanim_make_texture(o->puchi_anim) ? 1 : -1;
 }
 
+unsigned don_outfit_texture_bytes(const DonOutfit* o) {
+  return don_model_texture_bytes(&o->model) + don_model_texture_bytes(&o->back) + 3u * 4u * (unsigned)(o->puchi.w * o->puchi.h) +
+         (o->puchi_anim ? otanim_texture_bytes(o->puchi_anim) : 0);
+}
+
 void don_outfit_free(DonOutfit* o) {
   if (!o) return;
   don_model_free(&o->model);

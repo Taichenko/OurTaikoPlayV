@@ -752,6 +752,12 @@ int don3d_dressed(void) {
   return !s_shown || g_loaded != 1 || !gfx_model_ready() || (s_dress.met == s_dress.asked && !s_dress.changing);
 }
 
+unsigned don3d_look_bytes(void) {
+  const DonOutfit* const o = s_dress.changing ? s_dress.next : s_dress.worn;
+  if (!o) return 0;
+  return don_outfit_texture_bytes(o) + (o->back.nprim ? GFX_MODEL_PICTURE_BYTES : 0);
+}
+
 static void read_dress(void* arg) {
   (void)arg;
   int waits = DRESS_WAITS;

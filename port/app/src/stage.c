@@ -33,9 +33,13 @@ static pthread_t g_readers[2];  // as many as there are cores for them: unpackin
 static int g_reading = 0;    // so many threads are
 static int g_leave;
 // The textures one backdrop may take. The play screen has some 73 MB without it and 5 more as a song ends, of 111; a
-// chart's own picture, its lyrics and the Don's outfit want some of the rest. What is refused is not seen at all, so
-// the few sets that take more (GUMI's 36, IA's, MIKU's) are drawn a little softer instead.
+// chart's own picture and its lyrics want some of the rest, and what the player's Don wears comes off it (stage_leave).
+// What is refused is not seen at all, so the few sets that take more (GUMI's 36, IA's, MIKU's) are drawn a little
+// softer instead.
 #define TEXTURES_MOST (28u << 20)
+#define TEXTURES_LEAST (14u << 20)
+static uint32_t g_most = TEXTURES_MOST;
+static uint64_t g_wants;  // what the backdrop would take as it is, once measured
 
 // What a clip is for, by its name (StageBandView.AddLayers, StageRendaView.UseCharacters).
 enum { FOR_NOTHING, FOR_NORMAL, FOR_CLEAR, FOR_TOP, FOR_FULL, FOR_RELEASE, FOR_GOOD, FOR_BAD };
@@ -311,6 +315,14 @@ void stage_shutdown(void) {
   work_on(was);
 }
 
+void stage_leave(uint32_t bytes) {
+  const uint32_t most = bytes < TEXTURES_MOST - TEXTURES_LEAST ? TEXTURES_MOST - bytes : TEXTURES_LEAST;
+  if (most == g_most) return;
+  join_reader();
+  if (g_measured && g_wants > (most < g_most ? most : g_most)) stage_shutdown();  // the plan stays
+  g_most = most;
+}
+
 void stage_use(const StagePlan* plan) {
   if (g_planned && !memcmp(plan, &g_plan, sizeof g_plan)) return;
   stage_shutdown();
@@ -346,15 +358,16 @@ static void measure(void) {
     all += bytes[i];
     if (bytes[i] > most) most = bytes[i];
   }
+  g_wants = all;
   uint32_t low = 0, high = most;
-  while (all > TEXTURES_MOST && high - low > 4096) {
+  while (all > g_most && high - low > 4096) {
     const uint32_t mid = low + (high - low) / 2;
     uint64_t sum = 0;
     for (int i = 0; i < FILES; ++i) sum += bytes[i] < mid ? bytes[i] : mid;
-    if (sum > TEXTURES_MOST) high = mid;
+    if (sum > g_most) high = mid;
     else low = mid;
   }
-  for (int i = 0; i < FILES; ++i) g_scale[i] = all > TEXTURES_MOST && bytes[i] > low ? sqrtf((float)low / (float)bytes[i]) : 1.0f;
+  for (int i = 0; i < FILES; ++i) g_scale[i] = all > g_most && bytes[i] > low ? sqrtf((float)low / (float)bytes[i]) : 1.0f;
 }
 
 static int purpose(int file, const char* clip) {

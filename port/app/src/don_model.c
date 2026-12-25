@@ -164,6 +164,8 @@ void don_model_free(DonModel* m) {
 
 unsigned don_model_texture_bytes(const DonModel* m) {
   unsigned n = 0;
-  for (int i = 0; i < m->nsheet; ++i) n += 3u * 4u * (unsigned)(m->sheet[i].w * m->sheet[i].h);
+  for (int i = 0; i < m->nsheet; ++i)
+    for (int t = 0; t < 3; ++t)  // a background has one of each
+      if (m->sheet[i].tex[t] || m->sheet[i].px[t]) n += 4u * (unsigned)(m->sheet[i].w * m->sheet[i].h);
   return n;
 }

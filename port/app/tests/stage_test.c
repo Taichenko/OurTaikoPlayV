@@ -130,6 +130,12 @@ static void show(StageView* v, double now, float clear, int full) {
   stage_draw(v);
 }
 
+static uint32_t taken(void) {
+  uint32_t all = 0;
+  for (int i = 0; i < FILES; ++i) all += g_files[i] ? otanim_texture_bytes(g_files[i]) : 0;
+  return all;
+}
+
 static void play(const char* root) {
   stage_set_root(root);
   StagePlan plan;
@@ -203,6 +209,26 @@ static void play(const char* root) {
   want("restarted, the bands start over", one(FILE_HEADER, FOR_NORMAL)->seconds, 0);
   want("and nothing is in the air", count(FILE_CHIBI, -1), 0);
   want("the same plan keeps its files", (stage_use(&plan), g_made), FILES);
+
+  // What the player's Don wears comes off the backdrop, of which every picture that is not small gets smaller.
+  const uint32_t whole = taken();
+  want("measured as it is", g_wants >= whole && g_wants - whole < 4096, 1);
+  stage_leave(1);
+  want("there is room beside a small look", g_made, FILES);
+  stage_leave(TEXTURES_MOST - (whole > TEXTURES_LEAST ? whole : TEXTURES_LEAST) + (1u << 20));
+  want("beside a large one it is read anew", whole > TEXTURES_LEAST + (1u << 20) ? g_made : 0, 0);
+  g_most = whole / 2;
+  stage_shutdown();
+  show(&v, 1065, 0, 0);
+  want("and takes no more than it may", taken() <= whole / 2 + whole / 50 && taken() > whole / 3, 1);
+  want("all of it still there", g_files[FILE_HEADER] && g_files[FILE_SCENE] && g_files[FILE_DANCERS + 4] && g_files[FILE_FOOTER], 1);
+  stage_leave(0);
+  want("the plain Don's gives it back", g_made == 0 && g_most == TEXTURES_MOST, 1);
+  show(&v, 1066, 0, 0);
+  want("whole again", taken(), whole);
+  stage_leave(200u << 20);
+  want("some is always left", g_most, TEXTURES_LEAST);
+  stage_leave(0);
   StagePlan dan;
   stage_choose_here(NULL, 0, STAGE_DAN, &dan);
   stage_use(&dan);
