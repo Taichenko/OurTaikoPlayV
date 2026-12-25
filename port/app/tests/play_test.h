@@ -1,12 +1,17 @@
 // What the play tests share: the game with its statics, and a chart written to a folder and opened.
 #include <stddef.h>
+#include <stdio.h>
 
 #include "../src/online.h"
 
 // What was last handed over to be sent to a server.
-static int s_turned[4096], s_turned_count = -1, s_recorded;
+static int s_turned[4096], s_turned_count = -1, s_recorded, s_submitted;
+static OnlinePlay s_submission_seen;  // but for its presses, which are gone by now
+static char s_submitted_song[64];
 static void keep_submitted(const OtpvSongEntry* song, const OnlinePlay* play) {
-  (void)song;
+  ++s_submitted;
+  s_submission_seen = *play;
+  snprintf(s_submitted_song, sizeof s_submitted_song, "%s", song->online_id);
   s_recorded = play->inputs != NULL;
   s_turned_count = play->flipped_count;
   for (int i = 0; i < play->flipped_count && i < 4096; ++i) s_turned[i] = play->flipped[i];

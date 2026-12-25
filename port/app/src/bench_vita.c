@@ -203,6 +203,8 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     switch_scene(g, OTPV_SCREEN_GHOST_SELECT);
   } else if (!strcmp(g_act, "second")) {  // "ghost" or "partner" for the next song, and "below" for the player's own lane
     second_demo(g, strstr(g_args, "partner") ? SECOND_REMOTE : SECOND_GHOST, strstr(g_args, "below") != NULL, -1);
+  } else if (!strcmp(g_act, "battle")) {  // on the ghost screen, with a made-up record of the first song
+    sceClibPrintf("OTPV_BENCH battle %d\n", battle_demo(g));
   } else if (!strcmp(g_act, "note")) {
     sceClibPrintf("OTPV_BENCH %s\n", g_args);
   } else if (!strcmp(g_act, "line")) {

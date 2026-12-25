@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 729
-static const char* const otpv_texts[729][3] = {
+#define OTPV_TEXTS 731
+static const char* const otpv_texts[731][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -253,6 +253,7 @@ static const char* const otpv_texts[729][3] = {
     {"名人", "名人", "名人"},
     {"告诉朋友", "friends its number.", "友だちに教えよう"},
     {"告诉朋友来加入", "give it to a friend.", "教えて待とう"},
+    {"和其他玩家的演奏记录", "Take on another player's", "ほかの人の演奏の記録と"},
     {"和大家一起打太鼓！", "and drum with everyone!", "みんなで太鼓をたたこう！"},
     {"和正在等待的玩家", "Play with someone", "いま待っている"},
     {"和田咚", "Wada Don", "和田どん"},
@@ -270,6 +271,7 @@ static const char* const otpv_texts[729][3] = {
     {"困难", "Hard", "むずかしい"},
     {"在「按键」中自行绑定的按键，连同暂停和重新开始。", "Your own keys from Controls, with Pause and Restart.", "「キー設定」で自分で割り当てたキー。ポーズとリスタートも含みます。"},
     {"在单人模式中显示触屏鼓，可以用触摸和点击敲击。", "Show the touch drum in single player mode and let touches and clicks hit it.", "ひとりプレイでタッチ太鼓を表示し、タッチやクリックで叩けるようにします。"},
+    {"在同一谱面上对决吧！", "recording on the same chart!", "同じ譜面で対決しよう！"},
     {"在画面角落显示帧率。", "Show the frame rate in the corner of the screen.", "画面の隅にフレームレートを表示します。"},
     {"在轨道旁、选曲、入场和结算画面显示 3D 咚酱。换装请到 net.ourtaiko.org。", "Show the 3D Don beside the lane, in song select, Entry and the results. Dress it up on net.ourtaiko.org.", "レーンの横・選曲・エントリー・リザルトに3Dのどんちゃんを表示します。きせかえは net.ourtaiko.org で。"},
     {"在这里可以更改", "Here you can change", "ゲームのせっていを"},
