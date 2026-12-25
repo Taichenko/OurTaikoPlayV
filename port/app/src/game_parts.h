@@ -31,6 +31,8 @@ void run_options(OtpvGame* g, float dt_sec);
 void option_input(OtpvGame* g, uint32_t pressed);
 void option_tap(OtpvGame* g, int x, int y);
 void draw_option_panel(const OtpvGame* g);
+// Where the song is for what a player's presses decide.
+double play_now_ms(const OtpvGame* g);
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
 OnlinePlay make_play(const OtpvGame* g, int crown);
 void free_play(OnlinePlay* play);

@@ -975,9 +975,15 @@ static int next_in_lane(const OtpvGame* g, int ka, int start) {
   return -1;
 }
 
+// Where the song is for what a player's presses decide: by the clock, as they are read, and not by the time the frame
+// is told, which may be up to a refresh ahead or some behind. Nothing may run out before a press of the same frame.
+double play_now_ms(const OtpvGame* g) {
+  return g->auto_play ? g->song_ms : g->song_ms + g->late_ms * g->song_rate;
+}
+
 // Offset B moves the judgment of a player's presses alone (PlaySession.Hit, AdvanceNotes).
 static double judge_ms(const OtpvGame* g) {
-  return g->auto_play ? g->song_ms : g->song_ms + (g->late_ms - g->played.judge_offset_ms) * g->song_rate;
+  return g->auto_play ? g->song_ms : play_now_ms(g) - g->played.judge_offset_ms * g->song_rate;
 }
 
 // PlaySession.KadonWaits: the first colour of Kadon `i` came less than KadonWait (50 ms) ago.
@@ -1170,18 +1176,19 @@ static void advance_notes(OtpvGame* g, double ms) {
 // PlaySession.Advance: a long frame is split at each #LEVELHOLD, branch decision and #SECTION;
 // the notes due by then are judged first.
 static void play_advance(OtpvGame* g) {
+  const double now = play_now_ms(g);
   while (g->branch.next_event < g->chart.event_count &&
-         g->chart.events[g->branch.next_event].time_ms <= g->song_ms) {
+         g->chart.events[g->branch.next_event].time_ms <= now) {
     advance_notes(g, g->chart.events[g->branch.next_event].time_ms);
     branch_apply_event(&g->branch, &g->chart);
   }
-  advance_notes(g, g->song_ms);
+  advance_notes(g, now);
 }
 
 // BranchLaneView.Select / ShowTime: BranchChange.anim runs 1.392 s from a change of the route shown.
 #define BRANCH_CHANGE_MS 1392.0
 static void drive_branch_lane(OtpvGame* g) {
-  const int next = branch_display_at(&g->chart, g->song_ms);
+  const int next = branch_display_at(&g->chart, play_now_ms(g));  // where play_advance has decided it
   if (next != g->lane_route) {
     g->lane_prev_route = g->lane_route;
     g->lane_route = next;
@@ -3070,11 +3077,12 @@ static int drum_presses(OtpvGame* g, uint32_t pressed) {
   for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i)
     if (pressed & (uint32_t)g->settings.keys[i]) faces |= 1 << i;
   if (!g->played.input_delay_ms) return faces;
+  const double now = g->real_ms + g->late_ms;  // the clock's
   if (faces && g->press_count < (int)(sizeof g->presses / sizeof g->presses[0])) {
-    g->presses[g->press_count].due_ms = g->real_ms + g->played.input_delay_ms;
+    g->presses[g->press_count].due_ms = now + g->played.input_delay_ms;
     g->presses[g->press_count++].faces = faces;
   }
-  if (!g->press_count || g->presses[0].due_ms > g->real_ms) return 0;
+  if (!g->press_count || g->presses[0].due_ms > now) return 0;
   faces = g->presses[0].faces;
   memmove(g->presses, g->presses + 1, sizeof g->presses[0] * (size_t)--g->press_count);
   return faces;
