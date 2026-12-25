@@ -723,3 +723,8 @@ room multi/stamps/14.png
 room multi/stamps/15.png
 room game/lane/lane_difficulty.png
 room hints/buttons.png
+room multi/ribbon.png
+room multi/crown_clear.png
+room multi/crown_fc.png
+room multi/crown_dfc.png
+room result/score/max_combo_ja.png

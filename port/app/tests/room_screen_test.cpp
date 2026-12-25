@@ -622,24 +622,20 @@ static void phases() {
     CHECK(shows(round) && room_call(r.now) == ROOM_CALL_CHOOSE && keys() == "stamps leave");
   }
   CHECK(says_nothing());
-  // loading: the room is told that this player's game has no play for it, once
+  // loading: the play is room_play.c's (room_round_test); nothing is said here
   round.phase = MULTI_LOADING;
   round.more = song("fanmade", CHART, "");
   round.members[0].more = field(12, 1);
   CHECK(shows(round) && room_call(r.now) == ROOM_CALL_LOAD);
-  int refusals = 0;
-  usleep(20000);
-  for (const Bytes& m : told()) refusals += kind_of(m) == MULTI_SAY_LOADED && part_of(m, 2) == "LOAD_FAILED";
-  CHECK(refusals == 1 && toast() == words("LOAD_FAILED") && shows(round) && says_nothing());
+  CHECK(says_nothing() && toast().empty());
   round.members[0].more = "";
   CHECK(shows(round) && room_call(r.now) == ROOM_CALL_NOTHING);
   round.phase = MULTI_PLAYING;
   CHECK(shows(round) && room_call(r.now) == ROOM_CALL_NOTHING && keys() == "stamps leave");
   round.phase = MULTI_RESULT;
   round.more = result(1);
-  CHECK(shows(round) && room_result_waits(&r, r.now) && keys() == "stamps leave");
-  room_result_seen(&r, r.now);
-  CHECK(!room_result_waits(&r, r.now));
+  CHECK(shows(round) && r.view == ROOM_VIEW_RESULT && keys() == "ok stamps" && on("ok"));
+  CHECK(press("ok") && !room_result_waits(&r, r.now) && r.view == ROOM_VIEW_ROOM && keys() == "stamps leave");
   round.phase = 9;  // of a later server
   CHECK(shows(round) && keys() == "stamps leave" && !*room_phase_text(9));
   // back in the lobby this screen says so, about once a second, until the room has it

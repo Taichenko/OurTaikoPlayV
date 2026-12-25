@@ -3,12 +3,13 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 602
-static const char* const otpv_texts[602][3] = {
+#define OTPV_TEXTS 611
+static const char* const otpv_texts[611][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
     {"%d 条", "%d plays", "%d 件"},
+    {"%d 连击", "%d combo", "%d コンボ"},
     {"%d ％以上", "%d%% or more", "%d ％以上"},
     {"%s  ·  方向键调整，○ 确定，× 取消", "%s  ·  D-pad changes, ○ keeps, × cancels", "%s  ·  方向キーで変更、○ で決定、× で取り消し"},
     {"%s  ·  默认 %s  ·  步长 %d%s", "%s  ·  Default %s  ·  Step %d%s", "%s  ·  初期値 %s  ·  刻み %d%s"},
@@ -19,6 +20,7 @@ static const char* const otpv_texts[602][3] = {
     {"%s：离线", "%s: offline", "%s: オフライン"},
     {"+%d ms  晚", "+%d ms  LATE", "+%d ms  おそい"},
     {"/ 点击屏幕  跳过演出", "/ Tap: Skip", "/ タップ：演出スキップ"},
+    {"/ 点击屏幕  返回房间", "/ Tap: Room", "/ タップ：ルームにもどる"},
     {"/ 点击屏幕  返回选曲", "/ Tap: Song Select", "/ タップ：曲えらびにもどる"},
     {"1P 太鼓", "1P Drum", "1P 太鼓"},
     {"1P 已退出登录。", "1P signed out.", "1P がログアウトしました。"},
@@ -51,7 +53,11 @@ static const char* const otpv_texts[602][3] = {
     {"pause\004" "调整", "Adjust", "かえる"},
     {"pause\004" "重新开始", "Restart", "はじめから"},
     {"plate\004" "确定", "OK", "OK"},
+    {"play\004" "再按一次退出房间。", "Press again to leave the room.", "もう一度押すとルームから退出します。"},
+    {"play\004" "等待其他玩家…", "Waiting for the other players…", "ほかのプレイヤーを待っています…"},
+    {"play\004" "退出", "Leave", "退出"},
     {"practice\004" "速度", "Speed", "速度"},
+    {"ranking\004" "掉线", "Left", "切断"},
     {"room\004" "再按一次退出房间。", "Press again to leave the room.", "もう一度押すと退出します。"},
     {"room\004" "掉线", "Offline", "オフライン"},
     {"room\004" "确定", "OK", "OK"},
@@ -176,6 +182,7 @@ static const char* const otpv_texts[602][3] = {
     {"刷新", "Refresh", "更新"},
     {"刷新歌曲列表", "Refresh Song List", "曲リストを更新"},
     {"刷新登录", "Refresh Login", "ログインを更新"},
+    {"剩余 %d 秒", "%d s left", "のこり %d 秒"},
     {"加入时登录；这里可以退出登录", "Players sign in when they join; sign a seat out here", "ログインは参加するときに行います。ここではログアウトできます"},
     {"加入朋友的房间", "with its 5-digit number.", "友だちのルームに入る"},
     {"加入正在等人的房间，", "Join a room that is waiting,", "待っているルームに入るか、"},
@@ -220,6 +227,7 @@ static const char* const otpv_texts[602][3] = {
     {"四段", "四段", "四段"},
     {"四级", "四級", "四級"},
     {"回看暂停或结束的练习时，显示每个音符的偏差和漏打标记。", "Show note timing offsets and missed-note marks while browsing a paused or finished practice attempt.", "一時停止中や終了後の練習を見返すとき、音符ごとのタイミングと見逃しの印を表示します。"},
+    {"团队分数 %s", "Team score %s", "チームスコア %s"},
     {"困难", "Hard", "むずかしい"},
     {"在「按键」中自行绑定的按键，连同暂停和重新开始。", "Your own keys from Controls, with Pause and Restart.", "「キー設定」で自分で割り当てたキー。ポーズとリスタートも含みます。"},
     {"在单人模式中显示触屏鼓，可以用触摸和点击敲击。", "Show the touch drum in single player mode and let touches and clicks hit it.", "ひとりプレイでタッチ太鼓を表示し、タッチやクリックで叩けるようにします。"},
@@ -347,6 +355,7 @@ static const char* const otpv_texts[602][3] = {
     {"未登录", "Not signed in", "未ログイン"},
     {"未绑定", "Unbound", "未設定"},
     {"未绑定时按 START 也会暂停", "While unbound, START still pauses", "未設定のときは START でポーズします"},
+    {"未过关", "Not cleared", "ノルマ未達成"},
     {"未连接到服务器", "Not connected to the server.", "サーバーに接続していません"},
     {"未通关优先", "Not cleared first", "未クリア優先"},
     {"本地", "Local", "ローカル"},

@@ -12,6 +12,7 @@
 #include "lang.h"
 #include "online.h"
 #include "pictures.h"
+#include "room_result.h"
 #include "skin.h"
 
 #define FACE_AGAIN_SEC 0.25f  // a lock of the network's side is taken for each
@@ -21,11 +22,18 @@
 static const char* const PICTURES[] = {"multi/room_bg.png", "multi/clock.png"};
 #define OWN_PICTURES ((int)(sizeof PICTURES / sizeof *PICTURES))
 
-const char* room_screen_picture(int i) { return i >= 0 && i < OWN_PICTURES ? PICTURES[i] : room_parts_picture(i - OWN_PICTURES); }
+const char* room_screen_picture(int i) {
+  int results = 0;
+  while (room_result_picture(results)) ++results;
+  if (i >= 0 && i < OWN_PICTURES) return PICTURES[i];
+  i -= OWN_PICTURES;
+  return i >= 0 && i < results ? room_result_picture(i) : room_parts_picture(i - results);
+}
 
 int room_screen_ready(void) {
   int ready = 1;
   for (int i = 0; i < OWN_PICTURES; ++i) ready &= skin_want(PICTURES[i]);
+  for (int i = 0; room_result_picture(i); ++i) ready &= skin_want(room_result_picture(i));
   return room_parts_ready() && ready;
 }
 
@@ -88,7 +96,7 @@ void room_error_text(const char* code, char* out, size_t size) {
   else snprintf(out, size, tr("出错了（%s）。"), code);
 }
 
-static void say_error(RoomScreen* r, const char* code) {
+void room_say_error(RoomScreen* r, const char* code) {
   char text[sizeof r->toast.text];
   room_error_text(code, text, sizeof text);
   room_toast_say(&r->toast, text);
@@ -113,7 +121,7 @@ static void join(RoomScreen* r, int ask_again) {
   const int begun = r->way == ROOM_BY_NUMBER ? multi_join(r->number) : r->way == ROOM_PRIVATE ? multi_create_private() : multi_quick_match();
   r->now = multi_look();
   forget_room(r);
-  r->shown_round = r->refused_round = 0;  // its rounds are counted anew
+  r->shown_round = r->launched_round = r->reviewing = 0;  // its rounds are counted anew
   r->ask_again = ask_again;
   r->busy = begun;
   if (begun) snprintf(r->message, sizeof r->message, "%s", tr("连接中…"));
@@ -201,21 +209,29 @@ static void stamped(RoomScreen* r, const MultiEvent* e) {
 }
 
 // Their pictures: asked for now and then until each is here, or there is none.
-static RoomFace* face_of(RoomScreen* r, const char* url) {
-  for (int i = 0; i < MULTI_MEMBERS; ++i)
+static const RoomFace* face_of(const RoomScreen* r, const char* url) {
+  for (int i = 0; i < ROOM_FACES; ++i)
     if (!strcmp(r->faces[i].url, url)) return &r->faces[i];
   return NULL;
 }
+int room_face(const RoomScreen* r, const char* url, char* path, size_t size) {
+  const RoomFace* f = url[0] ? face_of(r, url) : NULL;
+  snprintf(path, size, "%s", f && f->state == 1 ? f->path : "");
+  return path[0] != 0;
+}
 static void find_faces(RoomScreen* r, float dt_sec) {
-  const MultiRoom* room = &r->now->room;
-  if (!r->now->has_room) return;
-  for (int i = 0; i < room->member_count; ++i) {
-    const char* url = room->members[i].avatar;
+  const MultiState* s = r->now;
+  const char* wanted[ROOM_FACES];
+  int count = 0;
+  for (int i = 0; s->has_room && i < s->room.member_count; ++i) wanted[count++] = s->room.members[i].avatar;
+  for (int i = 0; s->has_result && i < s->result.player_count; ++i) wanted[count++] = s->result.players[i].avatar;
+  for (int i = 0; i < count; ++i) {
+    const char* url = wanted[i];
     if (!url[0]) continue;
-    RoomFace* f = face_of(r, url);
-    for (int k = 0; !f && k < MULTI_MEMBERS; ++k) {  // that of somebody who is gone makes room
+    RoomFace* f = (RoomFace*)face_of(r, url);
+    for (int k = 0; !f && k < ROOM_FACES; ++k) {  // that of somebody who is gone makes room
       int used = 0;
-      for (int m = 0; m < room->member_count; ++m) used |= !strcmp(r->faces[k].url, room->members[m].avatar);
+      for (int m = 0; m < count; ++m) used |= !strcmp(r->faces[k].url, wanted[m]);
       if (used && r->faces[k].url[0]) continue;
       f = &r->faces[k];
       memset(f, 0, sizeof *f);
@@ -243,7 +259,7 @@ void room_follow(RoomScreen* r, float dt_sec) {
   for (int i = 0; i < MULTI_MEMBERS; ++i) r->stamps[i].left = fmaxf(0, r->stamps[i].left - dt_sec);
   if (r->busy && s->status != MULTI_JOINING) joined(r);
   while (multi_take(&e)) {
-    if (e.kind == MULTI_NOTICE) say_error(r, e.code);
+    if (e.kind == MULTI_NOTICE) room_say_error(r, e.code);
     else if (e.kind == MULTI_STAMP) stamped(r, &e);
   }
   if (r->in_session && s->status == MULTI_OUT) ended(r);
@@ -262,11 +278,14 @@ RoomCall room_call(const MultiState* s) {
 }
 
 int room_result_waits(const RoomScreen* r, const MultiState* s) {
-  if (!s->has_result || s->result.round <= r->shown_round) return 0;
+  if (!s->has_result) return 0;
+  if (r->reviewing) return 1;
+  if (s->result.round <= r->shown_round) return 0;
   return !s->has_room || s->room.phase == MULTI_RESULT || s->room.phase == MULTI_LOBBY;
 }
 void room_result_seen(RoomScreen* r, const MultiState* s) {
   if (s->has_result && s->result.round > r->shown_round) r->shown_round = s->result.round;
+  r->reviewing = 0;
 }
 
 int room_members(const RoomScreen* r, const MultiState* s, RoomMember out[MULTI_MEMBERS]) {
@@ -293,10 +312,9 @@ int room_members(const RoomScreen* r, const MultiState* s, RoomMember out[MULTI_
       if (room->song.courses[k].course == from->course) m->level = room->song.courses[k].level;
     for (int k = 0; k < s->status_count; ++k)
       if (!strcmp(s->statuses[k].id, from->id)) m->score = s->statuses[k].play.score;
-    for (int k = 0; k < MULTI_MEMBERS; ++k) {
+    for (int k = 0; k < MULTI_MEMBERS; ++k)
       if (r->stamps[k].left > 0 && !strcmp(r->stamps[k].id, from->id)) m->stamp = r->stamps[k].stamp;
-      if (from->avatar[0] && r->faces[k].state == 1 && !strcmp(r->faces[k].url, from->avatar)) snprintf(m->picture, sizeof m->picture, "%s", r->faces[k].path);
-    }
+    room_face(r, from->avatar, m->picture, sizeof m->picture);
   }
   return room->member_count;
 }
@@ -345,6 +363,7 @@ static const char* place_room(RoomScreen* r) {
     if (l.present >= l.needed) wanted = "start";
   }
   plates_text_button(ui, "stamps", 300, 92, 210, 950, PLATE_VIOLET, tr("贴图"), 36, 1);
+  if (s->has_result && lobby) plates_text_button(ui, "lastResult", 340, 92, 560, 950, PLATE_SLATE, tr("上一局结果"), 34, 1);
   plates_text_button(ui, "leave", 300, 92, 1710, 950, PLATE_ROSE, tr("退出房间"), 36, 1);
   return wanted;
 }
@@ -353,7 +372,7 @@ static void place(RoomScreen* r) {
   char context[32];
   const char* wanted = "";
   const MultiState* s = r->now;
-  r->view = s->has_room ? ROOM_VIEW_ROOM : r->entering ? ROOM_VIEW_CODE : ROOM_VIEW_MENU;
+  r->view = room_result_waits(r, s) ? ROOM_VIEW_RESULT : s->has_room ? ROOM_VIEW_ROOM : r->entering ? ROOM_VIEW_CODE : ROOM_VIEW_MENU;
   plates_begin(&r->ui);
   if (r->view == ROOM_VIEW_MENU) {
     plates_board(&r->ui, "quick", 380, 500, PLATE_ORANGE, !r->busy);
@@ -362,10 +381,12 @@ static void place(RoomScreen* r) {
   } else if (r->view == ROOM_VIEW_CODE) {
     code_pad_place(&r->ui, !r->busy);
     wanted = "key:ok";
+  } else if (r->view == ROOM_VIEW_RESULT) {
+    wanted = room_result_place(&r->ui, s->has_room, r->stamps_open);
   } else {
     wanted = place_room(r);
   }
-  if (r->view != ROOM_VIEW_ROOM) plates_text_button(&r->ui, "back", 300, 92, 210, 950, PLATE_SLATE, TRC("board", "返回"), 38, !r->busy);
+  if (r->view == ROOM_VIEW_MENU || r->view == ROOM_VIEW_CODE) plates_text_button(&r->ui, "back", 300, 92, 210, 950, PLATE_SLATE, TRC("board", "返回"), 38, !r->busy);
   snprintf(context, sizeof context, "%d/%d/%d", r->view, s->has_room ? s->room.phase : 0, r->stamps_open);
   plates_settle(&r->ui, context, wanted);
 }
@@ -375,6 +396,8 @@ static void place(RoomScreen* r) {
 static void back(RoomScreen* r) {
   if (r->stamps_open) {
     r->stamps_open = 0;
+  } else if (r->view == ROOM_VIEW_RESULT) {
+    room_result_seen(r, r->now);
   } else if (r->view == ROOM_VIEW_CODE) {  // also while that room is joined: the menu says how it goes
     r->entering = 0;
     memset(&r->pad, 0, sizeof r->pad);
@@ -398,6 +421,10 @@ static void press(RoomScreen* r, const char* key) {
     back(r);
   } else if (!strcmp(key, "leave")) {
     back(r);
+  } else if (!strcmp(key, "ok")) {
+    room_result_seen(r, r->now);
+  } else if (!strcmp(key, "lastResult")) {
+    r->reviewing = 1;
   } else if (!strcmp(key, "quick")) {
     connect_by(r, ROOM_OPEN_TO_ALL);
   } else if (!strcmp(key, "create")) {
@@ -420,7 +447,7 @@ static void press(RoomScreen* r, const char* key) {
     if (room_sure(&r->sure, &r->toast, key, question)) multi_kick(who->id);
   } else if (code_pad_press(&r->pad, key) == CODE_ENTERED) {
     if (code_pad_full(&r->pad)) connect_by(r, ROOM_BY_NUMBER);
-    else say_error(r, "BAD_ROOM_CODE");
+    else room_say_error(r, "BAD_ROOM_CODE");
   }
 }
 
@@ -443,20 +470,11 @@ static RoomWish act(RoomScreen* r, PlateAct what) {
 
 static int listens(const RoomScreen* r) { return !r->has_left && !r->asked_for[0]; }
 
-// Stands in for the play of a round, until there is one: the others need not wait for this player's.
-static void refuse_round(RoomScreen* r) {
-  if (room_call(r->now) != ROOM_CALL_LOAD || r->refused_round == r->now->room.round) return;
-  r->refused_round = r->now->room.round;
-  multi_loaded(0, "LOAD_FAILED");
-  say_error(r, "LOAD_FAILED");
-}
-
 RoomWish room_screen_update(RoomScreen* r, float dt_sec, uint32_t pressed) {
   room_sure_update(&r->sure, dt_sec);
   room_follow(r, dt_sec);
   hear(r);
   tell_returned(r, dt_sec);
-  refuse_round(r);
   place(r);
   return act(r, listens(r) ? plates_input(&r->ui, pressed) : PLATE_NOTHING);
 }
@@ -472,7 +490,7 @@ unsigned room_screen_sounds(RoomScreen* r) {
 void room_screen_open(RoomScreen* r, int visit) {
   if (visit) memset(r, 0, sizeof *r);
   r->up = 1;
-  r->has_left = r->entering = r->stamps_open = r->heard = 0;
+  r->has_left = r->entering = r->stamps_open = r->heard = r->reviewing = 0;
   r->asked_for[0] = 0;
   r->wish = ROOM_WISH_NOTHING;
   r->returned_in = 0;
@@ -486,6 +504,7 @@ void room_screen_close(RoomScreen* r) {
   if (r->busy) multi_leave();
   r->up = r->busy = 0;
   pictures_free();
+  for (int i = 0; room_result_picture(i); ++i) skin_evict(room_result_picture(i));
   room_parts_free();
 }
 
@@ -517,10 +536,7 @@ static void draw_lobby(const RoomScreen* r) {
 
 // What of a round this game has no screen for yet; in no language, as nobody plays such a build.
 static void draw_missing(const RoomScreen* r) {
-  const RoomCall call = room_call(r->now);
-  const char* text = call == ROOM_CALL_CHOOSE ? "TEST BUILD: the room goes to song select here (M3)" : call == ROOM_CALL_LOAD ? "TEST BUILD: the play begins here (M4)"
-                     : r->now->room.phase == MULTI_RESULT && room_result_waits(r, r->now) ? "TEST BUILD: the round's ranking stands here (M5)" : NULL;
-  if (text) plate_label_in(text, 28, 960, 836, 1500, PLATE_GOLD, 1, 0);
+  if (room_call(r->now) == ROOM_CALL_CHOOSE) plate_label_in("TEST BUILD: the room goes to song select here (M3)", 28, 960, 836, 1500, PLATE_GOLD, 1, 0);
 }
 
 static void draw_room(const RoomScreen* r) {
@@ -578,6 +594,8 @@ void room_screen_draw(const RoomScreen* r) {
   } else if (r->view == ROOM_VIEW_CODE) {
     code_pad_draw(&r->pad, &r->ui, TRC("room", "输入房间号"));
     plate_label(r->message, 34, 960, 968, 1100, 0, 0);
+  } else if (r->view == ROOM_VIEW_RESULT) {
+    room_result_draw(r);
   } else {
     draw_room(r);
   }
