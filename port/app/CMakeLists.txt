@@ -176,6 +176,7 @@ target_compile_definitions(grpc_line PRIVATE NGHTTP2_STATICLIB
 
 add_library(chart_digest STATIC src/chart_digest.cpp)  # likewise
 target_include_directories(chart_digest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja)
+add_library(remote_timing STATIC src/remote_clock.c src/remote_drum.c src/remote_timing.c)  # likewise
 
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
@@ -201,6 +202,7 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceGxmBeginScene)
 
 target_link_libraries(${PROJECT_NAME}
+  remote_timing
   grpc_line
   chart_digest
   curl

@@ -29,7 +29,8 @@ names=$(sed -n "s/^\$objects=foreach(\$name in \(.*\)) {.*/\1/p" "$root/port/too
 sources=()
 for n in $names; do [[ $n == main_host ]] || sources+=("$src/$n.c"); done
 for n in $(grep '^g++ ' "$root/port/tools/preview.ps1" | grep -o '\$src/[a-z_0-9]*\.cpp'); do sources+=("$src/${n#\$src/}"); done
-sources+=("$root/port/src/tja/tja.cpp" "$src/gpu_heap.c" "$src/mp3_file.c" "$src/song_clock.c" "$src/pace.c" "$src/mixer.c")
+sources+=("$root/port/src/tja/tja.cpp" "$src/gpu_heap.c" "$src/mp3_file.c" "$src/song_clock.c" "$src/pace.c" "$src/mixer.c"
+  "$src/remote_clock.c" "$src/remote_drum.c" "$src/remote_timing.c")
 
 compile() {  # source, object
   local tool=(gcc) std=()
@@ -60,7 +61,7 @@ arguments() {
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     modes_test | title_test) echo "$dir $assets/skin $assets/fonts" ;;
-    chart_reading_test | chart_sides_test | dan_test | note_kinds_test | online_replays_test | online_test | practice_test | presence_test | press_time_test | replay_test | result_test | scan_test | scores_test | select_test | song_measure_test | touch_test) echo "$dir" ;;
+    chart_reading_test | chart_sides_test | dan_test | note_kinds_test | online_replays_test | online_test | practice_test | presence_test | press_time_test | remote_playout_test | replay_test | result_test | scan_test | scores_test | select_test | song_measure_test | touch_test) echo "$dir" ;;
     settings_test) echo "$dir $assets/fonts" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;
