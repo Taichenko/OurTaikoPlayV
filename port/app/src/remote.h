@@ -126,6 +126,8 @@ typedef struct {
   unsigned rooms;        // how many came: another number, something to draw anew
   int has_song, described;  // remote_song
   OtpvSongEntry song;
+  int block_count;       // of the room's song, every side of its courses (OnlineChart.Blocks): what remote_setup_for chooses from
+  OnlineBlock blocks[ONLINE_MAX_BLOCKS];
   int has_match;         // `play` is the song being loaded, played or just finished; else the last one, if any
   RemoteRound play;
   unsigned arrays;       // the thread's: an older state's `flipped` and `partner` are gone once this one was looked at

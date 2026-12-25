@@ -30,6 +30,7 @@ int64_t rooms_left_ms(int64_t deadline_ms, int64_t server_ms, double since_sec);
 
 #include "json.h"
 #include "net.h"
+#include "online.h"
 
 // These wait for the net, on a thread that may, and give up soon after `cancel`. They return "" or a code: the site's
 // word for what went wrong, or the game's own (RemoteSession.ClosedCode and Multi.csv's "error." have the list).
@@ -65,6 +66,7 @@ class RoomSong {
 std::string online_site();
 std::string online_room_session(NetClient& net, const std::string& player, bool renew, const std::atomic<bool>& cancel, std::string* session);
 bool online_read_chart(const std::string& source, const std::string& json, OtpvSongEntry* out);
+int online_read_blocks(const std::string& json, OnlineBlock out[ONLINE_MAX_BLOCKS]);  // the sides of the courses of the same
 // Whoever keeps a room open says how it is ended when the online side stops; there are two. Not called by name, so that a package in
 // which nobody opens one does without all of it.
 void online_at_stop(void (*stop)(void));
