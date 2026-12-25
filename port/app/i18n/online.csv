@@ -33,3 +33,8 @@ file,完成,done,完了,Menu/loading.complete,
 ,1P 未登录。,1P is not signed in.,1P はログインしていません。,,Settings/status.seatNotSignedIn
 ,1P 已退出登录。,1P signed out.,1P がログアウトしました。,,Settings/status.signedOut
 ,本地谱面,Local,ローカル,Menu/select.local,
+,上线了,is now online,がオンラインになりました,Online/presence.cameOnline,Under the friend's name on the card in the corner
+,开始游戏了,is now playing,がゲームを始めました,Online/presence.startedGame,
+,%d 位好友上线了,%d friends are online,フレンド %d 人がオンライン,,Online/presence.friendsOnline
+,%s 等,%s and others,%s さん ほか,,Online/presence.andOthers: the first of those friends
+,玩家,Player,プレイヤー,Multi/player.unnamed,A friend without a nickname

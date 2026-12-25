@@ -96,6 +96,7 @@ add_executable(${PROJECT_NAME}
   src/modes.c
   src/hints.c
   src/title.c
+  src/friends.c
   src/skin.c
   src/pack.c
   src/gpu_heap.c
@@ -143,6 +144,7 @@ add_executable(${PROJECT_NAME}
   src/lyrics.cpp
   src/dan.cpp
   src/online.cpp
+  src/presence.cpp
   src/plate_set.cpp
   src/pictures.cpp
   src/webp.cpp

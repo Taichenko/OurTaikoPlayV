@@ -52,7 +52,7 @@ arguments() {
   local dir=$out/$1.dir
   case $1 in
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
-    dan_play_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
+    dan_play_test | friends_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
     don_ahead_test) echo "$assets/skin" ;;
     don_outfit_test) echo "$dir $assets/skin $assets/stage ${OTPV_DON_FILES:-}" ;;  # the last: a folder of the site's files
@@ -60,14 +60,14 @@ arguments() {
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     modes_test | title_test) echo "$dir $assets/skin $assets/fonts" ;;
-    dan_test | note_kinds_test | online_test | practice_test | press_time_test | result_test | scan_test | scores_test | select_test | song_measure_test | touch_test) echo "$dir" ;;
+    dan_test | note_kinds_test | online_test | practice_test | presence_test | press_time_test | result_test | scan_test | scores_test | select_test | song_measure_test | touch_test) echo "$dir" ;;
     settings_test) echo "$dir $assets/fonts" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;
   esac
 }
 
-has_net() { [[ $1 == online_test || $1 == stage_downloads_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
+has_net() { [[ $1 == online_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
