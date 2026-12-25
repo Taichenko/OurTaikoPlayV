@@ -114,6 +114,30 @@ static void cover(void) {
   skin_patient(was);
 }
 
+// The question about an online chart comes up at the press of a button: what it is drawn with is there by then.
+static void question(int server) {
+  static const char* const NAMES[] = {"rating/good.png", "rating/skip.png", "rating/bad.png", "multi/panel.png", "multi/plate.png", "multi/focus.png"};
+  char path[600];
+  snprintf(path, sizeof path, "%s/rating", s_dir), mkdir(path, 0777);
+  snprintf(path, sizeof path, "%s/multi", s_dir), mkdir(path, 0777);
+  for (int i = 0; i < 6; ++i) write_picture(NAMES[i]);
+  open_chart("", "1111,\n1111,", 0);
+  g.songs[0].server = server;
+  const int was = skin_patient(1);
+  switch_scene(&g, OTPV_SCREEN_RESULT);
+  for (int i = 0; i < 4000 && (g.screen != OTPV_SCREEN_RESULT || g.cover); ++i) {
+    game_update(&g, 1.f / 60, 0, 0, 0);
+    game_render(&g);
+    usleep(500);
+  }
+  int there = 0;
+  for (int i = 0; i < 6; ++i) there += skin_get(NAMES[i]) != NULL;
+  want(server ? "the question's pictures are there when Result opens" : "not where nothing will be asked", there, server ? 6 : 0);
+  skin_patient(was);
+  skin_evict("rating/");
+  skin_evict("multi/");
+}
+
 static void song(void) {
   write_picture("back.png");
   write_file("words.lrc", "[00:01.00]one\n[00:02.00]two\n");
@@ -220,6 +244,8 @@ int main(int argc, char** argv) {
   work();
   pictures();
   cover();
+  question(1);
+  question(0);
   song();
   if (argc > 2) stage(argv[2]);
   asked();

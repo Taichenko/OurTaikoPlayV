@@ -718,8 +718,33 @@ int main(int argc, char** argv) {
     shot("result_adjusted.png");
     settings_defaults(&game.settings);
     rating_open(&game.rating, game.songs[game.sel_song].title);
-    press(OTPV_BTN_RIGHT);
-    shot("rating.png");
+    static const char* const ANSWERS[] = {"rating_good.png", "rating_skip.png", "rating_bad.png"};
+    for (int i = 0; i < 3; ++i) {
+      shot(ANSWERS[i]);
+      press(OTPV_BTN_RIGHT);
+    }
+    // A play that just cleared and a full combo, on both pages and with the question over the second.
+    for (int crown = 1; crown <= 2; ++crown) {
+      char name[40];
+      game = settled;
+      game.res_crown = crown;
+      game.res_seq.full = 0;
+      game.good -= 20;
+      game.ok = crown == 1 ? 17 : 20;
+      game.bad = crown == 1 ? 3 : 0;
+      press(OTPV_BTN_LEFT);
+      run(15);
+      snprintf(name, sizeof name, "result_%s.png", crown == 1 ? "clear" : "combo");
+      shot(name);
+      press(OTPV_BTN_RIGHT);
+      run(15);
+      if (game.res_page != 1) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 14;
+      snprintf(name, sizeof name, "result_%s_detail.png", crown == 1 ? "clear" : "combo");
+      shot(name);
+      rating_open(&game.rating, game.songs[game.sel_song].title);
+      snprintf(name, sizeof name, "result_%s_rating.png", crown == 1 ? "clear" : "combo");
+      shot(name);
+    }
     game = settled;
     press(OTPV_BTN_LEFT);
     run(15);

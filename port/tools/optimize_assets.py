@@ -8,6 +8,7 @@ Only pictures that the game draws whole (never by pixel UV coordinates) are down
 usage:
   python optimize_assets.py --skin <OTPlayNijiiroSkin/Graphics> --stage <OurTaikoPlay/.../Resources/Stage>
                             --fonts <make_fonts.py's output> --out <output dir>
+  python optimize_assets.py --skin <...> --only rating --out <output dir>      (these folders of the skin alone)
 """
 import argparse
 import io
@@ -78,6 +79,10 @@ HALF_PNG_PREFIXES = [
     "dan_select/", "dan_loading/", "dan_result/", "game/dan_info/", "game/gauge_dan/", "game/lane/dan_",
     "song_select/dan_transition/",
 ]
+
+# ChartRatingPrompt's faces, 512 x 512 in the skin and drawn 204 design px wide: two texels to a pixel of the
+# console, as they stand half a pixel off its rows.
+RATING_FACE = 204
 
 # The 26-layer Ending clips reference these frames (port/tools/ending_bake.py writes the
 # manifest). Stored at half resolution like the other whole-drawn textures: the Vita renders
@@ -151,8 +156,8 @@ def downscale_png(data: bytes, factor: float = 0.5) -> bytes:
     return buf.getvalue()
 
 
-def stage_skin(skin_root: str, out_root: str) -> None:
-    for d in SKIN_DIRS:
+def stage_skin(skin_root: str, out_root: str, dirs=SKIN_DIRS) -> None:
+    for d in dirs:
         src = os.path.join(skin_root, d)
         for dp, dn, fn in os.walk(src):
             for name in sorted(fn):
@@ -164,7 +169,12 @@ def stage_skin(skin_root: str, out_root: str) -> None:
                     continue
                 dst_full = os.path.join(out_root, "skin", rel_actual)
                 os.makedirs(os.path.dirname(dst_full), exist_ok=True)
-                if want_half(rel_actual):
+                if rel_actual.startswith("rating/"):
+                    with open(full, "rb") as f:
+                        data = f.read()
+                    with open(dst_full, "wb") as f:
+                        f.write(downscale_png(data, RATING_FACE / Image.open(io.BytesIO(data)).width))
+                elif want_half(rel_actual):
                     with open(full, "rb") as f:
                         data = f.read()
                     try:
@@ -251,12 +261,18 @@ def stage_stage_assets(stage_root: str, out_root: str) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--skin", required=True)
-    ap.add_argument("--stage", required=True)
-    ap.add_argument("--fonts", required=True)
+    ap.add_argument("--stage")
+    ap.add_argument("--fonts")
+    ap.add_argument("--only", nargs="+", metavar="DIR", choices=SKIN_DIRS)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    if not a.only and not (a.stage and a.fonts):
+        ap.error("--stage and --fonts are needed without --only")
 
     os.makedirs(a.out, exist_ok=True)
+    if a.only:
+        stage_skin(a.skin, a.out, a.only)
+        return 0
     stage_skin(a.skin, a.out)
     stage_ending(a.skin, a.out)
     stage_touch_drum(a.skin, a.out)

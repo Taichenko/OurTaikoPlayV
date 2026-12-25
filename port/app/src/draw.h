@@ -24,6 +24,8 @@ void sel_vslice(const char* rel, float x, float y, float w, float h, float borde
 // `border` design px of a picture `tw` x `th` stay as they are, the rest stretches.
 void sel_nineslice(const char* rel, float x, float y, float w, float h, float border, float tw, float th,
                    uint32_t tint);
+typedef struct { float left, top, right, bottom; } SliceBorder;  // a sprite's spriteBorder is left, bottom, right, top
+void sel_sliced(const char* rel, float x, float y, float w, float h, SliceBorder border, float tw, float th, uint32_t tint);
 
 // One line about (cx, cy). A text wider than `max_w` is drawn smaller, in proportion.
 void sel_text_c(float cx, float cy, float size, uint32_t col, int outline, const char* s);

@@ -8,9 +8,10 @@
                                comment) where it has several
 
 A row is `context,zh,en,ja,upstream,comment`: zh as in the sources, `context` only for TRC and NC_. `upstream` names
-the text of OurTaikoPlay it is, as Table/key; then en and ja are that text's, which is checked where its checkout is
-at hand. Checked besides: every marked text has a row and every row is used; no Chinese or Japanese text is left
-unmarked; the same %-conversions in the same order in every language; the fonts have the characters.
+the text of OurTaikoPlay it is, as Table/key; then zh, en and ja are that text's, which is checked where its checkout is
+at hand. A text with a %-conversion is none of theirs, who write {0}: it names the one it is from in the comment.
+Checked besides: every marked text has a row and every row is used; no Chinese or Japanese text is left unmarked; the
+same %-conversions in the same order in every language; the fonts have the characters.
 
 A text that is no interface text, or that is the same in every language, says so on its line: // lang: keep
 """
@@ -136,8 +137,8 @@ def check_rows(table):
             theirs = upstream.get(row["upstream"])
             if not theirs:
                 wrong.append(f"{row['where']}: upstream has no {row['upstream']}")
-            elif (theirs["en"], theirs["ja"]) != (row["en"], row["ja"]):
-                wrong.append(f"{row['where']}: {row['upstream']} is {theirs['en']!r}, {theirs['ja']!r}")
+            elif (theirs["zh-Hans"], theirs["en"], theirs["ja"]) != (row["zh"], row["en"], row["ja"]):
+                wrong.append(f"{row['where']}: {row['upstream']} is {theirs['zh-Hans']!r}, {theirs['en']!r}, {theirs['ja']!r}")
     return wrong
 
 
