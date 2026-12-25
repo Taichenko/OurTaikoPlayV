@@ -16,6 +16,11 @@ uint64_t frames_begin(uint64_t now_us);
 // At the end of a frame, once it is handed over. `unseen`: the cover is shut in front of it.
 void frames_done(int screen, int unseen, const int us[FRAME_PARTS]);
 
+// The frame at hand shows a stroke that the panel had at `seen_us`.
+void frames_touched(uint64_t seen_us);
+// How many of those are on the display since the last call, the time that took them together, and the longest.
+void frames_touches_shown(int* count, int* us, int* most_us);
+
 // The clocks as the console tells them, and what the CPU's is by the time a known loop takes: it is a few dozen us.
 void frames_clocks(char* out, int size);
 

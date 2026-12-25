@@ -20,6 +20,8 @@ void draw_entry_ahead(const OtpvGame* g, int part);
 void start_song(OtpvGame* g);
 void set_rules(OtpvGame* g);                      // of g->chart
 int score_rank_from_kiwami(int score, int kiwami);
+// SongLoadingScene.MeasureOffset: 1 while a song of this music has to be measured before it is played; × gives it up.
+int wait_for_measure(OtpvGame* g, const char* path, uint32_t pressed);
 int preload_play(OtpvGame* g);                    // one thing for the play screen; 0 when all is in
 void preload_for_chart(const OtpvGame* g);
 void render_play(const OtpvGame* g);
