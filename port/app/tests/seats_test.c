@@ -1,7 +1,7 @@
 // Two lanes in one play, by the game's own code: the player's, and one struck from outside at given times, as by a
 // recording or by a player at another console. Each has a chart, options and rules of its own, and nothing done on the
 // one shows in the other.
-//   seats_test <empty folder>
+//   seats_test <empty folder> [<skin> <stage> <fonts>]
 // Upstream's word for it: PlayScene.cs gives every seat its PlayerLane, with a PlaySession, a chart and options of its
 // own. A seat of two is held against the same play alone, field by field.
 #include "play_test.h"
@@ -172,6 +172,72 @@ static void take(const OtpvSeat* seat, Left* out) {
   out->seat.inputs = NULL;
 }
 
+extern void gfx_soft_clear(uint32_t color);
+extern const uint32_t* gfx_soft_pixels(void);
+#define PAGES 4
+#define EMPTY OTPV_RGB(18, 22, 42)
+// What is drawn of the second seat, in pictures.
+static void draw_second(uint32_t* out) {
+  for (int page = 0; page < PAGES; ++page) {
+    gfx_soft_clear(EMPTY);
+    if (page == 0) {
+      draw_branch_lane(&g, p2, 276, 0);
+      draw_soul_gauge(&g, p2, 276);
+      draw_soul(&g, p2, 276, 0);
+      draw_flights(&g, p2);
+      draw_judge_counter(p2);
+      draw_ending(&g, p2);
+    }
+    if (page == 1) draw_result_score_page(&g, p2, 0, 1, result_clear(&g, p2));
+    if (page == 2) draw_result_timing_page(&g, p2, 0, 1);
+    if (page == 3) {
+      draw_option_panel(&g, p2);
+      draw_result_navigation(p2, 1);
+    }
+    memcpy(out + (size_t)page * OTPV_SCREEN_W * OTPV_SCREEN_H, gfx_soft_pixels(), OTPV_SCREEN_W * OTPV_SCREEN_H * 4);
+  }
+}
+
+// It is the same whatever the first is: as it was, nothing at all, or everything at once.
+static void draw_apart(char** argv) {
+  static OtpvSeat first;
+  const size_t size = (size_t)PAGES * OTPV_SCREEN_W * OTPV_SCREEN_H;
+  uint32_t *seen = malloc(size * 4), *again = malloc(size * 4);
+  char path[600];
+  skin_set_root(argv[2]);
+  stage_set_root(argv[3]);
+  static const char* const FONTS[3] = {"ui", "title", "zh"};
+  static const int FACES[3] = {GFX_FONT_UI, GFX_FONT_TITLE, GFX_FONT_ZH};
+  for (int i = 0; i < 3; ++i) {
+    snprintf(path, sizeof path, "%s/%s.ttf", argv[4], FONTS[i]);
+    gfx_font_load(FACES[i], path);
+  }
+  snprintf(path, sizeof path, "%s/faces.bin", argv[4]);
+  ui_font_load_table(path);
+  g.ending_active = 1;
+  g.ending_t = 1;
+  p2->option_open = 1;
+  p2->option_timer = 1;
+  for (int i = 1; i < 600; ++i) result_seq_update(&p2->res_seq, i * 1000 / 60.0);
+  memcpy(&first, p1, sizeof first);
+  draw_second(seen);
+  for (int page = 0; page < PAGES; ++page) {
+    int drawn = 0;
+    for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i) drawn += seen[(size_t)page * OTPV_SCREEN_W * OTPV_SCREEN_H + (size_t)i] != seen[0];
+    snprintf(path, sizeof path, "picture %d has 2P in it", page);
+    want(path, drawn > 5000, 1);
+  }
+  for (int fill = 0; fill < 2; ++fill) {
+    memset(p1, fill, sizeof *p1);
+    memset(&p1->chart, 0, sizeof p1->chart);
+    draw_second(again);
+    want(fill ? "and the same beside a seat full of things" : "the same beside an empty seat", !memcmp(seen, again, size * 4), 1);
+  }
+  memcpy(p1, &first, sizeof first);
+  free(seen);
+  free(again);
+}
+
 int main(int argc, char** argv) {
   static Left careful, hasty, left, right;
   if (argc < 2) return 2;
@@ -284,6 +350,11 @@ int main(int argc, char** argv) {
   reset_options(&g, p1);
   course_left(&g, p1);
   want("and 1P's leave 2P's", same(&before, p2, sizeof before, "the seat"), 1);
+
+  if (argc > 4) {
+    printf("drawn\n");
+    draw_apart(argv);
+  }
 
   game_fini(&g);
   printf(s_fail ? "FAILED\n" : "all ok\n");

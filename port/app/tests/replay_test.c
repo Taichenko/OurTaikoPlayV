@@ -310,7 +310,7 @@ static void play_again(const Case* c, const Replay* r, double frame, int way, En
     const int silent = way == SILENT || (way == BEHIND && turn % 5 < 2);
     while (replay_take(&feed, now - late, &at, &ka, &right)) strike_at(&g, seat, at, ka, right, silent);
     if (way >= SILENT) advance_to(&g, seat, now - late, silent);
-    if (silent && (s_acts || s_shown)) {
+    if (seat->silent || (silent && (s_acts || s_shown))) {
       printf("FAIL %s: heard or seen in silence\n", c->name);
       s_fail = 1;
     }
