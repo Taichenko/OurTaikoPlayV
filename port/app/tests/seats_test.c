@@ -59,6 +59,20 @@ static void strike(OtpvSeat* seat, const Player* who, int frame) {
   }
 }
 
+// Of all a seat was in every frame: what has run down by the end is in it too. A chart is told by its address alone.
+static uint64_t s_was[OTPV_SEATS];
+static void trace(int i) {
+  static OtpvSeat now;
+  memcpy(&now, &g.seats[i], sizeof now);
+  memset(&now.chart, 0, sizeof now.chart);
+  now.inputs = NULL;
+  for (size_t at = 0; at + 4 <= sizeof now; at += 4) {
+    uint32_t word;
+    memcpy(&word, (const char*)&now + at, 4);
+    s_was[i] = (s_was[i] ^ word) * 1099511628211u;
+  }
+}
+
 static void play(const Player* one, const Player* two) {
   char path[600];
   snprintf(path, sizeof path, "%s/two.tja", s_dir);
@@ -85,6 +99,7 @@ static void play(const Player* one, const Player* two) {
     begin_seat(&g, p2, 0);
   }
   const Player* const who[OTPV_SEATS] = {one, two};
+  s_was[0] = s_was[1] = 0;
   want("the play has its end in it", p1->chart.duration_ms < PLAY_MS - 1000 && (!two || p2->chart.duration_ms < PLAY_MS - 1000), 1);
   for (int frame = 0; g.song_ms < PLAY_MS; ++frame) {
     g.real_ms += FRAME_MS;
@@ -98,6 +113,7 @@ static void play(const Player* one, const Player* two) {
       strike(seat, who[i], frame);
       advance_seat(&g, seat, 0);
       show_play_visuals(&g, seat);
+      trace(i);
     }
   }
 }
@@ -129,8 +145,10 @@ int main(int argc, char** argv) {
 
   play(&CAREFUL, NULL);
   take(p1, &careful);
+  const uint64_t careful_was = s_was[0];
   play(&HASTY, NULL);
   take(p1, &hasty);
+  const uint64_t hasty_was = s_was[0];
   play(&CAREFUL, &HASTY);
   take(p1, &left);
   take(p2, &right);
@@ -143,6 +161,8 @@ int main(int argc, char** argv) {
   want("1P's seat", same(&left.seat, &careful.seat, sizeof left.seat, "the seat"), 1);
   want("1P's notes", same(left.notes, careful.notes, sizeof left.notes, "a note"), 1);
   want("1P's presses", same(left.inputs, careful.inputs, sizeof left.inputs, "a press"), 1);
+  want("1P's every frame", s_was[0] == careful_was && careful_was != hasty_was, 1);
+  want("2P's every frame", s_was[1] == hasty_was, 1);
   want("2P's seat", same(&right.seat, &hasty.seat, sizeof right.seat, "the seat"), 1);
   want("2P's notes", same(right.notes, hasty.notes, sizeof right.notes, "a note"), 1);
   want("2P's presses", same(right.inputs, hasty.inputs, sizeof right.inputs, "a press"), 1);
