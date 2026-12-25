@@ -725,7 +725,6 @@ bool publish_catalog(const std::string& path) {
       own_version = g.own_version;
       front = g.front;
       g.names_client[1] = g.names_client[2] = g.takes_remote[1] = g.takes_remote[2] = false;
-      g.refused_remote.clear();
       for (Catalog& c : catalogs) {
         const int server = server_number(c.id);
         if (server) g.names_client[server] = c.replay_client_version == 1;
@@ -736,7 +735,6 @@ bool publish_catalog(const std::string& path) {
         for (const Listing& playlist : c.playlists)
           if (!playlist.cover.hash.empty()) g.folder_covers[playlist.cover.hash] = playlist.cover;
       }
-      g.wake.notify_all();  // a remote play's score may go up now
     }
     OnlineLibrary* library = build_library(catalogs, front);
     if (!library || !library->song_count) {
@@ -1069,6 +1067,8 @@ void* catalog_main(void*) {
       g.connected = true;
       if (!g.plate_fresh) g.plate_wanted = true;
       g.stages_wanted = !stage::has_index();
+      g.refused_remote.clear();
+      if (g.takes_remote[1] || g.takes_remote[2]) g.upload_at = std::chrono::steady_clock::now();  // a remote play's score may go up now
     }
     g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
