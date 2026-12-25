@@ -977,7 +977,7 @@ static int next_in_lane(const OtpvGame* g, int ka, int start) {
 
 // Offset B moves the judgment of a player's presses alone (PlaySession.Hit, AdvanceNotes).
 static double judge_ms(const OtpvGame* g) {
-  return g->auto_play ? g->song_ms : g->song_ms - g->played.judge_offset_ms * g->song_rate;
+  return g->auto_play ? g->song_ms : g->song_ms + (g->late_ms - g->played.judge_offset_ms) * g->song_rate;
 }
 
 // PlaySession.KadonWaits: the first colour of Kadon `i` came less than KadonWait (50 ms) ago.

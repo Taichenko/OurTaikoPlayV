@@ -74,6 +74,7 @@ add_executable(${PROJECT_NAME}
   src/gfx_vita2d.c
   src/gfx_cover.c
   src/frames_vita.c
+  src/pace.c
   src/don_poses.c
   src/audio_vita.c
   src/mp3_file.c
@@ -149,6 +150,8 @@ endif()
 # libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
 # pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton -Wl,--wrap=gethostbyname)
+# frames_vita.c looks at what vita2d shows, and when.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceDisplaySetFrameBuf -Wl,--wrap=sceDisplayWaitVblankStart)
 # Room between the code and the data for what vita-elf-create puts there, or it may find none.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 

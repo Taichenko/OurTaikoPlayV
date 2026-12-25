@@ -20,7 +20,9 @@ typedef struct {
   int texture_kb, texture_kb_of, texture_blocks, ring_kb;
 } GfxVitaStats;
 void gfx_vita_stats(GfxVitaStats* out);
-int gfx_vita_gpu_us(void);  // what the GPU took for the frame it was through with last
+int gfx_vita_gpu_us(unsigned frame);  // what it took for one of the last 16 frames, counted from 1; known once the next is drawn
+int gfx_vita_fence_us(void);  // how long the last frame waited for it to be through with an earlier one
+int gfx_vita_swap_us(void);   // and to be handed over, while others wait to be shown
 
 // Colors are packed as 0xAABBGGRR (matching libvita2d / little-endian RGBA).
 #define OTPV_RGBA(r, g, b, a) \

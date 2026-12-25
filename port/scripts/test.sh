@@ -28,7 +28,7 @@ names=$(sed -n "s/^\$objects=foreach(\$name in \(.*\)) {.*/\1/p" "$root/port/too
 sources=()
 for n in $names; do [[ $n == main_host ]] || sources+=("$src/$n.c"); done
 for n in $(grep '^g++ ' "$root/port/tools/preview.ps1" | grep -o '\$src/[a-z_0-9]*\.cpp'); do sources+=("$src/${n#\$src/}"); done
-sources+=("$root/port/src/tja/tja.cpp" "$src/gpu_heap.c" "$src/mp3_file.c" "$src/song_clock.c")
+sources+=("$root/port/src/tja/tja.cpp" "$src/gpu_heap.c" "$src/mp3_file.c" "$src/song_clock.c" "$src/pace.c")
 
 compile() {  # source, object
   local tool=(gcc) std=()

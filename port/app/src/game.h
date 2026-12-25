@@ -339,6 +339,7 @@ typedef struct {
   float ending_duration;
   int ending_crown;
   double song_ms;
+  double late_ms;        // of the console's time: how far a press now is behind the time the frame is told (pace.h)
   double real_ms;        // GameTimeline.FrameTime: goes on under the pause menu
   float frame_sec;       // the last frame's length
   double paused_ms;      // how long the menu has been up: what only the lane shows catches up after it
