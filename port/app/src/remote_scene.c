@@ -424,6 +424,10 @@ int remote_result_back(OtpvGame* g) {
   if (!has_rows(g) || g->remote.details < 2) return 0;
   sfx(g, OTPV_ACT_STOP_COUNT_LOOP);
   g->remote.details = 0;
+  // Song select's are read while the two results still stand: with these too there would be 6 MB left. Asked for again,
+  // they come as they did at first. result/score has one of the two results'.
+  static const char* const OWN[] = {"result/background", "result/bottom", "result/gauge", "result/crown", "song_select/"};
+  for (size_t i = 0; i < sizeof OWN / sizeof *OWN; ++i) skin_evict(OWN[i]);
   return 1;
 }
 

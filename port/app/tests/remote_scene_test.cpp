@@ -403,7 +403,7 @@ static void whole(int seat) {
     CHECK(press("details") && until([] { return game.remote.details == 2; }, 10) && !remote_result_up(&game));
     wait(0.5);
     for (int i = 0; i < 40 && !remote_result_up(&game); ++i) turn(OTPV_BTN_CIRCLE), wait(0.2);
-    CHECK(rows() && remote_outcome());
+    CHECK(rows() && remote_outcome() && !skin_cached("result/background") && !skin_cached("song_select/"));
     // once more, not after all, and once more
     CHECK(press("again") && said(REMOTE_SAY_AGAIN) && until([] { return remote_me(&now()) && remote_me(&now())->again; }));
     CHECK(press("again") && said(REMOTE_SAY_AGAIN) && until([] { return remote_me(&now()) && !remote_me(&now())->again; }));
