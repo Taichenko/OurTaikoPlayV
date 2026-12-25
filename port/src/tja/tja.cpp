@@ -1000,7 +1000,7 @@ struct Parser {
   void body_line(const std::string& l) {
     for (std::size_t i = 0; i < l.size(); ++i) {
       const char ch = l[i];
-      if (ch == ' ' || ch == '\t' || ch == '\r') continue;
+      if (const std::size_t n = space_at(l, i)) { i += n - 1; continue; }
       if (ch == ',') { flush_measure(); continue; }
       if (ch == '[') {
         const std::size_t close = l.find(']', i);
@@ -1015,12 +1015,8 @@ struct Parser {
     }
   }
 
-  void header(const std::string& l) {
-    const std::size_t colon = l.find(':');
-    if (colon == std::string::npos) return;
-    const std::string key = upper(trim(l.substr(0, colon)));
-    const std::string val = trim(l.substr(colon + 1));
-
+  void header(const Line& l) {
+    const std::string &key = l.key, &val = l.value;
     if (key == "COURSE") {
       course = course_of(val);
       if (exact) exact->course = val, exact->has_level = false;
@@ -1038,7 +1034,7 @@ struct Parser {
     if (key == "BALLOON" || key == "BALLOONNOR" || key == "BALLOONEXP" || key == "BALLOONMAS") {
       const int r = key == "BALLOONEXP" ? 1 : key == "BALLOONMAS" ? 2 : 0;
       std::vector<int> hits;
-      if (!balloon_list(val, hits)) { warn("unreadable " + l); return; }
+      if (!balloon_list(val, hits)) { warn("unreadable " + l.text); return; }
       balloons[r] = hits;
       if (!seen_course) global_balloons[r] = hits;
       return;
@@ -1077,44 +1073,37 @@ struct Parser {
   }
 
   // ---- the single entry point for one line --------------------------------
-  void line(const std::string& l) {
-    if (l.empty()) return;
-
-    if (l[0] == '#') {
-      const std::string name = command_name(l);
-      if (name == "START") {
-        if (in_body) end_block();
-        begin_block(upper(trim(l.substr(6))));
-        return;
-      }
-      if (name == "END") {
+  void line(const Line& l) {
+    switch (l.kind) {
+      case LineKind::Start: begin_block(l.value); return;
+      case LineKind::End:
         if (in_body) end_block();
         return;
-      }
-      if (!in_body) {
+      case LineKind::Header: header(l); return;
+      case LineKind::Other: {
         // A scroll command after COURSE: and before #START sets how the block begins.
+        const std::string name = command_name(l.text);
         if (seen_course && name == "NMSCROLL") start_mode = 0;
         if (seen_course && name == "BMSCROLL") start_mode = 1;
         if (seen_course && name == "HBSCROLL") start_mode = 2;
         return;
       }
-      if (name == "BRANCHSTART" || name == "BRANCHEND" || name == "N" || name == "E" || name == "M") {
-        if (pending_notes > 0) refuse("a measure without its comma before a branch command");
-        flush_commands();
-        command(l);
-        return;
-      }
-      pending.push_back(l);  // applied where it stands when the measure is flushed
+      case LineKind::Body: break;
+    }
+    if (l.text[0] != '#') return body_line(l.text);
+    const std::string name = command_name(l.text);
+    if (name == "BRANCHSTART" || name == "BRANCHEND" || name == "N" || name == "E" || name == "M") {
+      if (pending_notes > 0) refuse("a measure without its comma before a branch command");
+      flush_commands();
+      command(l.text);
       return;
     }
-    if (in_body) body_line(l);
-    else header(l);
+    pending.push_back(l.text);  // applied where it stands when the measure is flushed
   }
 
   // SeatBlocks.Reads("p1") for one player: a course's single block, else its 1P one. The first
   // block of a course and side counts.
   void finish() {
-    if (in_body) end_block();
     if (exact) return;
     std::vector<CourseChart> kept;
     for (int side = 0; side < 3; ++side) {
@@ -1176,7 +1165,7 @@ ParseResult parse(const char* text, std::size_t len, const ParseOptions& options
   }
 
   Lines lines(text, len);
-  for (std::string line; lines.next(&line);) p.line(line);
+  for (Line line; lines.next(&line);) p.line(line);
   p.finish();
 
   r.ok = !r.song.courses.empty();

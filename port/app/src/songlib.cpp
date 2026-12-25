@@ -235,12 +235,10 @@ const char* kept_text(const std::string& text) {
 void read_names(const std::string& text, const std::string& title, const std::string& subtitle, OtpvSongEntry* e) {
   std::string found, names[2][LANGUAGES];
   ot::tja::Lines lines(text.data(), text.size());
-  for (std::string line; lines.next(&line);) {
-    const size_t colon = line.find(':');
-    if (colon == std::string::npos || line[0] == '#') continue;
-    const std::string key = lower(trimmed(line.substr(0, colon)));
+  for (ot::tja::Line line; lines.next(&line);) {
+    if (line.kind != ot::tja::LineKind::Header) continue;
+    const std::string key = lower(line.key), &value = line.value;
     if (key.compare(0, 5, "title") != 0 && key.compare(0, 8, "subtitle") != 0 && key != "maker") continue;
-    const std::string value = trimmed(line.substr(colon + 1));
     songlib_search_line(&found, value);
     const int which = key[0] == 's', lang = key == "maker" ? -1 : title_language(key.substr(which ? 8 : 5));
     if (lang >= 0) names[which][lang] = value;
@@ -251,15 +249,22 @@ void read_names(const std::string& text, const std::string& title, const std::st
 }
 
 // The title the records of a chart have always been kept under: TITLE as it was read before the charts were read as
-// upstream reads them (lines.hpp), whose comments were part of it.
-std::string title_of_records(const std::string& text) {
+// upstream reads them (lines.hpp), with its comments, and with the wide spaces at its ends.
+std::string title_of_records(const std::string& text, const std::string& now) {
+  const auto trim = [](const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (unsigned char)s[a] <= ' ') ++a;
+    while (b > a && (unsigned char)s[b - 1] <= ' ') --b;
+    return s.substr(a, b - a);
+  };
+  if (text.find('\n') == std::string::npos) return now;  // of lone CRs, which were no lines
   std::string title;
   bool in_block = false;
   for (size_t at = text.compare(0, 3, "\xEF\xBB\xBF") ? 0 : 3; at < text.size();) {
     const size_t end = std::min(text.find('\n', at), text.size());
     std::string line = text.substr(at, end - at);
     at = end + 1;
-    line = ot::tja::trim(line.substr(0, line.find("//")));
+    line = trim(line.substr(0, line.find("//")));
     if (!line.empty() && line[0] == '#') {
       const std::string command = ot::tja::upper(line.substr(0, line.find_first_of(" \t")));
       if (command == "#START") in_block = true;
@@ -267,7 +272,7 @@ std::string title_of_records(const std::string& text) {
       continue;
     }
     const size_t colon = line.find(':');
-    if (!in_block && colon != std::string::npos && ot::tja::upper(ot::tja::trim(line.substr(0, colon))) == "TITLE") title = ot::tja::trim(line.substr(colon + 1));
+    if (!in_block && colon != std::string::npos && ot::tja::upper(trim(line.substr(0, colon))) == "TITLE") title = trim(line.substr(colon + 1));
   }
   return title.empty() ? "Untitled" : title.substr(0, sizeof OtpvSongEntry().title - 1);
 }
@@ -323,7 +328,7 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
   });
 
   int nc = 0;
-  const std::string records = title_of_records(text);
+  const std::string records = title_of_records(text, e->title);
   for (const auto* c : sorted) {
     if (nc >= OTPV_MAX_COURSES) break;
     OtpvCourseInfo& ci = e->courses[nc++];

@@ -74,6 +74,27 @@ static void comments() {
        "1011,\n#BRANCHSTART p,-5,72.5\n#E\n3011,\n#M\n1111,\n#BRANCHEND\n1,");
 }
 
+static std::string crs(std::string text, const char* with) {
+  for (std::size_t at = 0; (at = text.find('\n', at)) != std::string::npos; at += strlen(with)) text.replace(at, 1, with);
+  return text;
+}
+
+static void blocks() {
+  const std::string two = "BPM:120\nCOURSE:Easy\nLEVEL:2\n#START\n1,\n#END\nCOURSE:Oni\nLEVEL:8\n#START\n2,\n#END\n";
+  same("lone CRs", crs(two, "\r"), two);
+  same("CR LF", crs(two, "\r\n"), two);
+  same("two byte order marks", "\xEF\xBB\xBF\xEF\xBB\xBFTITLE:Own\n" + two, "TITLE:Own\n" + two);
+  same("no #END before COURSE:", "BPM:120\nCOURSE:Easy\nLEVEL:2\n#START\n1,\nCourse : Oni\nLEVEL:8\n#START\n2,\n#END\n", two);
+  same("no #END at the end", "BPM:120\nCOURSE:Easy\nLEVEL:2\n#START\n1,\n#END\nCOURSE:Oni\nLEVEL:8\n#START\n2,", two);
+  same("#START8", "BPM:120\nCOURSE:Oni\n#START8\n1,\n#END\n", "BPM:120\nCOURSE:Oni\n#START\n1,\n#END\n");
+  same("#start", "BPM:120\nCOURSE:Oni\n#start p1\n1,\n#end\n", "BPM:120\nCOURSE:Oni\n#START P1\n1,\n#END\n");
+  same("#STARTP1", "BPM:120\nCOURSE:Oni\n#STARTP1\n1,\n#END\n", "BPM:120\nCOURSE:Oni\n");
+  body("1212,\u3000\n\u30001212,", "1212,\n1212,");
+  body("12\u300012,\u00A0\u2003", "1212,");
+  body("#SCROLL 2\u3000\n1,", "#SCROLL 2\n1,");
+  same("wide spaces in headers", song("1,", "TITLE:\u3000Own\u3000\nBPM:150\u3000\nCOURSE:Easy\u3000\n"), song("1,", "TITLE:Own\nBPM:150\nCOURSE:Easy\n"));
+}
+
 // What the song list finds in a folder with this one chart.
 struct Found {
   OtpvSongEntry songs[16];
@@ -109,6 +130,8 @@ static void names(const std::string& dir) {
   records("a title with a comment", f.key(3), "Own /* 1 */|Oni");
   records("a title", Found(dir, song("1,", "TITLE: Own //x\nCOURSE:Oni\n")).key(3), "Own|Oni");
   records("no title", Found(dir, song("1,", "COURSE:Oni\n")).key(3), "Untitled|Oni");
+  records("a title with a wide space", Found(dir, song("1,", "TITLE:Own\u3000\nCOURSE:Oni\n")).key(3), "Own\u3000|Oni");
+  records("a file of lone CRs", Found(dir, crs(song("1,", "TITLE:Own\nCOURSE:Oni\n"), "\r")).key(3), "Own|Oni");
   const std::string longer(200, 'x');
   records("a long title", Found(dir, song("1,", "TITLE:" + longer + "\nCOURSE:Oni\n")).key(3), (longer.substr(0, 95) + "|Oni").c_str());
 }
@@ -127,6 +150,7 @@ static void damaged() {
 int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : ".";
   comments();
+  blocks();
   names(dir + "/names");
   damaged();
   printf("%d of %d\n", g_all - g_bad, g_all);
