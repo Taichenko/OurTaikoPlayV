@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 716
-static const char* const otpv_texts[716][3] = {
+#define OTPV_TEXTS 722
+static const char* const otpv_texts[722][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -193,6 +193,7 @@ static const char* const otpv_texts[716][3] = {
     {"再按一次公开房间，之后不能改回。", "Press again to open the room to anyone. This cannot be undone.", "もう一度押すとルームを公開します（もどせません）。"},
     {"再按一次将 %s 移出房间。", "Press again to remove %s from the room.", "もう一度押すと %s さんをルームから外します。"},
     {"再按一次离开房间。", "Press again to leave the room.", "もう一度押すと部屋を出ます。"},
+    {"再按一次离开本局。", "Press again to leave this play.", "もう一度押すと演奏をやめます。"},
     {"再来一首", "One More Song", "もう1曲！"},
     {"再过 %d 秒没有操作，房间就会关闭。", "The room closes in %d s if nobody does anything.", "このままだと %d 秒後に部屋が閉じます。"},
     {"准备好", "Ready", "準備OK"},
@@ -247,6 +248,7 @@ static const char* const otpv_texts[716][3] = {
     {"右摇杆 ↓", "Right Stick ↓", "右スティック ↓"},
     {"合成鼓", "Synth Drum", "シンセドラム"},
     {"合格即可获得段位认定！", "Pass to have your skill ranked!", "合格すると腕前が認定されるよ！"},
+    {"同伴", "Partner", "あいて"},
     {"名人", "名人", "名人"},
     {"告诉朋友", "friends its number.", "友だちに教えよう"},
     {"告诉朋友来加入", "give it to a friend.", "教えて待とう"},
@@ -284,6 +286,7 @@ static const char* const otpv_texts[716][3] = {
     {"密码", "Password", "パスワード"},
     {"对战结果", "Battle Result", "対戦結果"},
     {"对方", "Your partner", "相手"},
+    {"对方已离开", "Partner left", "退出しました"},
     {"对方已离开。", "Your partner left.", "相手が部屋を出ました。"},
     {"对方已经准备好了。", "Your partner is ready.", "相手は準備できています。"},
     {"对方想再来一首！", "Your partner wants one more song!", "相手はもう1曲演奏したいようです！"},
@@ -471,6 +474,7 @@ static const char* const otpv_texts[716][3] = {
     {"正在登录…", "Signing in…", "ログイン中…"},
     {"正在确认歌曲…", "Sending your pick…", "曲を送っています…"},
     {"正在离开…", "Leaving…", "退出中…"},
+    {"正在等待同伴…", "Waiting for your partner…", "あいてを待っています…"},
     {"正在读取本地谱面…", "Reading the local charts…", "ローカルの譜面を読み込み中…"},
     {"正在读取本地谱面…（%d）", "Reading the local charts… (%d)", "ローカルの譜面を読み込み中… (%d)"},
     {"正在选择", "Choosing…", "えらんでいます…"},
@@ -543,6 +547,7 @@ static const char* const otpv_texts[716][3] = {
     {"等待房主开始…", "Waiting for the host to start…", "ホストの開始を待っています…"},
     {"等待朋友加入", "Waiting for your friend…", "友だちを待っています"},
     {"等待玩家", "Waiting for players", "メンバー募集中"},
+    {"等待重连", "Waiting to reconnect", "再接続待ち"},
     {"简单", "Easy", "かんたん"},
     {"类型 A", "Type A", "タイプA"},
     {"类型 B", "Type B", "タイプB"},
@@ -671,6 +676,7 @@ static const char* const otpv_texts[716][3] = {
     {"远程双人需要 OurTaiko 账号，再选一次即可登录。", "Remote Duo needs an OurTaiko account. Choose again to sign in.", "OurTaiko アカウントが必要です。もう一度えらぶとログインできます。"},
     {"连接 OurTaikoNET 时使用的地址，「自动」会按所在地区选择。当前使用：%s", "The address OurTaikoNET is reached at. Automatic goes by your region. In use: %s.", "OurTaikoNET への接続先です。「自動」は地域に合わせて選びます。使用中：%s"},
     {"连接中…", "Connecting…", "接続中…"},
+    {"连接中断", "Disconnected", "接続切れ"},
     {"连接中断，正在重连…", "Connection lost. Reconnecting…", "接続が切れました。再接続しています…"},
     {"连续演奏三首歌曲，", "Play three songs in a row", "３曲連続して演奏しながら、"},
     {"退出 1P 的登录，并把该账号从本机移除。", "Sign 1P out and take its account off this device.", "1P をログアウトし、アカウントをこのデバイスから削除します。"},
