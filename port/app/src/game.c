@@ -21,6 +21,7 @@
 #include "stage.h"
 #include "stick.h"
 #include "text.h"
+#include "threads_vita.h"
 #include "ui_font.h"
 #include "work.h"
 #include "don3d.h"
@@ -1231,6 +1232,14 @@ static void drive_branch_lane(OtpvGame* g) {
 
 static void enter_entry(OtpvGame* g);
 static void clear_review(OtpvGame* g);
+// Every step of a slider is saved. A new file and two names on the memory card take longer than a frame, so that is
+// another thread's; of several that wait only the last is written.
+static struct {
+  pthread_mutex_t lock;
+  OtpvSettings settings;
+  char path[256];
+  int waits, failed;
+} s_save = {.lock = PTHREAD_MUTEX_INITIALIZER};
 static void save_waiting(void* arg);
 
 // A scene begins behind the shut cover or curtain, which stays shut until a frame of it had all its pictures and
@@ -1258,6 +1267,7 @@ static int scene_whole(OtpvGame* g, float dt_sec) {
 static void begin_game(OtpvGame* g, const char* songs_dir, const char* scores_path, const char* settings_path,
                        OtpvCallbacks cb) {
   memset(g, 0, sizeof *g);
+  sync_make(&s_save.lock, NULL);  // before the network starts
   g->cb = cb;
   if (songs_dir) snprintf(g->songs_dir, sizeof g->songs_dir, "%s", songs_dir);
   if (scores_path) snprintf(g->scores_path, sizeof g->scores_path, "%s", scores_path);
@@ -2627,14 +2637,6 @@ static void login_act(OtpvGame* g, LoginAct act) {
   if (act == LOGIN_JOINED || act == LOGIN_GUEST_JOINED) entry_join(g);
 }
 
-// Every step of a slider is saved. A new file and two names on the memory card take longer than a frame, so that is
-// another thread's; of several that wait only the last is written.
-static struct {
-  pthread_mutex_t lock;
-  OtpvSettings settings;
-  char path[256];
-  int waits, failed;
-} s_save = {.lock = PTHREAD_MUTEX_INITIALIZER};
 static void save_waiting(void* arg) {
   (void)arg;
   OtpvSettings settings;
