@@ -422,7 +422,7 @@ clock_ms = lambda: time.clock_gettime(time.CLOCK_MONOTONIC) * 1000 + CLOCK_AHEAD
 class Seat:
     def __init__(self, number, who):
         self.number, self.who, self.token, self.out, self.away = number, who, "%s-%d-%016x" % (who, number, random.getrandbits(64)), None, None
-        self.setup, self.ready = b"", 0
+        self.setup, self.ready, self.line = b"", 0, None
         self.clear()
     def clear(self):
         self.prepared = self.loaded = self.finished = self.left = self.again = self.answered = 0
@@ -430,9 +430,22 @@ class Seat:
 
 class Duel:
     """A room of two as proto/duo.proto has it. In one of a quick match (`breaks`) every connection breaks sooner or later,
-    and the way back does not always work at once."""
+    and the way back does not always work at once. One made by its number does what that begins with asks for:
+      41  three seconds into a song 2P's connection breaks, and for five seconds there is no way back
+      43  2P's breaks as they agree to a start, for six seconds, and the start is never agreed
+      44  2P's drum reaches 1P two and a half seconds late
+      45  2P's connection breaks for good three seconds into a song"""
     def __init__(self, number, breaks=False):
         self.number, self.breaks, self.seats, self.phase, self.round, self.chooser, self.match, self.completed, self.zero = number, breaks, [None, None], 1, 1, 0, "", 0, 0.0
+        self.does, self.shut_until = number[:2], 0.0
+
+    def later(self, sec, what, *of):
+        """`what` for this match, unless it is another by then."""
+        match = self.match
+        asyncio.get_running_loop().call_later(sec, lambda: self.match == match and what(*of))
+    def cut(self, seat, sec):
+        self.shut_until = time.monotonic() + sec
+        if seat.line: seat.line.writer.transport.abort()
 
     def tell(self, *messages, to=None):
         for seat in self.seats if to is None else [to]:
@@ -445,16 +458,16 @@ class Duel:
         for x in filter(None, self.seats):
             fields.append((7, msg((1, x.number + 1), (2, x.who * 32), (3, "P%d" % (x.number + 1)), (5, int(x.out is not None)), *([(6, x.setup)] if x.setup else []), (7, x.ready),
                                   (8, x.prepared), *([(9, x.flipped)] if x.flipped else []), (10, x.loaded), (11, x.finished), (12, x.left), (13, x.again))))
-        if self.phase >= SETUP: fields.append((8, msg((1, "fanmade"), (2, "c" * 32), (3, "Duel"), (5, b"{}"))))
+        if self.phase >= SETUP: fields.append((8, msg((1, SONG["source"]), (2, json.loads(SONG["chart"])["id"]), (3, "Duel"), (5, SONG["chart"])) if SONG else msg((1, "fanmade"), (2, "c" * 32), (3, "Duel"), (5, b"{}"))))
         return msg((2, msg(*fields, (9, self.match if self.phase >= STARTING else ""), (10, self.completed), (11, self.round + 100 if self.phase >= LOADING else 0))))
     def show(self): self.tell(self.room())
     def start(self): return msg((3, msg((1, self.round), (2, self.match), (3, self.zero))))
     def finish(self, seat): return msg((6, msg((1, self.match), *seat.finish)))
 
-    def back(self, code, seat=None):
+    def back(self, code, seat=None, why="for the log"):
         self.round, self.phase, self.match = self.round + 1, SETUP, ""
         for x in filter(None, self.seats): x.clear(); x.ready = 0
-        self.tell(msg((9, msg((1, code), (2, "for the log"), (3, seat.number + 1 if seat else 0)))))
+        self.tell(msg((9, msg((1, code), (2, why), (3, seat.number + 1 if seat else 0)))))
         self.show()
 
     def close(self, code, seats=None):
@@ -503,13 +516,13 @@ class Duel:
             seat.setup, seat.ready = x[2][0], x.get(3, [0])[0]
             if other.ready and seat.ready: self.phase = LOADING
         elif kind == 6 and phase == LOADING:
-            if not x.get(2): return self.back("LOAD_FAILED", seat)
+            if not x.get(2): return self.back("LOAD_FAILED", seat, x.get(3, [b""])[0].decode())
             assert not seat.prepared
             seat.prepared, seat.audio, seat.flipped = 1, x[4][0], x.get(5, [b""])[0]
             if other.prepared and other.audio != seat.audio: return self.back("AUDIO_MISMATCH")
         elif kind == 7 and phase == LOADING:
             assert seat.prepared and other.prepared
-            if not x.get(2): return self.back("LOAD_FAILED", seat)
+            if not x.get(2): return self.back("LOAD_FAILED", seat, x.get(3, [b""])[0].decode())
             seat.loaded, seat.digests, seat.lead = 1, (x[4], x[5]), x[6][0]
             if other.loaded:
                 if other.digests != seat.digests: return self.back("CHART_MISMATCH")
@@ -520,20 +533,26 @@ class Duel:
         elif kind == 8 and phase == STARTING and x[2][0].decode() == self.match:
             if not x.get(3): return self.back("START_VOIDED", seat)
             seat.answered = 1
+            if self.does == "43":
+                if seat.number == 1: self.cut(seat, 6)
+                return
             if not other.answered: return
             self.phase = PLAYING
+            if self.does in ("41", "45"): self.later(3, self.cut, self.seats[1], 5 if self.does == "41" else 1e9)
         elif kind == 9 and phase >= PLAYING:
             assert len(x.get(3, [b""])[0]) == 8 * len(x.get(4, [b""])[0]) <= 2048
             if x[2][0] == len(seat.batches) + 1:
                 assert not seat.finish
                 seat.batches.append(m[9][0])
-                self.tell(msg((4, m[9][0])), to=other)
+                if self.does == "44" and seat.number == 1: self.later(2.5, lambda: self.tell(msg((4, m[9][0])), to=other))
+                else: self.tell(msg((4, m[9][0])), to=other)
             return self.tell(msg((5, msg((1, self.match), (2, len(seat.batches))))), to=seat)
         elif kind == 10 and phase >= PLAYING and x.get(2, [0])[0] <= len(seat.batches):
             self.tell(msg((7, msg((1, self.match)))), to=seat)
             if seat.finish: return
             seat.finished, seat.finish = 1, [(n, x[n][0]) for n in (2, 3, 4) if n in x]
-            self.tell(self.finish(seat), to=other)
+            if self.does == "44" and seat.number == 1: self.later(2.5, lambda: self.tell(self.finish(seat), to=other))
+            else: self.tell(self.finish(seat), to=other)
             if other.finished or other.left: self.phase, self.completed = RESULT, self.completed + 1
         elif kind == 11 and phase == PLAYING:
             seat.left = 1
@@ -560,7 +579,7 @@ async def duel(s, join):
             for x in filter(None, room.seats):
                 if x.token.encode() == resume[1][0]: here, seat = room, x
         if not seat: return await refused("RESUME_REFUSED")
-        if here.breaks and random.random() < .4: return s.line.writer.transport.abort()
+        if here.breaks and random.random() < .4 or time.monotonic() < here.shut_until: return s.line.writer.transport.abort()
     else:
         if 1 in join:
             here = DUELS.pop("", None)
@@ -575,6 +594,7 @@ async def duel(s, join):
         seat = Seat(0 if here.seats[0] is None else 1, who)
         here.seats[seat.number] = seat
     out = asyncio.Queue()
+    seat.line = s.line
     async def write():
         while True:
             m = await out.get()
@@ -597,7 +617,7 @@ async def duel(s, join):
 ME, OTHERS = "a" * 32, [c * 32 for c in "bcde"]
 JOINS = {}  # by a room's number: how many came to it
 LISTENER = {}
-SONG = {}  # of rounds(): the source, and a chart as its API describes it
+SONG = {}  # of rounds() and duel(): the source, and a chart as its API describes it
 
 async def restart():
     LISTENER["server"].close()
