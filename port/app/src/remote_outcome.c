@@ -1,5 +1,9 @@
 #include "remote_outcome.h"
 
+#include "room_screen.h"  // OTPV_ROOMS
+
+#ifdef OTPV_ROOMS
+
 #include <stdio.h>
 
 static RemoteOutcome g_outcome;
@@ -28,3 +32,5 @@ int remote_differences(const RemoteStats* theirs, const RemoteStats* ours, char*
   }
   return count;
 }
+
+#endif  // OTPV_ROOMS
