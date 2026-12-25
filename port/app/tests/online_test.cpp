@@ -793,6 +793,7 @@ int main(int argc, char** argv) {
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
   hold_ms = 150;
   online_sign_in(1);
+  CHECK(wait_until([&] { login_state(&login); return !strcmp(login.message, "正在检查 1P 的 OurTaiko 账号…"); }));
   CHECK(wait_until([&] { login_state(&login); return !strcmp(login.message, "正在准备 1P 的 3D 咚酱…"); }));
   CHECK(wait_until([&] { login_state(&login); return !strcmp(login.message, "正在下载 1P 的 3D 咚酱… 0.00 / 0.03 MB"); }));
   CHECK(wears(0) && login.state == ONLINE_LOGIN_WORKING);
@@ -820,6 +821,9 @@ int main(int argc, char** argv) {
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }) && !online_connected());
   online_sign_in(0);
   CHECK(wait_until([] { return online_connected() != 0; }, 3000));
+  CHECK(online_accounts(&who, 1) == 1 && who.once);
+  online_use_guest();  // it goes with whoever leaves
+  CHECK(online_accounts(&who, 1) == 0 && !online_current(&who));
   start_without_site();
   down = false;
   online_use_guest();
@@ -896,7 +900,16 @@ int main(int argc, char** argv) {
   CHECK(!game.login.save);
   press(OTPV_BTN_CIRCLE);
   CHECK(wait_until([] { press(0); return game.entry_joined != 0; }) && !strcmp(game.player_name, "太鼓 \"T\""));
-  CHECK(online_accounts(&who, 1) == 0 && online_current(&who));
+  // LoginPanel.Begin: who plays without being kept is on the ring too, and picked again stays signed in as before
+  CHECK(online_accounts(&who, 1) == 1 && who.once && online_current(&who));
+  const int logouts = times_asked("POST https://sso.ourtaiko.org/api/v1/game/account/logout");
+  press(0, 160);
+  press(OTPV_BTN_CROSS, 20);
+  press(OTPV_BTN_CIRCLE);
+  CHECK(!game.entry_joined && game.login.open && game.login.account_count == 1 && game.login.cursor == LOGIN_ACCOUNTS && game.login.accounts[0].once);
+  press(OTPV_BTN_CIRCLE);
+  CHECK(wait_until([] { press(0); return game.entry_joined != 0; }) && !strcmp(game.player_name, "太鼓 \"T\""));
+  CHECK(online_accounts(&who, 1) == 1 && who.once && times_asked("POST https://sso.ourtaiko.org/api/v1/game/account/logout") == logouts);
   press(0, 160);
   press(OTPV_BTN_CIRCLE);
   settle();

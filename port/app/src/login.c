@@ -10,6 +10,7 @@
 #include "hints.h"
 #include "lang.h"
 #include "pictures.h"
+#include "text.h"
 #include "ui_font.h"
 
 // LoginPanel's places
@@ -293,27 +294,37 @@ static void centred(float top, float size, uint32_t color, const char* s) {
   sel_text_fit(RIGHT_X + RIGHT_W * 0.5f, top + size * 0.8f, size, RIGHT_W, color, 0, s);
 }
 
+// LoginPanel.Paragraph: as many lines as it takes.
+static void paragraph(float top, float size, uint32_t color, const char* s) {
+  if (sel_text_width(size, s) <= RIGHT_W) centred(top, size, color, s);
+  else panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, top, size, RIGHT_W, color, 0, s);
+}
+
 static void choice(float x, float y, float w, float h, int selected, float a) {
   panel_box(x, y, w, h, 18, with_alpha(selected ? GLASS_LIT : GLASS_FAINT, a));
   if (selected) panel_rim(x, y, w, h, 18, with_alpha(GLASS_ACCENT, a));
 }
 
+static const char* name_of(const OnlineAccount* who) { return who->nickname[0] ? who->nickname : who->username; }
+
 // The first letter of a name on a disc: an account without a picture, or whose picture is on its way.
 static void emblem(float cx, float cy, float size, const char* name, float a) {
-  char first[8] = {0};
+  char first[8] = "?";
   int n = 1;
   while (name[0] && (name[n] & 0xC0) == 0x80 && n < 4) ++n;
   memcpy(first, name, name[0] ? (size_t)n : 0);
   if (first[0] >= 'a' && first[0] <= 'z') first[0] = (char)(first[0] - 32);
   panel_dot(cx, cy, size, size, with_alpha(GLASS_ACCENT, a));
-  sel_text_c(cx, cy, size * 0.52f, with_alpha(GLASS_INK, a), 0, first);
+  sel_text_c(cx, cy, size * 0.52f, white_a(a), 0, first);
 }
 
 // don3d.h's: the guest's, and then the accounts'.
 static int still_of(int item) { return item == LOGIN_GUEST ? 0 : 1 + item - LOGIN_ACCOUNTS; }
 
 // LoginPanel.MakeStill: the nearest to the player first.
-void login_stills(const LoginPanel* p) {
+void login_stills(LoginPanel* p, int dons) {
+  p->discs = !dons;
+  if (!dons) return;
   int order[LOGIN_ACCOUNTS + ONLINE_MAX_ACCOUNTS];
   by_depth(p, order);
   for (int k = ring_count(p) - 1; k >= 0; --k)
@@ -336,6 +347,12 @@ static void draw_ring(const LoginPanel* p, float a) {
       panel_ring(at.x, cy, 150 * s, 150 * s, with_alpha(GLASS_ACCENT, alpha));
       panel_stroke(at.x - 32 * s, cy, 64 * s, 8 * s, 0, with_alpha(GLASS_INK, alpha));
       panel_stroke(at.x, cy - 32 * s, 64 * s, 8 * s, 90, with_alpha(GLASS_INK, alpha));
+    } else if (p->discs && item == LOGIN_GUEST) {
+      panel_dot(at.x, cy, 160 * s, 160 * s, with_alpha(GLASS_LIT, alpha));
+    } else if (p->discs) {
+      text_moving(2);
+      emblem(at.x, cy, 160 * s, name_of(&p->accounts[item - LOGIN_ACCOUNTS]), alpha);
+      text_moving(0);
     } else {
       don3d_still(still_of(item), at.x, at.y, s, alpha);
     }
@@ -343,18 +360,19 @@ static void draw_ring(const LoginPanel* p, float a) {
   const int shown = front(p);
   char note[80] = "";
   const char* name = shown == LOGIN_GUEST ? tr("游客游玩") : tr("登录其他账号");
-  if (shown == LOGIN_GUEST) snprintf(note, sizeof note, "%s", tr("仅本次"));
   if (shown >= LOGIN_ACCOUNTS) {
-    name = p->accounts[shown - LOGIN_ACCOUNTS].nickname;
-    snprintf(note, sizeof note, "@%s", p->accounts[shown - LOGIN_ACCOUNTS].username);
+    const OnlineAccount* const account = &p->accounts[shown - LOGIN_ACCOUNTS];
+    name = name_of(account);
+    if (account->once) snprintf(note, sizeof note, "%s", tr("仅本次"));
+    else snprintf(note, sizeof note, "@%s", account->username);
   }
   sel_text_fit(RING_X, 694 + 36 * 0.8f, 36, 370, with_alpha(GLASS_INK, a), 0, name);
-  sel_text_fit(RING_X, 752 + 22 * 0.8f, 22, 370, with_alpha(GLASS_MUTED, a), 0, note);
+  sel_text_fit(RING_X, 752 + 22 * 0.8f, 22, 500, with_alpha(GLASS_MUTED, a), 0, note);
   for (int side = -1; side <= 1 && p->stage == LOGIN_CHOOSE; side += 2) {
     const float cx = side < 0 ? 382 : 850, tip = cx + 7 * (float)side;
     panel_box(cx - 28, 696, 56, 56, 18, with_alpha(GLASS_FAINT, a));
-    panel_stroke(tip, 724, 18, 3, side < 0 ? 45 : 135, with_alpha(GLASS_MUTED, a));
-    panel_stroke(tip, 724, 18, 3, side < 0 ? -45 : -135, with_alpha(GLASS_MUTED, a));
+    panel_stroke(tip, 724, 20, 3, side < 0 ? 45 : 135, with_alpha(GLASS_MUTED, a));
+    panel_stroke(tip, 724, 20, 3, side < 0 ? -45 : -135, with_alpha(GLASS_MUTED, a));
   }
 }
 
@@ -397,23 +415,22 @@ void login_draw(const LoginPanel* p) {
 
   if (p->stage == LOGIN_WORKING) {
     centred(478, 36, ink, tr("正在登录…"));
-    if (p->login.message[0]) centred(LIST_TOP + 230, 24, muted, p->login.message);  // LoginPanel.Activity
+    if (p->login.message[0]) paragraph(LIST_TOP + 230, 24, muted, p->login.message);  // LoginPanel.Activity
     return;
   }
   if (p->stage == LOGIN_ASK_SAVE) {
-    const char* name = p->login.who.nickname[0] ? p->login.who.nickname : p->login.who.username;
+    const char* name = name_of(&p->login.who);
     GfxTexture* face = pictures_get(p->login.picture, 128, 1);  // LoginPanel.Avatar
-    if (face) gfx_texture_draw(face, DSX(RIGHT_X + RIGHT_W * 0.5f - 48), DSY(290), DSW(96), DSH(96), white_a(a));
-    else emblem(RIGHT_X + RIGHT_W * 0.5f, 338, 96, name, a);
-    centred(446, 40, ink, name);
+    label(RIGHT_X, 282, 26, RIGHT_W, muted, tr("登录其他账号"));
+    if (face) gfx_texture_draw(face, DSX(RIGHT_X + RIGHT_W * 0.5f - 48), DSY(LIST_TOP + 10), DSW(96), DSH(96), white_a(a));
+    else emblem(RIGHT_X + RIGHT_W * 0.5f, LIST_TOP + 58, 96, name, a);
+    sel_text_fit(RIGHT_X + RIGHT_W * 0.5f, 446 + 40 * 0.8f, 40, RIGHT_W - 40, ink, 0, name);
     centred(528, 32, ink, tr("要把这个账号保存在本机吗？"));
     for (int i = 0; i < 2; ++i) {
       choice(RIGHT_X + 324 * (float)i, 600, 300, 92, p->save == !i, a);
       sel_text_fit(RIGHT_X + 324 * (float)i + 150, 618 + 34 * 0.8f, 34, 270, ink, 0, i ? tr("仅本次使用") : tr("保存"));
     }
-    const char* const note = tr("保存后下次可直接选择，无需重新登录。");
-    if (sel_text_width(24, note) <= RIGHT_W) centred(716, 24, muted, note);
-    else panel_text_wrap(RIGHT_X + RIGHT_W * 0.5f, 716, 24, RIGHT_W, muted, 0, note);
+    paragraph(716, 24, muted, tr("保存后下次可直接选择，无需重新登录。"));
   } else if (p->stage == LOGIN_WAITING) {
     label(RIGHT_X, 282, 26, RIGHT_W, muted, tr("账号密码登录"));
     centred(478, 30, ink, tr("正在向账号中心发起请求…"));

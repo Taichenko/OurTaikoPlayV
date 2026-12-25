@@ -88,6 +88,7 @@ add_executable(${PROJECT_NAME}
   src/practice.c
   src/pause_menu.c
   src/about.c
+  src/modes.c
   src/hints.c
   src/title.c
   src/skin.c

@@ -35,7 +35,7 @@ export PATH=$VITASDK/bin:$build/venv/bin:$PATH
 
 stale=0
 for f in skin/don/don3d.bin skin/global/rainbow_transition/stars.png \
-  skin/global/overlay/touch_drum.png fonts/faces.bin stage/crowd/common_0.otanim stage/catalog.json; do
+  skin/global/overlay/touch_drum.png skin/entry/mode_select/world_board_open.png fonts/faces.bin stage/crowd/common_0.otanim stage/catalog.json; do
   [[ -f $OTPV_ASSETS/$f ]] || stale=1
 done
 if [[ ${1:-} == --assets ]] || ((stale)); then

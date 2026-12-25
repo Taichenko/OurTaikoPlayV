@@ -376,6 +376,15 @@ int main(int argc, char** argv) {
     game_prepare(&game);
   }
   shot("login.png");
+  game.login.cursor = LOGIN_GUEST;
+  game.login.turned = LOGIN_GUEST;
+  shot("login_guest.png");
+  game.login.cursor = LOGIN_ACCOUNTS + 1;
+  game.login.turned = LOGIN_ACCOUNTS + 1;
+  game.login.accounts[1].once = 1;
+  game.login.discs = 1;
+  shot("login_once.png");
+  game.login.accounts[1].once = game.login.discs = 0;
   game.login.cursor = LOGIN_ACCOUNTS + 2;
   game.login.turned = LOGIN_NEW;
   shot("login_empty.png");
@@ -393,6 +402,11 @@ int main(int argc, char** argv) {
   game.login.save = 1;
   game.login.login.who = game.login.accounts[0];
   shot("login_save.png");
+  game.login.stage = LOGIN_WORKING;
+  game.login.cursor = LOGIN_ACCOUNTS;
+  game.login.turned = LOGIN_ACCOUNTS;
+  snprintf(game.login.login.message, sizeof game.login.login.message, tr("正在下载 %s 的 3D 咚酱… %s / %s MB"), "1P", "1.25", "3.40");
+  shot("login_working.png");
   memset(&game.login, 0, sizeof game.login);
   tap(1844, 80);
   run(20);
