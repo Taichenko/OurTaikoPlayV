@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../src/multi_wire.h"
+#include "../src/room_wire.h"
 #include "multi_vectors.h"
 
 static int checks, failures;
@@ -144,8 +145,8 @@ int main(int argc, char** argv) {
   CHECK(read_hex("1a030a0141") && g_told.number == 0);  // a round that is a text: passed over
   // A text of bytes that are no UTF-8, with a line's end in it.
   CHECK(read_hex("3a090a0741ff0ac3e38142") && !strcmp(g_told.text, "A\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD\xEF\xBF\xBD" "B"));
-  CHECK(multi_course("Oni", 3) == 3 && multi_course("Edit", 4) == 4 && multi_course("Tower", 5) == -1 && multi_course("", 0) == -1);
-  CHECK(!strcmp(multi_course_name(0), "Easy") && !strcmp(multi_course_name(-1), "") && !strcmp(multi_course_name(5), ""));
+  CHECK(room_course("Oni", 3) == 3 && room_course("Edit", 4) == 4 && room_course("Tower", 5) == -1 && room_course("", 0) == -1);
+  CHECK(!strcmp(room_course_name(0), "Easy") && !strcmp(room_course_name(-1), "") && !strcmp(room_course_name(5), ""));
 
   // More members than are kept, the last of them broken.
   size_t n = 0;

@@ -56,9 +56,14 @@ int room_line_options(const char* url, size_t max_send, char* host, size_t size,
 }
 
 RoomLink* room_link_open(const char* url, const char* path, const char* session, size_t max_send) {
+  return room_link_watched(url, path, session, max_send, NULL);
+}
+
+RoomLink* room_link_watched(const char* url, const char* path, const char* session, size_t max_send, const RoomLinkWatch* watch) {
   char host[256];
   GrpcLineOptions options;
   if (!room_line_options(url, max_send, host, sizeof host, &options)) return NULL;
+  if (watch) options.work = watch->work, options.leaving = watch->leaving, options.arrived = watch->arrived, options.user = watch->user;
   RoomLink* link = (RoomLink*)calloc(1, sizeof *link);
   if (!link) return NULL;
   if ((link->line = grpc_line_open(&options)) && (link->stream = grpc_stream_open(link->line, path, session))) return link;

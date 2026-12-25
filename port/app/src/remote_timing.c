@@ -154,16 +154,18 @@ int remote_timing_start(RemoteTiming* t, const RemoteClock* clock, double start_
   return 1;
 }
 
-int remote_timing_in_time(const RemoteTiming* t, double now, double lead_sec) { return t->zero_at - now >= lead_sec - LEAD_SLACK_SEC; }
+int remote_zero_in_time(double zero_at, double now, double lead_sec) { return zero_at - now >= lead_sec - LEAD_SLACK_SEC; }
+int remote_timing_in_time(const RemoteTiming* t, double now, double lead_sec) { return remote_zero_in_time(t->zero_at, now, lead_sec); }
 
 void remote_timing_agreed(RemoteTiming* t, const RemoteClock* clock, double at) {
   remote_delay_start_trip(&t->delay, (at - t->started_at) * 1000, remote_clock_round_trip_ms(clock));
 }
 
-double remote_timing_song_ms(const RemoteTiming* t, double now, double offset_ms) {
-  const double song_ms = (now - t->zero_at) * 1000;
+double remote_zero_song_ms(double zero_at, double now, double offset_ms) {
+  const double song_ms = (now - zero_at) * 1000;
   return song_ms + offset_ms;
 }
+double remote_timing_song_ms(const RemoteTiming* t, double now, double offset_ms) { return remote_zero_song_ms(t->zero_at, now, offset_ms); }
 
 void remote_timing_partner_up(RemoteTiming* t, int up, double at) {
   if (!up) t->line_since_ms = INFINITY;

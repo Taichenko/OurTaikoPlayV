@@ -81,7 +81,7 @@ static void trades_answer(int status, const char* end) {
   trade_status = status, site_session_end = end;
 }
 // What was asked since the last time.
-static std::vector<std::string> site_heard() {
+[[maybe_unused]] static std::vector<std::string> site_heard() {
   std::lock_guard<std::mutex> lock(site_mutex);
   std::vector<std::string> out;
   out.swap(site_asked);

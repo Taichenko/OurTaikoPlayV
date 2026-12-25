@@ -7,24 +7,7 @@
 #include <vector>
 
 #include "../src/multi_wire.h"
-#include "../src/pb.h"
-
-typedef std::string Bytes;
-
-static Bytes field(uint32_t number, const Bytes& v) {
-  uint8_t head[16];
-  PbOut o = {head, 0, sizeof head, 0};
-  pb_varint(&o, number << 3 | 2), pb_varint(&o, v.size());
-  return Bytes((char*)head, o.size) + v;
-}
-static Bytes field(uint32_t number, int64_t v) {
-  uint8_t data[24];
-  PbOut o = {data, 0, sizeof data, 0};
-  pb_int(&o, number, v);
-  return Bytes((char*)data, o.size);
-}
-static Bytes field(uint32_t number, const char* v) { return field(number, Bytes(v)); }
-static Bytes field(uint32_t number, int v) { return field(number, (int64_t)v); }
+#include "wire_fields.h"
 
 static const std::string ME(32, 'a'), RIVAL(32, 'b'), CHART(32, 'c');
 
@@ -65,22 +48,6 @@ static Bytes song(const char* source, const std::string& id, const std::string& 
 }
 static Bytes result(int round) {
   return field(12, field(1, round) + field(2, 1500) + field(3, field(1, ME) + field(2, "Don") + field(3, "Oni") + field(6, 1) + field(7, 2)) + field(6, "Room Song"));
-}
-
-// The kind of what the game said, and the field `number` of it: a number's as text.
-static int kind_of(const Bytes& m) {
-  PbIn in = pb_in(m.data(), m.size());
-  PbField f;
-  return pb_next(&in, &f) ? (int)f.field : 0;
-}
-static std::string part_of(const Bytes& m, uint32_t number) {
-  PbIn in = pb_in(m.data(), m.size());
-  PbField f;
-  if (!pb_next(&in, &f)) return "";
-  in = f.bytes;
-  while (pb_next(&in, &f))
-    if (f.field == number) return f.wire == 2 ? std::string((const char*)f.bytes.at, (size_t)(f.bytes.end - f.bytes.at)) : std::to_string(f.number);
-  return "-";
 }
 
 #endif  // MULTI_ROOMS_H
