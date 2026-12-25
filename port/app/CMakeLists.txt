@@ -132,6 +132,7 @@ add_executable(${PROJECT_NAME}
   src/json.cpp
   src/net.cpp
   src/net_crypto.cpp
+  src/crypto_locks.c
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja/tja.cpp
 )
 
@@ -154,6 +155,9 @@ endif()
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton -Wl,--wrap=gethostbyname)
 # frames_vita.c looks at what vita2d shows, and when.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceDisplaySetFrameBuf -Wl,--wrap=sceDisplayWaitVblankStart)
+foreach(f lock_new read_lock write_lock unlock lock_free)  # crypto_locks.c
+  target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=CRYPTO_THREAD_${f})
+endforeach()
 # Room between the code and the data for what vita-elf-create puts there, or it may find none.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 # gfx_vita2d.c gives vita2d's scene another surface.

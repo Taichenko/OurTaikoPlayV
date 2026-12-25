@@ -241,7 +241,8 @@ int main(void) {
     float dt = (float)(told_us - told_before) / 1000000.0f;
     g_game.late_ms = (double)(int64_t)(now_us - told_us) / 1000.0;
 
-    // Frame budget probe, into log.txt (and an emulator's own) every 2 s.
+    // Frame budget probe, into log.txt (and an emulator's own) every 2 s. The heap is a block of 128 MB from the
+    // start (VitaSDK's usual), so "free KB" does not show how full it is.
     ++perf_frames;
     if (now_us - perf_t0 >= 2000000ULL) {
       const double secs = (double)(now_us - perf_t0) / 1000000.0;
