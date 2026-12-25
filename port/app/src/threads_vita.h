@@ -24,6 +24,7 @@
 #define PRIORITY_MUSIC 80       // decodes ahead of it
 #define PRIORITY_TOUCH 96       // looks at the touch panel, for a moment every few ms
 #define PRIORITY_LINE 100       // a live connection (grpc_line.c): two clocks are compared by when it looks
+#define PRIORITY_ROOM 110       // what a live connection brought, put in order for the game: little work, and rarely
 #define PRIORITY_DON 161        // its next poses: some ms of work a frame, until it is well ahead
 #define PRIORITY_PICTURES 162   // a screen waits for them
 #define PRIORITY_GLYPHS 164

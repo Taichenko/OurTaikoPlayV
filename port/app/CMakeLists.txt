@@ -172,6 +172,9 @@ target_compile_definitions(grpc_line PRIVATE NGHTTP2_STATICLIB
 add_library(chart_digest STATIC src/chart_digest.cpp)  # likewise
 target_include_directories(chart_digest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja)
 
+# Rooms of the site's players: likewise, until a screen opens one.
+add_library(multi STATIC src/multi.cpp src/multi_session.cpp src/multi_wire.c src/site_rooms.cpp src/room_link.c)
+
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
 # For runs nobody plays (port/scripts/run-vita3k.sh): presses, touches and pictures by a script.
@@ -196,6 +199,7 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceGxmBeginScene)
 
 target_link_libraries(${PROJECT_NAME}
+  multi
   grpc_line
   chart_digest
   curl
