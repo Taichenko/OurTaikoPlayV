@@ -226,13 +226,24 @@ static void states(void) {
   g.screen = OTPV_SCREEN_SELECT;
   want("nor anywhere else", game_touch_drum(&g, DON_R), 0);
 
+  // AUTO has none, and only what is chosen before a song or in practice's menu turns it on
   open_drum("1111,\n1111,", 0);
   g.auto_play = 1;
+  begin();
   at(100);
-  const int played = s_dons;
-  want("AUTO: it squeezes", game_touch_drum(&g, DON_R) && g.pad_at_ms[0] == g.real_ms, 1);
-  frame(0);
-  want("and nothing sounds or is judged", s_dons == played && !g.pad_faces && g.good == 1, 1);
+  seen(SAMPLE({1, DON_R}));
+  want("AUTO: a finger is a pointer", g.pointer.down && g.pad_at_ms[0] < 0 && !g.pad_faces, 1);
+  seen(NONE);
+  want("whose tap does nothing there", !g.pointer.down && !g.paused, 1);
+  frame(OTPV_BTN_SELECT);
+  want("SELECT leaves AUTO on", g.auto_play && g.auto_used && !g.paused, 1);
+  const TouchSample tap[] = {SAMPLE({1, 60, 36}), NONE};
+  touch_panel_read(&panel, &g, tap, 2, 1);
+  want("the pause button still takes one", g.paused, 1);
+
+  open_drum("1111,\n1111,", 0);
+  frame(OTPV_BTN_SELECT);
+  want("SELECT by hand does nothing", !g.auto_play && !g.auto_used && !g.paused && !g.cover && !struck() && !s_dons && !s_kas, 1);
 
   // the keyboard has the panel
   open_drum("1111,\n1111,", 0);
@@ -245,6 +256,16 @@ static void states(void) {
   seen(NONE);
   seen(s);
   want("the next one does", g.pad_faces != 0, 1);
+}
+
+// In practice's menu, and then an attempt.
+static void switch_auto(void) {
+  frame(OTPV_BTN_START);
+  for (int i = 0; i < 30; ++i) frame(0);
+  for (int i = 0; i < PAUSE_ROWS && g.pause.focus != PAUSE_OPT_AUTO; ++i) frame(OTPV_BTN_DOWN);
+  frame(OTPV_BTN_RIGHT);
+  frame(OTPV_BTN_START);
+  for (int i = 0; i < 240 && g.paused; ++i) frame(0);
 }
 
 static void practice(void) {
@@ -260,6 +281,30 @@ static void practice(void) {
   seen(SAMPLE({1, DON_L}));
   frame(0);
   want("an attempt is played on it", !g.paused && s_dons == 1 && g.good == 1, 1);
+
+  // AUTO turned on in the menu, and off again: the drum goes and comes. The finger that struck is none in between.
+  switch_auto();
+  want("AUTO by the menu", g.auto_play && g.auto_used && !g.paused, 1);
+  want("the finger from before is no pointer", panel.finger[0].taken && !g.pointer.down, 1);
+  seen(NONE);
+  seen(SAMPLE({2, DON_R}));
+  want("the next one is, and strikes nothing", g.pointer.down && !g.pad_faces, 1);
+  frame(0);
+  switch_auto();
+  want("off again", !g.auto_play && !g.auto_used && !g.paused, 1);
+  seen(SAMPLE({2, DON_R}));
+  want("the pointer's finger stays one", g.pointer.down && !g.pad_faces, 1);
+  seen(SAMPLE({2, DON_R}, {3, DON_L}));
+  want("a new one strikes", g.pad_faces & 15, BIT(KEY_LEFT_DON));
+
+  // To normal play from an attempt with AUTO: by hand, with the drum.
+  switch_auto();
+  frame(OTPV_BTN_START);
+  for (int i = 0; i < 30; ++i) frame(0);
+  for (int i = 0; i < PAUSE_ROWS && g.pause.focus != PAUSE_MODE; ++i) frame(OTPV_BTN_DOWN);
+  frame(OTPV_BTN_CIRCLE);
+  for (int i = 0; i < 60 * 8 && !(g.screen == OTPV_SCREEN_PLAY && !g.practice_mode && g.song_running); ++i) frame(0);
+  want("the player's own options are back", !g.practice_mode && !g.auto_play && !g.auto_used && game_touch_drum(&g, DON_L), 1);
 }
 
 // Without the drum the panel is a pointer, as it is on every other screen.

@@ -600,6 +600,7 @@ int main(int argc, char** argv) {
   static const struct { int sides, size; const char* name; } DRUMS[] = {
       {0, 50, "play_drum_50.png"}, {0, 150, "play_drum_150.png"}, {1, 50, "play_drum_sides_50.png"},
       {1, 100, "play_drum_sides.png"}, {1, 150, "play_drum_sides_150.png"}};
+  game.auto_play = 0;  // which has no drum
   for (int i = 0; i < (int)(sizeof DRUMS / sizeof *DRUMS); ++i) {
     game.settings.drum_pad_sides = DRUMS[i].sides;
     game.settings.drum_pad_size = DRUMS[i].size;
@@ -607,6 +608,7 @@ int main(int argc, char** argv) {
   }
   game.settings.drum_pad_sides = 0;
   game.settings.drum_pad_size = 100;
+  game.auto_play = 1;
 
   // 4) Result screen (run to song end), grabbing Ending clip frames on the way
   {

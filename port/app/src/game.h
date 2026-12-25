@@ -505,7 +505,7 @@ void game_render(const OtpvGame* g);
 // Once a frame, with the time since the last: for the frame rate shown in a corner.
 void game_count_frame(OtpvGame* g, float sec);
 // The front touch panel, in design px (touch_panel.h). Every finger that comes down goes to the drum first:
-// 1 when that took it, and it is no pointer.
+// 1 when that took it, and it is no pointer. AUTO has no drum.
 int game_touch_drum(OtpvGame* g, int design_x, int design_y);
 typedef enum { OTPV_POINTER_DOWN, OTPV_POINTER_MOVE, OTPV_POINTER_UP } OtpvPointer;
 void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);

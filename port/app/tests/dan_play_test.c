@@ -314,6 +314,20 @@ static void failed(void) {
   CHECK(until_screen(OTPV_SCREEN_DAN_SELECT));
 }
 
+// Whether the touch drum is in the picture: it changes when the setting does.
+static int draws_drum(void) {
+  static uint32_t with[OTPV_SCREEN_W * OTPV_SCREEN_H * 3];  // as gfx_soft.c has it: a float a colour
+  extern const uint32_t* gfx_soft_pixels(void);
+  const int on = g.settings.drum_pad;
+  g.settings.drum_pad = 1;
+  shot("dan_drum");
+  memcpy(with, gfx_soft_pixels(), sizeof with);
+  g.settings.drum_pad = 0;
+  shot("dan_no_drum");
+  g.settings.drum_pad = on;
+  return memcmp(with, gfx_soft_pixels(), sizeof with) != 0;
+}
+
 // Again from the pause, and an attempt with AUTO that is not kept.
 static void again(void) {
   const DanScenes* d = g.dan;
@@ -327,6 +341,7 @@ static void again(void) {
   frame(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 120 && g.screen == OTPV_SCREEN_PLAY; ++i) frame(0);
   CHECK(g.screen == OTPV_SCREEN_DAN_LOADING && d->load_over_play);
+  g.auto_play = 1;
   WANT(d->song, 1);  // still shown while the cover closes
   run(150);
   shot("dan_restart");
@@ -338,8 +353,13 @@ static void again(void) {
   for (int i = 0; i < 60 && dan_covered(&g); ++i) frame(0);
   frame(0);
   s_saves = 0;
-  frame(OTPV_BTN_SELECT);
-  CHECK(g.auto_play);
+  CHECK(g.auto_play && g.auto_used && !game_touch_drum(&g, 860, 980));
+  if (s_draws) {
+    CHECK(!draws_drum());
+    g.auto_play = 0;
+    CHECK(draws_drum());
+    g.auto_play = 1;
+  }
   play_to(-1);
   WANT(d->verdict, 6);
   CHECK(until_screen(OTPV_SCREEN_DAN_RESULT));

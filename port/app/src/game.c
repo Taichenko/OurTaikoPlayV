@@ -3080,9 +3080,12 @@ static int drum_presses(OtpvGame* g, uint32_t pressed) {
   return faces;
 }
 
+// The port's own: AUTO strikes by itself, so there is no touch drum while it is on.
+static int drum_pad_shown(const OtpvGame* g) { return g->settings.drum_pad && !g->auto_play; }
+
 // DrumPad.enabled: not once the play is paused, over or being left (PlayScene.DisableDrumPads).
 static int drum_pad_enabled(const OtpvGame* g) {
-  return g->screen == OTPV_SCREEN_PLAY && g->settings.drum_pad && !g->paused && !g->ending_active && g->cover != 1;
+  return g->screen == OTPV_SCREEN_PLAY && drum_pad_shown(g) && !g->paused && !g->ending_active && g->cover != 1;
 }
 
 // DrumPad.TryHit: wherever a finger comes down on the play screen, but on its button.
@@ -3264,12 +3267,6 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
   if ((pressed & (uint32_t)keys[KEY_RESTART]) && !g->practice_mode && !g->cover) {  // mode.RestartKey
     restart_play(g);
     return;
-  }
-
-  if (pressed & OTPV_BTN_SELECT & ~(uint32_t)bound) {
-    g->auto_play = !g->auto_play;
-    g->auto_used = 1;
-    emit(g, OTPV_ACT_SFX_MOVE, NULL, 0, NULL, 0, 0, 0, 0);
   }
 
   // Advance song clock
@@ -5806,7 +5803,7 @@ void render_play(const OtpvGame* g) {
   if (g->ending_active) draw_ending(g);  // in the lane, under the HUD
   if (g->dan_mode) dan_draw_ending_text(g);
 
-  if (g->settings.drum_pad) {  // TouchDrum, over the HUD; one that is disabled stays in sight, at rest
+  if (drum_pad_shown(g)) {  // TouchDrum, over the HUD; one that is disabled stays in sight, at rest
     float scale[2];
     for (int i = 0; i < 2; ++i) {  // DrumSqueeze.anim
       const float t = drum_pad_enabled(g) ? (float)((g->real_ms - g->pad_at_ms[i]) / 70.0) : 2;
