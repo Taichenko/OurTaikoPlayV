@@ -65,6 +65,8 @@ class NetHash {  // SHA-256
 std::string net_aes(bool encrypt, const std::string& key, const std::string& iv, const std::string& data);
 std::string net_random(size_t size);  // "" where the console has none to give
 #ifdef __vita__
+// The certificates of net_start's file, read by whoever asks first; NULL when they could not be. Theirs until net_stop.
+extern "C" struct x509_store_st* net_trusted(void);
 // Has OpenSSL take the console's random numbers as they are. Its port for the Vita seeds a generator of its own from
 // them without looking whether they came, and a handshake fails when that generator does. Before anything else of it.
 void net_random_start();

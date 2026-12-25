@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -146,6 +147,17 @@ struct Branch {
   int routes[3] = {0, 1, 2};             // the route played for each one asked for
 };
 
+// What upstream's chart holds beyond what is played here, for chart_digest.cpp; read on request alone.
+struct Exact {
+  std::string refused;  // why upstream's parser gives no such block at all; empty where it does
+  std::string course;   // TaikoChart.Course: as the file has it, but a number by its name, and up to a _
+  std::vector<std::pair<int, int>> sections;  // the branch and route each #SECTION is on
+  struct Entry { char kind; int number; };    // 'n' a note's head, 't' a long one's tail, 'b' a bar line; Note.number
+  std::vector<std::vector<Entry>> lists;      // NoteLists: the common part, then each route of each branch, as written
+  struct Long { int number; std::string score; };
+  std::vector<Long> longs;                    // ChartNote.ScoreDuration, "num/den", by number
+};
+
 struct CourseChart {
   Course course = Course::Oni;
   double level = 0.0;
@@ -168,6 +180,7 @@ struct CourseChart {
   double end_ms = 0.0;       // where the last measure ends
   int measures = 0;
   bool has_branch = false;  // any #BRANCHSTART in this course
+  std::shared_ptr<Exact> exact;
 };
 
 struct Song {
@@ -193,9 +206,15 @@ void assign_moji(std::vector<Note>& notes, std::size_t branch_count);
 
 // `text` need not be NUL-terminated; pass the byte length. Encoding is treated as UTF-8/ASCII
 // for structural parsing (all structural characters are ASCII), so Shift-JIS files parse too.
-ParseResult parse(const char* text, std::size_t len);
+struct ParseOptions {
+  // For chart_digest.cpp: every block is kept in the file's order, with its Exact, and all times are from the music's
+  // start, OFFSET taken off before they are put on the grid, as upstream has them.
+  bool exact = false;
+  const double* offset_sec = nullptr;  // with `exact`: instead of the file's OFFSET
+};
+ParseResult parse(const char* text, std::size_t len, const ParseOptions& options = {});
 
-inline ParseResult parse(const std::string& s) { return parse(s.data(), s.size()); }
+inline ParseResult parse(const std::string& s, const ParseOptions& options = {}) { return parse(s.data(), s.size(), options); }
 
 }  // namespace tja
 }  // namespace ot
