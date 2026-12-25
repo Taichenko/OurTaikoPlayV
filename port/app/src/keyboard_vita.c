@@ -5,6 +5,8 @@
 #include <psp2/ime_dialog.h>
 #include <string.h>
 
+#include "room_screen.h"
+
 #define MAX_LENGTH 200
 
 static int g_up;
@@ -82,6 +84,12 @@ int keyboard_open(const char* title, const char* text, KeyboardKind kind) {
   g_up = sceImeDialogInit(&param) >= 0;
   return g_up;
 }
+
+#ifdef OTPV_ROOMS
+void keyboard_close(void) {
+  if (g_up) sceImeDialogAbort();
+}
+#endif
 
 int keyboard_up(void) { return g_up; }
 

@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 602
-static const char* const otpv_texts[602][3] = {
+#define OTPV_TEXTS 612
+static const char* const otpv_texts[612][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -14,6 +14,7 @@ static const char* const otpv_texts[602][3] = {
     {"%s  ·  默认 %s  ·  步长 %d%s", "%s  ·  Default %s  ·  Step %d%s", "%s  ·  初期値 %s  ·  刻み %d%s"},
     {"%s 的登录已过期，请重新登录。", "%s's sign-in has expired. Sign in again.", "%s のログインが切れました。もう一度ログインしてください。"},
     {"%s 等", "%s and others", "%s さん ほか"},
+    {"%s 选的歌", "Picked by %s", "%s さんの選曲"},
     {"%s 首歌曲", "%s songs", "%s 曲"},
     {"%s：%s", "%s: %s", "%s: %s"},
     {"%s：离线", "%s: offline", "%s: オフライン"},
@@ -52,12 +53,14 @@ static const char* const otpv_texts[602][3] = {
     {"pause\004" "重新开始", "Restart", "はじめから"},
     {"plate\004" "确定", "OK", "OK"},
     {"practice\004" "速度", "Speed", "速度"},
+    {"room\004" "%s：%s", "%s: %s", "%s：%s"},
     {"room\004" "再按一次退出房间。", "Press again to leave the room.", "もう一度押すと退出します。"},
     {"room\004" "掉线", "Offline", "オフライン"},
     {"room\004" "确定", "OK", "OK"},
     {"room\004" "等待其他玩家…", "Waiting for the others…", "ほかの人を待っています…"},
     {"room\004" "结算中", "Viewing results", "リザルト確認中"},
     {"room\004" "输入房间号", "Enter the room number", "ルーム番号を入力"},
+    {"room\004" "随机", "Surprise Me", "おまかせ"},
     {"room menu\004" "输入房间号", "Enter Number", "ルーム番号で参加"},
     {"select\004" "里魔王", "Extreme (Ura)", "おに(裏)"},
     {"setting\004" "关", "Off", "オフ"},
@@ -176,6 +179,7 @@ static const char* const otpv_texts[602][3] = {
     {"刷新", "Refresh", "更新"},
     {"刷新歌曲列表", "Refresh Song List", "曲リストを更新"},
     {"刷新登录", "Refresh Login", "ログインを更新"},
+    {"剩余 %d 秒", "%d s left", "のこり %d 秒"},
     {"加入时登录；这里可以退出登录", "Players sign in when they join; sign a seat out here", "ログインは参加するときに行います。ここではログアウトできます"},
     {"加入朋友的房间", "with its 5-digit number.", "友だちのルームに入る"},
     {"加入正在等人的房间，", "Join a room that is waiting,", "待っているルームに入るか、"},
@@ -191,6 +195,7 @@ static const char* const otpv_texts[602][3] = {
     {"反转", "Inverse", "あべこべ"},
     {"反馈问题", "Report a Problem", "問題を報告"},
     {"取消", "Cancel", "キャンセル"},
+    {"取消选择", "Cancel pick", "えらびなおす"},
     {"只在演奏时起作用，菜单的按键不变", "For playing only; the menus keep their buttons", "演奏中だけ有効です。メニューの操作は変わりません"},
     {"只有房主可以这样做。", "Only the host can do that.", "ホストだけができる操作です。"},
     {"只移动判定范围。负数：提前；正数：推迟。", "Move the judgment window only. Negative: earlier; positive: later.", "判定の幅だけをずらします。マイナスで早く、プラスで遅くなります。"},
@@ -256,6 +261,7 @@ static const char* const otpv_texts[602][3] = {
     {"已绑定到其他操作的按键会移到这里。", "A key moves here from any other action it was bound to.", "ほかの操作に割り当て済みのキーは、ここに移ります。"},
     {"已缓存", "cached", "キャッシュ済み"},
     {"已调整 · %s", "Adjusted · %s", "調整済み · %s"},
+    {"已选择", "Picked", "選択済み"},
     {"已重新连上房间。", "Reconnected to the room.", "ルームに再接続しました。"},
     {"帧率显示", "FPS Counter", "FPSカウンター"},
     {"平均偏差", "Mean Offset", "平均のずれ"},
@@ -285,12 +291,14 @@ static const char* const otpv_texts[602][3] = {
     {"房间已满。", "That room is full.", "ルームは満員です。"},
     {"房间已解散。", "The room was closed.", "ルームは解散しました。"},
     {"房间没有接受这个操作。", "The room did not accept that.", "その操作は受け付けられませんでした。"},
+    {"房间里只能选在线服务器上的歌曲。", "Only songs of the online servers can be picked in a room.", "ルームではオンラインサーバーの曲だけえらべます。"},
     {"所有难度使用自定义判定范围  ·  不保存也不上传成绩", "Custom windows for every difficulty  ·  scores are not saved or uploaded", "全難易度でカスタム判定幅  ·  スコアは保存・送信されません"},
     {"所有难度和模式都使用自定义的良/可/不可判定范围。关：各难度的标准范围。开启期间不保存也不上传成绩。", "Judge every difficulty and mode with your own GOOD/OK/BAD windows. Off: each difficulty's standard windows. While on, no score is saved or uploaded.", "すべての難易度とモードを、自分で決めた良・可・不可の判定幅で判定します。オフ：各難易度の標準の幅。オンの間はスコアを保存・送信しません。"},
     {"手里剑", "Shuriken", "手裏剣"},
     {"打开", "Open", "ひらく"},
     {"执行", "Run", "実行"},
     {"找不到歌曲：%s", "Song not found: %s", "曲が見つかりません: %s"},
+    {"抽到哪首全看运气", "Any song may come up.", "どの曲になるかはおたのしみ"},
     {"拍手", "Hand Clap", "手拍子"},
     {"按 ○ 使用，会占用「暂停」和「重新开始」的按键，换回原来的类型即恢复", "○ to use: takes the Pause and Restart buttons until you switch back", "○ で使用：ポーズとリスタートのボタンを使います（元のタイプに戻すと復活）"},
     {"按 ○ 使用，会占用「暂停」的按键，换回原来的类型即恢复", "○ to use: takes the Pause button until you switch back", "○ で使用：ポーズのボタンを使います（元のタイプに戻すと復活）"},
@@ -539,7 +547,7 @@ static const char* const otpv_texts[602][3] = {
     {"账号", "Accounts", "アカウント"},
     {"账号密码登录", "Sign in with your password", "パスワードでログイン"},
     {"贴图", "Stamps", "スタンプ"},
-    {"贴图（↑）", "Stamps (↑)", "スタンプ（↑）"},
+    {"贴图（△）", "Stamps (△)", "スタンプ（△）"},
     {"走进街机厅", "Walk into the arcade", "ゲームセンターにあつまって"},
     {"超人", "超人", "超人"},
     {"超出此范围的击打不计。调到小于可时，可也会一起调小。", "Beyond it a hit counts for nothing. Lowering it below OK lowers OK too.", "これより外れた打撃は無効です。可より小さくすると可も下がります。"},
@@ -591,6 +599,7 @@ static const char* const otpv_texts[602][3] = {
     {"铃鼓", "Tambourine", "タンバリン"},
     {"随性", "Whimsical", "きまぐれ"},
     {"随机", "Random", "ランダム"},
+    {"随机抽中的歌", "Surprise pick", "おまかせでえらばれた曲"},
     {"随机选曲", "Random", "ランダム"},
     {"隐身", "Vanish", "ドロン"},
     {"难度", "Difficulty", "むずかしさ"},
@@ -607,6 +616,7 @@ static const char* const otpv_texts[602][3] = {
     {"鱼", "Fish", "魚"},
     {"默认", "Default", "既定"},
     {"默认演奏选项", "Default Song Options", "既定の演奏オプション"},
+    {"？？？", "???", "？？？"},
 };
 
 #endif  // OTPV_LANG_TABLE_H

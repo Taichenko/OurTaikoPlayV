@@ -6,7 +6,7 @@ written from the RFCs and sharing nothing with nghttp2, so that a client cannot 
 
 Prints the port it listens on. What a stream does is in its path (see PATHS). It listens on 127.0.0.1 alone.
 """
-import argparse, asyncio, hashlib, random, ssl, struct, sys, time
+import argparse, asyncio, hashlib, json, random, ssl, struct, sys, time
 
 DATA, HEADERS, PRIORITY, RST, SETTINGS, PUSH, PING, GOAWAY, WINDOW, CONTINUATION = range(10)
 END_STREAM, ACK, END_HEADERS, PADDED, PRIORITIZED = 1, 1, 4, 8, 32
@@ -423,6 +423,78 @@ async def restart():
     await asyncio.sleep(1)
     LISTENER["server"] = await LISTENER["start"]()
 
+ROUNDS = {}  # by a room's number, in this order: what its round does; the phase it has got to
+ROUNDS.update({"10020": 0, "10021": 0, "10022": 0})
+
+async def a_round(s, number, count):
+    """A round up to its loading, for a script on the console: 10020 with a pick that may be taken back, 10021 where
+    time runs out, 10022 where the line is lost in the course phase. The song is in no library."""
+    chart = "e" * 32
+    course = lambda id, name, level, mark, branching: {"id": id, "chartHash": "v2:" + mark * 64, "course": name, "side": "single", "level": level, "maker": "", "branching": branching}
+    json_of = json.dumps({"id": chart, "numberId": 7, "title": "Room Song", "subtitle": "Together", "maker": "m", "titleTranslations": {"zh": "房间歌"}, "subtitleTranslations": {}, "bpm": 240, "offset": -1.5,
+                          "demoStart": 3, "audioHash": "a" * 64, "categoryIds": [], "uploader": {"id": 1}, "difficulties": [course(11, "Normal", 4, "e", False), course(12, "Oni", 8, "f", True)]}).encode()
+    song = msg((1, "fanmade"), (2, chart), (3, "Room Song"), (5, msg((1, "Normal"), (2, 4))), (5, msg((1, "Oni"), (2, 8))), (6, json_of))
+    names = ["Don", "Katsu", "三郎"]
+    me = {"picked": 0, "chart": "", "course": "Oni", "ready": 0}
+
+    async def tell(phase, left, others=False):
+        ROUNDS[number] = phase
+        now = int(time.time() * 1000)
+        fields = [(1, number), (2, 0), (3, phase), (4, now + int(left * 1000) if left else 0), (5, now), (6, ME)]
+        for i, who in enumerate([ME] + OTHERS[:2]):
+            picked = me["picked"] if not i else int(others or phase > 2)
+            chart_of = "" if phase < 3 else me["chart"] if not i else chart if i == 1 else ""
+            fields.append((7, msg((1, who), (2, names[i]), (4, i), (5, 1), (6, picked), *([(7, "fanmade"), (8, chart_of)] if chart_of else []),
+                                  (9, me["course"] if not i else "Oni" if phase > 3 else ""), (10, me["ready"] if not i else int(others and phase > 3)), (12, int(phase > 4)))))
+        await s.send(msg((2, msg(*fields, (8, 5), (9, 1), *([(10, song), (11, OTHERS[0])] if phase > 2 else []), (13, 2)))))
+
+    async def heard(until):  # the next message but pings, None once it is `until`
+        while (left := until - time.monotonic()) > 0:
+            try: m = pb(await asyncio.wait_for(s.take(), left))
+            except asyncio.TimeoutError: return None
+            if 12 in m: await s.send(msg((6, msg((1, pb(m[12][0])[1][0]), (2, int(time.time() * 1000))))))
+            elif 11 in m: await s.send(msg((5, msg((1, ME), (2, pb(m[11][0]).get(1, [0])[0])))))
+            elif 2 in m: await s.send(msg((8, msg((1, "LEFT"), (2, "for the log"))))); s.end(); return "left"
+            else: return m
+        return None
+
+    if ROUNDS[number] < 4:
+        await tell(2, 14 if number == "10021" else 90)
+        end = time.monotonic() + (14 if number == "10021" else 90)
+        others = False
+        while (m := await heard(end)) is not None:
+            if m == "left": return
+            if 5 in m:
+                pick = pb(m[5][0])
+                me["picked"], me["chart"] = 1, pick.get(2, [b""])[0].decode()
+                await s.send(msg((5, msg((1, OTHERS[0]), (2, 3)))))
+                end = time.monotonic() + (9 if number == "10020" else 4)  # time to take it back
+                others = True
+            elif 15 in m: me["picked"], me["chart"], end = 0, "", time.monotonic() + 60
+            await tell(2, 41 if others else 14, others)
+        await tell(3, 6)
+        if await heard(time.monotonic() + 6) == "left": return
+    await tell(4, 60)
+    if number == "10022" and count == 1:
+        await heard(time.monotonic() + 6)
+        return s.line.writer.transport.abort()
+    end = time.monotonic() + 60
+    while (m := await heard(end)) is not None:
+        if m == "left": return
+        if 6 in m: me["course"] = pb(m[6][0])[1][0].decode()
+        elif 7 in m:
+            me["ready"] = 1
+            end = time.monotonic() + 5
+        await tell(4, 30, bool(me["ready"]))
+    await tell(5, 30, True)
+    m = await heard(time.monotonic() + 30)
+    if m == "left": return
+    print("SERVER: %s loaded:" % number, m, file=sys.stderr, flush=True)
+    ROUNDS[number] = 0
+    me.update(picked=0, chart="", ready=0)
+    await tell(1, 0)
+    while await heard(time.monotonic() + 600) != "left": pass
+
 async def rooms(s):
     """As much of ourtaiko.multiplay.v1.MultiEnso as one player sees, by multiplay.proto's numbers. What happens in a
     room is in its number."""
@@ -467,6 +539,7 @@ async def rooms(s):
     if number == "10008" and count == 1: await s.send(room(4, 1, song=msg((1, "fanmade"), (2, "c" * 32), (6, pattern((1 << 20) + 1)))))  # over 1 MB
     if number == "10009" and count == 1: await s.send(b"\x12\x7f\x0a")
     if number == "10012": await s.send(room(4, 1, song=msg((1, "fanmade"), (2, "c" * 32), (3, "Large"), (6, pattern(900000)))))  # as large as may be
+    if number in ROUNDS: return await a_round(s, number, count)
     answers = {3: "NOT_HOST", 5: "SOURCE_OFFLINE", 13: "NOT_IN_ROOM"}
     while True:
         m = pb(await s.take())
