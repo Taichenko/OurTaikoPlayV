@@ -124,6 +124,7 @@ void audio_song_set_fade(float fade);
 double audio_song_time_ms(void);
 int audio_song_has_bgm(void);
 int audio_song_over(void);  // it has been played to its end, or there is none
+double audio_song_length(void);  // in seconds, 0 without one
 
 // The menus' music, looping; NULL stops it. It opens in the background.
 void audio_music_play(const char* ogg_path);

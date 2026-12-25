@@ -1190,6 +1190,8 @@ int audio_song_over(void) {
   return !g_song || audio_song_time_ms() >= g_song_offset_ms + 1000.0 * g_song_length;
 }
 
+double audio_song_length(void) { return g_song_length; }
+
 void audio_stats(int* starved, int* late) {
   *starved = g_starved;
   *late = g_late;
