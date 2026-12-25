@@ -7,6 +7,12 @@ SHA-256 `db12abfe9cda2e7c67d2186ad43fe9eddf53dfa0038f7120852f2dc0ccf3ffec`。
 
 自动回归基准：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
 
+## 第三十四轮：在线登录（2026-12-25，见 pc28/README.md 同名小节）
+
+- [x] OpenSSL 的锁不再占用内核信号量；证书没读全时下次重读
+- [x] 选好账号或游客后，没连上的曲库立刻再取一次
+- [ ] **真机**：用真实账号密码登录一次；选游客看在线曲库。日志应有 `net: 136 certificates`，不应再有 `malloc failure`
+
 ## 第三十三轮：60 帧下的跳帧与长帧（2026-12-25，见 pc28/README.md 同名小节）
 
 - [x] 每帧按它将要显示的刷新来画，慢帧之后不再忽快忽慢；按键仍按真实时刻判定
