@@ -594,6 +594,7 @@ static void reset_attempt(OtpvGame* g, OtpvSeat* seat) {
   seat->auto_flash_right = 1;
   seat->press_count = seat->pad_faces = 0;
   seat->press_age_ms = 0;
+  seat->judged_ms = g->song_ms;
   clear_effects(g, seat);
 }
 
@@ -949,19 +950,23 @@ static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms,
   seat->chart.notes[note_idx].state = kind;
   // PlayerLane.OnJudged: a note nobody hit says nothing; 不可 is drawn for a press only.
   if (!seat->chart.notes[note_idx].missed) {
-    seat->last_judge = kind;
-    seat->last_offset_ms = (float)offset_ms;
-    seat->judge_timer = 0.25f;  // JudgmentFade.anim
-    // TimingDisplays.Shows; a press it does not show takes the text away.
-    const int shows = g->own.timing_display == TIMING_GOOD_AND_OK ? kind != 3 : g->own.timing_display == TIMING_OK && kind == 2;
-    seat->timing_ms = (!seat->auto_play || g->practice_mode) && !mine && shows ? g->real_ms : -1e12;  // ShowsAutoTiming
+    if (!seat->silent) {
+      seat->last_judge = kind;
+      seat->last_offset_ms = (float)offset_ms;
+      seat->judge_timer = 0.25f;  // JudgmentFade.anim
+      // TimingDisplays.Shows; a press it does not show takes the text away.
+      const int shows = g->own.timing_display == TIMING_GOOD_AND_OK ? kind != 3 : g->own.timing_display == TIMING_OK && kind == 2;
+      seat->timing_ms = (!seat->auto_play || g->practice_mode) && !mine && shows ? g->real_ms : -1e12;  // ShowsAutoTiming
+    }
     if (!mine) {
       seat->chart.notes[note_idx].timed = 1;
       seat->chart.notes[note_idx].offset_ms = (float)offset_ms;
     }
   }
-  seat->ring_kind = kind;
-  seat->ring_timer = 0.25f;
+  if (!seat->silent) {
+    seat->ring_kind = kind;
+    seat->ring_timer = 0.25f;
+  }
 
   int add_score = 0;
   const double* gauge_inc = seat->gauge_inc[branch_gauge_route(&seat->branch, &seat->chart.notes[note_idx])];
@@ -995,30 +1000,33 @@ static void apply_judge(OtpvGame* g, OtpvSeat* seat, int kind, double offset_ms,
   // cellChangedAt = time; any other change (a miss, or a judgment that raises nothing) puts it
   // out of reach, so a cell that was fading in becomes solid.
   seat->gauge_prev_points = prev_points;
-  if (seat->gauge > prev_points) seat->gauge_cell_changed_ms = g->song_ms;
+  if (seat->gauge > prev_points && !seat->silent) seat->gauge_cell_changed_ms = g->song_ms;
   else seat->gauge_cell_changed_ms = -1e12;
   if (seat->gauge < 10000.0) seat->full_gauge_sec = 0;
-  stage_judged(kind == 3, seat->cur_bpm);
+  if (!seat->silent) stage_judged(kind == 3, seat->cur_bpm);
   if (own_combo(seat) > seat->max_combo) seat->max_combo = own_combo(seat);
   if (seat->combo > seat->combo_top) seat->combo_top = seat->combo;
   if (add_score > 0) {
     seat->score += add_score;
-    score_add_push(g, seat, add_score);
-    seat->score_pop = add_score;
-    seat->score_pop_timer = 0.45f;
-    seat->combo_pop = TEXT_STRETCH_SEC;
+    if (!seat->silent) {
+      score_add_push(g, seat, add_score);
+      seat->score_pop = add_score;
+      seat->score_pop_timer = 0.45f;
+      seat->combo_pop = TEXT_STRETCH_SEC;
+    }
   }
   show_rank(g, seat);
   // PlayerLane.MissStreak + DonLaneDriver.OnJudged: Bad streaks drive Miss/Miss6, every tenth
   // non-long note outside GOGO plays the Combo cheer, and any Good/Ok ends the streak.
   if (kind == 3) {
     seat->miss_streak++;
-    if (!seat->gogo_active && seat->miss_streak <= 6)
+    if (!seat->gogo_active && !seat->silent && seat->miss_streak <= 6)
       don3d_react(seat->miss_streak == 6 ? DON_ANIM_MISS6 : DON_ANIM_MISS);
   } else if (kind == 1 || kind == 2) {
     seat->miss_streak = 0;
-    if (!seat->gogo_active && seat->combo > 0 && seat->combo % 10 == 0) don3d_react(DON_ANIM_COMBO);
+    if (!seat->gogo_active && !seat->silent && seat->combo > 0 && seat->combo % 10 == 0) don3d_react(DON_ANIM_COMBO);
   }
+  if (seat->silent) return;
   if (kind == 1 || kind == 2) {
     seat->last_hit_kind = note_kind;
     // SpawnArc: an Ad-Lib flies as the small note of the struck drum, autoplay's as a don.
@@ -1068,11 +1076,26 @@ static void hit_long(OtpvGame* g, OtpvSeat* seat, OtpvNote* n, int is_ka) {
   n->roll_hits++;
   seat->rolls++;
   seat->score += 100;
-  score_add_push(g, seat, 100);
+  if (!seat->silent) score_add_push(g, seat, 100);
   show_rank(g, seat);
+  branch_count_long(&seat->branch, n, 100);
+  if (seat->silent) {
+    // PlayerLane.ShowRestored: how the long note under way stands is seen all the same.
+    const int left = n->balloon_hits - n->roll_hits;
+    if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
+      seat->roll_counter = n->roll_hits;
+      seat->roll_counter_timer = 2.698f;
+    }
+    if (n->kind == OTPV_NOTE_BALLOON) {
+      seat->is_balloon_active = left > 0 || n->balloon_hits <= 0;
+      seat->active_balloon_total = n->balloon_hits;
+      seat->active_balloon_rem = left > 0 ? left : 0;
+    }
+    if ((n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA) && n->balloon_hits > 0 && left <= 0) n->state = 4;
+    return;
+  }
   seat->score_pop = 100;
   seat->score_pop_timer = 0.45f;
-  branch_count_long(&seat->branch, n, 100);
   if (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL) {
     seat->roll_counter = n->roll_hits;
     stage_renda_hit();
@@ -1128,6 +1151,7 @@ static void hit_long(OtpvGame* g, OtpvSeat* seat, OtpvNote* n, int is_ka) {
 static void drum_feedback(OtpvGame* g, OtpvSeat* seat, int is_ka, int is_right) {
   const int sounds = seat->opt_neiro >= 0 && seat->pad_sounded != 1 + is_ka;
   seat->pad_sounded = 0;
+  if (seat->silent) return;
   // DrumFlash.anim: the overlay is enabled for 0.12 s from its own hit, then off. The lane drum
   // itself never scales (it is the bottom touch DrumPad that squeezes, and only for a finger).
   if (is_ka) {
@@ -1152,7 +1176,8 @@ static int next_in_lane(const OtpvSeat* seat, int ka, int start) {
 // Where the song is for what a player's presses decide: by the clock, as they are read, and not by the time the frame
 // is told, which may be up to a refresh ahead or some behind. Nothing may run out before a press of the same frame.
 double play_now_ms(const OtpvGame* g, const OtpvSeat* seat) {
-  return seat->auto_play || seat->recorded ? g->song_ms : g->song_ms + (g->late_ms - seat->press_age_ms) * g->song_rate;
+  if (seat->recorded) return seat->judged_ms;
+  return seat->auto_play ? g->song_ms : g->song_ms + (g->late_ms - seat->press_age_ms) * g->song_rate;
 }
 
 // Offset B moves the judgment of a player's presses alone (PlaySession.Hit, AdvanceNotes).
@@ -1335,6 +1360,7 @@ static void advance_notes(OtpvGame* g, OtpvSeat* seat, double ms) {
     }
     if (ms <= n->end_ms) continue;
     n->state = 4;
+    if (seat->silent && (n->kind == OTPV_NOTE_ROLL || n->kind == OTPV_NOTE_BIG_ROLL)) seat->roll_counter_timer = 0;
     // BalloonCounterView.ShowTime: an unpopped balloon's counter goes away at once at
     // `time > endTime` (only a popped one fades for PopFadeSeconds 166 ms).
     if (n->kind == OTPV_NOTE_BALLOON && seat->is_balloon_active && !long_running(g, seat, OTPV_NOTE_BALLOON)) {
@@ -1363,22 +1389,30 @@ static void play_advance(OtpvGame* g, OtpvSeat* seat) {
   advance_notes(g, seat, now);
 }
 
-// PlayerLane.ReplayHit
-void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right) {
+void advance_to(OtpvGame* g, OtpvSeat* seat, double ms, int silent) {
   if (!seat->has_chart) return;
-  const double song_ms = g->song_ms;
-  g->song_ms = ms;
+  seat->judged_ms = ms;
+  seat->silent = silent;
+  play_advance(g, seat);
+  seat->silent = 0;
+}
+
+// PlayerLane.ReplayHit, RemoteHit
+void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right, int silent) {
+  if (!seat->has_chart) return;
   seat->struck_ka = is_ka;
+  seat->judged_ms = ms;
+  seat->silent = silent;
   drum_feedback(g, seat, is_ka, is_right);
   play_advance(g, seat);
   judge_press(g, seat, is_ka);
-  g->song_ms = song_ms;
+  seat->silent = 0;
 }
 
 // BranchLaneView.Select / ShowTime: BranchChange.anim runs 1.392 s from a change of the route shown.
 #define BRANCH_CHANGE_MS 1392.0
 static void drive_branch_lane(OtpvGame* g, OtpvSeat* seat) {
-  const int next = branch_display_at(&seat->chart, play_now_ms(g, seat));  // where play_advance has decided it
+  const int next = branch_display_at(&seat->chart, seat->recorded ? g->song_ms : play_now_ms(g, seat));  // where play_advance has decided it
   if (next != seat->lane_route) {
     seat->lane_prev_route = seat->lane_route;
     seat->lane_route = next;
@@ -3437,7 +3471,7 @@ static int drum_presses(OtpvGame* g, OtpvSeat* seat, uint32_t pressed, double* a
 // (PressTimeMap).
 static void advance_seat(OtpvGame* g, OtpvSeat* seat, uint32_t pressed) {
   if (seat->recorded) {  // its presses come by strike_at, ahead of this
-    play_advance(g, seat);
+    advance_to(g, seat, g->song_ms, 0);
     return;
   }
   double age_ms;

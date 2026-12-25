@@ -38,9 +38,13 @@ void option_tap(OtpvGame* g, OtpvSeat* seat, int x, int y);
 void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat);
 // Where the song is for what a player's presses decide.
 double play_now_ms(const OtpvGame* g, const OtpvSeat* seat);
-// A press of a seat that is `recorded` (replay.h), judged at `ms` of the chart, whatever time the frame is at, and not
-// recorded again. The caller hands over all that are due before the frame's own time is played, in the record's order.
-void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right);
+// The two ways to play a seat that is `recorded` (replay.h, a player at another console), each at `ms` of the chart,
+// which may be behind song_ms. Neither moves the other seat or a clock of the game. A press is judged at its own time and
+// not recorded again; all that are due are handed over in the record's order, and then the seat is taken to where it has
+// got: what nobody hit by then is missed, long notes end, branches are decided. `silent`: counted alike, with no sound
+// and none of the effects.
+void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right, int silent);
+void advance_to(OtpvGame* g, OtpvSeat* seat, double ms, int silent);
 // The play at hand as online_submit wants it, with arrays of its own for free_play.
 OnlinePlay make_play(const OtpvGame* g, const OtpvSeat* seat, int crown);
 void free_play(OnlinePlay* play);

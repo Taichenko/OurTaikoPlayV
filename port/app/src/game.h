@@ -211,6 +211,8 @@ typedef struct {
   // PlayerLane.Replay and Remote: the drum is struck by a recorded play, or by a player at another console, at times
   // of their own (strike_at), and none of it is this player's.
   int recorded;
+  double judged_ms;  // such a seat's own place in the chart, which may be behind song_ms
+  int silent;        // while a stretch too old for its effects is judged (RemotePlayout.Silent)
   OtpvSettings played;  // the offsets and the judge's windows this play ran with
   // What the chart says at song_ms, on the routes this seat plays.
   int gogo_active;

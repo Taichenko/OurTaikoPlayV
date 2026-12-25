@@ -53,7 +53,7 @@ static void strike(OtpvSeat* seat, const Player* who, int frame) {
     const double at = note_is_long(n) ? to : n->time_ms + who->late_ms;
     if (note_is_long(n) ? to < n->time_ms || to >= n->end_ms || frame % who->roll : i % who->every || at <= from || at > to) continue;
     const int ka = n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA;
-    if (who->recorded) strike_at(&g, seat, at, ka, i >> 1 & 1);
+    if (who->recorded) strike_at(&g, seat, at, ka, i >> 1 & 1, 0);
     else seat->pad_faces = 1 << (ka ? KEY_LEFT_KA : KEY_LEFT_DON) | STRUCK_FIRST(ka ? KEY_LEFT_KA : KEY_LEFT_DON);
     return;
   }
@@ -73,6 +73,45 @@ static void trace(int i) {
   }
 }
 
+static int same(const void* a, const void* b, size_t size, const char* of) {
+  for (size_t i = 0; i < size; ++i)
+    if (((const char*)a)[i] != ((const char*)b)[i]) {
+      printf("     %s differs at byte %zu\n", of, i);
+      return 0;
+    }
+  return 1;
+}
+
+// Everything but the second seat: the first, the clocks and what they share.
+static void keep_rest(OtpvGame* rest) {
+  memcpy(rest, &g, sizeof g);
+  memset(&rest->seats[1], 0, sizeof rest->seats[1]);
+}
+
+// The second seat's drum comes `behind_ms` after the song, every fourth stretch of frames in silence. Nothing else may
+// move for it, nor anything of it ahead of the time it is given.
+static int s_others, s_ahead, s_strikes;
+static void drum_behind(const Player* who, int frame, double behind_ms) {
+  static OtpvGame before, after;
+  const double to = g.song_ms - behind_ms;
+  const int silent = frame / 20 % 4 == 0;
+  keep_rest(&before);
+  for (int i = 0; i < p2->chart.note_count; ++i) {
+    const OtpvNote* n = &p2->chart.notes[i];
+    if (note_is_long(n) || i % who->every) continue;
+    const double at = n->time_ms + who->late_ms;
+    if (at <= to - FRAME_MS || at > to) continue;
+    strike_at(&g, p2, at, n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA, 0, silent);
+    ++s_strikes;
+  }
+  advance_to(&g, p2, to, silent);
+  keep_rest(&after);
+  s_others |= !same(&before, &after, sizeof after, "the rest of the game");
+  for (int i = 0; i < p2->chart.note_count; ++i)
+    s_ahead |= p2->chart.notes[i].state && p2->chart.notes[i].time_ms > to + 200;
+}
+
+static double s_behind_ms;
 static void play(const Player* one, const Player* two) {
   char path[600];
   snprintf(path, sizeof path, "%s/two.tja", s_dir);
@@ -110,8 +149,11 @@ static void play(const Player* one, const Player* two) {
       run_lane_effects(seat, (float)(FRAME_MS / 1000), (float)(FRAME_MS / 1000));
       seat->gogo_active = branch_gogo_at(&seat->chart, g.song_ms, NULL);
       seat->cur_bpm = branch_bpm_at(&seat->chart, g.song_ms);
-      strike(seat, who[i], frame);
-      advance_seat(&g, seat, 0);
+      if (i && s_behind_ms) drum_behind(two, frame, s_behind_ms);
+      else {
+        strike(seat, who[i], frame);
+        advance_seat(&g, seat, 0);
+      }
       show_play_visuals(&g, seat);
       trace(i);
     }
@@ -128,14 +170,6 @@ static void take(const OtpvSeat* seat, Left* out) {
   if (seat->input_count) memcpy(out->inputs, seat->inputs, sizeof *out->inputs * (size_t)seat->input_count);
   memset(&out->seat.chart, 0, sizeof out->seat.chart);
   out->seat.inputs = NULL;
-}
-static int same(const void* a, const void* b, size_t size, const char* of) {
-  for (size_t i = 0; i < size; ++i)
-    if (((const char*)a)[i] != ((const char*)b)[i]) {
-      printf("     %s differs at byte %zu\n", of, i);
-      return 0;
-    }
-  return 1;
 }
 
 int main(int argc, char** argv) {
@@ -170,6 +204,24 @@ int main(int argc, char** argv) {
   want("neither has the other's rules", p1->played.judge_offset_ms == JUDGE_MS && p2->played.judge_offset_ms == 0, 1);
   want("a recording is not recorded", p1->input_count > 0 && p2->input_count == 0, 1);
 
+  printf("the second behind the song\n");
+  static int counts[2][6];
+  for (int late = 0; late < 2; ++late) {
+    s_behind_ms = late ? 300 : 1e-6;
+    s_strikes = 0;
+    play(&CAREFUL, &HASTY);
+    const int now[6] = {p2->good, p2->ok, p2->bad, p2->rolls, p2->score, p2->max_combo};
+    memcpy(counts[late], now, sizeof now);
+    want("1P's every frame", s_was[0] == careful_was, 1);
+  }
+  s_behind_ms = 0;
+  printf("     %d strikes, good %d ok %d bad %d rolls %d\n", s_strikes, counts[1][0], counts[1][1], counts[1][2], counts[1][3]);
+  want("struck", s_strikes > 10 && counts[0][1] > 0 && counts[0][2] > 0, 1);
+  want("counts the same", !memcmp(counts[0], counts[1], sizeof counts[0]), 1);
+  want("and moves nothing but its seat", s_others, 0);
+  want("up to its own time", s_ahead, 0);
+  play(&CAREFUL, &HASTY);
+
   printf("and not each other's\n");
   want("1P misses nothing", p1->bad == 0 && p1->ok == 0 && p1->good > 60, 1);
   want("whose combo is all of it", p1->combo == p1->good && p1->max_combo == p1->good, 1);
@@ -202,7 +254,6 @@ int main(int argc, char** argv) {
   want("2P's", p2->res_crown, 0);
   want("1P's record alone is kept", s_saves == 1 && s_saved[0][0] == p1->sel_course && s_saved[0][1] == first && s_saved[0][2] == 3, 1);
   want("the words on them", result_message(p1) == 3 && result_message(p2) == 0, 1);
-  want("the boards turn by themselves", (p2->res_page = 1, p1->res_page = 0, p2->res_page), 1);
 
   printf("choosing\n");
   static OtpvSeat before;

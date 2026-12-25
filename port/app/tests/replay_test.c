@@ -267,8 +267,13 @@ static void compare(const char* what, const End* a, const End* b) {
   }
 }
 
-// On the first seat, or on the second while somebody else plays the first with an offset, windows and options of their own.
-static void play_again(const Case* c, const Replay* r, double frame, int second, End* e) {
+// On the first seat, or on the second while somebody else plays the first with an offset, windows and options of their own:
+// there as the song goes, without a sound or an effect, or a good way behind and brought level in silence now and then, as
+// a partner's drum is.
+enum { FIRST, SECOND, SILENT, BEHIND, WAYS };
+static const char* const WAY[WAYS] = {"first seat", "second seat", "in silence", "behind the song"};
+static void play_again(const Case* c, const Replay* r, double frame, int way, End* e) {
+  const int second = way != FIRST;
   start(c, second, second, !second);
   OtpvSeat* const seat = &g.seats[second];
   g.settings.judge_offset_ms = 31;
@@ -287,16 +292,29 @@ static void play_again(const Case* c, const Replay* r, double frame, int second,
   ReplayFeed feed = replay_feed(r, &seat->chart);
   double at;
   int ka, right, turn = 0;
-  for (double now = -1500; now < seat->chart.duration_ms + 1500 + frame; now += frame, ++turn) {
-    s_drums = 0;
-    while (replay_take(&feed, now, &at, &ka, &right)) strike_at(&g, seat, at, ka, right);
+  const double late = way == BEHIND ? 340 : 0;
+  for (double now = -1500; now < seat->chart.duration_ms + 1500 + late + frame; now += frame, ++turn) {
+    s_drums = s_acts = 0;
+    const int silent = way == SILENT || (way == BEHIND && turn % 5 < 2);
+    while (replay_take(&feed, now - late, &at, &ka, &right)) strike_at(&g, seat, at, ka, right, silent);
+    if (way >= SILENT) advance_to(&g, seat, now - late, silent);
+    if (silent && s_acts) {
+      printf("FAIL %s: heard in silence\n", c->name);
+      s_fail = 1;
+    }
+    if (way == SILENT && (seat->judge_timer > 0 || seat->ring_timer > 0 || seat->hit_timer > 0 || seat->score_pop_timer > 0 || seat->combo_pop > 0 ||
+                          seat->combo_announce_timer > 0 || seat->balloon_pop_timer > 0 || seat->fly_next || seat->score_add_next ||
+                          seat->flash_l_don > 0 || seat->flash_r_don > 0 || seat->flash_l_ka > 0 || seat->flash_r_ka > 0)) {
+      printf("FAIL %s: an effect in silence\n", c->name);
+      s_fail = 1;
+    }
     if (second && s_drums) {
       printf("FAIL %s: a silent drum sounds\n", c->name);
       s_fail = 1;
     }
     g.late_ms = turn % 5 * 6 - 12;  // the player's presses alone are moved by it
     game_update(&g, (float)(frame / 1000), now, 1, second && turn % 3 == 0 ? OTPV_BTN_SQUARE : second && turn % 7 == 0 ? OTPV_BTN_L : 0);
-    if (second) advance_seat(&g, seat, 0);
+    if (way == SECOND) advance_seat(&g, seat, 0);
   }
   if (feed.next != r->input_count || seat->input_count) {
     printf("FAIL %s: %d of %d presses handed out, %d recorded again\n", c->name, feed.next, r->input_count, seat->input_count);
@@ -331,9 +349,9 @@ static void again(const Case* c) {
       static const double FRAMES[] = {1000 / 60.0, 1000 / 30.0, 100, 7, 777};
       for (int f = 0; f < 5; ++f) {
         char what[128];
-        for (int second = 0; second < 2; ++second) {
-          snprintf(what, sizeof what, "%s, play %u, frames of %.1f ms, seat %d", c->name, seed, FRAMES[f], second);
-          play_again(c, r, FRAMES[f], second, &seen);
+        for (int way = 0; way < WAYS; ++way) {
+          snprintf(what, sizeof what, "%s, play %u, frames of %.1f ms, %s", c->name, seed, FRAMES[f], WAY[way]);
+          play_again(c, r, FRAMES[f], way, &seen);
           compare(what, &played, &seen);
         }
       }
