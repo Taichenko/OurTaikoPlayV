@@ -2672,3 +2672,133 @@ TJAParser v0.24.0 的 `Runtime/`：
 
 76,086,597 字节，SHA-256 `ba4b7f309ed3db678bc47f4ce74e1a1896a8a49da709a3fd66df89538bf564da`，比第四十六轮多 6,817 字节。
 `eboot.bin` 3,634,506 字节，SHA-256 `d5ba8617d4e814f4cd11531bf38a608742b4a5651e9cdf544a21a2574f983ab5`。
+
+## 第五十一轮：远程双人的对时与播出（2026-12-25，macOS）
+
+B4 的 R2。只有逻辑：没有入口、画面和网络连接，还没有人调用，玩起来和第一批总安装包一样。
+
+### 上游依据
+
+路径省略 `Assets/OurTaiko/Runtime/`。
+
+| 规则 | 数值 | 出处 |
+| --- | --- | --- |
+| 时钟差：最近 32 次往返里最快 4 次的平均，满 5 次可用 | 32 / 4 / 5 | `Remote/RemoteClock.cs:16, 18, 32, 47-52` |
+| 问时间：前 8 次每 0.2 秒，之后每秒；每 0.1 秒看一次；6 秒没有消息算断线，一次停顿最多计 0.5 秒 | | `Remote/RemoteMessages.cs:12, 13, 18`，`Remote/LiveConnection.cs:17, 39, 137-162` |
+| 反馈延迟：第 95 百分位加 34 毫秒，限制在 250 到 400；不足 5 批时用上一首的，最多带 200 个 | | `Remote/RemoteDelay.cs:26-29, 52, 66-75, 88-93` |
+| 收批次：可乱序、可重复，超前 4,096 批以上不要，没有缺口的才算收齐 | 4096 | `Core/RemoteInputs.cs:15, 34-56` |
+| 播出：落后 0.25 秒以内最快 2 倍速追，超过就静默追平，每帧最多 256 下 | | `Core/RemotePlayout.cs:20-23, 49-93` |
+| 发批次：每批最多 256 下，没有敲击时每 0.095 秒报一次进度，结束消息每 2 秒重发 | | `Remote/RemoteLink.cs:18-21, 142-217` |
+| 哪些批次能用来量延迟；续接时重发 | | `RemoteLink.cs:236-298, 300-304, 340-342` |
+| 约定开始：换算一次就不再动；剩余时间不少于「准备时间 − 1 秒」才答应；准备时间向上取整到毫秒 | | `RemoteLink.cs:113, 256-264`，`Play/RemoteMode.cs:23, 114, 121` |
+
+### 改动
+
+- `remote_clock.c`：对时，以及什么时候问、什么时候算断线。网络线程写，其他线程不用锁就能读。
+- `remote_drum.c`：对方的批次、播出，自己的鼓怎样分批、重发。
+- `remote_timing.c`：反馈延迟，和一局的时间：开始时刻、断线期间的批次不量延迟。
+- 三个文件都没有自己的线程和时钟，时间由调用者给；编成单独的库 `remote_timing`，没有人调用就不进安装包。
+
+### 怎样接（R3、R4）
+
+所有本机时间都用 `grpc_now()`，它和主循环的 `told_us` 是同一个时钟。
+
+**R3 会话**
+
+1. 一个会话一个 `RemoteClock`，一条线路一个 `RemotePings`，都只在网络线程里写：
+   - `work`：`remote_pings_work` 返回 `REMOTE_ASK` 就发 `ClockPing{remote_clock_next_id}`，返回 `REMOTE_SILENT` 就 `grpc_lose_here`。
+   - `leaving`：写出的是 `ClockPing` 时调 `remote_clock_sent`。
+   - `arrived`：每条消息都调 `remote_pings_heard`；是 `ClockPong` 就调 `remote_clock_answered` 并返回 1。
+2. 旧线路完全结束以后才开新的，中间调 `remote_clock_forget` 和 `remote_pings_make`。两条线路不能同时写一个时钟。
+3. 每局一个 `RemoteTiming`。换下一首前用 `remote_delay_measured` 取出测量，交给下一个 `remote_timing_make`。
+4. `remote_clock_ready` 之后才发 `Loaded`，`lead_ms` 用 `remote_lead_ms`。收到 `StartPlay` 调 `remote_timing_start`，房间进入 PLAYING 调 `remote_timing_agreed`。
+5. 房间每次更新都调 `remote_timing_partner_up`；自己断线调 `remote_timing_line_lost`。
+6. 对方的 `InputBatch` 先核对 `match_id`，再调 `remote_timing_batch`；`REMOTE_NO_MEMORY` 时断开续接，`have_batch` 填 `partner.last_batch`。`PartnerFinish` 调 `remote_inputs_end`。
+7. 每帧，双方已同意并且在线时：`remote_own_batch` 调到返回 0，每批都发；再问 `remote_own_finish_due`。续接后先 `remote_own_resumed`，用 `remote_own_again` 重发，再发新的。
+
+**R4 演奏**
+
+1. 开始：`remote_timing_in_time` 决定 `StartAnswer.ok`；起点是 `remote_timing_song_ms(now, chart.offset_ms)`。
+2. 对方座位 `remote_playout_make(&p, &t.partner, remote_timing_delay_sec(&t, now), chart.offset_ms)`。时间原点的换算在里面，给出的毫秒从 `#START` 算，可以直接交给 `strike_at`。
+3. 每帧的顺序照上游（`Play/PlayScene.cs:485-503`）：
+
+```c
+remote_timing_follow(&t, &p, now);
+/* 判定自己的座位 */
+remote_playout_frame(&p, song_ms);
+while (remote_playout_take(&p, &at_ms, &is_ka, &is_right)) strike_at(partner, at_ms, is_ka, is_right);
+if (p.advances) /* 把对方座位判定到 p.advance_ms */;
+if (p.restored) /* 直接显示现在的分数、连击、魂槽，不放动画 */;
+remote_own_report(&t.own, inputs, input_count, progress_ms, now);
+```
+
+4. `p.silent` 为 1 时，这一下不出声也不放动画。`strike_at` 现在一定会放，要加一个开关。
+5. 「把座位判定到某一刻」现在只有 `game.c` 里的静态函数 `play_advance`，要给出一个入口。对方座位的判定校准必须是 0。
+6. `progress_ms` 是「到此为止的敲击都已给出」，从音乐开头算，扣掉判定校准：以后的敲击不会早于它。
+
+### 与上游不同
+
+- 敲击时刻不是有限数的批次整批不收。上游会收下，然后永远停在那一下。
+- 最多记 64 个没有回答的询问；上游不限。6 秒没有消息就断线，正常到不了。
+- 1,024 批没有得到应答时先不再发，等应答；上游继续发。敲击不会丢。
+- 每人最多 100,000 下，这是协议的上限。
+- 结束时刻不是数时，用已收齐的时刻。
+- 本机时钟倒退时，问时间从新的时刻接着算。上游的时钟不会倒退。
+
+### 验证
+
+**上游测试**
+
+| 上游 | 移植版 |
+| --- | --- |
+| `RemoteTimingTests` 5 项 | 全部照搬，`remote_timing_test`，同名 |
+| `RemotePlayoutTests.ItCountsAsTheWholeRecordDoes`，7 种线路 × 4 局 × 4 种帧长 | `remote_playout_test`，用游戏自己的判定；另加 16.7、33、100 毫秒，和 `OFFSET:-1.25` 再来一遍 |
+| `AnInputJudgedOutOfOrderKeepsItsPlace`、`WhatHasNotArrivedIsNotAMiss`、`APartnerWhoLeftStopsWhereTheirDrumDid` | `remote_playout_test` |
+| `ALateBatchIsShownInOrder…`、`AJitterOfAFewFrames…`、`TheDelayFollowsTheLeadIn…` | `remote_timing_test`；只查播出，不经过判定 |
+| `AKusudamaShownAsABalloonCountsAsAKusudama` | **没有搬**：考的是 `Kusudama.Separate`，移植版还没有，属于 R4 |
+| `TheDigestIsTheChartAsItIsPlayed` | **没有搬**：考的是摘要，第四十六轮的 `chart_digest_test` 查过选项和翻转 |
+| `RemoteSessionTests` 里与时间、批次有关的：开始时刻、自己的鼓、断线不量延迟、结束重发、离开、续接补发、静默断线 | `remote_timing_test`，会话那一半由测试代替；其余属于 R3 |
+
+随机的伙伴和线路照上游的 `RemoteTrialPartner`、`RemoteTrialNetwork` 生成，但随机数不同，所以不是同一批敲击。
+
+**直接对照上游源码**：本机 Unity 带有 .NET 8。`tests/remote_upstream.py` 编译上游的 C#，把同一批随机步骤交给两边，浮点数逐位比较。
+
+| 内容 | 步骤 | 比较的值 | 不同 |
+| --- | --- | --- | --- |
+| 时钟 | 70,034 | 143,203 | 0 |
+| 问时间与静默 | 62,489 | 81,444 | 0 |
+| 反馈延迟 | 73,587 | 158,461 | 0 |
+| 批次与播出 | 413,347 | 1,898,546 | 0 |
+| 一整局的 `RemoteLink` | 533,830 | 1,463,649 | 0 |
+
+- 上游的类原样编译，只改一处：`LiveConnection` 里的 `Task.Delay` 换成由脚本给的节拍。会话、演奏判定、日志用替身。
+- 故意改错移植版的 10 个常量或判断，每一个都查得出来。
+- 「问时间」有一次报了 19 步不同，原因在对照程序：第一个节拍会在另一个线程里跑，脚本没有等它。同样的脚本，修正前不到 40 次就出现 2 次，修正后 100 次都一致。移植版自己每次的回答都相同。
+
+**另加**
+
+- 400 局随机的鼓，共 593,761 下，各用 6 种帧长（16.7、33、100、16.67、310 毫秒和随机）：每下恰好一次，顺序不变，不早于「画面时刻 − 延迟」，各种帧长的结果逐字节相同。随机帧长里有时钟倒退。
+- 时钟每秒差百万分之一百、单程 20 到 80 毫秒的抖动、丢一成回答，半小时：最多错 7.24 毫秒。主要来自往返两个方向不对称，上游的算法也一样。
+- 开机 30 天后换算，误差小于 0.005 毫秒；23 小时长的歌，播出误差小于百万分之一毫秒。
+- 服务器时钟重来、时刻是 NaN 或无穷大、10 万下、超前太多的批次。
+- 一个线程写时钟、另一个线程读：ThreadSanitizer 没有报告。两个新测试的 AddressSanitizer 也没有报告。
+- `test.sh`：50 项通过，5 项照旧跳过，没有失败。
+- 两条回归基线不变：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
+
+**耗时和内存**
+
+- 两边每秒各 20 下、共 2 分钟，每帧发、收、播出合计平均 0.042 微秒，最慢 2.0 微秒；处理一次对时回答 0.086 微秒。在这台电脑上测，当时负载约 40，不代表真机。
+- 真机上的大小：代码 5,535 字节；`RemoteClock` 1,568，`RemoteTiming` 3,440，`RemotePlayout` 96 字节。每局开始时另取 221,184 字节。
+- 演奏中不再取内存：每人 4,096 下、4,096 批以内都够。超过时翻倍一次；批次乱序到达时每批取一次，正常的服务器按顺序转发，不会发生。
+
+### 没有验证
+
+- **真机上的一切**，包括耗时。
+- 真实的服务器和公网。
+- 上游在 Unity 里用 Mono 或 IL2CPP 跑，这里用的是 .NET 8。
+- 接到第二个座位以后的样子：B1 和录像的分支还没有合进来，测试里用的是写法相同的替身。
+
+### 安装包
+
+76,201,209 字节，SHA-256 `b6a2de2103a01fd1b98ccf012e27e22f93942a0644caed1d6710ea1d61f5e159`。
+`eboot.bin` 3,674,360 字节，SHA-256 `8560296c73af82da65af3c14f86587ceab64e75735d5aa9087156f85decf2bf5`，与第一批总安装包的完全相同：新代码没有人调用，没有放进包。
