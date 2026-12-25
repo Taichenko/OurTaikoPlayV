@@ -35,7 +35,7 @@ SKIN_DIRS = [
     "rating", "multi",
     "dan_select", "dan_loading", "dan_result", "game/dan_info", "game/gauge_dan", "song_select/dan_transition",
 ]
-# Of multi/ (the online rooms' art) only what ChartRatingPrompt is drawn with.
+# Of multi/ (the online rooms' art) only what ChartRatingPrompt and the cards of friends who came are drawn with.
 MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png"]
 
 # Flip-book sheets that select_bake.py packs instead.

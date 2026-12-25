@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "draw.h"
+#include "friends.h"
 #include "gfx.h"
 #include "hints.h"
 #include "log_vita.h"
@@ -1477,6 +1478,7 @@ void game_init_title(OtpvGame* g, const char* songs_dir, const char* scores_path
 
 void game_fini(OtpvGame* g) {
   title_end(g);
+  friends_forget();
   dan_free(g);
   pictures_stop();
   save_waiting(NULL);  // what its thread has not come to
@@ -3807,6 +3809,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
     // Beginning with a plate takes a while, which a page that fades does not have.
     if (g->screen != OTPV_SCREEN_TITLE || title_still(g->title.ms)) plate_update(dt_sec, g->screen);
   }
+  const float since = dt_sec;
   if (dt_sec > 0.05f) dt_sec = 0.05f;
   work_at("the rules");
   update_screen(g, dt_sec, external_song_ms, use_external_clock, pressed);
@@ -3814,6 +3817,7 @@ void game_update(OtpvGame* g, float dt_sec, double external_song_ms, int use_ext
   drive_menu_don(g, dt_sec);
   work_at("the music");
   choose_music(g);
+  if (title_opened(g)) friends_update(g, since);
 }
 
 // SongSelectManager.SelectItem, SelectCourse, TapOptionRow: what a tap at (x, y) does.
@@ -4915,6 +4919,7 @@ static void render_entry(const OtpvGame* g) {
   if (g->entry_joined) don3d_draw();
   draw_fps(g);
   if (g->login.open && gfx_glass_ready()) login_draw(&g->login);
+  friends_draw();
   if (g->overlay.visible) settings_overlay_draw(&g->overlay, &g->settings);
   if (g->page_card.visible) page_card_draw(&g->page_card);
 }
@@ -6970,6 +6975,7 @@ void game_render(const OtpvGame* g) {
     }
   work_at("the cover");
   if (g->screen == OTPV_SCREEN_DAN_SELECT || g->screen == OTPV_SCREEN_DAN_RESULT) draw_fps(g);
+  if (g->screen != OTPV_SCREEN_ENTRY) friends_draw();  // there they are under the settings
   if (g->cover) {
     const float p = fmaxf(0.0f, fminf(1.0f, g->cover_t / (g->cover == 1 ? COVER_CLOSE_SEC : COVER_OPEN_SEC)));
     const float left = powf(1.0f - p, 5.0f);  // OutQuint

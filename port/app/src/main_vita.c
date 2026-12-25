@@ -89,6 +89,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
     case OTPV_ACT_START_SONG:
       strncpy(g_song_path, ogg_path ? ogg_path : "", sizeof g_song_path - 1);
       audio_song_load(ogg_path, offset_ms, score);
+      g_game.music_sec = audio_song_length();
       break;
     case OTPV_ACT_STOP_SONG:
       audio_song_stop();

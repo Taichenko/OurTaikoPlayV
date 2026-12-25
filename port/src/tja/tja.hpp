@@ -160,6 +160,7 @@ struct Exact {
 
 struct CourseChart {
   Course course = Course::Oni;
+  Course records = Course::Oni;  // whose name its records are kept under: once COURSE:Ura was read as Oni
   double level = 0.0;
   double bpm = 120.0;       // BPM at #START
   int side = 0;             // #START's player: 0 single, 1 P1, 2 P2
