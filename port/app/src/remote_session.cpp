@@ -295,6 +295,12 @@ void RemoteSession::take_room(double at) {
     state_.has_song = song_.has();
     state_.described = song_.described();
     if (!code.empty()) log("the room's song: " + code);
+    // One the room does not describe is a listed one, whose sides are known if it was played here before.
+    OtpvSongEntry listed = {};
+    listed.server = r.has_song && strspn(r.song.chart, "0123456789abcdef") == 32 && !r.song.chart[32] ? rooms_server_of(r.song.source) : 0;
+    put(listed.online_id, r.song.chart);
+    state_.block_count = state_.described ? online_read_blocks(std::string((const char*)told_->chart.at, (size_t)(told_->chart.end - told_->chart.at)), state_.blocks)
+                         : listed.server  ? online_song_blocks(&listed, state_.blocks) : 0;
   }
   state_.room = r;
   state_.room_at = at;

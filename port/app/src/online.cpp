@@ -2549,6 +2549,15 @@ bool online_read_chart(const std::string& source, const std::string& json, OtpvS
   return true;
 }
 
+int online_read_blocks(const std::string& json, OnlineBlock out[ONLINE_MAX_BLOCKS]) {
+  Json v;
+  if (!json_parse(json, &v)) return 0;
+  const std::vector<OnlineBlock> all = read_blocks(v["difficulties"]);
+  const size_t n = std::min(all.size(), (size_t)ONLINE_MAX_BLOCKS);
+  std::copy_n(all.begin(), n, out);
+  return (int)n;
+}
+
 static std::atomic<void (*)(void)> at_stop[2];
 void online_at_stop(void (*stop)(void)) {
   for (auto& at : at_stop) {
