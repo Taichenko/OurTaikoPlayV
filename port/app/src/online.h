@@ -81,6 +81,9 @@ int online_preview_ready(const OtpvSongEntry* song, char* path, int size, double
 
 // The song's cover: whether it is here, and its file. Asking fetches it; ask again every frame it is wanted.
 int online_cover(const OtpvSongEntry* song, char* path, int size);
+// The same of a playlist's picture (OnlineManager.LoadCover): 1 it is here, 0 on its way, -1 there is none to be had.
+// One is fetched at a time, a song's or a playlist's: the last that was asked for.
+int online_folder_cover(const OtpvFolder* folder, char* path, int size);
 
 // ---- the game's page (GitHubProject.cs) ----
 

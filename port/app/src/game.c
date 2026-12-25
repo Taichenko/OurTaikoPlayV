@@ -2195,6 +2195,15 @@ static GfxTexture* song_cover(const OtpvSongEntry* s) {
   return online_cover(s, path, sizeof path) ? pictures_get(path, 288, 0) : NULL;
 }
 
+// SongFolder.Cover, OnlineManager.CoverSide: NULL without one, or until it is here. `more` is 0 while it is on its way.
+static GfxTexture* folder_cover(const OtpvFolder* f, int* more) {
+  char path[300];
+  const int here = f->cover[0] ? online_folder_cover(f, path, sizeof path) : -1;
+  GfxTexture* const picture = here > 0 ? pictures_get(path, 512, 0) : NULL;
+  if (more) *more = here != 0;
+  return picture;
+}
+
 // SongSelectScene.BackgroundFrame: ten strips stand behind thirteen kinds of board.
 static int background_strip(int genre) { return genre < 10 ? genre : genre == 10 ? 1 : 9; }
 static void strip_path(int strip, char path[64]) { snprintf(path, 64, "song_select/box/background/%d.png", strip); }
@@ -2221,6 +2230,12 @@ static void read_ahead(OtpvGame* g) {
   if (wheel_focus(w)->kind == WHEEL_SONG) {
     snprintf(path, sizeof path, "song_select/diff_select/difficulty_back/%d.png", wheel_focus(w)->genre);
     if (!skin_want(path)) return;
+  }
+  // On a folder the playlists' pictures around it are fetched, the nearest first.
+  for (int k = 0, more = wheel_focus(w)->kind == WHEEL_FOLDER; more && k < 5 && k < w->count; ++k) {
+    const int away = k & 1 ? (k + 1) / 2 : -k / 2;
+    const WheelBoard* b = &w->boards[((w->focused + away) % w->count + w->count) % w->count];
+    if (b->kind == WHEEL_FOLDER) folder_cover(&w->folders[b->folder], &more);
   }
   for (int away = 0; away <= 1; ++away)
     for (int side = away ? -1 : 1; side <= 1; side += 2) {
@@ -4301,6 +4316,36 @@ static void draw_song_board(const OtpvGame* g, const WheelBoard* b) {
   if (info > 0) sel_text_fit(x, y - 28.0f, 24, 860, white_a(info * alpha), 1, visible_subtitle(s->subtitle));
 }
 
+// SongSelectScene.DrawFolderCover: a playlist's picture fills the open board inside its frame, cropped to cover it
+// whatever its proportions. FolderBoardView.coverMask is folder_graphic itself, 24 smaller than the board: EDGE is
+// where that picture begins, rows from its top or bottom and columns from its left or right.
+static void draw_folder_cover(const GfxTexture* tex, const WheelBoard* b, float alpha) {
+  static const float EDGE[][2] = {{12, 42}, {15, 30}, {18, 24}, {21, 20}, {24, 17}, {27, 15}, {30, 13}, {33, 11}, {36, 10}, {39, 9}, {42, 8}, {48, 7}};
+  enum { ROWS = sizeof EDGE / sizeof *EDGE };
+  const float w = 960.0f - 24.0f, h = panel_height(b) - 24.0f;
+  const float tw = (float)gfx_texture_width(tex), th = (float)gfx_texture_height(tex);
+  const float scale = fmaxf(w / tw, h / th);
+  float xy[(2 * ROWS - 1) * 12], uv[(2 * ROWS - 1) * 12];
+  int n = 0;
+  float from_y = 0, from_x = 0;
+  for (int i = 0; i < 2 * ROWS; ++i) {
+    const float* const e = EDGE[i < ROWS ? i : 2 * ROWS - 1 - i];
+    const float y = i < ROWS ? e[0] - h * 0.5f : h * 0.5f - (e[0] - 4.0f), x = w * 0.5f - e[1] * w / 960.0f;
+    if (i) {
+      const float at[6][2] = {{-from_x, from_y}, {from_x, from_y}, {x, y}, {-from_x, from_y}, {x, y}, {-x, y}};
+      for (int k = 0; k < 6; ++k, n += 2) {
+        xy[n] = ((float)b->x + at[k][0]) * 0.5f;
+        xy[n + 1] = ((float)b->y + at[k][1]) * 0.5f + 2.0f;
+        uv[n] = tw * 0.5f + at[k][0] / scale;
+        uv[n + 1] = th * 0.5f + at[k][1] / scale;
+      }
+    }
+    from_x = x;
+    from_y = y;
+  }
+  gfx_texture_draw_tris(tex, xy, uv, n / 2, white_a(alpha));
+}
+
 static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
   const float x = (float)b->x, y = (float)b->y, open = (float)b->open, alpha = (float)b->alpha;
   const float intro = b->frame >= 0 ? lumen_sample(&otpv_fb_intro_a, (float)b->frame, 0.0f) : 0.0f;
@@ -4330,6 +4375,8 @@ static void draw_folder_board(const OtpvGame* g, const WheelBoard* b) {
     if (open > 0) {
       snprintf(path, sizeof path, "song_select/box/folder_graphic/%d.png", b->genre);
       draw_board_panel(path, b, alpha);
+      GfxTexture* const cover = b->kind == WHEEL_FOLDER ? folder_cover(&g->wheel.folders[b->folder], NULL) : NULL;
+      if (cover) draw_folder_cover(cover, b, alpha);
     }
     snprintf(path, sizeof path, "song_select/box/bar_genre/%d.png", b->genre);
     if (open < 1) draw_board_panel(path, b, (1.0f - open) * alpha);
