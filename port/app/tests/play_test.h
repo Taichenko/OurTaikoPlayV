@@ -19,9 +19,11 @@ static OtpvSeat* const p1 = &g.seats[0];
 static int s_fail = 0;
 static const char* s_dir;
 
+static int s_drums;  // sounded
 static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc,
                int cr, int r) {
-  (void)u; (void)a; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
+  s_drums += a == OTPV_ACT_SFX_DON || a == OTPV_ACT_SFX_KA;
+  (void)u; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
   return 0;
 }
 static void want(const char* what, double got, double expected) {

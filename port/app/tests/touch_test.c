@@ -98,9 +98,9 @@ static void sounds(void) {
   frame(OTPV_BTN_L);
   want("a sound that no frame took silences no other", s_kas, 1);
   want("the pause button is silent", game_drum_sound(game_drum_now(&g), 60, 36), 0);
-  g.played.input_delay_ms = 20;
+  p1->played.input_delay_ms = 20;
   want("with an input delay it waits for the frame", game_drum_now(&g), 0);
-  g.played.input_delay_ms = 0;
+  p1->played.input_delay_ms = 0;
   p1->opt_neiro = -1;
   want("without a drum sound it is silent", game_drum_now(&g), 0);
   p1->opt_neiro = 0;

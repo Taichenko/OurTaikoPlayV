@@ -208,6 +208,10 @@ typedef struct {
   OtpvLoadedChart chart;
   int has_chart;
   int auto_play;
+  // PlayerLane.Replay and Remote: the drum is struck by a recorded play, or by a player at another console, at times
+  // of their own (strike_at), and none of it is this player's.
+  int recorded;
+  OtpvSettings played;  // the offsets and the judge's windows this play ran with
   // What the chart says at song_ms, on the routes this seat plays.
   int gogo_active;
   double cur_bpm;
@@ -499,7 +503,6 @@ typedef struct {
   double kusudama_first_s, kusudama_last_s, kusudama_popped_s;
   int kusudama_popped, kusudama_rem;
 
-  OtpvSettings played;       // the offsets this play ran with
   float measured_offset_ms;  // SongDefinition.measuredOffsetMs: under offset A, and no part of the settings
   int bests_version;         // of the account's bests the songs show
 

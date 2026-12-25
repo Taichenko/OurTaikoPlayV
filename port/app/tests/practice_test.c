@@ -136,8 +136,8 @@ int main(int argc, char** argv) {
   // A player's presses: windows, offsets and their review at half speed.
   open_practice("", "1111,\n1111,", 0);
   frames(20);
-  g.played.judge_offset_ms = 20;
-  g.played.audio_offset_ms = 30;
+  p1->played.judge_offset_ms = 20;
+  p1->played.audio_offset_ms = 30;
   focus_row(PAUSE_SPEED);
   for (int i = 0; i < 5; ++i) press(OTPV_BTN_LEFT);
   s_seeks = 0;

@@ -190,14 +190,14 @@ int main(int argc, char** argv) {
   g.settings.auto_offset = 0;
   g.measure_wait = 0;
   want("nor with the setting off", wait_for_measure(&g, loud, 0), 0, 0);
-  g.played = g.settings;
+  g.seats[0].played = g.settings;
   g.measured_offset_ms = found;
   want("offset A is on top", game_audio_offset_ms(&g), 5 + found, 1e-4);
   OnlinePlay play = make_play(&g, &g.seats[0], 0);
   want("the record has all of them", play.audio_offset_ms, rint(5 + (double)found) + 2, 0);
   free_play(&play);
   TimingCalibration c;
-  calibration_begin(&c, &g.played, 40, 6);
+  calibration_begin(&c, &g.seats[0].played, 40, 6);
   want("what is suggested for A is by A", calibration_recommended(&c, CALIBRATE_AUDIO), 8, 0);
   want("and the setting is the player's", g.settings.audio_offset_ms, 5, 0);
 

@@ -59,8 +59,8 @@
 // PlaySession.JudgeWindows.Standard: Easy/Normal judge on wider windows than Hard/Oni/Edit.
 static void play_windows(const OtpvGame* g, const OtpvSeat* seat, double* good, double* ok, double* bad) {
   const int cid = seat->chart.course_id;
-  if (g->played.judge_custom) {  // PlaySettings.CustomJudgeWindows
-    *good = g->played.judge_ms[0]; *ok = g->played.judge_ms[1]; *bad = g->played.judge_ms[2];
+  if (seat->played.judge_custom) {  // PlaySettings.CustomJudgeWindows
+    *good = seat->played.judge_ms[0]; *ok = seat->played.judge_ms[1]; *bad = seat->played.judge_ms[2];
   } else if (cid == 0 || cid == 1) {  // Easy / Normal
     *good = 41.7083358764648; *ok = 108.441665649414; *bad = 125.125;
   } else {
@@ -72,13 +72,14 @@ static void play_windows(const OtpvGame* g, const OtpvSeat* seat, double* good, 
 }
 
 // PlayScene.audioOffset, but for the song's own.
-double game_audio_offset_ms(const OtpvGame* g) { return g->played.audio_offset_ms + (double)g->measured_offset_ms; }
+// There is one music, and it is moved for the player at this console.
+double game_audio_offset_ms(const OtpvGame* g) { return g->seats[0].played.audio_offset_ms + (double)g->measured_offset_ms; }
 
 // PlayScene.Start: two seconds, counted from when the curtain has opened (50 + 532 ms).
 // PlayScene.Begin: the countdown before the music, which starts once the curtain or the cover has opened.
 static double lead_in_ms(const OtpvGame* g) {
   const OtpvSeat* const seat = &g->seats[0];
-  const double judge = seat->auto_play ? 0.0 : g->played.judge_offset_ms;
+  const double judge = seat->auto_play ? 0.0 : seat->played.judge_offset_ms;
   const double lead = fmax(2000.0, seat->chart.offset_ms + 2000.0 - game_audio_offset_ms(g) - fmin(0.0, judge));
   return g->dan_mode ? lead + DAN_BETWEEN_MS : lead;  // DanPlayScene.StartSong: after the doors
 }
@@ -609,6 +610,15 @@ static void prepare_notes(OtpvGame* g, OtpvSeat* seat) {
   if (seat->opt_inverse || seat->opt_random) apply_modifiers(g, seat);
 }
 
+// PlayScene.AddLane: what a play is judged by. A recorded one is judged as it was played: its times have the judge's
+// offset taken off, and only plays by the standard windows are kept.
+static void take_settings(const OtpvGame* g, OtpvSeat* seat) {
+  seat->played = g->settings;
+  if (!seat->recorded) return;
+  seat->played.judge_offset_ms = seat->played.judge_custom = 0;
+  seat->auto_play = 0;
+}
+
 // PlayerLane.Prepare: a chart that was just put on a seat, from its start. `next`: the lane is as a song of 段位道場 left it.
 static void begin_seat(OtpvGame* g, OtpvSeat* seat, int next) {
   seat->ending_crown = 0;
@@ -691,7 +701,7 @@ void start_song(OtpvGame* g) {
   g->ending_active = 0;
   g->ending_t = 0.0f;
   g->ending_duration = 0.0f;
-  g->played = g->settings;
+  take_settings(g, seat);
   g->measured_offset_ms = 0;
   if (g->settings.auto_offset) song_measure_offset(s->ogg_path, &g->measured_offset_ms);
   g->options_played = 1;
@@ -765,7 +775,7 @@ static int crown_of(const OtpvGame* g, const OtpvSeat* seat) {
 }
 
 static double ending_at_ms(const OtpvGame* g, const OtpvSeat* seat) {
-  return seat->chart.duration_ms + 2000.0 + (seat->auto_play ? 0.0 : fmax(0, g->played.judge_offset_ms * g->song_rate));
+  return seat->chart.duration_ms + 2000.0 + (seat->auto_play ? 0.0 : fmax(0, seat->played.judge_offset_ms * g->song_rate));
 }
 
 static int by_number(const void* a, const void* b) { return *(const int*)a - *(const int*)b; }
@@ -773,7 +783,7 @@ static int by_number(const void* a, const void* b) { return *(const int*)a - *(c
 // ResultScene.SaveScore for a server's song, with PlayScene's PlayRecord.
 OnlinePlay make_play(const OtpvGame* g, const OtpvSeat* seat, int crown) {
   const OtpvLoadedChart* c = &seat->chart;
-  const int judge = g->played.judge_offset_ms;
+  const int judge = seat->played.judge_offset_ms;
   int* flipped = (int*)malloc(sizeof(int) * (size_t)(c->note_count + 1));
   int flips = 0;
   for (int i = 0; i < c->note_count; ++i) {
@@ -841,7 +851,7 @@ static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   if (g->song_count > 0 && seat->sel_course >= 0 &&
       seat->sel_course < g->songs[g->sel_song].num_courses)
     prev_best = g->songs[g->sel_song].courses[seat->sel_course].best_score;
-  const int recordable = !seat->auto_used && !g->played.judge_custom;  // PlayResult.IsRecordable
+  const int recordable = !seat->auto_used && !seat->played.judge_custom && !seat->recorded;  // PlayResult.IsRecordable
   seat->res_high_diff = (recordable && seat->score > prev_best) ? seat->score - prev_best : 0;
   // PlayResult.StoredCrown: a full combo is kept even when the gauge failed; the screen shows none.
   const int full_combo = seat->bad == 0 && seat->mines == 0 && seat->good + seat->ok > 0;
@@ -866,7 +876,7 @@ static int finish_seat(OtpvGame* g, OtpvSeat* seat) {
   double sum = 0;
   const int judged = seat->auto_used ? 0 : seat->hit_offset_count;
   for (int i = 0; i < judged; ++i) sum += seat->hit_offsets[i];
-  calibration_begin(&seat->calibration, &g->played, judged, judged ? sum / judged : 0);
+  calibration_begin(&seat->calibration, &seat->played, judged, judged ? sum / judged : 0);
   seat->calibration_failed[0] = seat->calibration_failed[1] = 0;
   return recordable && online;
 }
@@ -1142,12 +1152,12 @@ static int next_in_lane(const OtpvSeat* seat, int ka, int start) {
 // Where the song is for what a player's presses decide: by the clock, as they are read, and not by the time the frame
 // is told, which may be up to a refresh ahead or some behind. Nothing may run out before a press of the same frame.
 double play_now_ms(const OtpvGame* g, const OtpvSeat* seat) {
-  return seat->auto_play ? g->song_ms : g->song_ms + (g->late_ms - seat->press_age_ms) * g->song_rate;
+  return seat->auto_play || seat->recorded ? g->song_ms : g->song_ms + (g->late_ms - seat->press_age_ms) * g->song_rate;
 }
 
 // Offset B moves the judgment of a player's presses alone (PlaySession.Hit, AdvanceNotes).
 static double judge_ms(const OtpvGame* g, const OtpvSeat* seat) {
-  return seat->auto_play ? g->song_ms : play_now_ms(g, seat) - g->played.judge_offset_ms * g->song_rate;
+  return seat->auto_play ? g->song_ms : play_now_ms(g, seat) - seat->played.judge_offset_ms * g->song_rate;
 }
 
 // PlaySession.KadonWaits: the first colour of Kadon `i` came less than KadonWait (50 ms) ago.
@@ -1290,7 +1300,7 @@ static int auto_long_hits(const OtpvGame* g, const OtpvNote* n, double ms) {
 static void advance_notes(OtpvGame* g, OtpvSeat* seat, double ms) {
   double good_ms, ok_ms, bad_ms;
   play_windows(g, seat, &good_ms, &ok_ms, &bad_ms);
-  if (!seat->auto_play) ms -= g->played.judge_offset_ms * g->song_rate;
+  if (!seat->auto_play) ms -= seat->played.judge_offset_ms * g->song_rate;
   for (int i = 0; i < seat->chart.note_count && seat->chart.notes[i].time_ms <= ms; ++i) {
     OtpvNote* n = &seat->chart.notes[i];
     if (!note_pending(seat, n)) continue;
@@ -1356,19 +1366,13 @@ static void play_advance(OtpvGame* g, OtpvSeat* seat) {
 // PlayerLane.ReplayHit
 void strike_at(OtpvGame* g, OtpvSeat* seat, double ms, int is_ka, int is_right) {
   if (!seat->has_chart) return;
-  const double song_ms = g->song_ms, late_ms = g->late_ms, age_ms = seat->press_age_ms;
-  const int sounded = seat->pad_sounded;  // that is a finger's
+  const double song_ms = g->song_ms;
   g->song_ms = ms;
-  g->late_ms = seat->press_age_ms = 0.0;
-  seat->pad_sounded = 0;
   seat->struck_ka = is_ka;
   drum_feedback(g, seat, is_ka, is_right);
   play_advance(g, seat);
   judge_press(g, seat, is_ka);
   g->song_ms = song_ms;
-  g->late_ms = late_ms;
-  seat->press_age_ms = age_ms;
-  seat->pad_sounded = sounded;
 }
 
 // BranchLaneView.Select / ShowTime: BranchChange.anim runs 1.392 s from a change of the route shown.
@@ -3276,7 +3280,7 @@ static void pause_act(OtpvGame* g, PauseEvent e) {
 
 // PracticeProgress.PlaybackStart, on the chart's clock.
 static double playback_start(const OtpvGame* g) {
-  const double judge = g->seats[0].auto_play ? 0.0 : g->played.judge_offset_ms;
+  const double judge = g->seats[0].auto_play ? 0.0 : g->seats[0].played.judge_offset_ms;
   return g->practice.at.target + (fmin(0.0, judge) - PRACTICE_LEAD_MS) * g->song_rate;
 }
 
@@ -3415,10 +3419,10 @@ static int drum_presses(OtpvGame* g, OtpvSeat* seat, uint32_t pressed, double* a
   *age_ms = faces ? seat->pad_age_ms : 0.0;
   for (int i = KEY_LEFT_DON; i <= KEY_RIGHT_KA; ++i)
     if (pressed & (uint32_t)g->settings.keys[i]) faces |= 1 << i;
-  if (!g->played.input_delay_ms) return faces;
+  if (!seat->played.input_delay_ms) return faces;
   const double now = g->real_ms + g->late_ms;  // the clock's
   if (faces && seat->press_count < (int)(sizeof seat->presses / sizeof seat->presses[0])) {
-    seat->presses[seat->press_count].due_ms = now - *age_ms + g->played.input_delay_ms;
+    seat->presses[seat->press_count].due_ms = now - *age_ms + seat->played.input_delay_ms;
     seat->presses[seat->press_count++].faces = faces;
   }
   if (!seat->press_count || seat->presses[0].due_ms > now) return 0;
@@ -3432,6 +3436,10 @@ static int drum_presses(OtpvGame* g, OtpvSeat* seat, uint32_t pressed, double* a
 // notes it could still hit; no earlier than the frame before, and at the frame's where that is not its last step
 // (PressTimeMap).
 static void advance_seat(OtpvGame* g, OtpvSeat* seat, uint32_t pressed) {
+  if (seat->recorded) {  // its presses come by strike_at, ahead of this
+    play_advance(g, seat);
+    return;
+  }
   double age_ms;
   const int faces = drum_presses(g, seat, pressed, &age_ms);
   const double step_ms = (play_now_ms(g, seat) - seat->advanced_ms) / g->song_rate;
@@ -3468,7 +3476,7 @@ static int drum_pad_enabled(const OtpvGame* g) {
 static int on_pause_button(int x, int y) { return (x - 60) * (x - 60) + (y - 36) * (y - 36) < 36 * 36; }
 
 int game_drum_now(const OtpvGame* g) {
-  if (!drum_pad_enabled(g) || !g->song_running || g->seats[0].opt_neiro < 0 || g->played.input_delay_ms || (g->dan_mode && !dan_accepts_hits(g))) return 0;
+  if (!drum_pad_enabled(g) || !g->song_running || g->seats[0].opt_neiro < 0 || g->seats[0].played.input_delay_ms || (g->dan_mode && !dan_accepts_hits(g))) return 0;
   return 1 | (g->settings.drum_pad_sides ? 2 : 0) | g->settings.drum_pad_size << 2;
 }
 
@@ -6814,7 +6822,7 @@ static void draw_result_timing_page(const OtpvGame* g, const OtpvSeat* seat, flo
   }
   const char* legend = !n ? tr("虚线：平均偏差") : mean < 0 ? tr("虚线：平均偏差 · 偏早") : mean > 0 ? tr("虚线：平均偏差 · 偏晚") : tr("虚线：平均偏差 · 居中");
   sel_text_fit(676 + ox, 432, 23, 368, with_alpha(OTPV_RGB(133, 38, 135), alpha), 0, legend);
-  snprintf(text, sizeof text, g->played.judge_custom ? tr("有效击打 %d    漏打 %d    自定义判定 不计成绩") : tr("有效击打 %d    漏打 %d"), n, missed);
+  snprintf(text, sizeof text, seat->played.judge_custom ? tr("有效击打 %d    漏打 %d    自定义判定 不计成绩") : tr("有效击打 %d    漏打 %d"), n, missed);
   sel_text_fit(482 + ox, 815, 28, 824, ink, 0, text);
   if (n > early + late) snprintf(text, sizeof text, tr("早 %d    晚 %d    零偏差 %d"), early, late, n - early - late);
   else snprintf(text, sizeof text, tr("早 %d    晚 %d"), early, late);

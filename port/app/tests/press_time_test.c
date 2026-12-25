@@ -9,13 +9,13 @@ static double s_late;
 
 static void open_with(const char* body, int automatic, int offset, double rate) {
   open_chart("BALLOON:3\n", body, automatic);
-  g.played.judge_offset_ms = offset;
+  p1->played.judge_offset_ms = offset;
   g.song_rate = (float)rate;
 }
 // A frame at `ms` by the clock.
 static void at(double ms, uint32_t press) {
   g.late_ms = s_late;
-  game_update(&g, 1.0f / 60, ms + (g.played.audio_offset_ms - s_late) * g.song_rate, 1, press);
+  game_update(&g, 1.0f / 60, ms + (p1->played.audio_offset_ms - s_late) * g.song_rate, 1, press);
 }
 static int state(int i) { return p1->chart.notes[i].missed ? MISSED : p1->chart.notes[i].state; }
 
@@ -84,7 +84,7 @@ static void cases(int offset, double rate) {
   static const double BAR[2] = {2000, -500};
   for (int k = 0; k < 2; ++k) {
     open_chart(OFFSET[k], "1000,\n0000,", 0);
-    g.played.judge_offset_ms = offset;
+    p1->played.judge_offset_ms = offset;
     g.song_rate = (float)rate;
     g.songs[g.sel_song].server = 1;
     p1->input_count = 0;
@@ -155,7 +155,7 @@ int main(int argc, char** argv) {
 
     // The delay of the settings is the clock's too: of 42 ms, two told frames (33 ms) after a press on time.
     open_with("1000,\n0000,", 0, 0, 1);
-    g.played.input_delay_ms = 42;
+    p1->played.input_delay_ms = 42;
     s_late = 0;
     at(0, DON);
     at(16, 0);

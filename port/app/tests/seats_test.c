@@ -1,5 +1,6 @@
-// Two players in one play, by the game's own code: each has a chart, options and a drum of their own, and nothing the
-// one does shows in the other.
+// Two lanes in one play, by the game's own code: the player's, and one struck from outside at given times, as by a
+// recording or by a player at another console. Each has a chart, options and rules of its own, and nothing done on the
+// one shows in the other.
 //   seats_test <empty folder>
 // Upstream's word for it: PlayScene.cs gives every seat its PlayerLane, with a PlaySession, a chart and options of its
 // own. A seat of two is held against the same play alone, field by field.
@@ -9,8 +10,10 @@ static OtpvSeat* const p2 = &g.seats[1];
 #define FRAME_MS (1000.0 / 60.0)
 #define PLAY_MS 40000.0  // for every one: what runs down in a seat goes on after its last note
 
+#define JUDGE_MS 20  // offset B, which is the player's and not the recording's
+
 // How one plays: every `every`th note, so late; a hit on a roll each frame that is a multiple of `roll`.
-typedef struct { int course, inverse, speed; int every, roll; double late_ms; } Player;
+typedef struct { int course, inverse, speed; int every, roll; double late_ms; int recorded; } Player;
 
 static const char CHART[] =
     "TITLE:Two\nBPM:120\nOFFSET:0\nCOURSE:Oni\nLEVEL:9\nBALLOON:6\n#START\n"
@@ -20,7 +23,7 @@ static const char CHART[] =
     "COURSE:Easy\nLEVEL:3\nBALLOON:4\n#START\n"
     "1010,\n2020,\n50000000,\n00000008,\n70000000,\n00800000,\n1110,\n1020,\n#SECTION\n1111,\n#BRANCHSTART p,60,90\n#N\n1010,\n1010,\n"
     "#E\n1110,\n1110,\n#M\n1111,\n1111,\n#BRANCHEND\n1212,\n,\n#END\n";
-static const Player CAREFUL = {3, 0, 10, 1, 4, 0}, HASTY = {0, 1, 20, 2, 9, 60};
+static const Player CAREFUL = {3, 0, 10, 1, 4, JUDGE_MS, 0}, HASTY = {0, 1, 20, 2, 9, 60, 1};
 
 static int s_saved[2][3], s_saves;  // course, score, crown of the records kept
 static int keep(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc, int cr, int r) {
@@ -37,22 +40,21 @@ static void sit(OtpvSeat* seat, const Player* who) {
   seat->sel_course = course_index(&g.songs[0], who->course);
   seat->opt_inverse = who->inverse;
   seat->opt_speed = who->speed;
+  seat->recorded = who->recorded;
 }
 
-// The press of this frame, through the touch drum's way in: the bits of its keys, and above them which came first.
+// The press of the frame that ends now: the player's by the touch drum's way in, the bits of its keys and above them
+// which came first; the recording's at its own time.
 static void strike(OtpvSeat* seat, const Player* who, int frame) {
-  const double from = g.song_ms, to = from + FRAME_MS;
+  const double to = g.song_ms, from = to - FRAME_MS;
   for (int i = 0; i < seat->chart.note_count; ++i) {
     const OtpvNote* n = &seat->chart.notes[i];
     if (!branch_active(&seat->chart, n->branch, n->route)) continue;
-    int key = -1;
-    if (note_is_long(n)) {
-      if (from >= n->time_ms && from < n->end_ms && frame % who->roll == 0) key = KEY_LEFT_DON;
-    } else if (i % who->every == 0 && n->time_ms + who->late_ms >= from && n->time_ms + who->late_ms < to)
-      key = n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA ? KEY_LEFT_KA : KEY_LEFT_DON;
-    if (key < 0) continue;
-    seat->pad_faces = 1 << key | (key + 1) << 4;
-    seat->pad_age_ms = 0;
+    const double at = note_is_long(n) ? to : n->time_ms + who->late_ms;
+    if (note_is_long(n) ? to < n->time_ms || to >= n->end_ms || frame % who->roll : i % who->every || at <= from || at > to) continue;
+    const int ka = n->kind == OTPV_NOTE_KA || n->kind == OTPV_NOTE_BIG_KA;
+    if (who->recorded) strike_at(&g, seat, at, ka, i & 1);
+    else seat->pad_faces = 1 << (ka ? KEY_LEFT_KA : KEY_LEFT_DON) | STRUCK_FIRST(ka ? KEY_LEFT_KA : KEY_LEFT_DON);
     return;
   }
 }
@@ -67,6 +69,7 @@ static void play(const Player* one, const Player* two) {
   game_fini(&g);
   game_init(&g, s_dir, NULL, NULL, (OtpvCallbacks){keep, NULL});
   g.sel_song = 0;
+  g.settings.judge_offset_ms = JUDGE_MS;
   sit(p1, one);
   if (two) {
     sit(p2, two);
@@ -74,15 +77,16 @@ static void play(const Player* one, const Player* two) {
     want("the second chart is read", p2->has_chart, 1);
   }
   begin();
+  g.songs[0].server = 1;  // what a record is made for
+  p1->input_count = 0;
   if (two) {
+    take_settings(&g, p2);
     prepare_notes(&g, p2);
     begin_seat(&g, p2, 0);
   }
   const Player* const who[OTPV_SEATS] = {one, two};
   want("the play has its end in it", p1->chart.duration_ms < PLAY_MS - 1000 && (!two || p2->chart.duration_ms < PLAY_MS - 1000), 1);
   for (int frame = 0; g.song_ms < PLAY_MS; ++frame) {
-    for (int i = 0; i < OTPV_SEATS; ++i)
-      if (who[i]) strike(&g.seats[i], who[i], frame);
     g.real_ms += FRAME_MS;
     g.song_ms += FRAME_MS;
     for (int i = 0; i < OTPV_SEATS; ++i) {
@@ -91,6 +95,7 @@ static void play(const Player* one, const Player* two) {
       run_lane_effects(seat, (float)(FRAME_MS / 1000), (float)(FRAME_MS / 1000));
       seat->gogo_active = branch_gogo_at(&seat->chart, g.song_ms, NULL);
       seat->cur_bpm = branch_bpm_at(&seat->chart, g.song_ms);
+      strike(seat, who[i], frame);
       advance_seat(&g, seat, 0);
       show_play_visuals(&g, seat);
     }
@@ -142,6 +147,9 @@ int main(int argc, char** argv) {
   want("2P's notes", same(right.notes, hasty.notes, sizeof right.notes, "a note"), 1);
   want("2P's presses", same(right.inputs, hasty.inputs, sizeof right.inputs, "a press"), 1);
 
+  want("neither has the other's rules", p1->played.judge_offset_ms == JUDGE_MS && p2->played.judge_offset_ms == 0, 1);
+  want("a recording is not recorded", p1->input_count > 0 && p2->input_count == 0, 1);
+
   printf("and not each other's\n");
   want("1P misses nothing", p1->bad == 0 && p1->ok == 0 && p1->good > 60, 1);
   want("whose combo is all of it", p1->combo == p1->good && p1->max_combo == p1->good, 1);
@@ -156,13 +164,13 @@ int main(int argc, char** argv) {
 
   printf("the results\n");
   s_saves = 0;
-  const int first = p1->score, second = p2->score;
+  g.songs[0].server = 0;
+  const int first = p1->score;
   finish_seat(&g, p1);
   finish_seat(&g, p2);
   want("1P's crown", p1->res_crown, 3);
   want("2P's", p2->res_crown, 0);
-  want("a record each", s_saves == 2 && s_saved[0][0] == p1->sel_course && s_saved[0][1] == first && s_saved[0][2] == 3 &&
-                            s_saved[1][0] == p2->sel_course && s_saved[1][1] == second && s_saved[1][2] == 0, 1);
+  want("1P's record alone is kept", s_saves == 1 && s_saved[0][0] == p1->sel_course && s_saved[0][1] == first && s_saved[0][2] == 3, 1);
   want("the words on them", result_message(p1) == 3 && result_message(p2) == 0, 1);
   want("the boards turn by themselves", (p2->res_page = 1, p1->res_page), 0);
 

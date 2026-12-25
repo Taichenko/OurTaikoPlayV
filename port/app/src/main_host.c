@@ -746,7 +746,7 @@ int main(int argc, char** argv) {
     run(15);
     double sum = 0;
     for (int i = 0; i < 200; ++i) sum += p1->hit_offsets[i];
-    calibration_begin(&p1->calibration, &game.played, 200, sum / 200);
+    calibration_begin(&p1->calibration, &p1->played, 200, sum / 200);
     shot("result_timing.png");
     const int suggested = calibration_recommended(&p1->calibration, CALIBRATE_JUDGE);
     press(OTPV_BTN_SQUARE);
