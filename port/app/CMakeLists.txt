@@ -140,6 +140,7 @@ add_executable(${PROJECT_NAME}
   src/room_select.c
   src/room_play.c
   src/room_result.c
+  src/remote_outcome.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c
