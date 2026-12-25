@@ -1186,16 +1186,16 @@ struct Parser {
     }
   }
 
-  // SeatBlocks.Reads("p1") for one player: a course's single block, else its 1P one. The first
-  // block of a course and side counts.
-  void finish() {
+  // SeatBlocks.Reads("p1") for one player: a course's single block, else its 1P one; and where upstream lists no such
+  // course, its 2P one. The first block of a course and side counts.
+  void finish(bool sides) {
     if (exact) return;
     settle_records();
     std::vector<CourseChart> kept;
     for (int side = 0; side < 3; ++side) {
       for (CourseChart& c : song->courses) {
         bool have = c.side != side;
-        for (const CourseChart& k : kept) have |= k.course == c.course;
+        for (const CourseChart& k : kept) have |= k.course == c.course && (!sides || k.side == side);
         if (!have) kept.push_back(std::move(c));
       }
     }
@@ -1235,6 +1235,13 @@ const char* course_name(Course c) {
   return "?";
 }
 
+int seat_side(unsigned sides, int seat, bool together) {
+  static const int ORDER[2][2][3] = {{{0, 1, -1}, {0, 2, 1}}, {{1, 0, -1}, {2, 0, 1}}};
+  for (int side : ORDER[together][seat])
+    if (side >= 0 && (sides >> side & 1)) return side;
+  return -1;
+}
+
 ParseResult parse(const char* text, std::size_t len, const ParseOptions& options) {
   ParseResult r;
   if (text == nullptr || len == 0) {
@@ -1252,7 +1259,7 @@ ParseResult parse(const char* text, std::size_t len, const ParseOptions& options
 
   Lines lines(text, len);
   for (Line line; lines.next(&line);) p.line(line);
-  p.finish();
+  p.finish(options.sides);
 
   r.ok = !r.song.courses.empty();
   if (!r.ok && r.error.empty()) r.error = "no COURSE block found";

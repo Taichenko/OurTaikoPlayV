@@ -181,7 +181,7 @@ static std::string chart(const std::string& id, const char* title, const char* c
   const std::string json = "{\"id\":\"" + id + "\",\"numberId\":4321,\"nijiiroId\":null,\"title\":\"" + title + "\",\"subtitle\":\"--Sub\",\"maker\":\"Maker\\u00e9\","
       "\"titleTranslations\":{\"origin\":\"" + title + "\",\"zh\":\"中文 " + title + "\",\"ja\":\"\\ud83e\\udd41\"},\"subtitleTranslations\":{},"
       "\"bpm\":240,\"offset\":-1.5,\"demoStart\":3,\"audioHash\":\"" + sha(audio) + "\",\"categoryIds\":[\"" + category + "\",\"pop\"],\"difficulties\":["
-      "{\"id\":2,\"course\":\"Oni\",\"side\":\"p2\",\"level\":9,\"maker\":\"\",\"branching\":false},"
+      "{\"id\":2,\"chartHash\":\"v2:" + std::string(64, 'f') + "\",\"course\":\"Oni\",\"side\":\"p2\",\"level\":9,\"maker\":\"\",\"branching\":false},"
       "{\"id\":1,\"chartHash\":\"v2:" + std::string(64, 'e') + "\",\"course\":\"Oni\",\"side\":\"p1\",\"level\":7,\"maker\":\"\",\"branching\":false},"
       "{\"id\":4,\"course\":\"Dan\",\"side\":\"single\",\"level\":7,\"maker\":\"\",\"branching\":false},"
       "{\"id\":3,\"course\":\"Easy\",\"side\":\"single\",\"level\":2,\"maker\":\"Other\",\"branching\":true}]}";
@@ -513,6 +513,21 @@ int main(int argc, char** argv) {
   OtpvLoadedChart loaded;
   CHECK(songlib_load_chart(&ready, 1, &loaded) && loaded.note_count == 4 && loaded.offset_ms == -1500);
   songlib_free_chart(&loaded);
+  // both sides, as the server lists them and as the file has them
+  OnlineBlock blocks[ONLINE_MAX_BLOCKS];
+  const int block_count = online_song_blocks(&one, blocks);
+  const auto seated = [&](int course, int seat, int together) {
+    const OnlineBlock* b = online_seat_block(blocks, block_count, course, seat, together);
+    return b ? (int)b->id : 0;
+  };
+  CHECK(block_count == 3 && seated(3, 0, 1) == 1 && seated(3, 1, 1) == 2 && seated(3, 1, 0) == 2 && seated(3, 0, 0) == 1 && seated(0, 1, 1) == 3 && !seated(4, 0, 1));
+  const OnlineBlock* second = online_seat_block(blocks, block_count, 3, 1, 1);
+  CHECK(second->side == 2 && second->level == 9 && second->hash == "v2:" + std::string(64, 'f') && !online_song_blocks(&three, blocks + 3));
+  CHECK(songlib_load_side(&ready, 1, 2, &loaded) && loaded.note_count == 1 && loaded.offset_ms == -1500);
+  songlib_free_chart(&loaded);
+  CHECK(songlib_load_side(&ready, 1, 1, &loaded) && loaded.note_count == 4);
+  songlib_free_chart(&loaded);
+  CHECK(!songlib_load_side(&ready, 1, 0, &loaded) && !songlib_load_side(&ready, 0, 2, &loaded));
   ready.courses[0].course_id = 2;
   CHECK(!songlib_load_chart(&ready, 0, &loaded));  // the file has no such course
   const int fetched = times_asked("GET https://mirror.example/");
@@ -713,6 +728,18 @@ int main(int argc, char** argv) {
                     "{\"version\":2,\"audio_offset_ms\":15,\"visual_offset_ms\":-5,\"inputs\":[[-12.25,1],[250.125,2],[500,0],[1000,3]],"
                     "\"options\":{\"speed\":12,\"inverse\":false,\"display\":true,\"random\":2,\"flipped\":[1,3]}}}") == 1);
   const std::string first_key = sent_key;
+  {  // on the other side: that block's score, or none without such a block
+    OnlinePlay other = {};
+    other.course = 3; other.side = 2; other.good = 1;
+    CHECK(online_submit(&one, &other) && wait_until([&] { return times_asked(POST + "{\"difficultyId\":2,\"good\":1,") == 1; }));
+    other.course = 0;
+    CHECK(!online_submit(&one, &other));
+    CHECK(wait_until([&] { return files_in(dir + "/online/scores") == 0; }));
+    // the counts below are of the plays that follow
+    std::lock_guard<std::mutex> lock(site_mutex);
+    for (std::string& line : asked) if (starts(line, POST + "{\"difficultyId\":2,")) line.clear();
+    sent_keys.pop_back();
+  }
   CHECK(first_key.size() == 64 && wait_until([&] { return files_in(dir + "/online/scores") == 0; }));
   // 段位道場: the courses the server lists, one by its code, and an attempt with the scores of its songs
   {

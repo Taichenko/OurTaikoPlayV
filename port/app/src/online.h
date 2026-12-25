@@ -80,6 +80,21 @@ typedef struct {
 } OnlinePrepare;
 void online_prepare_state(OnlinePrepare* out);
 
+// OnlineChart.Blocks: every side of a song's courses, as the server listed them when online_prepare last fetched the
+// song. Returns how many: none for a song that is not kept, or was fetched by a version that kept one side only.
+// It reads the memory card.
+typedef struct {
+  int course;           // OtpvCourseInfo.course_id
+  int side;             // 0 single, 1 P1, 2 P2
+  int level;
+  long long id;         // difficultyId
+  char hash[72];        // chartHash
+} OnlineBlock;
+#define ONLINE_MAX_BLOCKS (OTPV_MAX_COURSES * 3)
+int online_song_blocks(const OtpvSongEntry* song, OnlineBlock out[ONLINE_MAX_BLOCKS]);
+// OnlineChart.Block: the one a seat (0: 1P, 1: 2P) plays on a course, alone or as one of two; NULL when it has none.
+const OnlineBlock* online_seat_block(const OnlineBlock* blocks, int count, int course, int seat, int together);
+
 // The excerpt song select plays; NULL when none is wanted any more. The last ones stay, and are there at once.
 void online_preview(const OtpvSongEntry* song);
 int online_preview_ready(const OtpvSongEntry* song, char* path, int size, double* start);  // seconds into that file
@@ -110,6 +125,7 @@ typedef struct {
 #define ONLINE_MAX_INPUTS 100000
 typedef struct {
   int course;  // OtpvCourseInfo.course_id
+  int side;    // the block played, 1 P1 or 2 P2; 0 for the single one, or what stands for it in the song list
   int good, ok, bad, rolls, max_combo;
   int crown;  // PlayResult.StoredCrown
   int adlib_good, adlib_ok, mines;
