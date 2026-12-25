@@ -1,11 +1,12 @@
 # OurTaikoPlayV 当前待办清单
 
-更新时间：2026-12-25。当前快照：0.53 + PR #3 + 第三十九轮（分支 `feat/upstream-parity`），`OurTaikoPlayV.vpk` 76,059,524 字节，
-SHA-256 `83d4ef0bf2386530cedca1d7af02cb3066174a007e9fb21d8860c2a98b81af30`。
-本分支 `feat/entry-latest` 另加第四十轮：76,102,466 字节，SHA-256 `379c2f0e9edffe79998d6ac5ce0e08804d4c453ded8b1a01aa2024771619aad9`。
-PR #3 本身停在第三十六轮：75,922,622 字节，SHA-256 `70271f506c6ed425c4b51e858c6ec69507650742e3761176cd92406a6064c93b`。
+更新时间：2026-12-25。当前快照：0.53 + 第一批总安装包（分支 `test/first-batch`，合并 PR #3 到 #13），`OurTaikoPlayV.vpk` 76,201,209 字节，
+SHA-256 `a09adc1c96e8cc9ce92edd13f1b8cef668112fc3dc30354b012fd196bd225da5`，`eboot.bin` SHA-256 `8560296c73af82da65af3c14f86587ceab64e75735d5aa9087156f85decf2bf5`。在 macOS 上打的包，**没有在真机上跑过**。
+真机步骤见 `docs/reports/first-batch-steps.md`。每个 PR 自己的安装包写在 `docs/pc28/README.md` 的各轮里。
+PR #3 停在第三十六轮：75,922,622 字节，SHA-256 `70271f506c6ed425c4b51e858c6ec69507650742e3761176cd92406a6064c93b`。
+PR #4 停在第三十九轮：76,059,524 字节，SHA-256 `83d4ef0bf2386530cedca1d7af02cb3066174a007e9fb21d8860c2a98b81af30`。
 
-决定：不做双人界面；过长文字保持等比缩小；不做背景影片（BGMOVIE）；网页按钮显示二维码，不打开浏览器；登录用账号密码。
+决定：双人等五个模式按 `docs/feasibility/`（PR #6）的结论逐步做，做好前不显示入口；过长文字保持等比缩小；不做背景影片（BGMOVIE）；网页按钮显示二维码，不打开浏览器；登录用账号密码。
 
 自动回归基准：TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库 `score=1000230 good=77 max_combo=77`。
 
