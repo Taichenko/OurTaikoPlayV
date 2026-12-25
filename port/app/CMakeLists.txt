@@ -134,6 +134,7 @@ add_executable(${PROJECT_NAME}
   src/plates.c
   src/room_parts.c
   src/room_gallery.c
+  src/ghost_select.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c

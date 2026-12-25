@@ -12,6 +12,7 @@
 #include "draw.h"
 #include "friends.h"
 #include "gfx.h"
+#include "ghost_select.h"
 #include "hints.h"
 #include "log_vita.h"
 #include "modes.h"
@@ -1480,6 +1481,7 @@ void game_fini(OtpvGame* g) {
   title_end(g);
   friends_forget();
   dan_free(g);
+  ghost_select_free();
   pictures_stop();
   save_waiting(NULL);  // what its thread has not come to
   submit_waiting(NULL);
@@ -1570,7 +1572,7 @@ static int library_taken(OtpvGame* g) {
   return 1;
 }
 
-static int take_online_library(OtpvGame* g) {
+int take_online_library(OtpvGame* g) {
   const int was = work_on(WORK_LISTS), done = library_taken(g);
   work_on(was);
   return done;
@@ -1842,7 +1844,7 @@ static void leave_select(OtpvGame* g) {
 
 // What the screen begins with is decoded while the one before it still fades (skin.h).
 void expect_screen(OtpvScreen to) {
-  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result", "title"};
+  static const char* const NAMES[] = {"entry", "select", "play", "result", "play", "dan_select", "dan_play", "dan_result", "title", "ghost"};
   skin_expect(NAMES[to]);
 }
 
@@ -1891,6 +1893,7 @@ static void arrive(OtpvGame* g) {
     start_song(g);
   } else if (g->cover_to == OTPV_SCREEN_ENTRY) {
     if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_leave_select(g);
+    if (g->screen == OTPV_SCREEN_GHOST_SELECT) ghost_select_leave(g);
     if (g->screen == OTPV_SCREEN_TITLE) {  // what it has read ahead for Entry stays
       skin_evict("title/");
       enter_entry(g);
@@ -1913,6 +1916,8 @@ static void arrive(OtpvGame* g) {
     g->paused = 0;
     take_online_library(g);
     dan_enter_select(g, from_entry);
+  } else if (g->cover_to == OTPV_SCREEN_GHOST_SELECT) {
+    ghost_select_enter(g);
   } else if (g->cover_to == OTPV_SCREEN_RESULT) {
     finish_song(g);
   } else if (g->screen == OTPV_SCREEN_ENTRY) {
@@ -3577,6 +3582,10 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     dan_update_result(g, dt_sec, pressed);
     return;
   }
+  if (g->screen == OTPV_SCREEN_GHOST_SELECT) {
+    ghost_select_update(g, dt_sec, pressed);
+    return;
+  }
 
   // ---------------------------------------------------------------- Play
   if (!g->song_running) {
@@ -3700,7 +3709,7 @@ static void choose_music(OtpvGame* g) {
   g->music = g->screen == OTPV_SCREEN_RESULT             ? OTPV_MUSIC_RESULT
              : g->screen == OTPV_SCREEN_DAN_RESULT       ? (g->dan->result_started ? OTPV_MUSIC_DAN_RESULT : OTPV_MUSIC_NONE)
              : leaving                                   ? OTPV_MUSIC_NONE
-             : g->screen == OTPV_SCREEN_ENTRY            ? OTPV_MUSIC_ENTRY
+             : g->screen == OTPV_SCREEN_ENTRY || g->screen == OTPV_SCREEN_GHOST_SELECT ? OTPV_MUSIC_ENTRY
              : g->screen == OTPV_SCREEN_SELECT           ? OTPV_MUSIC_SELECT
              : g->screen == OTPV_SCREEN_DAN_SELECT       ? (g->dan->music ? OTPV_MUSIC_DAN_SELECT : OTPV_MUSIC_NONE)
                                                          : OTPV_MUSIC_NONE;
@@ -3845,6 +3854,7 @@ static void tap(OtpvGame* g, int x, int y) {
   }
   if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_tap_select(g, x, y);
   if (g->screen == OTPV_SCREEN_DAN_RESULT) dan_tap_result(g, x, y);
+  if (g->screen == OTPV_SCREEN_GHOST_SELECT) ghost_select_tap(g, x, y);
   if (g->screen != OTPV_SCREEN_SELECT || !g->song_count) return;
   if (g->search.open) {
     search_act(g, search_panel_tap(&g->search, x, y));
@@ -6930,6 +6940,7 @@ void game_render(const OtpvGame* g) {
     case OTPV_SCREEN_DAN_LOADING: dan_draw_loading(g); break;
     case OTPV_SCREEN_DAN_RESULT:  dan_draw_result(g);  break;
     case OTPV_SCREEN_TITLE:   title_draw(g);     break;
+    case OTPV_SCREEN_GHOST_SELECT: ghost_select_draw(g); break;
   }
   work_at("what comes later");
   if (g->cover == 2 && g->cover_t < 0)  // after what is seen first, over the three frames there are at least
@@ -6938,7 +6949,7 @@ void game_render(const OtpvGame* g) {
       if (part < 2) break;
     }
   work_at("the cover");
-  if (g->screen == OTPV_SCREEN_DAN_SELECT || g->screen == OTPV_SCREEN_DAN_RESULT) draw_fps(g);
+  if (g->screen == OTPV_SCREEN_DAN_SELECT || g->screen == OTPV_SCREEN_DAN_RESULT || g->screen == OTPV_SCREEN_GHOST_SELECT) draw_fps(g);
   if (g->screen != OTPV_SCREEN_ENTRY) friends_draw();  // there they are under the settings
   if (g->cover) {
     const float p = fmaxf(0.0f, fminf(1.0f, g->cover_t / (g->cover == 1 ? COVER_CLOSE_SEC : COVER_OPEN_SEC)));

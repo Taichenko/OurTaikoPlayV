@@ -470,6 +470,9 @@ int main(int argc, char** argv) {
   CHECK(lib->folders[2].song_count == 1 && lib->folders[2].songs[0] == 0);
   CHECK(lib->folders[3].playlist && lib->folders[3].song_count == 2 && lib->folders[3].songs[0] == 2 && lib->folders[3].songs[1] == 0);
   CHECK(!strcmp(lib->folders[1].preset, "MIKU") && !lib->folders[0].preset[0] && !lib->folders[2].preset[0] && !strcmp(lib->folders[3].preset, "TOHO"));
+  // what the servers call them, to ask for the plays of one
+  CHECK(!lib->folders[0].category[0] && !strcmp(lib->folders[1].category, "pop") && !strcmp(lib->folders[2].category, "vocaloid") && !lib->folders[3].category[0]);
+  for (int f = 0; f < 4; ++f) CHECK(lib->folders[f].server == 1);
   const OtpvSongEntry one = lib->songs[0];
   CHECK(!strcmp(one.title, "中文 One") && !strcmp(one.maker, "Maker\xC3\xA9") && one.server == 1 && one.folder == 1);
   CHECK(one.num_courses == 2 && one.courses[0].course_id == 0 && one.courses[0].has_branch && one.courses[1].course_id == 3 && one.courses[1].level == 7);

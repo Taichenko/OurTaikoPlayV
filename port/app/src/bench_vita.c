@@ -13,6 +13,8 @@
 #include <time.h>
 #include <vita2d.h>
 
+#include "game_parts.h"
+#include "ghost_select.h"
 #include "lang.h"
 #include "room_gallery.h"
 #include "work.h"
@@ -193,6 +195,11 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
   } else if (!strcmp(g_act, "ask") && g->screen == OTPV_SCREEN_RESULT) {
     rating_open(&g->rating, g->songs[g->sel_song].title);
     g->rating_at = g->res_ms;
+  } else if (!strcmp(g_act, "ghost")) {  // with two scores: back from a battle
+    GhostOutcome o = {.title = "Bench", .player_name = "Player", .ghost_name = "Ghost",
+                      .player = {0, 301, 18, 2, 251, 24, 1, 3, 9}, .ghost = {0, 311, 10, 0, 321, 31, 2, 3, 9}};
+    if (sscanf(g_args, "%d %d", &o.player.score, &o.ghost.score) == 2) ghost_select_show(&o);
+    switch_scene(g, OTPV_SCREEN_GHOST_SELECT);
   } else if (!strcmp(g_act, "note")) {
     sceClibPrintf("OTPV_BENCH %s\n", g_args);
   } else if (!strcmp(g_act, "line")) {

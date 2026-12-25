@@ -16,6 +16,7 @@
 //   <frames> ask                    Result's question about a chart comes up, which needs an account otherwise
 //   <frames> gallery [<page> <state> <language>]   the rooms' parts instead of the game (room_gallery.h); without a page the
 //                                   game again. The presses and touches after it are theirs.
+//   <frames> ghost [<score> <score>]   ghost_select.h's screen, which nothing leads to; with the scores, on its result
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
 //   <frames> line <port> <TLS port>  tries grpc_line.c on app/tests/grpc_server.py's ports of this very machine; its
 //                                   ca.pem is bench_grpc.pem beside bench.txt

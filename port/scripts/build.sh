@@ -54,7 +54,7 @@ poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.jso
 [[ -f ${poster%/*}/people.png && $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
   "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
 # Upstream has drawn these anew under the names they had, so that a file being there says nothing: staged every time.
-"$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" --only rating multi --out "$OTPV_ASSETS"
+"$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" --only rating multi ghost --out "$OTPV_ASSETS"
 mkdir -p "$OTPV_ASSETS/skin/pad" && cp "$root/port/app/assets/pad/pad.png" "$OTPV_ASSETS/skin/pad/"
 # What an earlier build staged and nothing shows any more.
 rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/{guide_ka,guide_don,ura_to_ura,ura_to_oni}.png

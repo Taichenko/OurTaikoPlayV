@@ -54,7 +54,7 @@ arguments() {
   local dir=$out/$1.dir
   case $1 in
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
-    dan_play_test | friends_test | room_parts_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
+    dan_play_test | friends_test | ghost_select_test | room_parts_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
     don_ahead_test) echo "$assets/skin" ;;
     don_outfit_test) echo "$dir $assets/skin $assets/stage ${OTPV_DON_FILES:-}" ;;  # the last: a folder of the site's files
@@ -69,7 +69,7 @@ arguments() {
   esac
 }
 
-has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == site_rooms_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
+has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == ghost_select_test || $1 == site_rooms_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
 
 run() {
   local source=$1 name dir log args objects=() libraries=(-lz -lm -lpthread) s
