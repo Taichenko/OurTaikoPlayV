@@ -360,6 +360,7 @@ static struct {
   // How far apart three clocks were over a song, in ms: the lane's and the music's from where the session has the song.
   double lane_least, lane_most, music_least, music_most;
   int frames;
+  double drawn_at;  // told_sec of the frame before, which the lane's clock is of: this runs ahead of game_update
 } s_remote;
 
 void bench_remote(const char* args) {
@@ -373,7 +374,8 @@ void bench_remote(const char* args) {
   s_remote.player = (DuelPlayer){.song = s_remote.song, .course = course, .speed = 10, .asked = -1, .ready = -1};
 }
 
-// The time of day, which the emulator has from the machine that the partner's game runs on.
+// The time of day. The emulator's may be off by up to a second, but by the same all through a run: its log has the time of
+// the machine beside each line, which the time in the line is to be taken from.
 static double wall_sec(void) {
   SceRtcTick tick;
   sceRtcGetCurrentTick(&tick);
@@ -390,9 +392,10 @@ static void remote_clocks(const OtpvGame* g) {
     s_remote.frames = 0;
     s_remote.lane_least = s_remote.music_least = INFINITY, s_remote.lane_most = s_remote.music_most = -INFINITY;
     const long long zero_us = llrint((wall_sec() + r->zero_at - grpc_now()) * 1e6);
-    sceClibPrintf("OTPV_BENCH zero %d %d.%06d\n", r->round, (int)(zero_us / 1000000), (int)(zero_us % 1000000));
+    const long long now_us = llrint(wall_sec() * 1e6);
+    sceClibPrintf("OTPV_BENCH zero %d %d.%06d, now %d.%06d\n", r->round, (int)(zero_us / 1000000), (int)(zero_us % 1000000), (int)(now_us / 1000000), (int)(now_us % 1000000));
   }
-  const double lane = g->song_ms + game_audio_offset_ms(g) - remote_zero_song_ms(r->zero_at, g->told_sec, offset);
+  const double lane = g->song_ms + game_audio_offset_ms(g) - remote_zero_song_ms(r->zero_at, s_remote.drawn_at, offset);
   const double music = audio_song_time_ms() - remote_zero_song_ms(r->zero_at, grpc_now(), offset);
   if (++s_remote.frames < 3) return;  // the lane's clock is the frame's before
   s_remote.lane_least = fmin(s_remote.lane_least, lane), s_remote.lane_most = fmax(s_remote.lane_most, lane);
@@ -445,6 +448,7 @@ uint32_t bench_remote_frame(OtpvGame* g) {
   }
   if (g->screen != OTPV_SCREEN_PLAY) return 0;
   remote_clocks(g);
+  s_remote.drawn_at = g->told_sec;
   return duel_strikes(g, 1);
 }
 
