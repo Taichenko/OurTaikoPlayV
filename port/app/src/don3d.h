@@ -48,7 +48,7 @@ enum {
 void don3d_set_root(const char* skin_root);
 void don3d_shutdown(void);
 // Reads its files, on any thread and while no other function here runs, for a don3d_ready that only makes the
-// textures. Without it they are read when they are first needed.
+// textures. Without it the pictures' thread reads them once they are first needed, and it is not ready until then.
 void don3d_read(void);
 int don3d_ready(void);
 // DonView.Show, OnLookChanged: it wears this from now on, its motion going on as it was. The files are read on the

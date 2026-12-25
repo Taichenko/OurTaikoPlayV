@@ -29,6 +29,7 @@
 #include "threads_vita.h"
 #include "touch_panel.h"
 #include "touch_vita.h"
+#include "locks_vita.h"
 #include "work.h"
 #include "ui_font.h"
 #include "don3d.h"
@@ -43,6 +44,7 @@ static OtpvGame g_game;
 static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, double offset_ms,
                           OtpvSongEntry* song, int slot, int score, int crown, int rank) {
   (void)user;
+  const char* const part = work_at("the sounds");
   switch (act) {
     case OTPV_ACT_SFX_DON:      audio_play_sfx(SFX_DON); break;
     case OTPV_ACT_SFX_KA:       audio_play_sfx(SFX_KA); break;
@@ -117,6 +119,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
         audio_play_sfx((OtSfxKind)(SFX_SKIP + (act - OTPV_ACT_SFX_SKIP)));
       break;
   }
+  work_at(part);
   return 0;
 }
 
@@ -305,6 +308,8 @@ int main(void) {
     g_game.voice_playing = audio_sfx_playing(SFX_VOICE_START) || audio_sfx_playing(SFX_ENTRY_START);
     const uint64_t frame_us = sceKernelGetProcessTimeWide();
     work_frame();
+    locks_frame();
+    work_at("the music's clock");
     // SongClock.cs; it is told where the music is at the frame's time.
     static SongClock clock;
     static int clock_runs = 0;
@@ -345,10 +350,14 @@ int main(void) {
     }
 
     const uint64_t prepare_us = sceKernelGetProcessTimeWide();
+    work_at("the Don");
     game_prepare(&g_game);
     const uint64_t draw_us = sceKernelGetProcessTimeWide();
+    work_at("the pictures");
     skin_frame();
+    work_at("the characters");
     text_frame();
+    work_at("the GPU's begin");
     gfx_vita_begin();
     game_render(&g_game);
     const uint64_t done_us = sceKernelGetProcessTimeWide();
@@ -362,7 +371,7 @@ int main(void) {
     if (done_us - frame_us > (game_still(&g_game) ? 100000 : 30000) && long_frames++ < 300)
       log_line("a long frame, screen %d%s: update %d ms, don %d, render %d; %d pictures not read ahead%s%s; %s", (int)g_game.screen,
                game_still(&g_game) ? ", behind the cover" : "", (int)((prepare_us - frame_us) / 1000), (int)((draw_us - prepare_us) / 1000),
-               (int)((done_us - draw_us) / 1000), pictures, pictures ? ", such as " : "", pictures ? last_picture : "", work_told());
+               (int)((done_us - draw_us) / 1000), pictures, pictures ? ", such as " : "", pictures ? last_picture : "", frames_told());
 #ifdef OTPV_BENCH
     if (pictures) sceClibPrintf("OTPV_BENCH unexpected %d on screen %d, %s\n", pictures, (int)g_game.screen, last_picture);
 #endif

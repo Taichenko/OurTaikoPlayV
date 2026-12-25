@@ -87,6 +87,8 @@ struct Upload {
 // The account's best on a course (OnlineScore).
 struct Best {
   int score = 0, crown = 0, rank = 0, counts[4] = {};
+  uint64_t key = 0;  // the course's score_key
+  int side = 0;
   bool latest = true;
 };
 
@@ -215,6 +217,8 @@ struct State {
   std::unordered_map<std::string, Best> bests;  // by best_key, of the account that plays
   int bests_version = 0;
   Playlists own_lists;                 // that account's
+  int own_version = 0;                 // another one once they are others
+  int front = OTPV_MAX_LOCAL_SONGS;    // online_leave_front
   bool relist_wanted = false;          // they changed
   std::string dans[3];                 // by server: its 段位 courses as it lists them
   int dans_version = 0;
@@ -246,6 +250,8 @@ struct State {
   int don_version = 0;
 
   std::vector<Account> accounts;       // those kept
+  std::string accounts_text;           // as they go into their file, while accounts_unsaved
+  bool accounts_unsaved = false;
   Account current;                     // token "" for a guest
   bool current_kept = false, last_guest = false, expired = false;
   std::string session;                 // the current account's, for the site
@@ -361,6 +367,9 @@ struct Catalog {
   Json dans;
 };
 
+// Before "|" and the course's name: what a chart's scores are kept under, the account's as the device's.
+std::string score_name(const std::string& source, const std::string& song) { return "net:" + source + ":" + song; }
+
 int course_of(const std::string& name) {
   static const char* const COURSES[] = {"Easy", "Normal", "Hard", "Oni", "Edit"};
   for (int i = 0; i < 5; ++i)
@@ -423,7 +432,7 @@ bool read_chart(JsonReader& in, Catalog* out) {
   e->offset_sec = v["offset"].number;
   e->demo_start = v["demoStart"].number;
   e->builtin_idx = -1;
-  read_courses(v["difficulties"], "net:" + out->id + ":" + id, e);
+  read_courses(v["difficulties"], score_name(out->id, id), e);
   if (!e->num_courses) return true;
 
   // SongSearchQuery.Matches: a line each, "#" before the numbers a keyword has to equal
@@ -548,7 +557,7 @@ const char* server_id(int number) { return number == 1 ? "fanmade" : "official";
 const char* server_name(int number) { return number == 1 ? "OurTaiko Fanmade" : "OurTaiko Database"; }  // ServerConfig.BuiltIn
 
 // OnlineManager.BuildFolders: a source with its categories, then its playlists.
-OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
+OnlineLibrary* build_library(std::vector<Catalog>& catalogs, int front) {
   struct Folder { OtpvFolder folder; std::vector<int> songs; };
   std::vector<Folder> folders;
   size_t count = 0, text = 0, listed = 0;
@@ -568,7 +577,12 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     for (const Chart& chart : c.charts) text += chart.search.size() + 1;
   }
   OnlineLibrary* out = (OnlineLibrary*)calloc(1, sizeof *out);
-  out->songs = (OtpvSongEntry*)calloc(count + 1, sizeof *out->songs);
+  if (!out) return nullptr;
+  OtpvSongEntry* const block = (OtpvSongEntry*)calloc((size_t)front + count + 1, sizeof *out->songs);
+  if (block) {
+    out->front = front;
+    out->songs = block + front;
+  }
   out->text = (char*)malloc(text + 1);
   if (!out->songs || !out->text) { online_free_library(out); return nullptr; }
 
@@ -635,7 +649,11 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     list += f->songs.size();
   }
   for (int i = 0; i < out->song_count; ++i) out->songs[i].folder = place[(size_t)out->songs[i].folder];
+  out->lang = lang_now();
   songlib_name_songs(out->songs, out->song_count);
+  songlib_name_folders(out->folders, out->folder_count);
+  if (out->lang != lang_now()) out->lang = -1;  // changed right now: some of each
+  if (!songlib_index_scores(out->songs, out->song_count, &out->index)) { online_free_library(out); return nullptr; }
   return out;
 }
 
@@ -643,33 +661,54 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
 bool publish_catalog(const std::string& path) {
   std::vector<Catalog> catalogs;
   if (!read_catalogs(path, &catalogs)) return false;
-  {
-    Lock lock(g.mutex);
-    g.relist_wanted = false;
-    g.names_client[1] = g.names_client[2] = false;
-    for (Catalog& c : catalogs) {
-      const int server = server_number(c.id);
-      if (server) g.names_client[server] = c.replay_client_version == 1;
-      if (server) g.dans[server] = c.dan_version == 1 ? json_text(c.dans) : "";
-      const auto own = g.own_lists.find(c.id);
-      if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
-      for (const Listing& playlist : c.playlists)
-        if (!playlist.cover.hash.empty()) g.folder_covers[playlist.cover.hash] = playlist.cover;
+  // Its text is made before the lock is taken: the game's thread wants that several times a frame.
+  std::map<int, std::string> dans;
+  for (Catalog& c : catalogs) {
+    if (server_number(c.id)) dans[server_number(c.id)] = c.dan_version == 1 ? json_text(c.dans) : "";
+    c.dans = Json();
+  }
+  for (;;) {
+    int own_version, front;
+    std::vector<size_t> own_count;
+    {
+      Lock lock(g.mutex);
+      g.relist_wanted = false;
+      own_version = g.own_version;
+      front = g.front;
+      g.names_client[1] = g.names_client[2] = false;
+      for (Catalog& c : catalogs) {
+        const int server = server_number(c.id);
+        if (server) g.names_client[server] = c.replay_client_version == 1;
+        const auto own = g.own_lists.find(c.id);
+        own_count.push_back(own == g.own_lists.end() ? 0 : own->second.size());
+        if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
+        for (const Listing& playlist : c.playlists)
+          if (!playlist.cover.hash.empty()) g.folder_covers[playlist.cover.hash] = playlist.cover;
+      }
     }
-  }
-  OnlineLibrary* library = build_library(catalogs);
-  if (!library || !library->song_count) {
+    OnlineLibrary* library = build_library(catalogs, front);
+    if (!library || !library->song_count) {
+      online_free_library(library);
+      return false;
+    }
+    int listed[3] = {};
+    for (int i = 0; i < library->song_count; ++i) ++listed[library->songs[i].server == 1 ? 1 : 2];
+    Lock lock(g.mutex);
+    if (own_version != g.own_version && !g.stop) {  // somebody else plays by now: their lists, not the last one's
+      lock.unlock();
+      online_free_library(library);
+      for (size_t i = 0; i < catalogs.size(); ++i)
+        catalogs[i].playlists.erase(catalogs[i].playlists.begin(), catalogs[i].playlists.begin() + (long)own_count[i]);
+      continue;
+    }
+    std::copy(listed, listed + 3, g.listed);
+    for (auto& d : dans) g.dans[d.first].swap(d.second);
+    ++g.dans_version;
+    std::swap(library, g.library);
+    lock.unlock();
     online_free_library(library);
-    return false;
+    return true;
   }
-  Lock lock(g.mutex);
-  g.listed[1] = g.listed[2] = 0;
-  for (int i = 0; i < library->song_count; ++i) ++g.listed[library->songs[i].server == 1 ? 1 : 2];
-  ++g.dans_version;
-  std::swap(library, g.library);
-  lock.unlock();
-  online_free_library(library);
-  return true;
 }
 
 std::string hash_of_file(const std::string& path) {
@@ -876,17 +915,20 @@ void choose_line() {
         use_line(first == 1);
         g.root = askers[first].root;
       }
-    } else if (!changed()) {
-      note("online: no server line answered");
     }
+    const bool none = !(askers[first].done && askers[first].good) && !changed();
     for (LineAsker& a : askers) a.cancel = true;  // the line not waited for need not go on
+    lock.unlock();  // what is said may wait for others, and the game's thread would wait along
+    if (none) note("online: no server line answered");
   }
   Lock lock(g.mutex);
   if (wish != ONLINE_LINE_AUTOMATIC) use_line(wish == ONLINE_LINE_MAINLAND);
   if (!g.line_chosen) g.plate_wanted = true;
   g.line_chosen = true;
   g.wake.notify_all();
-  note(std::string("online: asking ") + (g.mainland ? "the mainland line" : "the origin line"));
+  const bool mainland = g.mainland;
+  lock.unlock();
+  note(std::string("online: asking ") + (mainland ? "the mainland line" : "the origin line"));
 }
 
 // Said in more than one place.
@@ -984,9 +1026,12 @@ void* catalog_main(void*) {
     wait = soon ? 5 : g.list_wanted || wait < 30 ? 30 : std::min(wait * 2, 600.0);
     hurried = hurried || soon;
     g.list_wanted = false;
-    if (error.empty()) note("online: " + std::to_string(g.listed[1]) + " and " + std::to_string(g.listed[2]) + " songs");
-    else note("online: no song lists: " + error + (g.connected ? "" : "; asked again in " + std::to_string((int)wait) + " s"));
+    const std::string said = error.empty() ? "online: " + std::to_string(g.listed[1]) + " and " + std::to_string(g.listed[2]) + " songs"
+                                           : "online: no song lists: " + error + (g.connected ? "" : "; asked again in " + std::to_string((int)wait) + " s");
     g.wake.notify_all();
+    lock.unlock();
+    note(said);
+    lock.lock();
     // The settings may ask in the meantime: for another line alone, or for the lists.
     for (;;) {
       auto asked = [] { return g.stop.load() || g.list_wanted || g.line_wanted; };
@@ -1461,7 +1506,8 @@ void load_accounts() {
   g.last_guest = v["lastGuest"].number != 0;
 }
 
-// With the mutex held.
+// With the mutex held. The worker writes them: a file takes tens of milliseconds, and the game's thread asks for the
+// mutex several times a frame.
 void save_accounts() {
   std::sort(g.accounts.begin(), g.accounts.end(), [](const Account& a, const Account& b) { return a.used > b.used; });
   if (g.accounts.size() > ONLINE_MAX_ACCOUNTS) g.accounts.resize(ONLINE_MAX_ACCOUNTS);
@@ -1472,8 +1518,24 @@ void save_accounts() {
             ",\"nickname\":" + json_quote(a.nickname) + ",\"avatarUrl\":" + json_quote(a.avatar) + ",\"lastUsed\":" + std::to_string(a.used) + "}";
   }
   text += std::string("],\"lastGuest\":") + (g.last_guest ? "true" : "false") + "}";
+  wipe(&g.accounts_text);
+  g.accounts_text.swap(text);
+  g.accounts_unsaved = true;
+  g.wake.notify_all();
+}
+
+// The worker's, and once it is gone online_stop's.
+void write_accounts() {
+  std::string text;
+  {
+    Lock lock(g.mutex);
+    if (!g.accounts_unsaved) return;
+    g.accounts_unsaved = false;
+    text.swap(g.accounts_text);
+  }
   const std::string iv = net_random(16);
   const std::string sealed = iv + net_aes(true, accounts_key("encryption"), iv, text);
+  wipe(&text);
   if (sealed.size() > 16) write_file(g.dir + "/account.dat", sealed + hmac(accounts_key("authentication"), sealed));
 }
 
@@ -1613,6 +1675,7 @@ void unseat() {
   g.bests_ready = g.bests_wanted = false;
   ++g.bests_version;
   g.relist_wanted = g.relist_wanted || !g.own_lists.empty();
+  if (!g.own_lists.empty()) ++g.own_version;
   g.own_lists.clear();
   g.settings_wanted = false;
   use_settings("");
@@ -1660,6 +1723,7 @@ void sign_in(NetClient& net, Account account, bool save) {
     Lock lock(g.mutex);
     if (!g.login_cancel) g.login_said = line;
   });
+  const std::string settings = is_hex(account.id, 32) ? read_file(settings_path(account.id)) : "";
   Lock lock(g.mutex);
   if (g.login_cancel) return;
   g.login_said = Line();
@@ -1684,7 +1748,7 @@ void sign_in(NetClient& net, Account account, bool save) {
   g.login.who = shown(account);
   g.login.state = ONLINE_LOGIN_DONE;
   if (answer.outcome != OFFLINE) ask_lists();
-  if (is_hex(account.id, 32)) use_settings(read_file(settings_path(account.id)));
+  if (is_hex(account.id, 32)) use_settings(settings);
   g.plate_wanted = g.bests_wanted = g.settings_wanted = true;
   g.bests_at = g.upload_at = std::chrono::steady_clock::now();
 }
@@ -1864,7 +1928,9 @@ void add_best(int server, const Json& v, std::unordered_map<std::string, Best>* 
   const char* const COUNTS[4] = {"good", "ok", "bad", "drumroll"};
   for (int i = 0; i < 4; ++i) b.counts[i] = whole(v[COUNTS[i]]);
   b.latest = v["isLatest"].type != Json::BOOL || v["isLatest"].number != 0;
-  const auto put_in = out->emplace(best_key(server, v["songId"].str(), course, side == "p1" ? 1 : side == "p2" ? 2 : 0), b);
+  b.side = side == "p1" ? 1 : side == "p2" ? 2 : 0;
+  b.key = songlib_hash(score_name(server_id(server), v["songId"].str()) + "|" + v["course"].text);
+  const auto put_in = out->emplace(best_key(server, v["songId"].str(), course, b.side), b);
   Best& kept = put_in.first->second;
   // A score of the song's current files comes before any score of replaced ones.
   if (!put_in.second && ((b.latest && !kept.latest) || (b.latest == kept.latest && b.score > kept.score))) kept = b;
@@ -1940,6 +2006,7 @@ void load_bests(NetClient& net) {
     ++g.bests_version;
     if (own != g.own_lists) {
       g.own_lists.swap(own);
+      ++g.own_version;
       g.relist_wanted = true;
     }
   } else if (answer.outcome == OFFLINE || answer.status >= 500 || answer.status == 429) {
@@ -2101,7 +2168,7 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
 
 // With the mutex held.
 bool wants_worker() {
-  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.accounts_unsaved || g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
@@ -2150,7 +2217,10 @@ void* work_main(void*) {
     Lock lock(g.mutex);
     wait_for_work(lock);
     if (g.stop) return nullptr;
-    if (g.prepare_wanted) {
+    if (g.accounts_unsaved) {
+      lock.unlock();
+      write_accounts();
+    } else if (g.prepare_wanted) {
       g.prepare_wanted = false;
       g.prepare_cancel = false;
       const OtpvSongEntry song = g.prepare_song;
@@ -2372,6 +2442,7 @@ int online_start(const char* data_dir, const char* seed_dir, const char* ca_file
   g.root.clear();
   memset(&g.task, 0, sizeof g.task);
   use_settings("");
+  g.accounts_unsaved = false;
   load_accounts();
   load_uploads();
   for (Excerpt& e : g.excerpts) e = Excerpt();
@@ -2409,6 +2480,7 @@ void online_stop(void) {
   pthread_join(g.work_thread, nullptr);
   pthread_join(g.song_thread, nullptr);
   pthread_join(g.catalog_thread, nullptr);
+  write_accounts();
   online_free_library(g.library);
   g.library = nullptr;
   g.started = false;
@@ -2416,6 +2488,11 @@ void online_stop(void) {
 }
 
 int online_enabled(void) { return g.started; }
+
+void online_leave_front(int songs) {
+  Lock lock(g.mutex);
+  g.front = songs;
+}
 
 OnlineLibrary* online_take_library(void) {
   if (!g.started) return nullptr;
@@ -2427,7 +2504,8 @@ OnlineLibrary* online_take_library(void) {
 
 void online_free_library(OnlineLibrary* library) {
   if (!library) return;
-  free(library->songs);
+  if (library->songs) free(library->songs - library->front);
+  songlib_free_index(&library->index);
   free(library->folders);
   free(library->lists);
   free(library->text);
@@ -2722,34 +2800,22 @@ int online_found_dan(char** text) {
   return g.dan_state;
 }
 
-// Which of 65,536 bits stands for a song.
-static uint32_t song_bit(const char* song, size_t length, int server) {
-  uint32_t h = 2166136261u ^ (uint32_t)server;
-  for (size_t i = 0; i < length; ++i) h = (h ^ (unsigned char)song[i]) * 16777619u;
-  return (h ^ h >> 16) & 0xFFFF;
-}
-
-int online_bests(OtpvSongEntry* songs, int count) {
+int online_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index) {
   Lock lock(g.mutex);
   if (!g.bests_ready) return 0;
-  // Of the servers' thousands of songs few were played: no key and no search for each course of the others.
-  std::vector<bool> played(1 << 16);
-  for (const auto& b : g.bests) {
-    const size_t from = b.first.find('|') + 1, to = b.first.rfind('|', b.first.rfind('|') - 1);
-    played[song_bit(b.first.data() + from, to - from, atoi(b.first.c_str()))] = true;
-  }
-  for (int i = 0; i < count; ++i) {
-    if (!songs[i].server) continue;
-    const bool any = played[song_bit(songs[i].online_id, strlen(songs[i].online_id), songs[i].server)];
-    for (int k = 0; k < songs[i].num_courses; ++k) {
-      OtpvCourseInfo* c = &songs[i].courses[k];
-      const auto found = !any ? g.bests.end() : g.bests.find(best_key(songs[i].server, songs[i].online_id, c->course_id, c->side));
-      const Best best = found == g.bests.end() ? Best() : found->second;
+  songlib_clear_bests(songs, count, index);
+  const OtpvScorePlace* const end = index->places + index->count;
+  for (const auto& played : g.bests) {
+    const Best& best = played.second;
+    for (const OtpvScorePlace* p = songlib_place(index, best.key); p && p < end && p->key == best.key; ++p) {
+      OtpvCourseInfo* c = p->song < count ? &songs[p->song].courses[p->course] : nullptr;
+      if (!c || c->side != best.side) continue;
       c->best_score = best.score;
       c->best_crown = best.crown;
       c->best_rank = best.rank;
       memcpy(c->best_counts, best.counts, sizeof c->best_counts);
-      c->has_counts = found != g.bests.end();
+      c->has_counts = 1;
+      index->scored[p->song] = 1;
     }
   }
   return 1;

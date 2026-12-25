@@ -1074,6 +1074,7 @@ static struct {
 void gfx_font_load(int face, const char* path) {
   snprintf(g_fonts[face].path, sizeof g_fonts[face].path, "%s", path);
   pthread_mutex_init(&g_fonts[face].lock, NULL);
+  sync_make(&g_fonts[face].lock, NULL);
   g_fonts[face].data = (uint8_t*)malloc(FONT_BLOCK * FONT_BLOCKS);
   g_fonts[face].file = sceIoOpen(path, SCE_O_RDONLY, 0);
   g_fonts[face].size = g_fonts[face].file >= 0 ? (unsigned)sceIoLseek(g_fonts[face].file, 0, SCE_SEEK_END) : 0;

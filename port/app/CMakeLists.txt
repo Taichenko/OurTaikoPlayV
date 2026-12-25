@@ -76,6 +76,7 @@ add_executable(${PROJECT_NAME}
   src/frames_vita.c
   src/pace.c
   src/work.c
+  src/locks_vita.c
   src/song_ahead.c
   src/don_poses.c
   src/audio_vita.c
@@ -178,6 +179,8 @@ endif()
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton -Wl,--wrap=gethostbyname)
 # frames_vita.c looks at what vita2d shows, and when.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceDisplaySetFrameBuf -Wl,--wrap=sceDisplayWaitVblankStart)
+# locks_vita.c looks after who waits for whom.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=__malloc_lock -Wl,--wrap=__malloc_unlock)
 foreach(f lock_new read_lock write_lock unlock lock_free)  # crypto_locks.c
   target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=CRYPTO_THREAD_${f})
 endforeach()

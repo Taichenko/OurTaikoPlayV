@@ -229,8 +229,12 @@ static void apply_frame_face(DonState* s) {
   if (face != 255) s->face = face;
 }
 
+static int s_awaits = -1;  // the motion asked for while the files are being read
 static void set_anim(DonState* s, int anim_id) {
-  if (!don3d_ready()) return;
+  if (!don3d_ready()) {
+    if (!__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE)) s_awaits = anim_id;
+    return;
+  }
   if (anim_id == DON_ANIM_ENTRY_IN) set_anim(s, DON_ANIM_ENTRY_LOOP);  // what it goes on to
   const int slot = slot_of(anim_id);
   if (slot < 0) {
@@ -352,7 +356,7 @@ static void update(DonState* s, double now_ms) {
 }
 
 void don3d_update(double now_ms) {
-  if (g_loaded != 1) return;
+  if (__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE) != 1) return;
   const double step = now_ms - g_now_ms;
   if (step > 12.0 && step < 22.0) g_step_ms = step;  // a refresh; not after a stall
   if (now_ms > s_puchi.at) s_puchi.ms += (now_ms - s_puchi.at) * fmax(0.0, g_don.bpm) / 100.0;  // Chara3D.PuchiAnimBpm
@@ -412,7 +416,7 @@ void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_ful
 }
 
 void don3d_balloon_hit(double now_ms, int hits, int total, int popped) {
-  if (!g_loaded) return;
+  if (!__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE)) return;
   if (hits <= 0) return;
   DonState* const s = &g_don;
   if (!s->balloon || g_balloon_idle) {
@@ -430,7 +434,7 @@ void don3d_balloon_hit(double now_ms, int hits, int total, int popped) {
 
 void don3d_kusu_hit(double now_ms, int broken) {
   (void)now_ms;
-  if (!g_loaded) return;
+  if (!__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE)) return;
   DonState* const s = &g_don;
   if (!s->kusu) {
     s->kusu = 1;
@@ -447,7 +451,7 @@ void don3d_kusu_hit(double now_ms, int broken) {
 }
 
 void don3d_ending(int cleared, int bad) {
-  if (!g_loaded) return;
+  if (!__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE)) return;
   DonState* const s = &g_don;
   s->balloon = g_balloon_idle = s->kusu = 0;
   if (cleared && bad == 0) set_anim(s, DON_ANIM_FULL_COMBO);
@@ -685,7 +689,18 @@ static int read_files(void) {
 }
 
 void don3d_read(void) {
-  if (!g_loaded) g_loaded = read_files() ? 2 : -1;
+  if (!__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE)) __atomic_store_n(&g_loaded, read_files() ? 2 : -1, __ATOMIC_RELEASE);
+}
+
+// Turned on in the settings: nobody has read them yet, and it takes many frames.
+enum { READ_NONE, READ_ASKED, READ_NOW, READ_DONE };
+static int s_reads;
+static void read_job(void* arg) {
+  (void)arg;
+  int asked = READ_ASKED;
+  if (!__atomic_compare_exchange_n(&s_reads, &asked, READ_NOW, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+  don3d_read();
+  __atomic_store_n(&s_reads, READ_DONE, __ATOMIC_RELEASE);
 }
 
 static void make_textures(void) { g_loaded = don_model_textures(&g_plain, 0) == 1 ? 1 : -1; }
@@ -700,8 +715,24 @@ static int s_shown = 1;
 void don3d_show(int on) { s_shown = on; }
 
 int don3d_ready(void) {
-  don3d_read();
-  if (g_loaded == 2) make_textures();
+  const int loaded = __atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE);
+  if (!loaded) {
+    if (!s_shown) return 0;  // nobody needs it
+    if (!pictures_are_at_once()) {
+      if (__atomic_load_n(&s_reads, __ATOMIC_ACQUIRE) == READ_NONE) {
+        __atomic_store_n(&s_reads, READ_ASKED, __ATOMIC_RELEASE);
+        pictures_run(read_job, NULL);
+      }
+      return 0;
+    }
+    don3d_read();
+  }
+  if (g_loaded == 2) {
+    make_textures();
+    const int anim = s_awaits;
+    s_awaits = -1;
+    if (g_loaded == 1 && anim >= 0) don3d_set_anim(anim);
+  }
   return g_loaded > 0;
 }
 
@@ -749,7 +780,7 @@ void don3d_wear(const DonDress* dress) {
 }
 
 int don3d_dressed(void) {
-  return !s_shown || g_loaded != 1 || !gfx_model_ready() || (s_dress.met == s_dress.asked && !s_dress.changing);
+  return !s_shown || __atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE) != 1 || !gfx_model_ready() || (s_dress.met == s_dress.asked && !s_dress.changing);
 }
 
 unsigned don3d_look_bytes(void) {
@@ -787,6 +818,9 @@ void don3d_shutdown(void) {
   int waits = 1;  // the pictures' thread may be gone, and what it had not come to with it
   if (!__atomic_compare_exchange_n(&s_still.job, &waits, 0, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
     while (__atomic_load_n(&s_still.job, __ATOMIC_ACQUIRE)) usleep(1000);
+  int asked = READ_ASKED;
+  if (!__atomic_compare_exchange_n(&s_reads, &asked, READ_NONE, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    while (__atomic_load_n(&s_reads, __ATOMIC_ACQUIRE) == READ_NOW) usleep(1000);
   if (s_still.now >= 0) still_end(STILL_NONE);
   let_go_of_dress();
   don_model_free(&g_plain);
@@ -795,6 +829,8 @@ void don3d_shutdown(void) {
   free(g_bin);
   g_bin = NULL;
   g_loaded = 0;
+  __atomic_store_n(&s_reads, READ_NONE, __ATOMIC_RELEASE);  // a job that was given up may look at it yet
+  s_awaits = -1;
   g_joints = 0;
 }
 

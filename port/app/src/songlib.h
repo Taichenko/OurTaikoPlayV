@@ -247,6 +247,27 @@ void songlib_free_chart(OtpvLoadedChart* c);
 void songlib_assign_moji(OtpvLoadedChart* c);
 
 void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count);
+
+// Finds the course a best belongs to, so that putting the bests on thousands of songs costs what was played and not
+// what there is. Made on the thread that makes the songs.
+typedef struct {
+  uint64_t key;     // OtpvCourseInfo.score_key
+  int song, course;
+} OtpvScorePlace;
+typedef struct {
+  OtpvScorePlace* places;  // in the order of their keys
+  int count;
+  uint8_t* scored;         // of each song, whether one of its courses may have a best
+  int songs;
+} OtpvScoreIndex;
+int songlib_index_scores(const OtpvSongEntry* songs, int count, OtpvScoreIndex* out);  // 0 without the memory
+void songlib_free_index(OtpvScoreIndex* index);
+// The first place of a key, NULL for none; those with the same key follow it.
+const OtpvScorePlace* songlib_place(const OtpvScoreIndex* index, uint64_t key);
+// No best on any of the songs. `songs` are those the index was made of, or as many of the first as there is room for.
+void songlib_clear_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
+// The device's own bests, from memory: they were read with songlib_load_scores.
+void songlib_show_scores(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
 // The best is raised at once; its files, on the memory card, are for songlib_write_scores.
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
                         int score, int crown, int rank, const int counts[4]);

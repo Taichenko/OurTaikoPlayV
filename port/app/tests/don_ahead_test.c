@@ -92,10 +92,29 @@ static void few(double bpm) {
   s_few = 0;
 }
 
+// Turned on in the settings: the pictures' thread reads its files, and it then moves as was asked meanwhile.
+static void turned_on(const char* root) {
+  don3d_set_root(root);
+  don3d_place(225, 925, 1, DON_ANIM_SELECT_LOOP);
+  int frames = 0;
+  while (!don3d_ready() && ++frames < 20000) usleep(500);
+  assert(don3d_ready() && don3d_anim() == DON_ANIM_SELECT_LOOP);
+  don3d_shutdown();
+  // left while they are read
+  for (int i = 0; i < 6; ++i) {
+    don3d_place(225, 925, 1, DON_ANIM_SELECT_LOOP);
+    usleep((unsigned)i * 700);
+    don3d_shutdown();
+    assert(!g_loaded && !g_bin);
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   skin_set_root(argv[1]);
+  turned_on(argv[1]);
   don3d_set_root(argv[1]);
+  don3d_read();
   assert(don3d_ready());
   static const double BPMS[] = {80, 100, 128, 150, 175, 200, 240, 300};
   for (unsigned i = 0; i < sizeof BPMS / sizeof *BPMS; ++i) {
@@ -106,5 +125,6 @@ int main(int argc, char** argv) {
     assert(start == 0 && late <= 1);
   }
   for (unsigned i = 0; i < sizeof BPMS / sizeof *BPMS; ++i) few(BPMS[i]);
+  pictures_stop();
   return 0;
 }

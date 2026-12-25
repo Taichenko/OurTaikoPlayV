@@ -609,8 +609,30 @@ struct Saved {
   CountRec counts;
 };
 std::vector<Saved> g_saved;  // in memory, not yet in the files
-pthread_mutex_t g_saved_lock = PTHREAD_MUTEX_INITIALIZER;    // over it, for a moment only: the game takes it
+struct Kept {
+  int score, crown, rank, has_counts, counts[4];
+};
+std::unordered_map<uint64_t, Kept> g_kept;  // all the bests there are, so that nobody reads them from the card again
+pthread_mutex_t g_saved_lock = PTHREAD_MUTEX_INITIALIZER;    // over both, for a moment only: the game takes it
 pthread_mutex_t g_writing_lock = PTHREAD_MUTEX_INITIALIZER;  // over the files
+
+void show(const Kept& k, OtpvCourseInfo* c) {
+  c->best_score = k.score;
+  c->best_crown = k.crown;
+  c->best_rank = k.rank;
+  c->has_counts = k.has_counts;
+  std::memcpy(c->best_counts, k.counts, sizeof c->best_counts);
+}
+
+void keep(const Saved& made, std::unordered_map<uint64_t, Kept>* kept) {
+  Kept& k = (*kept)[made.score.key];
+  k.score = made.score.score;
+  k.crown = made.score.crown;
+  k.rank = made.score.rank;
+  if (!made.counted) return;
+  std::memcpy(k.counts, made.counts.counts, sizeof k.counts);
+  k.has_counts = 1;
+}
 
 // Reads the records there are and writes them again with this one, under another name first.
 void write_saved(const Saved& made) {
@@ -982,40 +1004,81 @@ void songlib_prepare(void) {
 
 void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
   songlib_write_scores(nullptr);
-  if (!path || !*path) return;
-  FILE* f = std::fopen(path, "rb");
-  if (!f) return;
-  uint32_t magic = 0;
-  if (std::fread(&magic, 4, 1, f) != 1 || magic != 0x5650544Fu) {
-    std::fclose(f);
-    return;
-  }
-  std::unordered_map<uint64_t, ScoreRec> scores;
-  ScoreRec rec;
-  while (std::fread(&rec, sizeof rec, 1, f) == 1) scores[rec.key] = rec;
-  std::fclose(f);
-  std::unordered_map<uint64_t, CountRec> counts;
-  for (const CountRec& r : read_counts(path)) counts[r.key] = r;
-  if (scores.empty() && counts.empty()) return;
-  // The servers have thousands of songs, few of them played: a bit for each key says at once that there is nothing.
-  std::vector<bool> any(1 << 16);
-  for (const auto& s : scores) any[s.first & 0xFFFF] = true;
-  for (const auto& n : counts) any[n.first & 0xFFFF] = true;
-  for (int i = 0; i < count; ++i)
-    for (int c = 0; c < songs[i].num_courses; ++c) {
-      OtpvCourseInfo& ci = songs[i].courses[c];
-      if (!any[ci.score_key & 0xFFFF]) continue;
-      const auto s = scores.find(ci.score_key);
-      if (s != scores.end()) {
-        ci.best_score = s->second.score;
-        ci.best_crown = s->second.crown;
-        ci.best_rank = s->second.rank;
+  std::unordered_map<uint64_t, Kept> kept;
+  if (FILE* f = path && *path ? std::fopen(path, "rb") : nullptr) {
+    uint32_t magic = 0;
+    if (std::fread(&magic, 4, 1, f) == 1 && magic == 0x5650544Fu) {
+      ScoreRec rec;
+      while (std::fread(&rec, sizeof rec, 1, f) == 1) kept[rec.key] = {rec.score, rec.crown, rec.rank, 0, {}};
+      for (const CountRec& r : read_counts(path)) {
+        Kept& k = kept[r.key];
+        std::memcpy(k.counts, r.counts, sizeof k.counts);
+        k.has_counts = 1;
       }
-      const auto n = counts.find(ci.score_key);
-      if (n == counts.end()) continue;
-      std::memcpy(ci.best_counts, n->second.counts, sizeof ci.best_counts);
-      ci.has_counts = 1;
     }
+    std::fclose(f);
+  }
+  if (!kept.empty())
+    for (int i = 0; i < count; ++i)
+      for (int c = 0; c < songs[i].num_courses; ++c) {
+        const auto k = kept.find(songs[i].courses[c].score_key);
+        if (k != kept.end()) show(k->second, &songs[i].courses[c]);
+      }
+  pthread_mutex_lock(&g_saved_lock);
+  for (const Saved& s : g_saved) keep(s, &kept);  // what came after the files were written
+  g_kept.swap(kept);
+  pthread_mutex_unlock(&g_saved_lock);
+}
+
+int songlib_index_scores(const OtpvSongEntry* songs, int count, OtpvScoreIndex* out) {
+  std::memset(out, 0, sizeof *out);
+  int courses = 0;
+  for (int i = 0; i < count; ++i) courses += songs[i].num_courses;
+  out->places = (OtpvScorePlace*)std::malloc(sizeof(OtpvScorePlace) * (size_t)(courses + 1));
+  out->scored = (uint8_t*)std::calloc((size_t)count + 1, 1);
+  if (!out->places || !out->scored) {
+    songlib_free_index(out);
+    return 0;
+  }
+  out->songs = count;
+  for (int i = 0; i < count; ++i)
+    for (int c = 0; c < songs[i].num_courses; ++c) out->places[out->count++] = {songs[i].courses[c].score_key, i, c};
+  std::sort(out->places, out->places + out->count, [](const OtpvScorePlace& a, const OtpvScorePlace& b) {
+    return a.key != b.key ? a.key < b.key : a.song != b.song ? a.song < b.song : a.course < b.course;
+  });
+  return 1;
+}
+
+void songlib_free_index(OtpvScoreIndex* index) {
+  std::free(index->places);
+  std::free(index->scored);
+  std::memset(index, 0, sizeof *index);
+}
+
+const OtpvScorePlace* songlib_place(const OtpvScoreIndex* index, uint64_t key) {
+  const OtpvScorePlace* const end = index->places + index->count;
+  const OtpvScorePlace* const at = std::lower_bound((const OtpvScorePlace*)index->places, end, key, [](const OtpvScorePlace& p, uint64_t k) { return p.key < k; });
+  return at != end && at->key == key ? at : nullptr;
+}
+
+void songlib_clear_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index) {
+  for (int i = 0; i < index->songs && i < count; ++i) {
+    if (!index->scored[i]) continue;
+    index->scored[i] = 0;
+    for (int c = 0; c < songs[i].num_courses; ++c) show(Kept(), &songs[i].courses[c]);
+  }
+}
+
+void songlib_show_scores(OtpvSongEntry* songs, int count, OtpvScoreIndex* index) {
+  songlib_clear_bests(songs, count, index);
+  pthread_mutex_lock(&g_saved_lock);
+  for (const auto& k : g_kept)
+    for (const OtpvScorePlace* p = songlib_place(index, k.first); p && p < index->places + index->count && p->key == k.first; ++p) {
+      if (p->song >= count) continue;
+      show(k.second, &songs[p->song].courses[p->course]);
+      index->scored[p->song] = 1;
+    }
+  pthread_mutex_unlock(&g_saved_lock);
 }
 
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
@@ -1035,6 +1098,7 @@ void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
   Saved made = {path, {ci.score_key, ci.best_score, ci.best_crown, ci.best_rank, 0}, higher && counts, {ci.score_key, {}}};
   if (made.counted) std::memcpy(made.counts.counts, counts, sizeof made.counts.counts);
   pthread_mutex_lock(&g_saved_lock);
+  keep(made, &g_kept);
   g_saved.push_back(made);
   pthread_mutex_unlock(&g_saved_lock);
 }

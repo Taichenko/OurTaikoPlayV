@@ -13,6 +13,9 @@ enum { FRAME_TOP, FRAME_INPUT, FRAME_UPDATE, FRAME_DON, FRAME_RENDER, FRAME_END,
 // As a frame begins, at `now_us`: the time to tell it.
 uint64_t frames_begin(uint64_t now_us);
 
+// What the frame so far went to, by work.h and locks_vita.h.
+const char* frames_told(void);
+
 // At the end of a frame, once it is handed over. `unseen`: the cover is shut in front of it.
 void frames_done(int screen, int unseen, const int us[FRAME_PARTS]);
 

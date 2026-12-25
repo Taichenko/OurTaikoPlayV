@@ -176,7 +176,7 @@ int main(int argc, char** argv) {
   const char* font_dir = (argc > 3) ? argv[3] : "build/assets/fonts";
   skin_set_root(skin_dir);
   don3d_set_root(skin_dir);
-  if (getenv("OTPV_DON") && don3d_guest_wears(getenv("OTPV_DON")) && don3d_ready())  // there before anything is seen
+  if (getenv("OTPV_DON") && don3d_guest_wears(getenv("OTPV_DON")) && (don3d_read(), don3d_ready()))  // there before anything is seen
     for (int i = 0; i < 2000 && (i < 10 || !don3d_dressed()); ++i) {
       don3d_prepare();
       usleep(1000);
