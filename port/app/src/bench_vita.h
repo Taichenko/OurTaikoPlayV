@@ -25,6 +25,9 @@
 //                                   ca.pem is bench_grpc.pem beside bench.txt
 //   <frames> room <port>             a room of grpc_server.py's (multi.cpp): joined, lost, left, and what it takes
 //   <frames> duel <port> <number>    three songs in a room of two there (remote.cpp), against remote_server_test partner
+//   <frames> remote <port> <number> <course> <song>   on song select: the game plays in such a room by itself, on that
+//                                   course (0 to 4) and, where it chooses, that chart of Fanmade's, against
+//                                   remote_play_server_test partner; what the clocks say goes to the log
 //   <frames> rooms [<port>]         the rooms' screen (room_screen.h) from Entry, signed in as far as it is concerned, with
 //                                   grpc_server.py's rooms on that port; without one with the site's, which take an account
 //   <frames> quit
@@ -40,6 +43,8 @@ void bench_start(const char* data_dir);
 void bench_line(const char* args);  // bench_line.c
 void bench_room(const char* args);  // likewise
 void bench_duel(const char* args);
+void bench_remote(const char* args);
+uint32_t bench_remote_frame(OtpvGame* g);  // what the player of that strikes in this frame
 void bench_rooms(const char* args);  // likewise
 uint32_t bench_input(OtpvGame* g, uint32_t* held);  // the OTPV_BTN_* that go down in this frame
 int bench_finger(int* x, int* y);  // its id while there is one, 0 without

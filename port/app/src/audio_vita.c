@@ -1,6 +1,7 @@
 // Three threads. The one that hands out what is heard only adds up what is in memory already, and nothing it
 // needs is ever held for long; another decodes the music ahead of it; a third opens the menus' files.
 #include "audio.h"
+#include "audio_pace.h"
 
 #include <arm_neon.h>
 #include <malloc.h>
@@ -50,6 +51,7 @@ static double g_song_offset_ms = 0.0;
 // at g_song_offset_ms on it.
 static double g_song_from_ms = 0.0;        // the chart's clock at the first sample given out
 static double g_song_rate = 1.0;           // its pace: practice's speed
+static double g_song_zero_us;              // when the first of the music is to be heard, 0 once it is given out or for nobody's word
 static volatile uint64_t g_song_silence;   // samples before the music
 static volatile uint32_t g_song_turn_of = 0;  // counts the places it was put on: a buffer made for the last is not counted
 static volatile float g_song_fade = 1.0f;
@@ -783,6 +785,18 @@ static void swap_hits(void) {
   g_hits_swap = 0;
 }
 
+// With the ring's lock held: the silence before the music is made as long as it takes from `next_us` on, when the next
+// buffer begins to be heard, and the chart's clock with it.
+static void keep_start(double next_us) {
+  const uint64_t silence = g_song_samples + audio_silence_until(g_song_zero_us, next_us, AUDIO_SR);
+  ++g_song_turn;
+  __sync_synchronize();
+  g_song_silence = silence;
+  g_song_from_ms = g_song_offset_ms - (double)silence * 1000.0 / AUDIO_SR;
+  __sync_synchronize();
+  ++g_song_turn;
+}
+
 static int audio_thread(SceSize args, void* argp) {
   (void)args; (void)argp;
   // sceAudioOutOutput comes back while the console still plays from the buffer it was given: writing the next
@@ -791,6 +805,7 @@ static int audio_thread(SceSize args, void* argp) {
   uint64_t before = 0;
   uint32_t hits[2] = {0, 0};
   float level = 1;  // the song's
+  static AudioPace pace;
   for (unsigned turn = 0; g_running; ++turn) {
     int16_t* out = outs[turn % 4];
     swap_hits();
@@ -825,8 +840,10 @@ static int audio_thread(SceSize args, void* argp) {
       int16_t in[AUDIO_BUFSAMPLES][2];
       ring_lock();
       song_turn = g_song_turn_of;
+      if (g_song_zero_us > 0) keep_start(audio_pace_next_us(&pace, AUDIO_BUFSAMPLES, AUDIO_SR, sceKernelGetProcessTimeWide()));
       const int first = g_song_samples >= g_song_silence ? 0
           : g_song_silence - g_song_samples < AUDIO_BUFSAMPLES ? (int)(g_song_silence - g_song_samples) : AUDIO_BUFSAMPLES;
+      if (first < AUDIO_BUFSAMPLES) g_song_zero_us = 0;
       int n = 0;
       if (first < AUDIO_BUFSAMPLES && g_has_bgm) {
         n = ring_take(&g_song_ring, in, AUDIO_BUFSAMPLES - first);
@@ -856,6 +873,7 @@ static int audio_thread(SceSize args, void* argp) {
     const uint64_t now = sceKernelGetProcessTimeWide();
     if (before && now - before > 1500000ull * AUDIO_BUFSAMPLES / AUDIO_SR) ++g_late;
     before = now;
+    audio_pace_taken(&pace, now);
     if (hit) {  // the console plays from the buffer from here on
       const int us = (int)((uint32_t)now - hit_at_us);
       ++g_heard.count;
@@ -1016,6 +1034,7 @@ static void place_song(double chart_ms, double rate) {
   ++g_song_place;
   ring_empty(&g_song_ring);
   g_song_from_ms = chart_ms;
+  g_song_zero_us = 0;
   g_song_rate = rate;
   g_song_samples = 0;
   g_song_silence = (uint64_t)(fmax(0.0, g_song_offset_ms - chart_ms) / rate * AUDIO_SR / 1000.0 + 0.5);
@@ -1072,6 +1091,16 @@ void audio_song_pause(int paused) {
   g_song_paused = paused ? 1 : 0;
 }
 
+void audio_song_start_at(double zero_sec) {
+  ring_lock();
+  ++g_song_turn_of;
+  g_song_samples = 0;
+  g_song_zero_us = zero_sec * 1e6;
+  keep_start((double)sceKernelGetProcessTimeWide());
+  g_song_paused = 0;
+  ring_unlock();
+}
+
 void audio_song_seek(double chart_ms, double rate) {
   sceKernelLockMutex(g_mtx, 1, NULL);
   if (g_song) stream_seek(g_song, fmax(0.0, chart_ms - g_song_offset_ms) / 1000.0);
@@ -1090,11 +1119,13 @@ double audio_song_time_ms(void) {
   // Of the last buffer only as much is heard as time has gone since it was taken.
   uint32_t turn;
   uint64_t samples, since;
+  double from_ms;
   do {
     turn = g_song_turn;
     __sync_synchronize();
     samples = g_song_samples;
     since = g_song_heard_us;
+    from_ms = g_song_from_ms;
     __sync_synchronize();
   } while ((turn & 1) || turn != g_song_turn);
   double ms = (double)samples * 1000.0 / AUDIO_SR;
@@ -1102,7 +1133,7 @@ double audio_song_time_ms(void) {
     const double buffer = AUDIO_BUFSAMPLES * 1000.0 / AUDIO_SR;
     ms -= buffer - fmin(buffer, (double)(sceKernelGetProcessTimeWide() - since) / 1000.0);
   }
-  return ms * g_song_rate + g_song_from_ms;
+  return ms * g_song_rate + from_ms;
 }
 
 int audio_song_over(void) {

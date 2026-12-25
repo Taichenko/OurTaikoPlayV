@@ -1238,6 +1238,29 @@ int main(int argc, char** argv) {
     CHECK(times_asked("POST https://net.ourtaiko.org/api/v2/sources/fanmade/game/dan-results b {\"courseId\":\"course2\",\"verdict\":0,\"scores\":[" + named.substr(0, named.size() - 1) + ",\"chartHash\"") == 1);
     CHECK(relist("\"scoreReplayClientVersion\":2,") && sent(plain, plain_before + 1));  // another format, which this one does not know
     CHECK(relist("") && sent(plain, plain_before + 2) && times_asked(POST + named) == 1);
+
+    // a remote play's score names its match, waits for a server that takes it, and never goes up without
+    const std::string match(32, 'd'), queue = dir + "/online/scores";
+    const std::string in_match = plain.substr(0, plain.size() - 1) + ",\"match\":{\"id\":\"" + match + "\",\"seat\":2,\"remote\":true}}";
+    auto count = [&] { return files_in(queue, ".json"); };
+    play.match = match.c_str();
+    play.match_seat = 2;
+    const int all_before = times_asked(POST);
+    CHECK(!online_takes_remote(&one) && online_submit(&one, &play) && count() == 1);
+    play.match = nullptr;  // the ones after it do not wait
+    CHECK(online_submit(&one, &play) && wait_until([&] { return times_asked(POST) == all_before + 1; }) && wait_until([&] { return count() == 1; }) && times_asked(POST + plain) == plain_before + 3);
+    for (const char* other : {"2", "true", "\"1\"", "1.5"})
+      CHECK(relist(std::string("\"remoteScoreMatchVersion\":") + other + ",") && !online_takes_remote(&one) && worker_through(&one) && count() == 1);
+    CHECK(times_asked(POST) == all_before + 1);
+    score_status = 400;  // refused with its match: until the next catalog, and it is not set aside
+    CHECK(relist("\"remoteScoreMatchVersion\":1,") && online_takes_remote(&one) && wait_until([&] { return times_asked(POST + in_match) == 1; }));
+    CHECK(worker_through(&one) && count() == 1 && times_asked(POST) == all_before + 2);
+    score_status = 200;
+    CHECK(relist("\"remoteScoreMatchVersion\":1,") && wait_until([&] { return count() == 0; }) && times_asked(POST + in_match) == 2 && times_asked(POST) == all_before + 3);
+    play.match = "no match";
+    CHECK(!online_submit(&one, &play) && count() == 0);
+    play.match = nullptr;
+    CHECK(relist(""));
   }
 
   // the account centre refuses the account while it plays

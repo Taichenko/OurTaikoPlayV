@@ -77,6 +77,7 @@ typedef struct {
   char tja_path[256], ogg_path[256];
   char lyrics_path[256], background_path[256];  // "" for none
   double offset_sec;
+  char audio_hash[72];  // OnlineChart.AudioHash
 } OnlinePrepare;
 void online_prepare_state(OnlinePrepare* out);
 
@@ -139,11 +140,17 @@ typedef struct {
   int speed, inverse, display, random;  // PlayOptions, the speed in tenths
   const int* flipped;                   // which notes `random` turned
   int flipped_count;
+  // ScoreMatch: the remote two-player play it is one seat of, 32 hex; NULL for none. The seat is 1 or 2.
+  const char* match;
+  int match_seat;
 } OnlinePlay;
 
 // Queues a finished play for the account that plays. It is kept in a file until the server has it. Returns 0
 // when nothing is queued: for a guest, and for a chart that never was here.
 int online_submit(const OtpvSongEntry* song, const OnlinePlay* play);
+// RemoteSession.Takes: whether the song's server takes the scores of remote two-player play ("remoteScoreMatchVersion").
+// Only such a song may be picked there; one that was played nevertheless waits in the queue until its server does.
+int online_takes_remote(const OtpvSongEntry* song);
 // ---- 段位道場 (OnlineClient.Dans, SubmitDanAttempt) ----
 // The courses a server lists, as JSON for dan_build_pages; for free(). NULL for none.
 char* online_dans(int server);

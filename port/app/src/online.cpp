@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -97,6 +98,8 @@ struct Upload {
   int server = 0;
   long long order = 0;
   long long dan = 0;  // when a 段位 attempt was made (PendingDanAttempt), whose course `song` is; 0 for a play
+  std::string match;  // the remote two-player play it is one seat of (ScoreMatch), "" for none
+  int match_seat = 0; // 1 1P, 2 2P
 };
 
 // The account's best on a course (OnlineScore).
@@ -239,6 +242,8 @@ struct State {
   std::string dans[3];                 // by server: its 段位 courses as it lists them
   int dans_version = 0;
   bool names_client[3] = {};           // by server: a replay may say what it was played on
+  bool takes_remote[3] = {};           // OnlineEndpoint.TakesRemoteScoreMatches
+  std::set<std::string> refused_remote;  // RefusedRemoteScores: keys that wait for the next catalog
   bool dan_wanted = false;             // the course of a code
   int dan_server = 0, dan_state = 0;   // online_found_dan's
   std::string dan_code, dan_found;
@@ -382,6 +387,7 @@ struct Catalog {
   std::vector<Listing> categories, playlists;
   std::vector<Chart> charts;
   int dan_version = 0, replay_client_version = 0;
+  double remote_match_version = 0;
   Json dans;
 };
 
@@ -569,11 +575,12 @@ bool read_catalogs(const std::string& path, std::vector<Catalog>* out) {
           if (part == "charts") return in.array([&] { return read_chart(in, c); });
           if (part == "categories") return read_listings(in, &c->categories);
           if (part == "playlists") return read_listings(in, &c->playlists);
-          if (part != "genreFrame" && part != "danVersion" && part != "scoreReplayClientVersion") return in.value(nullptr);
+          if (part != "genreFrame" && part != "danVersion" && part != "scoreReplayClientVersion" && part != "remoteScoreMatchVersion") return in.value(nullptr);
           Json frame;
           if (!in.value(&frame)) return false;
           if (part == "danVersion") c->dan_version = (int)frame.number;
           else if (part == "scoreReplayClientVersion") c->replay_client_version = (int)frame.number;
+          else if (part == "remoteScoreMatchVersion") c->remote_match_version = frame.is_number() ? frame.number : 0;
           else if (frame.number >= 0 && frame.number <= 12) c->genre = (int)frame.number;
           return true;
         });
@@ -717,10 +724,11 @@ bool publish_catalog(const std::string& path) {
       g.relist_wanted = false;
       own_version = g.own_version;
       front = g.front;
-      g.names_client[1] = g.names_client[2] = false;
+      g.names_client[1] = g.names_client[2] = g.takes_remote[1] = g.takes_remote[2] = false;
       for (Catalog& c : catalogs) {
         const int server = server_number(c.id);
         if (server) g.names_client[server] = c.replay_client_version == 1;
+        if (server) g.takes_remote[server] = c.remote_match_version == 1;
         const auto own = g.own_lists.find(c.id);
         own_count.push_back(own == g.own_lists.end() ? 0 : own->second.size());
         if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
@@ -1059,6 +1067,8 @@ void* catalog_main(void*) {
       g.connected = true;
       if (!g.plate_fresh) g.plate_wanted = true;
       g.stages_wanted = !stage::has_index();
+      g.refused_remote.clear();
+      if (g.takes_remote[1] || g.takes_remote[2]) g.upload_at = std::chrono::steady_clock::now();  // a remote play's score may go up now
     }
     g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
@@ -1296,6 +1306,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
     put(g.prepare.background_path, background);
     g.prepare_said = say(N_("正在加载音频…"));
     g.prepare.offset_sec = r.offset;
+    put(g.prepare.audio_hash, r.audio.hash);
   } else {
     g.prepare_said = error;
   }
@@ -1953,6 +1964,8 @@ void load_uploads() {
     u.server = v["server"].number == 1 ? 1 : 2;
     u.order = (long long)v["order"].number;
     u.dan = (long long)v["dan"].number;
+    u.match = v["match"].text;
+    u.match_seat = v["matchSeat"].number == 2 ? 2 : 1;
     bool twice = false;
     for (const Upload& other : g.uploads) twice = twice || other.key == u.key;
     if (!twice) g.uploads.push_back(u);
@@ -1960,12 +1973,13 @@ void load_uploads() {
   std::sort(g.uploads.begin(), g.uploads.end(), [](const Upload& a, const Upload& b) { return a.order < b.order; });
 }
 
-// With the mutex held: the oldest play of who plays now on `server` that is behind `after`.
+// With the mutex held: the oldest play of who plays now on `server` that is behind `after`. A remote play's waits for a
+// server that takes it with its match: it never goes up without.
 const Upload* next_upload(int server, long long after) {
   if (g.current.id.empty()) return nullptr;
   const std::string account = queue_account(server, g.current.id);
   for (const Upload& u : g.uploads)
-    if (u.server == server && u.order > after && u.account == account) return &u;
+    if (u.server == server && u.order > after && u.account == account && (u.match.empty() || (g.takes_remote[server] && !g.refused_remote.count(u.key)))) return &u;
   return nullptr;
 }
 
@@ -2204,8 +2218,16 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
       request.url = source_url(u.server) + "/game/scores";
       request.method = "POST";
       request.body = body["body"].text;
+      // OnlineClient.WithMatch: the rest stays the text that was queued.
+      if (!u.match.empty())
+        request.body.replace(request.body.size() - 1, 1, ",\"match\":{\"id\":" + json_quote(u.match) + ",\"seat\":" + std::to_string(u.match_seat) + ",\"remote\":true}}");
       request.key = u.key;
       answer = authorized(net, request, player);
+      if (answer.outcome != OK && answer.status == 400 && !u.match.empty()) {
+        Lock lock(g.mutex);
+        g.refused_remote.insert(u.key);
+        return 1;
+      }
     }
   }
   if (answer.outcome == OK) {
@@ -2450,6 +2472,7 @@ int keep_upload(Upload* made, const std::string& body) {
   }
   const std::string text = "{\"order\":" + std::to_string(u.order) + ",\"account\":" + json_quote(u.account) + ",\"server\":" + std::to_string(u.server) +
                            ",\"song\":" + json_quote(u.song) + ",\"chart\":" + json_quote(u.chart) + ",\"audio\":" + json_quote(u.audio) + (u.dan ? ",\"dan\":" + std::to_string(u.dan) : "") +
+                           (u.match.empty() ? "" : ",\"match\":" + json_quote(u.match) + ",\"matchSeat\":" + std::to_string(u.match_seat)) +
                            ",\"body\":" + json_quote(body) + "}";
   if (!write_file(upload_path(u.key), text)) return 0;
   Lock lock(g.mutex);
@@ -2547,6 +2570,15 @@ bool online_read_chart(const std::string& source, const std::string& json, OtpvS
   memset(e.names, 0, sizeof e.names);
   *out = e;
   return true;
+}
+
+int online_read_blocks(const std::string& json, OnlineBlock out[ONLINE_MAX_BLOCKS]) {
+  Json v;
+  if (!json_parse(json, &v)) return 0;
+  const std::vector<OnlineBlock> all = read_blocks(v["difficulties"]);
+  const size_t n = std::min(all.size(), (size_t)ONLINE_MAX_BLOCKS);
+  std::copy_n(all.begin(), n, out);
+  return (int)n;
 }
 
 static std::atomic<void (*)(void)> at_stop[2];
@@ -2922,7 +2954,17 @@ int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   u.chart = r.block_of(*play).hash;
   u.audio = r.audio.hash;
   u.server = server;
+  if (play->match && play->match[0]) {
+    if (!is_hex(play->match, 32)) return 0;
+    u.match = play->match;
+    u.match_seat = play->match_seat == 2 ? 2 : 1;
+  }
   return keep_upload(&u, body);
+}
+
+int online_takes_remote(const OtpvSongEntry* song) {
+  Lock lock(g.mutex);
+  return song->server && g.takes_remote[song->server == 1 ? 1 : 2];
 }
 
 int online_submit_dan(int server, const char* course, int verdict, int count, const OtpvSongEntry* const* songs, const OnlinePlay* plays) {

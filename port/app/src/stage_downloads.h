@@ -19,6 +19,7 @@ typedef struct {
   char presets[STAGE_ASKED][48];  // the one that counts most first
   int count;
   int mode;                       // STAGE_SINGLE ...
+  uint32_t seed;                  // a room's, whose players all come to the same (StageDraw); 0: any
 } StageAsk;
 
 // Has a thread choose a play's backdrop and fetch what it needs.
@@ -45,7 +46,8 @@ namespace stage {
 void refresh(NetClient& net, const std::atomic<bool>& cancel);
 bool has_index();
 void forget();  // what was read, as the next launch finds things
-Choice resolve(const std::vector<std::string>& presets, Mode mode, const Catalog::Random& random, const std::atomic<bool>& cancel);
+// `draw` begins the draw anew for each choice; `pool`: Catalog::choose's.
+Choice resolve(const std::vector<std::string>& presets, Mode mode, const std::function<Catalog::Random()>& draw, const std::atomic<bool>& cancel, const Catalog* pool = nullptr);
 
 }  // namespace stage
 

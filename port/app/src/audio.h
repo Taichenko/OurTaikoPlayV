@@ -133,6 +133,9 @@ void audio_song_pause(int paused);
 // A paused song goes on from `chart_ms` of the chart's clock, `rate` times as fast; before the music's
 // start in silence.
 void audio_song_seek(double chart_ms, double rate);
+// A paused song that was just loaded goes on so that the first of the music is heard at `zero_sec` of
+// sceKernelGetProcessTimeWide's clock, in silence until then. Neither reads the card nor waits for who does.
+void audio_song_start_at(double zero_sec);
 // SongEnd.Fade: the music's volume (1 to 0) while the ending plays.
 void audio_song_set_fade(float fade);
 double audio_song_time_ms(void);

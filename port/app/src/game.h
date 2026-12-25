@@ -168,6 +168,7 @@ typedef enum {
   OTPV_ACT_SFX_VOICE_RESULT_PERFECT_2P,
   OTPV_ACT_STOP_COUNT_LOOP,
   OTPV_ACT_SEEK_SONG,     // the paused song goes on from offset_ms of the chart's clock, at score tenths of its speed
+  OTPV_ACT_START_SONG_AT, // the paused song goes on: the first of the music is heard at offset_ms, which are seconds of grpc_now
   OTPV_ACT_TYPE_KEYWORD,  // open the keyboard on the text in ogg_path; game_typed takes the answer
   OTPV_ACT_TYPE_OVER,     // close it again: what it was for is gone. game_typed hears of it as of any other end
 } OtpvActionType;
@@ -515,6 +516,9 @@ typedef struct {
   float ending_t;
   float ending_duration;
   double song_ms;
+  double told_sec;       // the frame's time by grpc_now, the caller's to set; 0: nobody says it
+  int suspended;         // likewise: the console slept, or had another program up, since the frame before
+  int music_missing;     // the caller could not open the song's music, though it has some
   double late_ms;        // of the console's time: how far a press now is behind the time the frame is told (pace.h)
   double real_ms;        // GameTimeline.FrameTime: goes on under the pause menu
   float frame_sec;       // the last frame's length

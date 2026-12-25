@@ -245,6 +245,50 @@ static void balls(void) {
   want("and by theirs", ball(p2, 0)->state == 4 && p2->rolls == 7 && p2->balloon_pop_timer > 0, 1);
 }
 
+// RemotePlayoutTests.AKusudamaShownAsABalloonCountsAsAKusudama: a branch that asks for big rolls alone counts a kusudama and
+// no balloon. Popped by oneself like a balloon it still counts, for the partner here as for them alone with their ball.
+static void counts_as_ball(void) {
+  printf("each their own counts as a kusudama\n");
+  static const char* const CONDITIONS[] = {"R,1,5", "RB,1,5", "R,1,6"};
+  static const int COUNTS[] = {5, 1, 0, 40}, HITS[] = {3, 5, 9};
+  int wrong = 0, routes[3] = {0};
+  for (int run = 0; run < 3 * 4 * 3; ++run) {
+    const char* const condition = CONDITIONS[run / 12];
+    const int count = COUNTS[run / 3 % 4], hits = HITS[run % 3];
+    char text[900], course[400];
+    snprintf(course, sizeof course, "LEVEL:8\nBALLOON:%d,2,2,2\n#START\n3040,\n#SECTION\n9000000000000008,\n0,\n#BRANCHSTART %s\n#N\n9008,\n#E\n9008,\n#M\n9008,\n#BRANCHEND\n1000,\n#END\n", count, condition);
+    snprintf(text, sizeof text, "TITLE:Remote\nBPM:120\nCOURSE:Oni\n%sCOURSE:Easy\n%s", course, course);
+    int state[2][6];
+    for (int alone = 0; alone < 2; ++alone) {
+      write_song(text);
+      if (!alone) hands(0, 0);
+      double at[32];
+      int n = 0;
+      at[n++] = 0, at[n++] = 1040;
+      for (int i = 0; i < hits; ++i) at[n++] = 2050 + 100 * i;
+      at[n++] = 6000, at[n++] = 6100, at[n++] = 6200, at[n++] = 8000;
+      if (alone) play_with(&g, NULL);
+      p1->sel_course = course_index(&g.songs[0], 0);  // the partner's: each course has judge windows of its own
+      open_play();
+      OtpvSeat* const seat = alone ? p1 : p2;
+      if (alone) seat->recorded = 1;  // as anyone plays it back
+      else s_hand.count = 0;           // struck from here
+      for (int i = 0; i < n; ++i) {
+        run_to(at[i] - 20);
+        strike_at(&g, seat, at[i], i == 1, 0, 0);
+      }
+      run_to(8300);
+      const int now[6] = {seat->score, seat->rolls, seat->good, seat->bad, seat->max_combo, seat->branch.current};
+      memcpy(state[alone], now, sizeof now);
+    }
+    const int big = count > 0 && hits > count ? count : hits, master = condition[strlen(condition) - 1] - '0';
+    ++routes[state[0][5]];
+    wrong += state[0][5] != (big >= master ? 2 : big >= 1) || memcmp(state[0], state[1], sizeof state[0]);
+  }
+  want("the branch it takes, and all else", wrong, 0);
+  want("more than one branch was taken", routes[1] > 0 && routes[2] > 0, 1);
+}
+
 static void late(void) {
   printf("a balloon struck behind the chart\n");  // PlayerLane.HasLeft
 #define LATE "TITLE:Late\nBPM:120\nOFFSET:0\nCOURSE:Oni\nLEVEL:9\n#START\n,\n1,\n,\n,\n#END\nCOURSE:Easy\nLEVEL:3\nBALLOON:9,2\n#START\n,\n70000000,\n8,\n7008,\n,\n#END\n"
@@ -422,6 +466,7 @@ int main(int argc, char** argv) {
   beside();
   s_leaves = 0;
   balls();
+  counts_as_ball();
   late();
   around();
   if (argc > 4) drawn(argv);

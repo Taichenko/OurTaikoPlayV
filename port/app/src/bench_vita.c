@@ -15,6 +15,7 @@
 
 #include "game_parts.h"
 #include "ghost_select.h"
+#include "gpu_heap.h"
 #include "lang.h"
 #include "room_gallery.h"
 #include "second_demo.h"
@@ -213,6 +214,8 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     bench_room(g_args);
   } else if (!strcmp(g_act, "duel")) {
     bench_duel(g_args);
+  } else if (!strcmp(g_act, "remote")) {
+    bench_remote(g_args);
   } else if (!strcmp(g_act, "rooms")) {
     bench_rooms(g_args);
     game_open_room(g);
@@ -224,7 +227,7 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
 }
 
 uint32_t bench_input(OtpvGame* g, uint32_t* held) {
-  const uint32_t down = follow(g, held);
+  const uint32_t down = follow(g, held) | bench_remote_frame(g);
   if (!g_gallery) return down;
   room_gallery_update(1.0f / 60, down);
   return 0;
@@ -241,7 +244,21 @@ void bench_spent(int what, uint64_t since) {
 
 int bench_count(int what) { return g_spent[what].n; }
 
+// The most there was at the end of any frame of a screen: what the log says every other second may miss it.
+static void most_textures(int screen) {
+  static int of = -1;
+  static uint32_t most;
+  if (screen != of) {
+    if (of >= 0) sceClibPrintf("OTPV_BENCH screen %d had %d KB of textures at most\n", of, (int)(most / 1024));
+    of = screen;
+    most = 0;
+  }
+  const uint32_t now = gpu_heap_used();
+  if (now > most) most = now;
+}
+
 void bench_slow(int screen, int phase, int update_us, int don_us, int render_us) {
+  most_textures(screen);
   if (update_us + don_us + render_us > 8000)
     sceClibPrintf("OTPV_SLOW screen=%d phase=%d update_us=%d don_us=%d render_us=%d glyphs=%d/%d pictures=%d/%d textures=%d/%d\n",
                   screen, phase, update_us, don_us, render_us, g_spent[0].n, g_spent[0].us, g_spent[1].n, g_spent[1].us,

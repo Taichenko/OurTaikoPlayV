@@ -68,7 +68,8 @@ struct Catalog {
   const Set* set(Part part, const std::string& name) const;
   // The first of the presets that is here: the chart's own comes first, then its folders' from the nearest outwards.
   const Pack* asked(const std::vector<std::string>& presets, Mode mode) const;
-  Choice choose(const std::vector<std::string>& presets, Mode mode, const Random& random, const Has& has = {}) const;
+  // `pool`: whose sets are drawn, where it is not this one (StageLibrary.PoolOf).
+  Choice choose(const std::vector<std::string>& presets, Mode mode, const Random& random, const Has& has = {}, const Catalog* pool = nullptr) const;
   std::vector<std::pair<Part, std::string>> files(const Choice& choice) const;
   // Without which the set cannot be drawn: of a troupe the first dancer's.
   std::string main_file(Part part, const std::string& set) const;

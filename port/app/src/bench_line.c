@@ -8,14 +8,21 @@
 #include <pthread.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/rtc.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "audio.h"
+#include "game_parts.h"
 #include "grpc_line.h"
 #include "multi.h"
 #include "remote.h"
+#include "remote_outcome.h"
+#include "remote_play.h"
 #include "room_link.h"
 #include "../tests/duel_drum.h"
+#include "../tests/duel_player.h"
 
 #define ECHO "/test.v1.Test/Echo"
 #define TOKEN "test-session"
@@ -341,6 +348,88 @@ void bench_duel(const char* args) {
   remote_forget();
   sceClibPrintf("; heap %d\n", heap());
   remote_use(NULL);
+}
+
+// ---- the game itself in such a room, against app/tests/remote_play_server_test partner ----
+
+static struct {
+  int on, told, round;
+  char song[40];
+  DuelPlayer player;
+  // How far apart three clocks were over a song, in ms: the lane's and the music's from where the session has the song.
+  double lane_least, lane_most, music_least, music_most;
+  int frames;
+  double drawn_at;  // told_sec of the frame before, which the lane's clock is of: this runs ahead of game_update
+} s_remote;
+
+void bench_remote(const char* args) {
+  int port = 0, course = 0;
+  char number[16] = "";
+  if (sscanf(args, "%d %15s %d %39s", &port, number, &course, s_remote.song) != 4) return;
+  static const RoomServices SITE = {.find = duel_find, .session = room_session, .stays = duel_stays};
+  snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);
+  remote_use(&SITE);
+  s_remote.on = remote_join(number);
+  s_remote.player = (DuelPlayer){.song = s_remote.song, .course = course, .speed = 10, .asked = -1, .ready = -1};
+}
+
+// The time of day. The emulator's may be off by up to a second, but by the same all through a run: its log has the time of
+// the machine beside each line, which the time in the line is to be taken from.
+static double wall_sec(void) {
+  SceRtcTick tick;
+  sceRtcGetCurrentTick(&tick);
+  return (double)(int64_t)(tick.tick - 62135596800000000ull) / 1e6;
+}
+
+static void remote_clocks(const OtpvGame* g) {
+  const RemoteState* const s = remote_play_now();
+  if (!s || !s->play.round || !g->song_running || g->ending_active) return;
+  const RemoteRound* const r = &s->play;
+  const double offset = g->seats[0].chart.offset_ms;
+  if (s_remote.round != r->round) {
+    s_remote.round = r->round;
+    s_remote.frames = 0;
+    s_remote.lane_least = s_remote.music_least = INFINITY, s_remote.lane_most = s_remote.music_most = -INFINITY;
+    const long long zero_us = llrint((wall_sec() + r->zero_at - grpc_now()) * 1e6);
+    const long long now_us = llrint(wall_sec() * 1e6);
+    sceClibPrintf("OTPV_BENCH zero %d %d.%06d, now %d.%06d\n", r->round, (int)(zero_us / 1000000), (int)(zero_us % 1000000), (int)(now_us / 1000000), (int)(now_us % 1000000));
+  }
+  const double lane = g->song_ms + game_audio_offset_ms(g) - remote_zero_song_ms(r->zero_at, s_remote.drawn_at, offset);
+  const double music = audio_song_time_ms() - remote_zero_song_ms(r->zero_at, grpc_now(), offset);
+  if (++s_remote.frames < 3) return;  // the lane's clock is the frame's before
+  s_remote.lane_least = fmin(s_remote.lane_least, lane), s_remote.lane_most = fmax(s_remote.lane_most, lane);
+  s_remote.music_least = fmin(s_remote.music_least, music), s_remote.music_most = fmax(s_remote.music_most, music);
+  if (s_remote.frames % 300 == 0)
+    sceClibPrintf("OTPV_BENCH remote at %d ms: lane %d us off, music %d us; so far lane %d to %d, music %d to %d; partner's delay %d ms\n", (int)g->song_ms, (int)(lane * 1000),
+                  (int)(music * 1000), (int)(s_remote.lane_least * 1000), (int)(s_remote.lane_most * 1000), (int)(s_remote.music_least * 1000), (int)(s_remote.music_most * 1000),
+                  (int)(r->delay_sec * 1000));
+}
+
+uint32_t bench_remote_frame(OtpvGame* g) {
+  if (!s_remote.on) return 0;
+  const int free = g->screen == OTPV_SCREEN_SELECT && !g->cover;
+  if (!remote_play_on()) {
+    const RemoteState* const s = remote_look();
+    RemoteEvent e;
+    while (remote_take(&e)) sceClibPrintf("OTPV_BENCH remote: event %d %s\n", e.kind, e.code);
+    if (s->status == REMOTE_OUT) return s_remote.on = 0, sceClibPrintf("OTPV_BENCH remote: out, %s\n", s->code), 0;
+    if (free && !remote_play_launch(g, s, OTPV_SCREEN_SELECT)) duel_room(&s_remote.player, s);
+  } else if (free) {
+    remote_play_launch(g, NULL, OTPV_SCREEN_SELECT);
+  }
+  const RemoteOutcome* const o = remote_outcome();
+  if (!o) s_remote.told = 0;
+  else if (!s_remote.told && o->has_partner && o->has_recounted) {
+    char differs[256];
+    const int n = remote_differences(&o->partner, &o->recounted, differs, sizeof differs);
+    s_remote.told = 1;
+    sceClibPrintf("OTPV_BENCH remote round %d: own %d (%d/%d/%d, %d rolls), partner %d (%d/%d/%d, %d rolls), %d differences %s\n", o->round, o->own.score, o->own.good, o->own.ok, o->own.bad,
+                  o->own.rolls, o->partner.score, o->partner.good, o->partner.ok, o->partner.bad, o->partner.rolls, n, differs);
+  }
+  if (g->screen != OTPV_SCREEN_PLAY) return 0;
+  remote_clocks(g);
+  s_remote.drawn_at = g->told_sec;
+  return duel_strikes(g, 1);
 }
 
 #endif  // OTPV_BENCH
