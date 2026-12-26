@@ -128,6 +128,14 @@ typedef struct {
   int changing, patience;  // for so many more frames the old picture may stay until the thread has the pose
 } Dressing;
 
+// How the winces went (DON_ANIM_MISS), for the log.
+typedef struct {
+  int on, unseen;                    // whether one is under way, and for how many refreshes the picture has not had it (-1: it has)
+  double since;
+  int count, whole, late;            // since don3d_tell: begun, run to their end, and the most of `unseen`
+  int ms[2], beat[2];                // how long those that ran to their end took, the least and the most; in 1/100 of a beat
+} Winces;
+
 // A Don that moves. There is the player's, and during a play of two that of the other seat (don3d_second).
 typedef struct {
   DonState state;
@@ -154,6 +162,7 @@ typedef struct {
   float shown_fx, shown_fy, last_scale;
   unsigned drawn;
   Dressing dress;
+  Winces winces;
   // What a look has beside the Don: the background it stands in, drawn once and kept, and the puchichara.
   struct {
     int place, ready;   // where its model is posed, and whether the picture is of
@@ -371,6 +380,36 @@ static void update(DonState* s, double now_ms) {
   }
 }
 
+static void range(int of[2], int first, double value) {
+  const int v = (int)(value + 0.5);
+  if (first || v < of[0]) of[0] = v;
+  if (first || v > of[1]) of[1] = v;
+}
+// `was`: the motion before this refresh's update; `began`: with it that one began.
+static void follow_wince(Winces* w, const DonState* s, int was, int began, double now_ms) {
+  if (was == DON_ANIM_MISS && began) {
+    w->on = 1;
+    w->since = now_ms;
+    w->unseen = 0;
+    ++w->count;
+  }
+  if (!w->on || s->cur == DON_ANIM_MISS) return;
+  w->on = 0;
+  if (was != DON_ANIM_MISS) return;  // another motion took its place
+  const double ms = now_ms - w->since;
+  range(w->ms, !w->whole, ms);
+  range(w->beat, !w->whole, ms * s->bpm / 600.0);
+  ++w->whole;
+}
+
+void don3d_tell(void) {
+  Winces* const w = &s_dons[0].winces;
+  if (w->count)
+    log_line("the Don winced %d times, %d of them to the end: %d to %d ms, %d to %d hundredths of a beat; on the picture after %d refreshes at most",
+             w->count, w->whole, w->ms[0], w->ms[1], w->beat[0], w->beat[1], w->late);
+  w->count = w->whole = w->late = w->ms[0] = w->ms[1] = w->beat[0] = w->beat[1] = 0;
+}
+
 void don3d_update(double now_ms) {
   if (__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE) != 1) return;
   const double step = now_ms - don->now_ms;
@@ -378,7 +417,9 @@ void don3d_update(double now_ms) {
   if (now_ms > don->puchi.at) don->puchi.ms += (now_ms - don->puchi.at) * fmax(0.0, don->state.bpm) / 100.0;  // Chara3D.PuchiAnimBpm
   don->puchi.at = now_ms;
   don->now_ms = now_ms;
+  const int was = don->state.cur, began = don->state.last_ms == JUST_STARTED;
   update(&don->state, now_ms);
+  if (don->driven) follow_wince(&don->winces, &don->state, was, began, now_ms);
 }
 
 void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_full,
@@ -1722,7 +1763,13 @@ static int draw_one(void) {
   const int there = don->shown_ready && don->shown_fx == fx && don->shown_fy == fy;
   if (there && same_pose(&don->shown_pose, &pose)) return 0;
   DonPose next[POSES_WANTED];
-  const int nexts = steady ? coming(next) : 0;
+  int nexts = steady ? coming(next) : 0;
+  if (s_second == SECOND_HERE) {
+    // Two of them foresee more than a costume leaves places for, and each would put out what the other has ready. What
+    // comes soon, and what may at any time, stands first.
+    const int most = gfx_model_poses() / 2 - POSES_KEEP - 2;
+    nexts = most <= 0 ? 0 : nexts < most ? nexts : most;
+  }
   // A costume's pose that is not there yet is the thread's to make, and the last picture stands meanwhile: made here it
   // would take the frame. Not for long, or where the picture is of another place.
   if (!don->shown_ready || (don->model == &g_plain && don->shown_pose.anim >= 0)) don->dress.patience = 0;
@@ -1770,6 +1817,11 @@ void don3d_prepare(void) {
     if (draw_one()) break;
   }
   don = was;
+  Winces* const w = &s_dons[0].winces;
+  if (w->on && w->unseen >= 0) {
+    if (s_dons[0].shown_pose.anim == DON_ANIM_MISS) w->unseen = -1;
+    else if (++w->unseen > w->late) w->late = w->unseen;
+  }
 }
 
 void don3d_pose(int anim_id, int frame) {
