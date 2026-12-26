@@ -1,0 +1,205 @@
+# PR #30 真机问题修复与后续功能任务书（2026-12-26）
+
+## 0. 背景与顺序
+
+- 被测包：PR #30 `test/fourth-batch` head **`0d8a44e`** 的 **Linux 构建**（上游参考 `502a34d`、皮肤 `4d67377`）：
+  VPK **76,924,434 字节**，SHA-256 `996bc638b338259740b1d7719f753f8419a449224e87def16d62af2a5a8fb8ab`，
+  `eboot.bin` SHA-256 `c51e6abf5dd97c99da39877080830f463c66acecb719503deaeb51d14c201a81`。
+- 真机日志：`ux0:data/ourtaiko/log.txt` 已存为 [`reports/pr30-vita-log-20261226.txt`](reports/pr30-vita-log-20261226.txt)
+  （857 行、0.419–1287.647 s，clocks 333/222/111/111）。5 次演奏共 41,819 帧、全部 `0 late`；贴图峰值 101,475/113,664 KB，
+  `refused 0 lost 0`；无崩溃/网络错误；音频 `starved 0 late 0`，响度归一化生效。
+- 用户验收结论：**幽灵对战、联机隐藏代码存在下的日常游玩等其余表现良好**。本次需要修的是下面四个真机可见问题；
+  **先把 P0 四项修完并出包真机复测通过，再开始下一阶段的大功能**，不要同时混入联机/世界等大改动导致回归难定位。
+- 上游仍以 `OurTaiko/OurTaikoPlay` main **`502a34d55d5075c534fb2e3740350a1e892c100e`**（nightly 1.0.5-962）为准；
+  规则同 [`UPSTREAM_LATEST_PLAN.md`](UPSTREAM_LATEST_PLAN.md)：源码/prefab/动画/素材为准并写 `文件:行号`，不自绘近似素材、
+  不做假入口；计分基线不变（TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库
+  `score=1000230 good=77 max_combo=77`）；每轮更新 `docs/pc28/README.md`、`docs/TODO_CURRENT.md`，给 VPK 真实大小/SHA 与真机日志。
+  PR #30 仍是 DRAFT；修复提交放在它之上（新分支/新 PR，以 `test/fourth-batch` 或合并后的 main 为基），真机复测通过前不要合并。
+
+---
+
+## 1. P0：先修复这四个真机问题
+
+### 1.1 演奏界面：背景贴图闪烁
+
+**用户现象**：演奏时背景贴图有闪烁（其他方面表现良好，未报掉帧；本次日志 5 次演奏全部 0 late，`refused 0 lost 0`，
+所以更像是绘制/资源生命周期问题，不是贴图分配被拒）。
+
+**日志可用的线索**（`reports/pr30-vita-log-20261226.txt`，`stage: backdrop` 行）：
+
+```text
+81.270  stage: backdrop: common_4 - - - - - common_1 -
+241.429 stage: backdrop: common_4 - - - - - common_2 -
+596.116 stage: backdrop: common_3 - - - - - common_0 -
+719.556 stage: backdrop: common_3 - - - - - common_1 -
+1091.324 stage: backdrop TOHO: toho toho toho toho - toho toho -
+```
+
+前四次是幽灵对战（两条轨），最后是单人 TOHO。幽灵背景只有 header 与一个部位，其余为 `-`。
+
+**排查要求**
+
+- 先在真机复现：记录哪首曲、单人还是幽灵对战、哪套背景（上面五行哪一行）、哪一部分在闪、是整块闪/半透明闪/交替两帧，
+  还是只在换段（GOGO、过线、clear、满槽观众、曲终）出现；用录屏或逐帧截图定位确切时段。与本次日志的 `screen 2` 时段对照。
+- 对照上游 `Assets/OurTaiko/Runtime/Play/StageView.cs`、`StageBandView.cs`、`StageRendaView.cs`、`StageDraw.cs`、`StageCatalog.cs`
+  与 `.otanim` 动画规则；检查移植版 `port/app/src/stage.c`、`otanim.c`、`gfx_vita2d.c`、`game.c` 中：
+  - 各部位（header / scene / clear / dancers / footer / crowd / renda / chibi）的绘制顺序、混合模式、alpha/淡入淡出、子帧插值；
+  - 纹理/缓冲区生命周期：何时上传、覆盖、释放、复用，是否一帧用旧纹理一帧用新纹理；多块纹理池（本次 2 块）或纹理解压、幕布/换场是否让背景两帧交替；
+  - 只对幽灵/双轨模式下背景图块被单独裁剪或缩放的分支（前四次背景与第 5 次不同，需要确认是否所有模式都闪）。
+- 修复以上游行为为准；若上游本来没有该闪烁（正常不应有），找出移植版差异，不靠调暗/隐藏背景绕过。
+
+**验收**：同一首歌（单人 + 幽灵对战）、同一背景在真机连续录制 ≥ 30 s 或整曲，无可见闪烁；改前/改后对照；
+日志无新增 `held up`/`a long frame`/`refused`/`lost`，演奏仍 0 late；相关单测/主机截图。
+
+### 1.2 演奏完成后的动画演出：贴图缺失（图 1）
+
+![演奏完成动画贴图缺失（幽灵对战，フルコンボ!!）](reports/pr30-issues/ending-missing-textures.png)
+
+**用户现象**：演奏完成后的动画演出有贴图缺失。截图为双轨幽灵对战：曲目「酒鬼☆RaiRai!!!」，上排玩家 1 Taichenko
+992750 分 / 662 连击 / 良 639・可 23・不可 0・连打数 170，下排玩家 2（M272）960150 分；中央 `フルコンボ!!` 演出时
+下半部可见异常的大块半透明白灰覆盖、部分演出贴图不完整（以原图为准；左上角 FPS60 是第三方浮层，不是游戏问题）。
+
+**定位参考**：从画面与本次日志看，很可能对应第 4 次演奏（幽灵对战，screen 2 约 721–861 s、140 s 曲长，随后 861.154 s 进结算；
+`measured 2225c000…` 132 s 音乐）。日志此时贴图峰值约 10 MB 级、未触顶（全程峰值 101,475/113,664 KB，`refused 0 lost 0`），
+所以优先查**素材是否打进 VPK / 图集索引 / 透明度与混合 / 双轨幽灵演出的绘制路径**，而不是简单归因于内存不足。
+
+**排查要求**
+
+- 对照上游 `Runtime/Play/EndingView.cs`、`Runtime/Scenes/ResultScene*`、`Runtime/Play/Stage*` 和上游 prefab / 动画曲线 /
+  默认皮肤里完成演出用到的全部图块、着色、透明度与时间轴；逐一列出上游该曲该时刻应出现的图块（含 `フルコンボ!!`、扇子/舞者、
+  背景、上下两轨的遮罩/评级/演出层），与真机截图逐块比对。
+- 检查移植版：`port/app/src/game.c` 的 ending/完成演出绘制、`port/tools/ending_bake.py` 等烘焙脚本的帧表/裁剪、
+  `port/tools/optimize_assets.py` 的打包清单（`game/ending/*`、`game/rank_result_anim/*`、`result/*` 等），以及 PR #30 新增的
+  双轨/幽灵模式是否复用了正确的图集与图层；是否有些图块被半透明覆盖层错误盖住、UV 取错、用了缺失图块的占位/未初始化纹理。
+- 修复后同样检查单人模式与幽灵对战两种结算/完成演出，避免只修一条路径。
+
+**验收**：真机录屏 + 关键帧截图（进入完成演出到结算前）完整无缺图、无异常大白罩/黑块，与上游参考帧并排；
+改前/改后对照写入 `docs/pc28/README.md`；贴图仍不超上限、`refused` 0；不掉帧、不破坏计分与结果。
+
+### 1.3 结算界面：贴图问题（图 2）
+
+![结算判定详情页贴图问题](reports/pr30-issues/result-detail-texture-issue.png)
+
+**用户现象**：结算界面有贴图问题。截图为幽灵对战后玩家 1 的「判定详情」页：992750 分、良 639・可 23・不可 0・连打数 170、
+最大连击 662、评级「雅」+皇冠、名牌 Taichenko、左下角色与气泡「做得好啦！」，右侧平均偏差 −0.1 ms、标准差 16.8 ms、
+平均绝对偏差 12.1 ms、有效击打 660 / 漏打 2 / 早 318 / 晚 341 / 零偏差 1。请直接对照原图与上游结算 prefab 找出具体错误的图块
+（底图、面板、标题条、按钮、评级/名牌/角色图等；用户未逐项指明），不要只修文字或跳过判定详情页。
+
+**排查要求**
+
+- 上游依据：`Runtime/Scenes/ResultScene.cs`、`ResultView.cs`、`ResultBoard.cs`、`ResultBoardView.cs`、`ResultAnalysisView.cs`、
+  `ResultBackground.cs`、`ResultScene.Rating.cs`（以及 Remote/Multi 各自的行，如果共享绘制），默认皮肤 `Graphics/result/*`、
+  `Graphics/rating/*`（PR #30 新建素材固定 `4d67377` `feat(skin): replace chart rating faces`：`good.png`/`bad.png`/`skip.png` 等，
+  `port/tools/optimize_assets.py` 里 `RATING_FACE = 204` 按 512→204 重采样）、`Graphics/multi/*`、`Graphics/ghost/*`。
+- 重点核查：PR #30 新接入的 rating 图（大小/比例与图集槽位）、`result/score/overlay/1.png`、`footer_2p/*` 等新打包素材；
+  幽灵对战结算是否误用了双人/远程专用图块或 UV/索引；纹理绑定、混合、裁切、层级；第一页与第二页、普通/幽灵对战/单人各看一遍。
+- 修复必须是上游素材正确显示，不得以自绘图替代或用遮罩掩盖。
+
+**验收**：真机（或主机 + 真机最终确认）结算第一页与判定详情页各截图，与上游同状态参考并排无缺图、错位、错色、残影；
+幽灵对战与单人、三语都不回归；文档记录具体根因（文件:行号）与改前/改后。
+
+### 1.4 小咚在漏掉音符后的反应不对
+
+**用户现象**：漏掉音符（Miss）后小咚立刻回到普通状态；按上游不应立刻回普通，应保持 Miss/受挫反应一段规定时间后，
+才在没有更高优先级动作时回普通状态。当前移植版表现为一下就恢复。
+
+**排查要求**
+
+- 上游依据（`502a34d`）：`Assets/OurTaiko/Runtime/Chara/Chara3D.cs`、`DonLaneDriver.cs`，以及相关的 `DonView.cs`、`DonStage.cs`、
+  `DonModels.cs`、动作/表情数据（`animations.glb`）和任何 `Miss` 相关规则；先列出上游「Miss 触发哪个动作/脸、持续多久、
+  可否被连击/GOGO/过线/大音符/气球/第二局等打断、连续 Miss 如何刷新、何时回到 idle」的精确规则与出处。
+- 检查移植版 `port/app/src/don3d.c`、`don_poses.c`、`game.c` 中判定事件如何送入咚酱状态机：是否一帧就被 idle/普通循环覆盖；
+  动作时长是否按烘焙后的 60 fps 帧数/秒数算对；幽灵对战两条轨各自的咚酱是否都受影响；是否与 GOGO 开始/结束或「空拍 idle」逻辑冲突。
+- 修复照上游状态机与时长；只动咚酱表现，不改判定、计分、节奏时钟。
+
+**验收**：真机录屏/逐帧截图（或可核对的帧时间日志）显示：单次 Miss → 进入并保持 Miss 反应到上游时长 → 回普通；
+连续 Miss 每次重新触发；期间打中、GOGO、过线等优先级行为符合上游；GOGO 开头此前已优化的表现不回归。
+给出改前/改后对照与上游出处。
+
+### 1.5 修复轮交付要求
+
+- 四个问题各自写根因、改动（文件:行号）、改前/改后截图或录屏、测试结果；能主机单元测试的补测试，线程相关跑 ASan/TSan。
+- 计分基线与幽灵对战重判一致性不变；`test.sh` 不新增失败。
+- 更新 `docs/pc28/README.md`、`docs/TODO_CURRENT.md`；给出新 VPK 大小/SHA-256、`eboot.bin` SHA-256。
+- 出包真机复测步骤：至少复现四处的操作（建议录制整曲背景、完整完成演出、结算两页、故意漏音符观察小咚）；
+  带回 `ux0:data/ourtaiko/log.txt`（再次启动前取走），看 `fps`、`held up`、`a long frame`、`textures`、`refused`、`free KB`。
+- 已记录但**不阻塞本轮**的日志观测（用户表示其余良好，保留待办即可）：229.973 s Loading 一次 513 ms（`locks 487 ms` 指向
+  `text.c:278`、`pthread at 164`）与两次 Loading 的 28–29 ms/8–9 late；音频 `clipped` 累计 242,254（starved/late 0，听感需确认）；
+  触屏画面反馈实测约 64 ms（鼓声约 8 ms）。若修复中顺带解决要单独列出，不要为它们扩大本轮改动面。
+
+---
+
+## 2. P0 复测通过后：接下来的功能路线
+
+PR #30 的状态：幽灵对战已可见并能完整游玩；**联机演奏（Multi）与远程双人（Remote）的代码已在包里但正式版没有入口**；
+世界模式只有 M0 可行性结论与独立 world-spike；同屏双人按 2026-12-25 决定暂不做（双轨/两座位底层已用于幽灵与远程）。
+因此接下来按以下顺序推进；每项仍按 [`UPSTREAM_LATEST_PLAN.md`](UPSTREAM_LATEST_PLAN.md) 第三批的里程碑与验收执行。
+
+### 2.1 联机演奏 Multi（B3）：先接通真实房间，再开放正式入口
+
+- 现状：PR #9 #15 #18 #21 #23 #25 已写房间会话、房间/选曲/抽选/载入/演奏/计分板/名次/再来一局/断线；只进主机工具与
+  `OTPV_BENCH=1` 测试包，正式版没有入口；真实账号 + 真实房间服务器从未联过。
+- 放开正式版入口前还差（PR #30 `docs/pc28/README.md`「放开正式版入口还差」与 TODO 已列）：
+  1. 用真实账号连真实房间服务器走通：公开自由房间、5 位房间号私人房、加入、每人选一首在线歌→抽选→全员同曲→结果/名次；
+     如环境拿不到真实房间或测试账号，先写清卡点并用假服务器/测试包验证到最大程度，不伪造真实服务器结论。
+  2. Entry 上联机板子；打开 `OTPV_ROOMS`；`CMakeLists.txt` 里正式版删掉 `room_bg.png`、`clock.png`、`bar.png` 的段落去掉；
+     `MultiServices` 的 `signed_in` 按 TODO 挪到 `RoomServices`/`room_run.cpp`；nghttp2 的 MIT 许可（`third_party/nghttp2/COPYING`）进安装包。
+  3. 真机走测试包步骤：号码板 5 位数字、计分板可读与 60 帧、连打三局回主菜单贴图回落到进房前、断网 5 秒继续/回房、
+     第二次按暂停才退出、触屏不误触左上退出、开到「自动」仍自己打且成绩可见、真机成绩上传。
+  4. 真机正式版回归：单人演奏与从前完全一样。
+- 验收：正式版从 Entry 入口→房间→选曲/抽选→多人演奏→结果/名次→再来一局/回房间完整闭环；最多 5 人；真机日志
+  `textures ≤ 113,664 KB`、`refused 0`、无内存/句柄泄漏；真服不可得时明确标注「仅假服/测试包验证，正式入口暂缓」。
+- 上游依据：`Runtime/Multi/*`、`Runtime/Scenes/MultiRoomScene*.cs`、`RoomCodePad.cs`、`SceneSwitcher.Multi.cs`、
+  `SongSelectManager.Multi.cs`、`Runtime/Play/MultiMode.cs`、`MultiHudView.cs`、`Runtime/Online/SiteRooms.cs`、`Multi/Proto`。
+
+### 2.2 远程双人 Remote（B4）：真实对端联调并开放入口
+
+- 现状：PR #9 #17 #22 #27 #29 已有传输/对时/演奏/房间画面/选曲/设置/载入/两行结果/断线续接；正式版无入口。
+- 放开正式版入口前还差（PR #30 文档）：
+  1. `modes.h` 填画面编号、打开 `OTPV_ROOMS`；`CMakeLists.txt` 里正式版删 `skin/remote` 的段落去掉；
+     nghttp2 许可进包；暗号 A、B 当前已按「A=○、B=×，与手柄一致」保留（用户要改再改）。
+  2. **R6 真实联调**：与电脑上的上游客户端或第二台真机（或可用的真实房间）打一首；两边录音量同一鼓点差多少毫秒（有线耳机/喇叭各一次）；
+     若拿不到上游客户端/真实服务器，写明受阻项并保持入口默认关闭（或用测试开关/测试包验证），不要声称完成真服联调。
+  3. 真机测试包：自己在上/下各打一首 60 帧、贴图与 refused；演奏中断网 5 秒→「连接中断」回来双方数字相同，断 >15 秒自己一局能打完；
+     START 按一次只提示、3 秒内第二次才离开；PS 键回来回到房间；成绩只多自己一份；两行结果进「我的成绩详情」来回不越来越慢；
+     手指输入 5 位号码不按错邻键；选曲/设置/载入/演奏/结果各断网 5 秒回原阶段；正式版单人不受影响（含音乐开始时刻）。
+- 验收：两端真实（或明确标注的等价测试对端）完成配对→选曲→同曲演奏→两行结果→再来一首→离开/断线恢复；日志与录像音频；
+  真机 60 帧、贴图/内存不回归；正式入口只在测试通过后打开。
+- 上游依据：`Runtime/Remote/*`、`Remote/Proto/Duo.cs`、`Play/RemoteMode.cs`、`RemotePairMode.cs`、`RemoteHudView.cs`、
+  `Core/RemoteInputs.cs`、`RemotePlayout.cs`、`Scenes/RemoteRoomScene*.cs`、`ResultScene.Remote.cs`、`SecretCode.cs`、`EntryAbout.cs`。
+
+### 2.3 世界模式 World（B5）：从可行性结论进入分阶段制作
+
+- 现状：只有 `docs/feasibility/B5-world.md` 的 M0 结论与独立 `world-spike.vpk`（OTWS00001，写日志到
+  `ux0:data/ourtaiko-world-spike/log.txt`）；结论是部分可行：内存/贴图放得下，大厅已在 Vita3K 画出；上游的细人物、玩家自带模型、
+  GPU 蒙皮判定做不到或代价过大；目标 30 fps，帧率要真机日志才能定。正式版没有世界模式代码入口。
+- 起步：
+  1. 先拿到真机 `world-spike` 的日志/帧率；据此和 `docs/feasibility/B5-world.md` 的「必须砍」清单冻结范围与预算
+     （大厅常驻约 8–15 MB、不与演奏同时驻留；延续 `textures/refused/free KB` 监控）。
+  2. **M1 协议与座位**：先用最简 2D 调试界面接大厅连接（复用远程双人验证过的 gRPC/时钟基础）、位置编号、座位票、排队、上机/下机、
+     一个人坐下打完回大厅；用假服务器/测试服务端到端验证，真服受阻照实标注。
+  3. **M2 3D 大厅**：上游大厅模型/烘焙光照/机台 prefab 的可承载版本（降级处记录：如纹理减半、远处低模）；
+     相机/输入/走路/站位稳定。不可承载的上游细人物/GPU 蒙皮不要硬塞或冒充完成。
+  4. **M3 机台演奏与观战**：进入现有演奏核心、机台屏幕实时观战（轨道/鼓手/封面/布景，照 `Runtime/World/Watch`）、
+     舞台预设、按距离混音（`d8d67a2` 等上游规则）。
+  5. **M4 细节**：名字牌近处遮挡、屏蔽用户隐藏、断线/错过轮次提示与重连、大厅音效等照上游最新 world 修复；
+     按预算取舍并列出与上游差异。
+- 验收：至少「进入大厅→上机→演奏→结算→回大厅」真机（或至少 Vita3K + 真机日志）闭环，目标 30 fps，`refused 0`、不漏内存；
+  每个里程碑更新文档与 VPK。做不到的部分写证据与边界（延续 M0 结论），不虚报全量完成。
+- 上游依据：`Runtime/World/**`（`Hall/`、`Drumming/`、`Watch/`、`People/` 等）、世界协议、上游提交 `526ede4`（第一版 #257）及之后的 world 修复。
+
+### 2.4 暂缓项
+
+- **同屏双人（B1）**：PR #30 已记录「同屏双人暂不做」，双轨与两座位只供幽灵对战/远程双人；本阶段不重开，除非用户另行明确要求。
+- 已实现但等真实账号/真服验证的其他项：真实账号换装下载、真实歌单封面、段位成绩上传、成绩上传/投票等，继续按既有 TODO 在可用环境下补验，
+  不阻塞上述顺序。
+
+---
+
+## 3. 每轮交付清单（提醒）
+
+1. 上游依据（提交号 / 文件:行号）与根因；未验证的写「未验证」。
+2. 改动文件清单、测试结果（`test.sh`、计分基线、ASan/TSan 适用于并发改动）。
+3. 主机截图/录像 + 真机验证步骤与结果；真机日志 `ux0:data/ourtaiko/log.txt`（再次启动前取）。
+4. VPK 真实字节数、SHA-256、`eboot.bin` SHA-256；文档更新提交推送。
+5. 不把不同批次的日志/数字混用；旧 `log_old.txt` 或旧包（如 PR #4 无 `clipped` 字段的日志）不算本轮结果。
