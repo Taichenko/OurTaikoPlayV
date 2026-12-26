@@ -100,6 +100,7 @@ int don3d_holding_balloon(void);
 // Draws the Don into the model target when its picture changed. Call once a frame before
 // gfx_vita_begin (the target is a GPU scene of its own), after the game's update.
 void don3d_prepare(void);
+void don3d_tell(void);  // to the log: how the player's Don took the misses since it was last asked
 
 #if !defined __vita__ || defined OTPV_BENCH
 // For tests: what a guest wears instead of the plain look, by a text file. Its lines are "cos 80 <file>" and so on by
