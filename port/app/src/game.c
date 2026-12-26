@@ -393,7 +393,7 @@ static void load_pictures(const Pictures* p, int n) { each_picture(p, n, get_pic
 
 // Of a result with two boards, beside what one has.
 static const Pictures BOTH[] = {
-    {"result/background/footer_2p/%d.png", 2}, {"result/score/overlay/1.png", 0}, {"result/bottom/chara_0/1.png", 0},
+    {"result/score/overlay/1.png", 0}, {"result/bottom/chara_0/1.png", 0},
     {"game/gauge/2p_unfilled.png", 0}, {"game/gauge/2p_bar.png", 0}, {"result/crown/message/4.png", 0},
     {"result/crown/message/5.png", 0}, {"result/crown/message/6.png", 0}, {"result/crown/message/7.png", 0}};
 static const char* const CROWNS[3][2] = {
@@ -453,7 +453,9 @@ static void preload_scene(const OtpvGame* g) {
       {"game/gauge/tamashii_dark.png", 0}, {"game/gauge/tamashii_overlay.png", 0}, {"result/gauge/clear_ja.png", 0},
       {"result/gauge/clear_dark_ja.png", 0}, {"game/rank_result_anim/s36.png", 0}, {"game/rank_result_anim/s46.png", 0},
       {"result/crown/message/%d.png", 4}, {"result/analysis_rounded.png", 0}};
-  static const Pictures ALONE[] = {{"result/background/footer_1p.png", 0}};
+  // Of a cleared backdrop, what two boards leave out (draw_result_background).
+  static const Pictures CLEAR_ALONE[] = {
+      {"result/background/footer_1p.png", 0}, {"result/background/bg_fuji_clear.png", 0}, {"result/background/bg_cloud_clear_%d.png", 8}};
   static const Pictures DAN_SELECT[] = {
       {"song_select/dan_transition/background.png", 0}, {"dan_select/global/bg.png", 0}, {"dan_select/box/folder/%d.png", 7},
       {"dan_select/box/cursor.png", 0}, {"dan_select/yellow_box/total_notes_bg.png", 0}, {"dan_select/yellow_box/frame/%d.png", 7},
@@ -473,8 +475,7 @@ static void preload_scene(const OtpvGame* g) {
       {"dan_result/exam_info/exam_rainbow.png", 0}, {"dan_result/exam_info/value_counter/%d.png", 10},
       {"dan_result/tamashii/base.png", 0}, {"dan_result/tamashii/overlay.png", 0}, {"dan_result/tamashii/flame/%d.png", 8}};
   static const Pictures CLEAR[] = {
-      {"result/background/bg_sky_clear.png", 0}, {"result/background/bg_fuji_clear.png", 0},
-      {"result/background/bg_cloud_clear_%d.png", 8}, {"result/crown/crown_fade.png", 0}, {"result/crown/gleam.png", 0}};
+      {"result/background/bg_sky_clear.png", 0}, {"result/crown/crown_fade.png", 0}, {"result/crown/gleam.png", 0}};
   static const Pictures FULL[] = {
       {"result/gauge/tamashii_fire/%d.png", 8}};
   if (g->screen == OTPV_SCREEN_ENTRY) {
@@ -490,13 +491,13 @@ static void preload_scene(const OtpvGame* g) {
   else if (g->screen == OTPV_SCREEN_RESULT) {
     LOAD_PICTURES(RESULT);
     if (board_count(g) == 2) LOAD_PICTURES(BOTH);
-    else LOAD_PICTURES(ALONE);
     for (int b = 0; b < board_count(g); ++b) {
       const OtpvSeat* const seat = &g->seats[b];
       char rank[48];
       snprintf(rank, sizeof rank, "game/rank_result_anim/s%d.png", 72 + 2 * seat->res_rank);
       if (seat->res_rank > 0) skin_get(rank);
       if (seat->res_clear) LOAD_PICTURES(CLEAR);
+      if (seat->res_clear && board_count(g) == 1) LOAD_PICTURES(CLEAR_ALONE);
       if (seat->gauge >= 10000.0) {
         LOAD_PICTURES(FULL);
         skin_get(seat->chart.course_id == 0  ? "result/gauge/rainbow_easy.png"
@@ -7326,7 +7327,7 @@ void render_play(const OtpvGame* g) {
 
 // ---------------------------------------------------------------- Result
 // Geometry from OurTaikoPlay's Result.Enso scene (Stage/ScorePage + FadeIn/Background), design px:
-// Board (40,180) 903x847; Success/footer_1p (76,176) 1796x896; Fuji (583,280) 1336x800;
+// Board (40,180) 903x847; Fuji (584,280) 1336x800;
 // score digits 8 x 64x82 from x=392 down to 70 at y=322 (cells 0..9 outline, 10..19 fill);
 // judge labels from max_combo_ja.png; judge_num cells 36x48 at x=842..718, rows y=290..538;
 // crown (308,425) 168x168 with shine (232,349) 320x320; message (410,626) 520x340.
@@ -7443,7 +7444,13 @@ static void draw_rank_anim(const OtpvSeat* seat, float score_ox, float alpha) {
 }
 
 // ---------------------------------------------------------------- Result (ResultBackground.cs, ResultBoard.cs)
-// The sky, Mt Fuji, the clouds on their 720-frame loop and the header, the clear variant `clear` in.
+// The sky, Mt Fuji, the clouds on their 720-frame loop and the header, the clear variant `clear` in. One picture under
+// whatever the boards show. Upstream has the clear state's last layer on the first page of each board: it went with the
+// page and with that board's own play, and cut the screen where the other had none.
+//   Of one play that layer is footer_1p, a few sparkles. They are 6 px higher here, as the topmost is cut off flat
+//   where its picture ends: that meets the header's line now.
+//   Of two it is footer_2p, which hides Mt Fuji and the clouds below the header. It is the clear sky once more, to the
+//   pixel, with the header's line. So here those are left out over the clear sky, and the clouds are not cut at that line.
 static void draw_result_background(const OtpvGame* g, float clear, float alpha) {
   static const struct { int cloud; float y, scale; int mirror; const OtpvLumen *tx, *a; } CLOUDS[11] = {
       {0, 162.60f, 1.0f, 0, &otpv_cloud0_tx, &otpv_cloud0_a},
@@ -7466,9 +7473,10 @@ static void draw_result_background(const OtpvGame* g, float clear, float alpha) 
     sel_flip("result/background/bg_sky_clear.png", 960, 0, 960, 1080, 0, white_a(alpha * clear));
     sel_flip("result/background/bg_sky_clear.png", 0, 0, 960, 1080, 1, white_a(alpha * clear));
   }
-  if (clear < 1.0f)
-    sel_tex("result/background/bg_fuji.png", 583, 280, 1336, 800, white_a(alpha * (1 - clear)));
-  if (clear > 0.0f) {
+  if (clear < 1.0f)  // Upstream's 583 leaves the screen's last column without it.
+    sel_tex("result/background/bg_fuji.png", 584, 280, 1336, 800, white_a(alpha * (1 - clear)));
+  const int plain = board_count(g) == 2;
+  if (clear > 0.0f && !plain) {
     // one squash and stretch from when the clear state starts
     const float f = g->res_fuji_at < 0 ? 0.0f : (float)((g->res_ms - g->res_fuji_at) * 0.06);
     const float ty = lumen_sample(&otpv_fuji_ty, f, 280) - lumen_sample(&otpv_fuji_ty, 0, 280);
@@ -7478,7 +7486,7 @@ static void draw_result_background(const OtpvGame* g, float clear, float alpha) 
   const float frame = (float)fmod(g->res_ms * 0.06, 720.0);
   for (int i = 0; i < 11; ++i) {
     const float x = lumen_sample(CLOUDS[i].tx, frame, 0), a = lumen_sample(CLOUDS[i].a, frame, 0) * alpha;
-    for (int lit = 0; lit < 2; ++lit) {
+    for (int lit = 0; lit < 2 - plain; ++lit) {
       const float shown = a * (lit ? clear : 1.0f - clear);
       if (shown <= 0.004f) continue;
       char path[64];
@@ -7490,6 +7498,7 @@ static void draw_result_background(const OtpvGame* g, float clear, float alpha) 
       sel_flip(path, CLOUDS[i].mirror ? x - w : x, CLOUDS[i].y, w, h, CLOUDS[i].mirror, white_a(shown));
     }
   }
+  if (clear > 0.0f && !plain) sel_tex("result/background/footer_1p.png", 76, 170, 1796, 896, white_a(alpha * clear));
   sel_tex("result/background/bg_header.png", 0, 0, 1920, 176, white_a(alpha));
 }
 
@@ -7638,12 +7647,10 @@ static void result_digits(const char* sheet, int first, int cells, int value, fl
 #define RESULT_LINE_EM 1.277f  // PangWa SDF.asset: m_LineHeight 81.75 at m_PointSize 64
 static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, float slide, float alpha) {
   const int right = on_right(g, seat);
-  const float clear = result_clear(g, seat), ox = slide + (right ? BOARD_APART : 0);
+  const float ox = slide + (right ? BOARD_APART : 0);
   const ResultSeq* q = &seat->res_seq;
   const float now = (float)q->now;
   const uint32_t tint = white_a(alpha);
-  if (clear > 0 && board_count(g) == 1) sel_tex("result/background/footer_1p.png", 76 + ox, 176, 1796, 896, white_a(clear * alpha));
-  else if (clear > 0) sel_tex(right ? "result/background/footer_2p/1.png" : "result/background/footer_2p/0.png", (right ? 960 : 0) + slide, 165, 960, 915, white_a(clear * alpha));
   sel_tex(right ? "result/score/overlay/1.png" : "result/score/overlay/0.png", 40 + ox, 180, 903, 847, tint);
   sel_tex(right ? "result/bottom/chara_0/1.png" : "result/bottom/chara_0/0.png", 59 + ox, 606, 845, 355, tint);
 
