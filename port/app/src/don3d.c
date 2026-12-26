@@ -1722,7 +1722,13 @@ static int draw_one(void) {
   const int there = don->shown_ready && don->shown_fx == fx && don->shown_fy == fy;
   if (there && same_pose(&don->shown_pose, &pose)) return 0;
   DonPose next[POSES_WANTED];
-  const int nexts = steady ? coming(next) : 0;
+  int nexts = steady ? coming(next) : 0;
+  if (s_second == SECOND_HERE) {
+    // Two of them foresee more than a costume leaves places for, and each would put out what the other has ready. What
+    // comes soon, and what may at any time, stands first.
+    const int most = gfx_model_poses() / 2 - POSES_KEEP - 2;
+    nexts = most <= 0 ? 0 : nexts < most ? nexts : most;
+  }
   // A costume's pose that is not there yet is the thread's to make, and the last picture stands meanwhile: made here it
   // would take the frame. Not for long, or where the picture is of another place.
   if (!don->shown_ready || (don->model == &g_plain && don->shown_pose.anim >= 0)) don->dress.patience = 0;
