@@ -55,7 +55,7 @@ arguments() {
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
     dan_play_test | friends_test | ghost_flow_test | ghost_select_test | remote_scene_test | remote_screen_test | room_parts_test | room_round_test | room_screen_test | room_select_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
-    seats_test | second_seat_test) echo "$dir $assets/skin $assets/stage $assets/fonts" ;;
+    ending_test | seats_test | second_seat_test) echo "$dir $assets/skin $assets/stage $assets/fonts" ;;
     don_ahead_test) echo "$assets/skin" ;;
     don_outfit_test) echo "$dir $assets/skin $assets/stage ${OTPV_DON_FILES:-}" ;;  # the last: a folder of the site's files
     loads_test | stage_catalog_test | stage_downloads_test | stage_test) echo "$dir $assets/stage" ;;
