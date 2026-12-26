@@ -1,7 +1,7 @@
 # OurTaikoPlayV 当前待办清单
 
-更新时间：2026-12-26。当前快照：PR #30 之上的七项修复（分支 `fix/pr30-p0`，以 `test/fourth-batch` 为基），`OurTaikoPlayV.vpk` 76,888,450 字节，
-SHA-256 `4a25f1da64e09b0cb01ca4124c62ed7a71e5853b9ab9abf8a2f272e65d79199b`，`eboot.bin` 3,759,569 字节，SHA-256 `e5312fb698710d21de7c7e240a7ef8f04bf2212a305582a7f02e036f71a00eb6`。在 macOS 上打的包，**没有在真机上跑过**。真机步骤见 `docs/reports/p0-steps.md`。
+更新时间：2026-12-26。当前快照：PR #30 之上的七项修复（分支 `fix/pr30-p0`，以 `test/fourth-batch` 为基），`OurTaikoPlayV.vpk` 76,888,990 字节，
+SHA-256 `270efeb7c1e02d672e733d0cfe353a1943a1139e04e39f191b46afdbb9b04b83`，`eboot.bin` 3,760,356 字节，SHA-256 `272134902575a6069a1501c077d5be082f010b5df7f04c2c641c3b0c37be8010`。在 macOS 上打的包，**没有在真机上跑过**。真机步骤见 `docs/reports/p0-steps.md`。
 **七项真机复测通过以前，不合并 PR #30，也不开始联机、远程、世界模式。**
 第二批总安装包（分支 `test/fourth-batch`，PR #30，0d8a44e）：Linux 包 76,924,434 字节，2026-12-26 真机跑过，结论见 `docs/PR30_FIXES_AND_NEXT.md`；macOS 包 76,868,841 字节，步骤见 `docs/reports/second-batch-steps.md`。
 第一批总安装包（分支 `test/first-batch`，PR #3 到 #13）：76,201,209 字节，SHA-256 `a09adc1c96e8cc9ce92edd13f1b8cef668112fc3dc30354b012fd196bd225da5`，步骤见 `docs/reports/first-batch-steps.md`。每个 PR 自己的安装包写在 `docs/pc28/README.md` 的各轮里。
@@ -26,7 +26,8 @@ PR #4 停在第三十九轮：76,059,524 字节，SHA-256 `83d4ef0bf2386530cedca
 ## 第六十四轮：真机验收后的七项修复（2026-12-26，见 pc28/README.md 同名小节）
 
 - [x] 1 背景：转动的部件不再每秒闪一下（common_3、toho）；最上、最下两行改由 CPU 补画；半透明件不再依赖同深度比较
-- [ ] 1 背景：**common_4 的闪烁原因没有找到**，要真机录像和日志里的 `gpu check`
+- [x] 1 背景：**所有横向滚动的背景**忽清忽糊，每 2 或 4 帧一轮，已改；69 个公开背景文件全部查过
+- [ ] **真机**：common_0 到 common_5 和其他背景是否还闪
 - [x] 2 完成演出：连打数、加分、评价和大玉不再被触屏鼓蒙住。截图里的白色圆弧就是触屏鼓，下轨的字按上游收走
 - [x] 3 结算：面板用原版素材，录像那块板补上「调整 A / B」
 - [ ] 3 结算：照片标题条下沿的杂点来源不明，要主机自带截图

@@ -18,7 +18,7 @@
 
 ---
 
-> 进度（2026-12-26）：七项已做完一轮并出包，**真机还没有复测**，第 1 项里 common_4 的闪烁原因没有找到。见 [`pc28/README.md`](pc28/README.md) 第六十四轮和 [`reports/p0-steps.md`](reports/p0-steps.md)。
+> 进度（2026-12-26）：七项已做完一轮并出包，**真机还没有复测**。见 [`pc28/README.md`](pc28/README.md) 第六十四轮和 [`reports/p0-steps.md`](reports/p0-steps.md)。
 
 ## 1. P0：先完成这七项修复/调整
 
