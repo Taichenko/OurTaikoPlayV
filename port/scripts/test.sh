@@ -58,6 +58,7 @@ arguments() {
     ending_test | seats_test | second_seat_test) echo "$dir $assets/skin $assets/stage $assets/fonts" ;;
     don_ahead_test | don_two_test) echo "$assets/skin" ;;
     don_reactions_test) echo "$dir $assets/skin" ;;
+    roll_lane_test) echo "$dir $root/port/app/tests/rolls $assets/skin" ;;
     don_outfit_test) echo "$dir $assets/skin $assets/stage ${OTPV_DON_FILES:-}" ;;  # the last: a folder of the site's files
     loads_test | stage_catalog_test | stage_downloads_test | stage_test) echo "$dir $assets/stage" ;;
     otanim_test) echo "$assets/stage" ;;
