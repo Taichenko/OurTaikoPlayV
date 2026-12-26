@@ -32,7 +32,7 @@ SKIN_DIRS = [
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
     "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
-    "rating", "multi", "ghost",
+    "rating", "multi", "remote", "ghost",
     "dan_select", "dan_loading", "dan_result", "game/dan_info", "game/gauge_dan", "song_select/dan_transition",
 ]
 # Of multi/ (the online rooms' art) only what something is drawn with: ChartRatingPrompt and the cards of friends who
@@ -47,9 +47,12 @@ MULTI_FILES += GHOST_MULTI_FILES
 # And of the scoreboard of a round (room_play.c).
 ROUND_FILES = ["multi/bar.png"]
 MULTI_FILES += ROUND_FILES
+# remote_screen.c's; Entry's two boards of the folder are staged with its others (stage_mode_boards).
+REMOTE_FILES = ["remote/remote_bg.png", "remote/remote_mark.png", "remote/remote_ring.png", "remote/remote_seat.png"]
+REMOTE_BOARDS = ["remote/remote_board_closed.png", "remote/remote_board_open.png"]
 
 # Flip-book sheets that select_bake.py packs instead.
-SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"]
+SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"] + REMOTE_BOARDS
 
 # Files the game draws whole, safe to store at half resolution (source size shown for reference).
 HALF_PNG_SUFFIXES = [
@@ -91,7 +94,7 @@ HALF_PNG_PREFIXES = [
     "song_select/dan_transition/",
     "multi/stamps/", "ghost/",
 ]
-HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES + ROUND_FILES
+HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES + ROUND_FILES + REMOTE_FILES
 
 # ChartRatingPrompt's faces, 512 x 512 in the skin and drawn 204 design px wide: two texels to a pixel of the
 # console, as they stand half a pixel off its rows.

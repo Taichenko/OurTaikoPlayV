@@ -3,6 +3,7 @@
 // the round after it, with keys and with fingers; loads that fail, starts that come late, connections that break, rooms
 // that end, players who go; what of it is drawn, in every language; what it costs, and that all of that comes back.
 //   room_round_test <folder> <skin> <fonts> <stage>
+#include <atomic>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -58,7 +59,8 @@ static struct {
   OnlinePrepare files;
   std::string asked;  // online_id of the song
   int times, cancelled;
-  int submitted, course, score_good;
+  int course, score_good;
+  std::atomic<int> submitted;  // counted last, on the thread that sends: whoever sees it sees the rest
   int bests;
 } web;
 static std::map<std::string, std::string> portraits;
@@ -67,7 +69,7 @@ void online_prepare(const OtpvSongEntry* song) { web.asked = song->online_id, ++
 void online_cancel_prepare(void) { ++web.cancelled, web.files.state = -1; }
 void online_prepare_state(OnlinePrepare* out) { *out = web.files; }
 int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
-  web.asked = song->online_id, ++web.submitted, web.course = play->course, web.score_good = play->good;
+  web.asked = song->online_id, web.course = play->course, web.score_good = play->good, ++web.submitted;
   return 1;
 }
 int online_has_bests(void) { return web.bests; }

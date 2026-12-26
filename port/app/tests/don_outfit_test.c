@@ -355,6 +355,34 @@ static int until_dressed(void) {
   return 0;
 }
 
+// 2P's Don is 1P's seen in a glass, in every frame of its motion.
+static void looks_the_other_way(void) {
+  static uint8_t shape[OTPV_SCREEN_H][OTPV_SCREEN_W];
+  int most = 0, least = 1 << 30;
+  for (int frame = 0; frame < don3d_frames(DON_ANIM_ENTRY_LOOP); frame += 7) {
+    int drawn = 0, apart = 0;
+    for (int mirror = 0; mirror < 2; ++mirror) {
+      don3d_place(960, 900, 1, DON_ANIM_ENTRY_LOOP);
+      if (mirror) don3d_mirror();
+      don3d_pose(DON_ANIM_ENTRY_LOOP, frame);
+      for (int i = 0; i < 300 && !(don->shown_ready && don->shown_pose.frame == frame && don->shown_pose.mirror == mirror); ++i) don3d_prepare(), usleep(100);
+      gfx_soft_clear(0);
+      don3d_draw();
+      for (int y = 0; y < OTPV_SCREEN_H; ++y)
+        for (int x = 0; x < OTPV_SCREEN_W; ++x) {
+          const int is = g_fb[y * OTPV_SCREEN_W + x][0] + g_fb[y * OTPV_SCREEN_W + x][1] + g_fb[y * OTPV_SCREEN_W + x][2] > 0.1f;
+          if (!mirror) shape[y][x] = (uint8_t)is, drawn += is;
+          else apart += is != shape[y][OTPV_SCREEN_W - 1 - x];
+        }
+    }
+    if (apart > most) most = apart;
+    if (drawn < least) least = drawn;
+  }
+  printf("2P's side: %d pixels at least, %d of them apart at most\n", least, most);
+  CHECK(least > 10000 && most < least / 50);  // the outline's edge
+  don3d_reset();
+}
+
 static DonDress s_wardrobe[5];
 static int still_dress(const char* who, DonDress* out) {
   if (*who == 'x') return 0;
@@ -476,6 +504,7 @@ int main(int argc, char** argv) {
 
   don3d_wear(NULL);
   CHECK(until_dressed() && held(DON_ANIM_SABI, 11) == before);
+  looks_the_other_way();
   // the end comes while something is read
   don3d_wear(&s_wardrobe[2]);
   don3d_prepare();

@@ -214,6 +214,10 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     bench_room(g_args);
   } else if (!strcmp(g_act, "duel")) {
     bench_duel(g_args);
+  } else if (!strcmp(g_act, "duo")) {
+    bench_duo(g, g_args);
+  } else if (!strcmp(g_act, "plate")) {
+    bench_plate(g, g_args);
   } else if (!strcmp(g_act, "remote")) {
     bench_remote(g_args);
   } else if (!strcmp(g_act, "rooms")) {

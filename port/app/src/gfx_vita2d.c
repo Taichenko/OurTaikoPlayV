@@ -1981,7 +1981,7 @@ int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx,
   return 1;
 }
 
-void gfx_model_show(int picture, float x, float y, float scale, float alpha, int mirrored) {
+void gfx_model_show(int picture, float x, float y, float scale, float alpha) {
   if (g_model_state != 1 || alpha <= 0.0f || !g_m_pictures[picture].at) return;
   const float* const area = g_m_pictures[picture].area;
   const float* const comp_from = g_m_pictures[picture].from;
@@ -1991,7 +1991,7 @@ void gfx_model_show(int picture, float x, float y, float scale, float alpha, int
   vita2d_texture_vertex v[4];
   for (int c = 0; c < 4; ++c) {
     const float at[2] = {area[c == 1 || c == 2 ? 2 : 0], area[c >= 2 ? 3 : 1]};
-    v[c] = (vita2d_texture_vertex){x + (mirrored ? -at[0] : at[0]) * scale, y + at[1] * scale, depth(), (at[0] - comp_from[0]) / (float)MODEL_COMP,
+    v[c] = (vita2d_texture_vertex){x + at[0] * scale, y + at[1] * scale, depth(), (at[0] - comp_from[0]) / (float)MODEL_COMP,
                                   (at[1] - comp_from[1]) / (float)MODEL_COMP};
   }
   shape(v, 4);

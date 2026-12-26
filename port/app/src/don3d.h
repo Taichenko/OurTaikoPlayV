@@ -71,9 +71,10 @@ void don3d_reset(void);
 // DonStage.Place: a menu's Don with its feet at (x, y) of the 1920x1080 layout, at a draw scale, in
 // Chara3D's default pose (27.5 degrees) and tempo (100).
 void don3d_place(float x, float y, float scale, int anim_id);
-void don3d_move(float x, float y);
-// Chara3D.Mirrored, until it is placed anew: it is shown turned about its feet, from the right side's place looking in.
+// Chara3D.Mirrored, after don3d_place: the Don of 2P's side of a menu, who looks the other way and moves the other way
+// round.
 void don3d_mirror(void);
+void don3d_move(float x, float y);
 void don3d_scale(float scale);
 void don3d_set_anim(int anim_id);
 // DonLaneDriver.React: a reaction that does not interrupt a balloon or kusudama motion.

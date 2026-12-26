@@ -397,7 +397,7 @@ async def duo(s):
     if 1 not in first: return s.end(9, "the first message was not join")
     join = pb(first[1][0])
     assert join[5] == [1] and join[6] == [1], join
-    if s.headers["authorization"] != TOKEN or 3 in join: return await duel(s, join)
+    if s.headers["authorization"] != TOKEN or 3 in join or 4 in join: return await duel(s, join)
     member = msg((1, 1), (2, "user-1"), (3, "名無し"), (5, 1))
     await s.send(msg((1, msg((1, "user-1"), (2, 1), (3, "token"), (4, 1), (6, 15000)))))
     await s.send(msg((2, msg((1, "12345"), (2, 1), (5, 1), (6, 1), (7, member)))))
@@ -553,14 +553,14 @@ class Duel:
             seat.finished, seat.finish = 1, [(n, x[n][0]) for n in (2, 3, 4) if n in x]
             if self.does == "44" and seat.number == 1: self.later(2.5, lambda: self.tell(self.finish(seat), to=other))
             else: self.tell(self.finish(seat), to=other)
-            if other.finished or other.left: self.phase, self.completed = RESULT, self.completed + 1
+            if other.finished or other.left: self.phase, self.completed, self.chooser = RESULT, self.completed + 1, 1 - self.chooser
         elif kind == 11 and phase == PLAYING:
             seat.left = 1
-            if other.finished or other.left: self.phase, self.completed = RESULT, self.completed + 1
+            if other.finished or other.left: self.phase, self.completed, self.chooser = RESULT, self.completed + 1, 1 - self.chooser
         elif kind == 12 and phase == RESULT:
             seat.again = x.get(2, [0])[0]
             if other.again and seat.again:
-                self.phase, self.chooser, self.match = SELECT, 1 - self.chooser, ""
+                self.phase, self.match = SELECT, ""
                 for y in self.seats: y.clear()
         else: return
         self.show()

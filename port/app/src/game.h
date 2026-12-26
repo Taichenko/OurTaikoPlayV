@@ -19,6 +19,7 @@
 #include "practice.h"
 #include "title.h"
 #include "room_play.h"
+#include "remote_scene.h"
 #include "room_select.h"
 
 typedef enum { OTPV_MUSIC_NONE, OTPV_MUSIC_ENTRY, OTPV_MUSIC_SELECT, OTPV_MUSIC_RESULT, OTPV_MUSIC_DAN_SELECT, OTPV_MUSIC_DAN_RESULT } OtpvMusic;
@@ -38,6 +39,7 @@ typedef enum {
   OTPV_SCREEN_DAN_RESULT = 7,
   OTPV_SCREEN_TITLE = 8,  // PresentedScene, the first one
   OTPV_SCREEN_GHOST_SELECT = 9,  // ghost_select.h
+  OTPV_SCREEN_REMOTE = 11,  // Remote.Room, nothing leads there yet (remote_scene.h)
   OTPV_SCREEN_ROOM = 10,  // Multi.Room, where there is one (room_screen.h: OTPV_ROOMS)
 } OtpvScreen;
 
@@ -193,7 +195,7 @@ typedef struct {
 } OtpvPlayOptions;
 
 typedef enum { OTPV_DON_NONE, OTPV_DON_LOGIN, OTPV_DON_ENTRY, OTPV_DON_SELECT, OTPV_DON_PLAY, OTPV_DON_RESULT,
-               OTPV_DON_DAN_SELECT, OTPV_DON_DAN_RESULT, OTPV_DON_DAN_PASSED } OtpvDonScene;
+               OTPV_DON_DAN_SELECT, OTPV_DON_DAN_RESULT, OTPV_DON_DAN_PASSED, OTPV_DON_REMOTE } OtpvDonScene;
 
 // What each player has of their own: choosing a course (DifficultyCursor, OptionMenu), playing it (PlayerLane) and
 // what came of it (ResultBoard). The song, the clocks, the music, the pause menu and the kusudama are the scenes',
@@ -423,6 +425,7 @@ typedef struct {
 #ifdef OTPV_ROOMS
   RoomScreen room;
   RoomSelect room_select;
+  RemoteScene remote;
   RoomPlay round;      // of the room, from its launch until the rooms' screen is back
   int round_leave;     // the plate that leaves was tapped since the last frame
 #endif
@@ -605,6 +608,7 @@ void game_pointer(OtpvGame* g, OtpvPointer phase, int design_x, int design_y);
 void game_typed(OtpvGame* g, const char* text);
 #ifdef OTPV_ROOMS
 void game_open_room(OtpvGame* g);  // from Entry; for the tests and a bench script, as no board of Entry's leads there
+void game_open_remote(OtpvGame* g);  // likewise: remote two-player play
 #endif
 
 // Helpers for host preview & result formatting

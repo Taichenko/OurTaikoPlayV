@@ -53,6 +53,7 @@ void otanim_draw(Otanim* a, double seconds, float area_x, float area_y, float ar
 
 // The same with one of otanim_open's clips; with `cuts`, only what is within these screen rectangles
 // (x0, y0, x1, y1), which do not overlap.
+// `area_w` under 0 with the area's right as `area_x`: the other way round.
 void otanim_draw_clip(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w,
                       float area_h, float alpha, float shade, const float (*cuts)[4], int ncuts);
 void otanim_draw_other(Otanim* a, int clip, double seconds, float area_x, float area_y, float area_w, float area_h, float alpha);

@@ -142,7 +142,12 @@ add_executable(${PROJECT_NAME}
   src/room_play.c
   src/room_result.c
   src/remote_outcome.c
+  src/remote_flow.c
   src/remote_play.c
+  src/remote_screen.c
+  src/remote_load.c
+  src/remote_result.c
+  src/remote_scene.c
   src/ghost_battle.c
   src/login.c
   src/qr.c
@@ -263,7 +268,8 @@ target_link_libraries(${PROJECT_NAME}
 set(STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound" "${STAGE_DIR}/data/plate")
 file(COPY "${OTPV_SKIN_DIR}" DESTINATION "${STAGE_DIR}/data" PATTERN "tj_select" EXCLUDE PATTERN "select_nijiiro" EXCLUDE)
-if(NOT OTPV_BENCH)  # the rooms' screen (room_screen.h) is in no other build yet
+if(NOT OTPV_BENCH)  # the screens of the rooms (room_screen.h, remote_screen.h) are in no other build yet
+  file(REMOVE_RECURSE "${STAGE_DIR}/data/skin/remote")
   file(REMOVE "${STAGE_DIR}/data/skin/multi/room_bg.png" "${STAGE_DIR}/data/skin/multi/clock.png" "${STAGE_DIR}/data/skin/multi/bar.png")
 endif()
 file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "catalog.json")

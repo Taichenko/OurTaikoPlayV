@@ -280,11 +280,13 @@ void room_line_draw(LineStyle style, const char* text) { room_line_draw_at(style
 
 // RemoteDirector.CornerLeft and the others
 float room_line_draw_corner(LineStyle style, float top, const char* text) {
-  const float X = 1466 + 220, W = 440, SIZE = 25, GAP = 6, MARGIN = 16;
+  const float X = 1466 + 220, W = 440, SIZE = 25, SMALLER = 23, GAP = 6, MARGIN = 16;
   if (!text || !*text) return top;
-  const float h = panel_text_height(SIZE, W - 2 * MARGIN, text) + 2 * MARGIN;
+  // Upstream's line breaks take care that no full stop stands on a line of its own; here it is a little smaller then.
+  const float full = panel_text_height(SIZE, W - 2 * MARGIN, text), less = panel_text_height(SMALLER, W - 2 * MARGIN, text);
+  const float size = less < full - SIZE * 0.6f ? SMALLER : SIZE, h = (size < SIZE ? less : full) + 2 * MARGIN;
   plate_panel(X, top + h / 2, W, h, WHITE);
-  panel_text_wrap(X, top + MARGIN, SIZE, W - 2 * MARGIN, LINES[style].color, 1, text);
+  panel_text_wrap(X, top + MARGIN, size, W - 2 * MARGIN, LINES[style].color, 1, text);
   return top + h + GAP;
 }
 
