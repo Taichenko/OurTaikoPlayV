@@ -58,7 +58,7 @@ struct GfxTexture {
 static void model_fini(void);
 static void fonts_fini(void);
 static void glass_fini(void);
-static void glass_take(void);
+static int glass_take(void);
 
 // ---------------------------------------------------------------- the frame, in light
 // gfx.h: blending is of light. The GPU does the conversions itself: a texture in gamma mode is read as
@@ -76,6 +76,7 @@ static SceGxmFragmentProgram *g_fps[MIXES][OFS], *g_fp_show;
 static int g_mix;
 static int g_whole;  // gfx_whole_screen, for this frame
 static GfxTexture* g_white;
+static vita2d_texture* g_blur[GFX_BLUR_PASSES];  // the frosted glass's, below
 
 static const SceGxmBlendInfo k_alpha = {
     SCE_GXM_COLOR_MASK_ALL, SCE_GXM_BLEND_FUNC_ADD, SCE_GXM_BLEND_FUNC_ADD,
@@ -131,7 +132,7 @@ static vita2d_texture* lit_target(int w, int h) {
 
 // The display's buffers. vita2d has their memory, their sync objects and their scene; only the surface is another one,
 // put in its place as the scene begins (CMakeLists.txt: --wrap=sceGxmBeginScene). The rows above and below the layout
-// are a scene of their own each, of nothing else.
+// are gfx_vita_shown's.
 #define EDGE_ROWS 2
 static int g_direct;
 static SceGxmRenderTarget* g_edge_rt;
@@ -165,6 +166,7 @@ static int display_init(void) {
 }
 
 static int glass_targets(void);
+static void gpu_check(void);
 static void heap_init(void);
 static pthread_mutex_t g_heap_lock, g_font_lock;
 static int ring_init(void);
@@ -206,6 +208,7 @@ void gfx_vita_init(void) {
   g_white = gfx_texture_create(white, 8, 8);
   log_line("graphics: linear light %d, straight to the display %d, short programs %d, blur %d, model poses %d, vertices %d; video memory %d KB, %d after the display, %d after the targets, for textures %u",
            g_lit, g_direct, programs, glass, model, ring, before, begun, left, (unsigned)(gpu_heap_size() / 1024));
+  gpu_check();
 }
 
 void gfx_set_blend(int mode) { g_mix = mode; }
@@ -234,6 +237,7 @@ static unsigned g_ring_at, g_ring_end = RING_BYTES;  // free of it: from .. to
 static unsigned g_ring_most, g_frame;
 static int g_lost;                         // draws that found no room
 static int g_gpu_wait_us, g_fence_us, g_swap_us;
+static int g_edge_us, g_edge_off;          // gfx_vita_shown's longest, and pixels that did not stay
 
 static void gpu_look_start(void);
 
@@ -382,11 +386,10 @@ static uint16_t* ring_take_indices(int n) {
 // The GPU shades every layer of what is blended, but of what is not only the one in front. So a scene is written
 // down and sent at its end: first what is solid, which hides one another, then the rest in its order, less what
 // is hidden. The depth tells who is in front: each solid draw is a step nearer than all before it, and what is
-// blended is as near as the last solid one. The picture is the one that drawing it all in order gives.
+// blended is just in front of the last solid one. The picture is the one that drawing it all in order gives.
 #define SHOW_CORNERS 18  // show_screen's
 #define DEPTH_STEP (1.0f / 65536)  // of 0 (far) .. 1; the ring has no room for that many draws
 static int g_depth;
-static float depth(void) { return (float)g_depth * DEPTH_STEP; }
 
 // A draw costs the CPU about as much as a hundred corners. Those that follow one another with the same texture,
 // blending and colour are one, and so are all solid ones that share them; and what is set for a scene already is
@@ -407,6 +410,9 @@ typedef struct {
 } DrawList;
 static DrawList g_lists[2];  // blended, solid
 static DrawList* g_list = g_lists;  // the one of the draw that is being written down
+// What is blended is half a step in front of the solid it lies on. At the very same depth it is up to the GPU's
+// rounding, shape by shape, which of the two is nearer, and the shapes of a backdrop are others in every frame.
+static float depth(void) { return ((float)g_depth + (g_list == g_lists ? 0.5f : 0.0f)) * DEPTH_STEP; }
 static struct {
   int ready;  // the vertex program, its projection and the corners are
   SceGxmFragmentProgram* fp;
@@ -752,7 +758,9 @@ void gfx_vita_stats(GfxVitaStats* out) {
                         .texture_kb = (int)(gpu_heap_used() / 1024), .texture_kb_of = (int)(gpu_heap_size() / 1024),
                         .texture_blocks = g_block_count, .ring_kb = (int)(g_ring_most / 1024)};
   pthread_mutex_unlock(&g_heap_lock);
-  g_draws = g_calls = g_corners = g_gpu_wait_us = 0;
+  out->edge_us = g_edge_us;
+  out->edge_off = g_edge_off;
+  g_draws = g_calls = g_corners = g_gpu_wait_us = g_edge_us = 0;
 }
 
 void gfx_vita_fini(void) {
@@ -786,6 +794,7 @@ void gfx_vita_fini(void) {
   vita2d_fini();
 }
 
+static enum { GLASS_NONE, GLASS_ASKED, GLASS_TAKEN } g_glass_state;  // the frosted glass's, below
 #define COVER_CELLS 768
 void gfx_whole_screen(void) { g_whole = 1; }
 
@@ -832,52 +841,127 @@ static void show_screen(void) {
   sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, vita2d_get_linear_indices(), g_whole ? 6 : 18);
 }
 
-// The same where the picture is in the display's buffer already: the two rows, each as the one next to it. 0: no scene
-// has begun; the lower one's is left open.
-static int show_edge(int low) {
-  static float wvp[16];
+// The same where the picture is in the display's buffer already: by the CPU, on the display's thread, when the GPU is
+// through with the picture and before it is shown. A scene of two rows for each, as it was before, left them
+// unwritten on the console (gpu_check).
+static struct { void* buffer; int whole; } g_edges[4];  // what was drawn into each buffer last
+void gfx_vita_shown(void* buffer) {
+  static uint32_t line[OTPV_SCREEN_W];  // not on the stack, which is GXM's and small
+  if (!g_direct) return;
+  for (int i = 0; i < 4; ++i) {
+    if (g_edges[i].buffer != buffer || g_edges[i].whole) continue;
+    const uint64_t since = sceKernelGetProcessTimeWide();
+    int off = 0;
+    for (int low = 0; low < 2; ++low) {
+      uint32_t* const from = (uint32_t*)buffer + (low ? OTPV_SCREEN_H - EDGE_ROWS - 1 : EDGE_ROWS) * OTPV_SCREEN_W;
+      memcpy(line, from, sizeof line);
+      for (int k = 1; k <= EDGE_ROWS; ++k) {
+        uint32_t* const to = low ? from + k * OTPV_SCREEN_W : from - k * OTPV_SCREEN_W;
+        memcpy(to, line, sizeof line);
+        for (int x = 0; x < OTPV_SCREEN_W; x += 64) off += *(volatile uint32_t*)&to[x] != line[x];
+      }
+    }
+    const int us = (int)(sceKernelGetProcessTimeWide() - since);
+    if (us > g_edge_us) g_edge_us = us;
+    g_edge_off += off;
+    return;
+  }
+}
+
+// ---------------------------------------------------------------- what only the console can tell
+// Once, before the first frame, for the log: how many pixels of a blended shape get lost on a solid one of the very
+// same depth, and how many of two rows get written by the scene that was meant to repeat the layout's edges, as it
+// was (0), without a depth test (1), and in a target of a tile's height (2). It should be none and all; an emulator that keeps
+// what is drawn from the CPU says all and none.
+static int lost_at_one_depth(void) {
+  vita2d_start_drawing_advanced(g_blur[0], 0);
+  g_depth = 0;
+  unset();
+  gfx_set_blend(GFX_BLEND_ALPHA);
+  for (int k = 0; k < 96; ++k) {
+    const float x = (float)(k % 12) * 80, y = (float)(k / 12) * 68, by = (float)k * 0.37f, white[4] = {1, 1, 1, 1};
+    g_depth += 37;
+    gfx_rect(x, y, 80, 68, OTPV_RGB(0, 0, 0));
+    const float z = (float)g_depth * DEPTH_STEP;
+    if (draw_with(&g_white->tex, white, g_fps[MIX_ALPHA][OF_TINTED], OF_TINTED, 0))
+      shape((vita2d_texture_vertex[4]){{x - by, y - 1, z, 0, 0}, {x + 81 + by, y - by, z, 1, 0}, {x + 82, y + 69 + by, z, 1, 1}, {x - 2, y + 70, z, 0, 1}}, 4);
+  }
+  flush();
+  vita2d_end_drawing();
+  vita2d_wait_rendering_done();
+  const uint32_t* px = (const uint32_t*)vita2d_texture_get_datap(g_blur[0]);
+  int lost = 0;
+  for (int i = 0; i < OTPV_SCREEN_W / 2 * (OTPV_SCREEN_H / 2); ++i) lost += (px[i] & 0xFFFFFF) != 0xFFFFFF;
+  return lost;
+}
+
+static int written_in_two_rows(int way) {
+  const int h = way == 2 ? 32 : EDGE_ROWS;
+  uint32_t* const rows = (uint32_t*)vita2d_texture_get_datap(g_blur[0]);
+  SceGxmRenderTargetParams params = {.width = OTPV_SCREEN_W, .height = (uint16_t)h, .scenesPerFrame = 1, .driverMemBlock = -1};
+  SceGxmRenderTarget* own = NULL;
   SceGxmContext* ctx = vita2d_get_context();
-  uint32_t* rows = (uint32_t*)g_buffer;
   SceGxmTexture next;
   SceGxmColorSurface to;
   void* buf = NULL;
-  if (!lit_surface(&to, OTPV_SCREEN_W, EDGE_ROWS, OTPV_SCREEN_W, rows + (low ? OTPV_SCREEN_H - EDGE_ROWS : 0) * OTPV_SCREEN_W) ||
-      sceGxmTextureInitLinear(&next, rows + (low ? OTPV_SCREEN_H - EDGE_ROWS - 1 : EDGE_ROWS) * OTPV_SCREEN_W,
-                              SCE_GXM_TEXTURE_FORMAT_X8U8U8U8_1BGR, OTPV_SCREEN_W, 1, 0) < 0 ||
-      sceGxmTextureSetGammaMode(&next, SCE_GXM_TEXTURE_GAMMA_BGR) < 0 ||
-      __real_sceGxmBeginScene(ctx, 0, g_edge_rt, NULL, NULL, g_buffer_sync, &to, &g_edge_depth) < 0) return 0;
+  float wvp[16];
+  int written = 0;
+  for (int i = 0; i < OTPV_SCREEN_W * (h + 1); ++i) rows[i] = i < OTPV_SCREEN_W * h ? 0xFF000000u : 0xFFFFFFFFu;
+  if (way == 2 && sceGxmCreateRenderTarget(&params, &own) < 0) return -1;
   vita2d_texture_vertex* v = ring_take(4, 0);
-  if (v) {
+  if (v && lit_surface(&to, OTPV_SCREEN_W, h, OTPV_SCREEN_W, rows) &&
+      sceGxmTextureInitLinear(&next, rows + h * OTPV_SCREEN_W, SCE_GXM_TEXTURE_FORMAT_X8U8U8U8_1BGR, OTPV_SCREEN_W, 1, 0) >= 0 &&
+      sceGxmTextureSetGammaMode(&next, SCE_GXM_TEXTURE_GAMMA_BGR) >= 0 &&
+      __real_sceGxmBeginScene(ctx, 0, own ? own : g_edge_rt, NULL, NULL, NULL, &to, &g_edge_depth) >= 0) {
     for (int c = 0; c < 4; ++c)
       v[c] = (vita2d_texture_vertex){(float)(c & 1) * OTPV_SCREEN_W, (float)(c >> 1) * EDGE_ROWS, 0.5f, (float)(c & 1), 0.5f};
-    if (wvp[15] == 0) matrix_init_orthographic(wvp, 0, OTPV_SCREEN_W, EDGE_ROWS, 0, 0, 1);
+    matrix_init_orthographic(wvp, 0, OTPV_SCREEN_W, (float)h, 0, 0, 1);
+    if (way == 1) sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);
     sceGxmSetVertexProgram(ctx, _vita2d_textureVertexProgram);
     sceGxmSetFragmentProgram(ctx, g_fps[MIX_SOLID][OF_TEXTURE]);
     if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &buf) >= 0) sceGxmSetUniformDataF(buf, _vita2d_textureWvpParam, 0, 16, wvp);
     sceGxmSetFragmentTexture(ctx, 0, &next);
     sceGxmSetVertexStream(ctx, 0, v);
     sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16, vita2d_get_linear_indices(), 4);
-  }
-  if (!low) sceGxmEndScene(ctx, NULL, NULL);
-  return 1;
+    if (way == 1) sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_LESS_EQUAL);
+    sceGxmEndScene(ctx, NULL, NULL);
+    vita2d_wait_rendering_done();
+    for (int i = 0; i < OTPV_SCREEN_W * EDGE_ROWS; ++i) written += (rows[i] & 0xFFFFFF) == 0xFFFFFF;
+  } else written = -1;
+  if (own) sceGxmDestroyRenderTarget(own);
+  return written;
+}
+
+static void gpu_check(void) {
+  if (!g_direct || !g_blur[0] || !g_white || !g_ring_mem.base) return;
+  const int lost = lost_at_one_depth(), as_was = written_in_two_rows(0), untested = written_in_two_rows(1), taller = written_in_two_rows(2);
+  log_line("gpu check: %d of %d pixels lost at one depth; of 1920 in two rows written %d, without a depth test %d, in a target of 32 rows %d",
+           lost, OTPV_SCREEN_W / 2 * (OTPV_SCREEN_H / 2), as_was, untested, taller);
+}
+
+static void edges_wanted(void) {
+  int at = 0;
+  while (at < 3 && g_edges[at].buffer && g_edges[at].buffer != g_buffer) ++at;
+  g_edges[at].whole = g_whole;
+  g_edges[at].buffer = g_buffer;
 }
 
 void gfx_vita_end(void) {
   int open = 1;  // whether there is a scene for ring_end_scene to end
   flush();
-  if (g_screen || (g_direct && !g_whole)) {
+  if (g_direct) edges_wanted();
+  if (g_screen || g_glass_state == GLASS_ASKED) {
     static SceGxmNotification done;
     done.address = sceGxmGetNotificationRegion() + RINGS + 1;
     ++done.value;
     sceGxmEndScene(vita2d_get_context(), NULL, &done);
     gpu_given(&done, g_frame, 1);
-    glass_take();  // where the whole screen is drawn it waits for a frame
+    open = glass_take();
     if (g_screen) {
+      if (open) vita2d_end_drawing();
       vita2d_start_drawing_advanced(NULL, 0);
       show_screen();
-    } else {
-      show_edge(0);
-      open = show_edge(1);
+      open = 1;
     }
   }
   if (open) ring_end_scene();
@@ -895,9 +979,7 @@ void gfx_vita_end(void) {
 // ---------------------------------------------------------------- frosted glass (GlassBlur.shader)
 // Every pass is a scene of its own that adds up the reads of the one before. The pictures stay for the
 // next plate once they are made.
-static vita2d_texture* g_blur[GFX_BLUR_PASSES];
 static GfxTexture g_glass;
-static enum { GLASS_NONE, GLASS_ASKED, GLASS_TAKEN } g_glass_state;
 
 static int blur_level(int pass) { return pass < GFX_BLUR_DOWN ? pass + 1 : 2 * GFX_BLUR_DOWN - 1 - pass; }
 
@@ -913,13 +995,14 @@ static int glass_targets(void) {
   return 1;
 }
 
-static void glass_take(void) {
-  if (g_glass_state != GLASS_ASKED) return;
+// Its last scene is left open, for the frame's end; 0: there is none.
+static int glass_take(void) {
+  if (g_glass_state != GLASS_ASKED) return 0;
   g_glass_state = GLASS_TAKEN;
-  if (!g_lit || !glass_targets()) return;
+  if (!g_lit || !glass_targets()) return 0;
   SceGxmTexture frame;  // read as light, where it is shown as it is
   if (g_screen) frame = g_screen->gxm_tex;
-  else if (sceGxmTextureInitLinear(&frame, g_buffer, SCE_GXM_TEXTURE_FORMAT_X8U8U8U8_1BGR, OTPV_SCREEN_W, OTPV_SCREEN_H, 0) < 0) return;
+  else if (sceGxmTextureInitLinear(&frame, g_buffer, SCE_GXM_TEXTURE_FORMAT_X8U8U8U8_1BGR, OTPV_SCREEN_W, OTPV_SCREEN_H, 0) < 0) return 0;
   smooth(&frame);
   sceGxmTextureSetGammaMode(&frame, SCE_GXM_TEXTURE_GAMMA_BGR);
   const SceGxmTexture* from = &frame;
@@ -936,18 +1019,19 @@ static void glass_take(void) {
     for (int t = 0; t < n; ++t) {
       const float weight[4] = {1, 1, 1, taps[t].weight};
       vita2d_texture_vertex v[4];
+      if (!draw_with(from, weight, g_fps[MIX_ADD][OF_TINTED], OF_TINTED, 0)) continue;
       for (int c = 0; c < 4; ++c) {
         const float right = c == 1 || c == 2, low = c >= 2;
         v[c] = (vita2d_texture_vertex){right * OTPV_SCREEN_W, low * OTPV_SCREEN_H, depth(), right + taps[t].x / w, low + taps[t].y / h};
       }
-      if (draw_with(from, weight, g_fps[MIX_ADD][OF_TINTED], OF_TINTED, 0)) shape(v, 4);
+      shape(v, 4);
     }
     if (i == GFX_BLUR_PASSES - 1) {
       gfx_set_blend(GFX_BLEND_ALPHA);
       gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, GFX_GLASS_TINT);
     }
     flush();
-    vita2d_end_drawing();
+    if (i < GFX_BLUR_PASSES - 1) vita2d_end_drawing();
     from = &g_blur[i]->gxm_tex;
     w = (float)(OTPV_SCREEN_W >> blur_level(i));
     h = (float)(OTPV_SCREEN_H >> blur_level(i));
@@ -957,6 +1041,7 @@ static void glass_take(void) {
   g_glass.w = (int)w;
   g_glass.h = (int)h;
   g_glass.opaque = 1;
+  return 1;
 }
 
 int gfx_glass_ready(void) {

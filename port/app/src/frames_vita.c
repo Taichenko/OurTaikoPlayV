@@ -71,6 +71,7 @@ int __wrap_sceDisplaySetFrameBuf(const SceDisplayFrameBuf* fb, SceDisplaySetBufS
     // Nothing a helper does may keep a finished picture from the display.
     if (me.currentPriority > PRIORITY_MUSIC) sceKernelChangeThreadPriority(sceKernelGetThreadId(), PRIORITY_MUSIC);
   }
+  gfx_vita_shown(fb->base);
   const uint64_t since = sceKernelGetProcessTimeWide();
   const int result = __real_sceDisplaySetFrameBuf(fb, sync);
   PaceDisplay d = g_display;
