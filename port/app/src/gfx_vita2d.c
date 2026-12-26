@@ -486,8 +486,11 @@ static void flush(void) {
     }
     l = &g_lists[0];
     memcpy(out, l->index, (size_t)l->n * sizeof *out);
+    // They lie on one another at one depth, and none hides another: it is only the solid ones that they are tested against.
+    sceGxmSetFrontDepthWriteEnable(vita2d_get_context(), SCE_GXM_DEPTH_WRITE_DISABLED);
     for (int i = 0; i < l->batches; ++i)
       if (l->of[i].n) send(&l->of[i], out + l->of[i].first, l->of[i].n);
+    sceGxmSetFrontDepthWriteEnable(vita2d_get_context(), SCE_GXM_DEPTH_WRITE_ENABLED);
   }
   for (int k = 0; k < 2; ++k) g_lists[k].batches = g_lists[k].n = 0;
 }

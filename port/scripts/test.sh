@@ -7,7 +7,7 @@
 # OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer,
 # OTPV_SANITIZE=thread with ThreadSanitizer. grpc_line_test and the *_server_tests need OpenSSL's headers and libraries,
 # which macOS has not; OTPV_OPENSSL names where they are (what OpenSSL's own `make install` made: include, lib), else
-# they are skipped there.
+# they are skipped there. vita_draws_test needs VitaSDK's headers (VITASDK, default ~/vitasdk) and an ARM host.
 # Logs and what the tests write are under build/tests.
 set -euo pipefail
 
@@ -74,6 +74,17 @@ arguments() {
 }
 
 has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == ghost_select_test || $1 == ghost_flow_test || $1 == site_rooms_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
+# The console's renderer over a GPU of the test's own: only the headers of these, as the rest would hide the host's.
+has_gxm() { [[ $1 == vita_draws_test ]]; }
+gxm_headers() {
+  local sdk=${VITASDK:-$HOME/vitasdk}/arm-vita-eabi/include h
+  [[ -f $sdk/vita2d.h && -d $sdk/freetype2 ]] || { echo "no VitaSDK headers here (VITASDK=<prefix>)"; return 1; }
+  [[ $(uname -m) == arm64 || $(uname -m) == aarch64 ]] || { echo "not an ARM host"; return 1; }
+  mkdir -p "$out/gxm"
+  for h in psp2 psp2common vitasdk vita2d.h; do ln -sfn "$sdk/$h" "$out/gxm/$h"; done
+  ln -sfn "$sdk/freetype2/freetype" "$out/gxm/freetype"
+  ln -sfn "$sdk/freetype2/ft2build.h" "$out/gxm/ft2build.h"
+}
 has_link() { grep -qs '/remote_desk\.h' "$out/obj/$1.d"; }  # a room server of its own
 
 run() {
@@ -84,12 +95,17 @@ run() {
   dir=$out/$name.dir
   log=$out/$name.log
   args=$(arguments "$name") || { echo "skipped $name"; return 0; }
+  if has_gxm "$name"; then
+    args=$(gxm_headers) || { echo "skipped $name: $args"; return 0; }
+    local flags=("${flags[@]}" "-I$out/gxm")
+  fi
   compile "$source" "$out/obj/$name.o" > "$log" 2>&1 || { echo "FAILED  $name (compile): $log"; return 1; }
   # A test that includes a source for its statics brings that one along, and a fake of the network its own.
   for s in "${sources[@]}"; do
     grep -qs "/src/$(basename "$s") \|/src/$(basename "$s")\$" "$out/obj/$name.d" && continue
     [[ $s == */net_none.cpp ]] && has_net "$name" && continue
     [[ $s == */room_link_none.c ]] && has_link "$name" && continue
+    [[ $s == */gfx_soft.c ]] && has_gxm "$name" && continue
     objects+=("$out/obj/$(basename "$s").o")
   done
   if has_net "$name"; then
