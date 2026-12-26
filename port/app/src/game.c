@@ -452,7 +452,7 @@ static void preload_scene(const OtpvGame* g) {
       {"game/gauge/bar_clear_top.png", 0}, {"game/gauge/bar_clear_bottom.png", 0}, {"game/gauge/tamashii.png", 0},
       {"game/gauge/tamashii_dark.png", 0}, {"game/gauge/tamashii_overlay.png", 0}, {"result/gauge/clear_ja.png", 0},
       {"result/gauge/clear_dark_ja.png", 0}, {"game/rank_result_anim/s36.png", 0}, {"game/rank_result_anim/s46.png", 0},
-      {"result/crown/message/%d.png", 4}};
+      {"result/crown/message/%d.png", 4}, {"result/analysis_rounded.png", 0}};
   static const Pictures ALONE[] = {{"result/background/footer_1p.png", 0}};
   static const Pictures DAN_SELECT[] = {
       {"song_select/dan_transition/background.png", 0}, {"dan_select/global/bg.png", 0}, {"dan_select/box/folder/%d.png", 7},
@@ -3367,6 +3367,7 @@ static void apply_calibration(OtpvGame* g, OtpvSeat* seat, int which) {
   if (g->cover || seat->res_page != 1 || seat->res_page_t < 1.0f || !calibration_can_apply(&seat->calibration, &g->settings, which))
     return;
   sfx(g, OTPV_ACT_SFX_OK);
+  seat->calibration_failed[!which] = 0;
   seat->calibration_failed[which] =
       !calibration_apply(&seat->calibration, &g->settings, which, g->settings_path[0] ? g->settings_path : NULL);
 }
@@ -4681,10 +4682,14 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (g->screen == OTPV_SCREEN_RESULT) {
-    const int own = x - (on_right(g, seat) ? BOARD_APART : 0);
-    if (seat->res_page && abs(y - 904) < 34 && abs(own - 272) < 192) { apply_calibration(g, seat, CALIBRATE_AUDIO); return; }
-    if (seat->res_page && abs(y - 904) < 34 && abs(own - 692) < 192) { apply_calibration(g, seat, CALIBRATE_JUDGE); return; }
-    if (seat->res_page && abs(y - 904) < 50 && abs(own - 482) < 418) return;  // just beside these two
+    for (int b = 0; b < board_count(g); ++b) {
+      OtpvSeat* const of = &g->seats[board_seat(g, b)];
+      const int own = x - (on_right(g, of) ? BOARD_APART : 0);
+      if (!of->res_page || abs(y - 904) >= 50 || abs(own - 482) >= 418) continue;
+      if (abs(y - 904) < 34 && abs(own - 272) < 192) apply_calibration(g, of, CALIBRATE_AUDIO);
+      else if (abs(y - 904) < 34 && abs(own - 692) < 192) apply_calibration(g, of, CALIBRATE_JUDGE);
+      return;  // just beside these two
+    }
     // ResultPointerControl: the page switch's four parts, with room around them for a finger. For upstream's button
     // there is the rest of the screen.
     for (int b = 0; b < board_count(g); ++b) {
@@ -7706,8 +7711,10 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
   don_done();
 }
 
+// Image, sliced: the shape with corners of 30, drawn at the radius asked for.
 static void result_box(float cx, float cy, float w, float h, float radius, uint32_t color) {
-  gfx_round_rect(DSX(cx - w * 0.5f), DSY(cy - h * 0.5f), DSW(w), DSH(h), DSW(radius), color);
+  const float size = 64 * radius / 30;
+  sel_nineslice("result/analysis_rounded.png", cx - w * 0.5f, cy - h * 0.5f, w, h, radius, size, size, color);
 }
 
 // TimingHistogramGraphic: the judgment windows, a column per 5 ms, the zero line and the mean.
@@ -7760,12 +7767,12 @@ static void draw_calibration(const OtpvGame* g, const OtpvSeat* seat, float ox, 
   char text[160], ms[24];
   for (int i = 0; i < 2; ++i) {
     const float cx = (i ? 692 : 272) + ox;
-    const int can = calibration_can_apply(c, &g->settings, i);
+    const int can = calibration_can_apply(c, &g->settings, i), named = can && !is_second(g, seat);
     const float a = alpha * (can ? 1 : 0.45f);
     sel_vslice("song_select/box/bar_genre_back.png", cx - 192, 870, 384, 68, 22.4f, 140.8f, white_a(a));
-    // The button is named only while it does something.
-    if (can) hint_icon(i ? HINT_SQUARE : HINT_TRIANGLE, cx - 158, 904, alpha);
-    const float middle = can ? cx + 18 : cx, room = can ? 300 : 372;
+    // The button is named only while it does something, and on the player's own board.
+    if (named) hint_icon(i ? HINT_SQUARE : HINT_TRIANGLE, cx - 158, 904, alpha);
+    const float middle = named ? cx + 18 : cx, room = named ? 300 : 372;
     sel_text_fit(middle, 891, 24, room, white_a(a), 1, tr(TITLES[i]));
     const int from = i ? c->played.judge_offset_ms : c->played.audio_offset_ms, to = calibration_recommended(c, i);
     snprintf(ms, sizeof ms, to ? "%+d ms" : "%d ms", to);
@@ -7860,7 +7867,7 @@ static void draw_result_timing_page(const OtpvGame* g, const OtpvSeat* seat, flo
   sel_text_fit(482 + ox, 850, 28, 824, ink, 0, text);
   if (!n)
     sel_text_c(507 + ox, 584, 32, ink, 0, seat->auto_used ? tr("自动演奏不统计手动偏差") : tr("暂无有效击打"));
-  if (!seat->recorded) draw_calibration(g, seat, ox, alpha);  // what is recommended to somebody else is no use here
+  draw_calibration(g, seat, ox, alpha);
 }
 
 // ResultNavigation: a board's page switch.
