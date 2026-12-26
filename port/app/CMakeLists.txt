@@ -79,7 +79,6 @@ add_executable(${PROJECT_NAME}
   src/locks_vita.c
   src/song_ahead.c
   src/song_measure.c
-  src/loudness.c
   src/chart_offset.c
   src/mixer.c
   src/don_poses.c

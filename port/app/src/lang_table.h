@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 731
-static const char* const otpv_texts[731][3] = {
+#define OTPV_TEXTS 729
+static const char* const otpv_texts[729][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -571,7 +571,6 @@ static const char* const otpv_texts[731][3] = {
     {"练习设定", "Practice Setup", "練習設定"},
     {"细贝先生", "Mr. Hosogai", "細貝さん"},
     {"结果发表", "Results", "結果発表"},
-    {"统一歌曲音量", "Even Out Song Volume", "曲の音量をそろえる"},
     {"统计范围", "Counted Songs", "集計する範囲"},
     {"统计难度", "Counted Difficulty", "集計するむずかしさ"},
     {"继续", "Resume", "つづける"},
@@ -614,7 +613,6 @@ static const char* const otpv_texts[731][3] = {
     {"触屏鼓大小", "Drumpad Size", "タッチ太鼓の大きさ"},
     {"触屏鼓布局", "Drumpad Layout", "タッチ太鼓の配置"},
     {"触屏鼓的大小。100% 是原始大小，以鼓心为中心放大或缩小。", "How large the touch drum is. 100% is the original size; the drum grows and shrinks from its centre.", "タッチ太鼓の大きさです。100% が元の大きさで、太鼓の中心から拡大・縮小します。"},
-    {"让每首歌以相近的响度播放。关闭时，每首歌按文件允许的最大音量播放。", "Plays every song at a similar loudness. Off: each song plays as loud as its file allows.", "どの曲も同じくらいの大きさで再生します。オフ：曲ごとにファイルの最大音量で再生します。"},
     {"设置", "Settings", "設定"},
     {"设置没有保存，请检查存储卡。", "The settings were not saved. Check the memory card.", "設定を保存できませんでした。メモリーカードを確認してください。"},
     {"该分类还没有游玩记录。", "No recorded plays in this category yet.", "このカテゴリにはまだプレイの記録がありません。"},
