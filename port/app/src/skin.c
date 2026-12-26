@@ -58,6 +58,7 @@ static void entry_remove(int idx) {
 }
 
 static unsigned g_screen = 1;  // counts skin_expect
+static unsigned g_open;        // what that was before the screen at hand had begun, 0 while the next one is read ahead
 static unsigned g_shown = ~0u, g_shown_next;  // the stamps after these are of this frame and the one before
 
 // One that the screen at hand has not read ahead and does not show, or with `any` whichever is the oldest; 0 when there is none.
@@ -65,7 +66,7 @@ static int evict_oldest(int any) {
   // A small one is as long in coming back from the memory card, and makes no room.
   int oldest = -1, oldest_large = -1;
   for (int i = 0; i < g_count; ++i) {
-    if (!any && (g_entries[i].screen == g_screen || g_entries[i].used > g_shown)) continue;
+    if (!any && (g_entries[i].screen == g_screen || (g_open && g_entries[i].screen == g_open) || g_entries[i].used > g_shown)) continue;
     if (oldest < 0 || g_entries[i].used < g_entries[oldest].used) oldest = i;
     if (g_entries[i].bytes >= 64 * 1024 && (oldest_large < 0 || g_entries[i].used < g_entries[oldest_large].used)) oldest_large = i;
   }
@@ -131,6 +132,7 @@ void skin_shutdown(void) {
   g_clock = 0;
   g_shown = ~0u;
   g_shown_next = 0;
+  g_open = 0;
 }
 
 static SkinEntry* entry_of(const char* rel) {
@@ -152,7 +154,7 @@ static SkinEntry* entry_of(const char* rel) {
 static void entry_add(const char* rel, GfxTexture* t) {
   const unsigned int bytes = t ? (unsigned int)gfx_texture_width(t) * (unsigned int)gfx_texture_height(t) * 4u : 0;
   while (g_count > 0 && (g_bytes + bytes > SKIN_BUDGET_BYTES || g_count >= SKIN_MAX_ENTRIES))
-    if (!evict_oldest(g_bytes + bytes > SKIN_MOST_BYTES || g_count >= SKIN_MAX_ENTRIES)) break;
+    if (!evict_oldest(0) && ((g_bytes + bytes <= SKIN_MOST_BYTES && g_count < SKIN_MAX_ENTRIES) || !evict_oldest(1))) break;
   SkinEntry* e = &g_entries[g_count++];
   snprintf(e->rel, sizeof e->rel, "%s", rel);
   e->hash = hash_of(rel);
@@ -189,6 +191,7 @@ static uint32_t* trimmed(const char* rel, uint32_t* px, int* w, int* h) {
   const SkinTrim* t = px ? skin_trim(rel) : NULL;
   if (!t) return px;
   const int across = *w / t->cell_w, down = *h / t->cell_h;
+  if (!across || !down) return px;
   uint32_t* to = px;  // never past what is still to be read
   for (int y = 0; y < down * t->h; ++y)
     for (int cell = 0; cell < across; ++cell, to += t->w)
@@ -514,6 +517,8 @@ void skin_expect(const char* screen) {
   if (!ahead_start()) return;
   char* list = screen ? pack_list(screen) : NULL;
   pthread_mutex_lock(&g_lock);
+  // What a screen has read ahead is still to be shown when it has begun.
+  g_open = screen ? 0 : g_open ? g_open : g_screen;
   ++g_screen;
   for (char* at = list; at && *at;) {
     char* end = strchr(at, '\n');

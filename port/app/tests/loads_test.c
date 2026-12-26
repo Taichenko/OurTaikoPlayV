@@ -86,6 +86,44 @@ static void pictures(void) {
   skin_patient(was);
 }
 
+// 2 MB each, of which 32 are the 64 MB the cache keeps to and 38 the 76 it may take.
+static void expect_many(char kind, int from, int to) {
+  char name[32];
+  for (int i = from; i < to; ++i) {
+    snprintf(name, sizeof name, "%c%d.png", kind, i);
+    write_picture(name);
+    skin_expect_too(name);
+    for (int k = 0; k < 4000 && skin_settle(); ++k) usleep(1000);
+  }
+}
+
+static void room(void) {
+  skin_evict("a");
+  skin_expect("a play");
+  expect_many('r', 0, 30);
+  char name[32];
+  for (int frame = 0; frame < 3; ++frame) {
+    skin_frame();
+    for (int i = 1; i < 30; ++i) snprintf(name, sizeof name, "r%d.png", i), skin_get(name);
+  }
+  skin_expect(NULL);
+  expect_many('t', 0, 6);
+  want("one that a play has still to show stays when it has begun", skin_cached("r0.png"), 1);
+  want("with all the others", skin_cached("r") + skin_cached("t"), 36);
+  skin_expect("the next");
+  skin_expect_too("r0.png");
+  for (int frame = 0; frame < 3; ++frame) skin_frame();
+  expect_many('u', 0, 6);
+  want("the next screen's stay, though older than what goes", skin_cached("r0.png") && skin_cached("u") == 6, 1);
+  want("the last one's make room", skin_cached("r") + skin_cached("t") + skin_cached("u") <= 32, 1);
+  expect_many('v', 0, 36);
+  want("there is an end to it", skin_cached("r") + skin_cached("t") + skin_cached("u") + skin_cached("v"), 38);
+  skin_expect(NULL);
+  skin_expect("another");
+  skin_evict("r"), skin_evict("t"), skin_evict("u"), skin_evict("v");
+  skin_expect(NULL);
+}
+
 static void cover(void) {
   open_chart("", "1111,\n1111,", 1);
   g.screen = OTPV_SCREEN_RESULT;
@@ -249,6 +287,7 @@ int main(int argc, char** argv) {
   s_dir = argv[1];
   work();
   pictures();
+  room();
   cover();
   question(1);
   question(0);
