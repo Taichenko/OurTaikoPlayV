@@ -7,6 +7,7 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -105,6 +106,38 @@ int bench_finger(int* x, int* y) {
 
 int bench_still(void) { return g_still > 0 && g_still--; }
 
+// Several threads that open, read and close files at once, as those that read pictures, charts and lists ahead do.
+#define FILERS 4
+static struct { pthread_t thread; char path[160], text[8]; FILE* volatile has; int turns, twice, wrong; } g_filers[FILERS];
+static void* open_and_close(void* arg) {
+  const int me = (int)(intptr_t)arg;
+  for (int turn = 0; turn < g_filers[me].turns; ++turn) {
+    FILE* const f = turn % 8 ? fmemopen(g_filers[me].text, 5, "r") : fopen(g_filers[me].path, "r");
+    if (!f) { ++g_filers[me].wrong; continue; }
+    __atomic_store_n(&g_filers[me].has, f, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < FILERS; ++i) g_filers[me].twice += i != me && __atomic_load_n(&g_filers[i].has, __ATOMIC_SEQ_CST) == f;
+    char read[8] = "";
+    g_filers[me].wrong += fread(read, 1, 5, f) != 5 || read[0] != g_filers[me].text[0];
+    __atomic_store_n(&g_filers[me].has, NULL, __ATOMIC_SEQ_CST);
+    fclose(f);
+  }
+  return NULL;
+}
+static void bench_files(int turns) {
+  for (int i = 0; i < FILERS; ++i) {
+    snprintf(g_filers[i].path, sizeof g_filers[i].path, "%s/filer%d", g_dir, i);
+    snprintf(g_filers[i].text, sizeof g_filers[i].text, "%dfile", i);
+    FILE* const f = fopen(g_filers[i].path, "w");
+    if (f) fputs(g_filers[i].text, f), fclose(f);
+    g_filers[i].turns = turns, g_filers[i].twice = g_filers[i].wrong = 0;
+  }
+  int twice = 0, wrong = 0;
+  for (int i = 0; i < FILERS; ++i) pthread_create(&g_filers[i].thread, NULL, open_and_close, (void*)(intptr_t)i);
+  for (int i = 0; i < FILERS; ++i) pthread_join(g_filers[i].thread, NULL), twice += g_filers[i].twice, wrong += g_filers[i].wrong;
+  for (int i = 0; i < FILERS; ++i) remove(g_filers[i].path);
+  sceClibPrintf("OTPV_BENCH files: %d threads, %d files each: %d were another's too, %d read wrong\n", FILERS, turns, twice, wrong);
+}
+
 uint32_t bench_input(OtpvGame* g, uint32_t* held) {
   const uint64_t now = sceKernelGetProcessTimeWide();
   const int passed = g_frame_at && now - g_frame_at < 50000 ? (int)(now - g_frame_at) : 50000;  // as main_vita.c's dt
@@ -171,6 +204,8 @@ uint32_t bench_input(OtpvGame* g, uint32_t* held) {
     g->rating_at = g->res_ms;
   } else if (!strcmp(g_act, "note")) {
     sceClibPrintf("OTPV_BENCH %s\n", g_args);
+  } else if (!strcmp(g_act, "files")) {
+    bench_files(atoi(g_args));
   } else if (!strcmp(g_act, "line")) {
     bench_line(g_args);
   } else if (!strcmp(g_act, "quit")) {

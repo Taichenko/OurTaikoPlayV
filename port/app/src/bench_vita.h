@@ -17,6 +17,7 @@
 //   <frames> note <words>           to the log; run-vita3k.sh takes "xdotool ..." for an order on Linux
 //   <frames> line <port> <TLS port>  tries grpc_line.c on app/tests/grpc_server.py's ports of this very machine; its
 //                                   ca.pem is bench_grpc.pem beside bench.txt
+//   <frames> files <n>             four threads open, read and close n files each at once, and what went wrong
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H
 #define OTPV_BENCH_VITA_H

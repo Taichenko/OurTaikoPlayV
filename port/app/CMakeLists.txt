@@ -187,6 +187,7 @@ target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=ine
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceDisplaySetFrameBuf -Wl,--wrap=sceDisplayWaitVblankStart)
 # locks_vita.c looks after who waits for whom.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=__malloc_lock -Wl,--wrap=__malloc_unlock)
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=__sfp -Wl,--wrap=__sfp_lock_acquire -Wl,--wrap=__sfp_lock_release)
 foreach(f lock_new read_lock write_lock unlock lock_free)  # crypto_locks.c
   target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=CRYPTO_THREAD_${f})
 endforeach()
