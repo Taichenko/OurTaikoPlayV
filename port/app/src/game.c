@@ -1542,6 +1542,7 @@ static void judge_press(OtpvGame* g, OtpvSeat* seat, int is_ka) {
   for (int i = 0; i < seat->chart.note_count && seat->chart.notes[i].time_ms <= now; ++i) {
     OtpvNote* n = &seat->chart.notes[i];
     if (!note_is_long(n) || now > n->end_ms || !note_pending(seat, n)) continue;
+    if (g->practice_mode && now < g->practice.start_ms) continue;  // PlaySession.CanHitLong
     if (is_ka && (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA)) continue;
     hit_long(g, seat, n, is_ka);
     return;
@@ -6132,7 +6133,7 @@ static void note_caption(const OtpvNote* n, int moji, uint32_t tint, float x, fl
     if (x >= 370 && x <= 2048) draw_moji(moji, x, y, 0, tint);
     return;
   }
-  if (fmaxf(x, tail_x) < 370 || fminf(x, tail_x) > 2048) return;
+  if (fmaxf(x, tail_x) < -128 || fminf(x, tail_x) > 2048) return;  // LaneCull.MojiReach, from the screen's left edge
   float direction, span;
   const float turn = roll_turn(tail_x - x, tail_y - y, &direction, &span);
   const float width = span + direction * 8.0f;  // the strip's own width points rightward either way
@@ -6841,8 +6842,10 @@ static void draw_lane_notes(const OtpvGame* g, const LaneShown* l) {
       // NoteLaneRenderer: the strip is span + size.y/128 wide (drumroll_width_offset overlap).
       float direction, span;
       const float turn = roll_turn(tail_x - x, tail_y - ny, &direction, &span);
+      // Upstream reads the atlas by the point (its .meta: filterMode 0). Taken from the middle of its first column to
+      // the middle of its last, the stretched strip has nothing of what lies beside it there.
       if (rb)
-        turned_uv(NOTES_ATLAS, rb->x, rb->y, rb->w, rb->h, x, ny, direction * (span + NOTE / 128.0f), NOTE, 0, turn, WHITE);
+        turned_uv(NOTES_ATLAS, rb->x + 0.5f, rb->y, rb->w - 1.0f, rb->h, x, ny, direction * (span + NOTE / 128.0f), NOTE, 0, turn, WHITE);
       if (rt)
         turned_uv(NOTES_ATLAS, rt->x, rt->y, rt->w, rt->h, tail_x, tail_y, direction * rt->w, NOTE, 0, turn, WHITE);
     }
