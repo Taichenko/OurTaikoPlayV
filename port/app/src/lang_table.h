@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 729
-static const char* const otpv_texts[729][3] = {
+#define OTPV_TEXTS 730
+static const char* const otpv_texts[730][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -575,6 +575,7 @@ static const char* const otpv_texts[729][3] = {
     {"统计难度", "Counted Difficulty", "集計するむずかしさ"},
     {"继续", "Resume", "つづける"},
     {"网络错误", "network error", "ネットワークエラー"},
+    {"翻页", "Page", "ページ"},
     {"联机房间暂不可用。", "Online rooms are not available right now.", "現在ルームは利用できません。"},
     {"联机房间需要 OurTaiko 账号。再选一次房间即可登录。", "Online rooms need an OurTaiko account. Pick a room again to sign in.", "ルームには OurTaiko アカウントが必要です。もう一度ルームを選ぶとログインできます。"},
     {"联机演奏", "Multiplayer", "マルチ演奏"},

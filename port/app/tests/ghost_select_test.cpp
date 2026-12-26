@@ -30,14 +30,25 @@ struct Said {
 static std::vector<Said> said;
 extern "C" {
 #include "../src/draw.h"
+#include "../src/hints.h"
 #include "../src/text.h"
 static void say_text(float cx, float cy, float size, uint32_t color, int outline, const char* text) {
   const float w = sel_text_width(size, text);
   said.push_back({text, cx - w / 2, cx + w / 2, cy, size});
   sel_text_c(cx, cy, size, color, outline, text);
 }
+static void say_hints(const Hint* hints, int n, float cx, float cy, uint32_t ink, float alpha) {
+  float x = cx - hints_width(hints, n) / 2;
+  for (int i = 0; i < n; ++i) {
+    said.push_back({hints[i].text, x, x + hints_width(&hints[i], 1), cy, 28});
+    x += hints_width(&hints[i], 1) + 40;
+  }
+  hints_line(hints, n, cx, cy, ink, alpha);
+}
 #define sel_text_c say_text
+#define hints_line say_hints
 #include "../src/ghost_select.c"
+#undef hints_line
 #undef sel_text_c
 void gfx_soft_clear(uint32_t color);
 int gfx_soft_save_png(const char* path);
@@ -326,12 +337,12 @@ static void servers_and_categories() {
   CHECK(focus() == "server:2");
   press(OTPV_BTN_DOWN);
   CHECK(focus() == "back");
-  press(OTPV_BTN_R);
-  CHECK(focus() == "server:1");
-  press(OTPV_BTN_UP);
-  CHECK(focus() == "back" && s_moves == moves + 4 && s_oks == oks);
-  press(OTPV_BTN_L);
-  press(OTPV_BTN_L);
+  press(OTPV_BTN_UP);  // to where it came from
+  CHECK(focus() == "server:2" && s_moves == moves + 3);
+  for (uint32_t nothing : {OTPV_BTN_RIGHT, OTPV_BTN_UP, OTPV_BTN_L, OTPV_BTN_R}) press(nothing);
+  CHECK(focus() == "server:2" && s_moves == moves + 3 && s_oks == oks);
+  press(OTPV_BTN_LEFT);
+  CHECK(focus() == "server:1" && !says(tr("翻页")));
   press(OTPV_BTN_CIRCLE);
   CHECK(s->view == VIEW_CATEGORIES && s_oks == oks + 1);
   // The catalog's, in its order: no playlist, and none without a song in it.
@@ -364,10 +375,11 @@ static void paging() {
   shot("plays");
   const auto page = [](int n) { return times_asked(address("fanmade", "game", n)); };
   CHECK(page(1) == 1 && !page(2));
+  CHECK(says("1 / 9") && says(tr("翻页")));  // of all there are, not of those that are here
   tap_on("next");
-  CHECK(focus() == "play:g5" && !page(2) && plates().find("back prev next") != std::string::npos);
+  CHECK(focus() == "next" && !page(2) && plates().find("back prev next") != std::string::npos);
   tap_on("next");  // two pages before the end of what is here
-  CHECK(focus() == "play:g10" && settle() && page(2) == 1 && s->servers[0].categories[1].count == 40);
+  CHECK(focus() == "next" && open_category()->page == 2 && settle() && page(2) == 1 && s->servers[0].categories[1].count == 40);
   tap_on("prev");
   tap_on("next");
   CHECK(page(2) == 1 && !page(3));  // once
@@ -379,16 +391,17 @@ static void paging() {
   CHECK(plates() == "play:g40 play:g41 play:g42 play:g43 play:g44 back prev");  // the last one
   CHECK(says("9 / 9"));
   shot("plays_last_page");
-  press(OTPV_BTN_UP);
-  CHECK(focus() == "prev");
+  CHECK(focus() == "prev");  // the other one can no longer be pressed
   press(OTPV_BTN_CIRCLE);
-  CHECK(focus() == "play:g35");
-  press(OTPV_BTN_DOWN);
-  press(OTPV_BTN_DOWN);
+  CHECK(focus() == "prev" && open_category()->page == 7);
+  press(OTPV_BTN_UP);
+  CHECK(focus() == "play:g39");
+  press(OTPV_BTN_UP);
+  press(OTPV_BTN_UP);
   CHECK(focus() == "play:g37");
   // Kept while the category is left, and not asked for again.
   press(OTPV_BTN_CROSS);
-  CHECK(focus() == "category:");
+  CHECK(focus() == "category:game");
   char count[64];
   snprintf(count, sizeof count, tr("%d 条"), 45);
   CHECK(says(count));
@@ -549,8 +562,381 @@ static void fingers() {
   tap((int)(row.x - row.w / 2 + 3), (int)(row.y + row.h / 2 - 3));
   CHECK(s->starting && !strcmp(s->picked.score_id, "g2"));
   CHECK(settle() && focus() == "play:g2");
+  press(OTPV_BTN_DOWN);  // on from what was touched
+  CHECK(focus() == "play:g3");
+  tap_on("next");
+  press(OTPV_BTN_LEFT);
+  CHECK(focus() == "prev" && open_category()->page == 1);
+  press(OTPV_BTN_LEFT);
+  CHECK(focus() == "back");
+  press(OTPV_BTN_UP);
+  CHECK(focus() == "play:g9");
   tap_on("back");
   CHECK(s->view == VIEW_CATEGORIES);
+}
+
+// ---------------------------------------------------------------- the directional buttons, by where things are
+static const uint32_t WAYS[4] = {OTPV_BTN_LEFT, OTPV_BTN_RIGHT, OTPV_BTN_UP, OTPV_BTN_DOWN};
+static const int WAY[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+
+static void put_focus(const std::string& key) {
+  context_now(s->context);
+  focus_key(key.c_str());
+  lay_out();
+}
+
+// From every control each way: only to one that is there, that way and with none before it, or nowhere when there is
+// none; and all of them can be reached.
+static void walk(const char* what, int number) {
+  std::vector<std::string> all;
+  std::string wrong;
+  frame();
+  for (int i = 0; i < s->control_count; ++i)
+    if (s->controls[i].enabled) all.push_back(s->controls[i].key);
+  for (const std::string& from : all) {
+    std::vector<std::string> reached = {from};
+    for (size_t at = 0; at < reached.size(); ++at)
+      for (int way = 0; way < 4; ++way) {
+        put_focus(reached[at]);
+        const Control here = s->controls[s->focus];
+        const int moves = s_moves;
+        press(WAYS[way]);
+        const std::string to = focus();
+        const Control there = *plate(to.c_str());
+        const auto past = [&](const Control& c) {  // how far that way; for a side, in the row alone
+          if (WAY[way][0]) return fabsf(c.y - here.y) < 1 ? (c.x - here.x) * (float)WAY[way][0] : 0.f;
+          return (c.y - here.y) * (float)WAY[way][1];
+        };
+        float nearest = 1e9f;
+        for (int i = 0; i < s->control_count; ++i)
+          if (s->controls[i].enabled && past(s->controls[i]) > 0) nearest = fminf(nearest, past(s->controls[i]));
+        if (to == reached[at] ? nearest < 1e9f || s_moves != moves : past(there) != nearest || s_moves != moves + 1)
+          wrong += " " + reached[at] + "-" + std::to_string(way) + "-" + to;
+        bool known = false;
+        for (const std::string& one : reached) known |= one == to;
+        if (!known) reached.push_back(to);
+      }
+    if (reached.size() != all.size()) wrong += " only " + std::to_string(reached.size()) + " from " + from;
+  }
+  ++checks;
+  if (!wrong.empty()) ++failures, printf("%s of %d:%s\n", what, number, wrong.substr(0, 300).c_str());
+}
+
+static void directions() {
+  while (s->view != VIEW_SERVERS) press(OTPV_BTN_CROSS);
+  CHECK(settle());
+  s->check_at = 1e18;  // the lists stay as they are made here
+  for (int n = 0; n <= 2; ++n) {
+    s->server_count = n;
+    walk("servers", n);
+  }
+  Server* server = &s->servers[1];
+  const Server kept = *server;
+  s->server = 1;
+  s->view = VIEW_CATEGORIES;
+  for (int n = 1; n <= CATEGORIES; ++n) {
+    server->count = n;
+    for (int i = 1; i < n; ++i) snprintf(server->categories[i].id, sizeof server->categories[i].id, "k%d", i);
+    walk("categories", n);
+  }
+  // Down and up a column, also past a last row that has none there, and to the way back.
+  server->count = 14;
+  put_focus("category:k4");
+  const char* const WAY_DOWN[] = {"category:k9", "category:k13", "back"};
+  const char* const WAY_UP[] = {"category:k13", "category:k9", "category:k4"};
+  for (const char* key : WAY_DOWN) {
+    press(OTPV_BTN_DOWN);
+    CHECK(focus() == key);
+  }
+  press(OTPV_BTN_LEFT);  // nothing there
+  press(OTPV_BTN_RIGHT);
+  for (const char* key : WAY_UP) {
+    press(OTPV_BTN_UP);
+    CHECK(focus() == key);
+  }
+  put_focus("category:k11");
+  press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_UP);
+  CHECK(focus() == "category:k11");
+  press(OTPV_BTN_RIGHT);  // and a step to the side begins another column
+  press(OTPV_BTN_UP);
+  CHECK(focus() == "category:k7");
+  const int page_keys = s_moves;
+  press(OTPV_BTN_L);
+  press(OTPV_BTN_R);
+  CHECK(focus() == "category:k7" && s_moves == page_keys && !says(tr("翻页")));
+  *server = kept;
+
+  s->server = s->category = 0;
+  s->view = VIEW_PLAYS;
+  Category* c = open_category();
+  const Category own = *c;
+  Row* rows = (Row*)calloc(26, sizeof *rows);
+  for (int i = 0; i < 26; ++i) snprintf(rows[i].of.score_id, sizeof rows[i].of.score_id, "w%d", i);
+  c->rows = rows;
+  c->ask = nullptr;
+  c->started = 1;
+  for (int more = 0; more <= 1; ++more)
+    for (int n = more; n <= 26; ++n)
+      for (c->page = 0; c->page < pages_of(c); ++c->page) {
+        c->count = n;
+        c->total = n;
+        c->next_page = more ? 2 : 0;
+        if (c->page < pages_of(c)) walk(more ? "plays with more" : "plays", n * 10 + c->page);
+      }
+  c->count = 26, c->page = 1, c->next_page = 0;
+  put_focus("play:w7");
+  press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_RIGHT);
+  CHECK(focus() == "play:w7");
+  for (int i = 0; i < 3; ++i) press(OTPV_BTN_DOWN);
+  CHECK(focus() == "next" && c->page == 1);  // and not to another page
+  press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_LEFT);
+  CHECK(focus() == "back");
+  press(OTPV_BTN_UP);
+  CHECK(focus() == "play:w9");
+  put_focus("play:w5");
+  press(OTPV_BTN_UP);
+  CHECK(focus() == "play:w5" && c->page == 1);
+  free(rows);
+  *c = own;
+  s->view = VIEW_SERVERS;
+  s->check_at = 0;
+  frame();
+}
+
+// ---------------------------------------------------------------- L and R
+static void whole_pages() {
+  put_plays("fanmade", "game", some("g", 41));
+  to_entry();
+  open_screen();
+  CHECK(settle());
+  open_shelf("server:1", "category:game");
+  CHECK(settle() && focus() == "play:g0");
+  int moves = s_moves, oks = s_oks;
+  press(OTPV_BTN_L);  // the first one
+  CHECK(open_category()->page == 0 && focus() == "play:g0" && s_moves == moves);
+  for (int i = 0; i < 3; ++i) press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_R);
+  CHECK(open_category()->page == 1 && focus() == "play:g8" && says("2 / 9") && s_moves == moves + 4 && s_oks == oks);
+  shot("page_flipped");
+  press(OTPV_BTN_L);
+  CHECK(open_category()->page == 0 && focus() == "play:g3");
+  for (int i = 0; i < 8; ++i) {
+    press(OTPV_BTN_R);
+    CHECK(settle());
+  }
+  CHECK(open_category()->page == 8 && focus() == "play:g40" && says("9 / 9"));  // the only one there
+  moves = s_moves;
+  const int questions = asked_so_far();
+  press(OTPV_BTN_R);
+  CHECK(open_category()->page == 8 && focus() == "play:g40" && s_moves == moves && s_oks == oks && asked_so_far() == questions && status().empty());
+  shot("page_of_one");
+  press(OTPV_BTN_DOWN);
+  CHECK(focus() == "prev");
+  press(OTPV_BTN_L);
+  CHECK(open_category()->page == 7 && focus() == "prev");
+  press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6; ++i) press(OTPV_BTN_L);
+  CHECK(open_category()->page == 1 && focus() == "next");
+  press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_CIRCLE);  // the button goes, and the focus to the other
+  CHECK(open_category()->page == 0 && focus() == "next" && s_oks == oks + 1);
+  press(OTPV_BTN_CIRCLE);
+  press(OTPV_BTN_CIRCLE);
+  CHECK(open_category()->page == 2 && focus() == "next");
+  press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_LEFT);
+  press(OTPV_BTN_L);
+  CHECK(open_category()->page == 1 && focus() == "back");
+
+  // One page has nothing to turn, and says nothing of it.
+  put_plays("fanmade", "pop", some("p", 5));
+  open_shelf("server:1", "category:pop");
+  CHECK(settle() && !says(tr("翻页")) && plates().find("next") == std::string::npos);
+  press(OTPV_BTN_R);
+  CHECK(open_category()->page == 0 && focus() == "play:p0");
+
+  // The plays after these are on their way: it stops there, says so, and goes on.
+  put_plays("fanmade", "rhythm-game", some("r", 45));
+  to_entry();
+  open_screen();
+  CHECK(settle());
+  open_shelf("server:1", "category:rhythm-game");
+  press(OTPV_BTN_R);
+  CHECK(open_category()->page == 0 && focus() == "back" && status() == tr("加载中…"));  // none at all yet
+  CHECK(settle() && focus() == "play:r0");
+  hang = true;
+  for (int i = 0; i < 3; ++i) press(OTPV_BTN_R);
+  CHECK(open_category()->page == 3 && focus() == "play:r15" && status() == tr("加载中…") && says("4 / 9"));
+  shot("page_coming");
+  moves = s_moves;
+  press(OTPV_BTN_R);
+  CHECK(open_category()->page == 3 && focus() == "play:r15" && s_moves == moves);
+  put_focus("next");
+  press(OTPV_BTN_CIRCLE);
+  CHECK(open_category()->page == 3 && focus() == "next");  // and not the other way by pressing on
+  hang = false;
+  CHECK(settle() && status().empty() && open_category()->count == 40);
+  press(OTPV_BTN_CIRCLE);
+  CHECK(open_category()->page == 4 && focus() == "next");
+
+  // They do not come: said, and asked for again by a press, not by a button that is held.
+  const std::string second = address("fanmade", "rhythm-game", 2);
+  const Answer good = pages[second];
+  put(second, {0, "", "NETWORK_TIMEOUT"});
+  to_entry();
+  open_screen();
+  CHECK(settle());
+  open_shelf("server:1", "category:rhythm-game");
+  CHECK(settle());
+  for (int i = 0; i < 3; ++i) {
+    press(OTPV_BTN_R);
+    CHECK(settle());
+  }
+  CHECK(open_category()->page == 3 && status() == "NETWORK_TIMEOUT");
+  int times = times_asked(second);
+  game.held = OTPV_BTN_R;
+  frame(OTPV_BTN_R);
+  CHECK(settle());
+  for (int i = 0; i < 120; ++i) frame();
+  CHECK(times_asked(second) == times + 1 && open_category()->page == 3 && focus() == "play:r15" && !open_category()->ask);
+  game.held = 0;
+  frame();
+  put(second, good);
+  press(OTPV_BTN_R);
+  CHECK(settle() && status().empty() && open_category()->count == 40 && open_category()->page == 3);
+  press(OTPV_BTN_R);
+  CHECK(open_category()->page == 4 && focus() == "play:r20");
+}
+
+// ---------------------------------------------------------------- held down
+// When the focus or the page changed, in ms after the press, over so many ms of frames of 1/fps s.
+static std::vector<double> held_for(uint32_t button, int fps, double ms) {
+  std::vector<double> at;
+  game.held = button;
+  for (int i = 0; i * 1000.0 / fps < ms; ++i) {
+    const std::string before = focus() + std::to_string(open_category() ? open_category()->page : 0);
+    game_update(&game, 1.f / (float)fps, 0, 0, i ? 0 : button);
+    if (focus() + std::to_string(open_category() ? open_category()->page : 0) != before) at.push_back(i * 1000.0 / fps);
+  }
+  game.held = 0;
+  frame();
+  return at;
+}
+static void timetable(uint32_t button, const char* from, int page, const std::vector<double>& due) {
+  for (int fps : {60, 30, 25}) {
+    open_category()->page = page;
+    put_focus(from);
+    const std::vector<double> at = held_for(button, fps, 3000);
+    CHECK(at.size() == due.size());
+    for (size_t i = 0; i < at.size() && i < due.size(); ++i) CHECK(at[i] > due[i] - 1 && at[i] < due[i] + 1000.0 / fps + 1);  // the first frame after it
+  }
+}
+
+static void held_down() {
+  put_plays("fanmade", "game", some("g", 45));
+  to_entry();
+  open_screen();
+  CHECK(settle());
+  open_shelf("server:1", "category:game");
+  for (int i = 0; i < 8; ++i) {
+    CHECK(settle());
+    press(OTPV_BTN_R);
+  }
+  timetable(OTPV_BTN_DOWN, "play:g0", 0, {0, 200, 320, 440, 560});  // to "next", and stays
+  CHECK(focus() == "next");
+  timetable(OTPV_BTN_UP, "next", 0, {0, 200, 320, 440, 560});
+  CHECK(focus() == "play:g0");
+  timetable(OTPV_BTN_R, "play:g2", 0, {0, 350, 700, 1050, 1400, 1750, 2100, 2450});
+  CHECK(focus() == "play:g42");
+  timetable(OTPV_BTN_L, "play:g42", 8, {0, 350, 700, 1050, 1400, 1750, 2100, 2450});
+  timetable(OTPV_BTN_LS_DOWN, "play:g0", 0, {0, 200, 320, 440, 560});  // a stick is no other
+
+  // Another way at once, and no return to the first when that is let go.
+  const auto run = [](int frames) { for (int i = 0; i < frames; ++i) frame(); };
+  const auto hold = [&](uint32_t button) {
+    game.held |= button;
+    frame(button);
+  };
+  const auto let_go = [&] {
+    game.held = 0;
+    frame();
+  };
+  open_category()->page = 0;
+  put_focus("play:g0");
+  hold(OTPV_BTN_DOWN);
+  run(13);
+  CHECK(focus() == "play:g2");
+  hold(OTPV_BTN_UP);
+  CHECK(focus() == "play:g1");
+  game.held = OTPV_BTN_DOWN;
+  run(60);
+  CHECK(focus() == "play:g1");
+  let_go();
+
+  // A finger on the screen ends it, also where there is nothing.
+  hold(OTPV_BTN_DOWN);
+  CHECK(focus() == "play:g2");
+  game_pointer(&game, OTPV_POINTER_DOWN, 1900, 60);
+  run(2);
+  game_pointer(&game, OTPV_POINTER_UP, 1900, 60);
+  run(60);
+  CHECK(focus() == "play:g2");
+  let_go();
+
+  // Another view, with the button still down.
+  hold(OTPV_BTN_DOWN);
+  frame(OTPV_BTN_CROSS);
+  CHECK(s->view == VIEW_CATEGORIES && focus() == "category:game");
+  run(60);
+  CHECK(focus() == "category:game");
+  let_go();
+  tap_on("category:game");
+
+  // A play is fetched, and that fails: the focus has not gone on meanwhile or after.
+  put("fanmade/scores/g0/replay", {404, "{}"});
+  put_focus("play:g0");
+  hold(OTPV_BTN_DOWN);
+  put_focus("play:g0");
+  frame(OTPV_BTN_CIRCLE);
+  CHECK(s->starting);
+  CHECK(settle());
+  run(60);
+  CHECK(!s->starting && focus() == "play:g0" && status() == tr("该记录已不可用。"));
+  let_go();
+
+  // The cover comes over it.
+  hold(OTPV_BTN_R);
+  const int page = open_category()->page;
+  game.cover = 1;
+  game.cover_t = 0;
+  frame();
+  game.cover = 0;
+  run(60);
+  CHECK(open_category()->page == page);
+  let_go();
+
+  // Pages that come while R is held are turned as they come.
+  hang = true;
+  to_entry();
+  hang = false;
+  open_screen();
+  CHECK(settle());
+  open_shelf("server:1", "category:game");
+  CHECK(settle());
+  hang = true;
+  hold(OTPV_BTN_R);
+  run(120);
+  CHECK(open_category()->page == 3 && status() == tr("加载中…"));
+  hang = false;
+  CHECK(wait_until([] { return open_category()->page == 8; }));
+  CHECK(focus() == "play:g40");
+  let_go();
+  to_entry();
+  open_screen();
+  CHECK(settle());
 }
 
 // ---------------------------------------------------------------- a battle
@@ -691,7 +1077,7 @@ static void battle(const char* server, const char* category, int pages, int row,
   open_shelf(server, category);
   CHECK(settle());
   for (int i = 0; i < pages; ++i) {
-    tap_on("next");
+    press(OTPV_BTN_R);
     CHECK(settle());
   }
   for (int i = 0; i < row; ++i) press(OTPV_BTN_DOWN);
@@ -727,8 +1113,8 @@ static void results() {
   places();
   CHECK(player == 428 && ghost == 554 && won == 424);  // the winner first
   shot("result_win");
-  press(OTPV_BTN_RIGHT);
-  CHECK(focus() == "ok");
+  for (uint32_t nothing : {OTPV_BTN_RIGHT, OTPV_BTN_LEFT, OTPV_BTN_UP, OTPV_BTN_DOWN, OTPV_BTN_L, OTPV_BTN_R}) press(nothing);
+  CHECK(focus() == "ok" && s->view == VIEW_RESULT && !says(tr("选择")) && !says(tr("翻页")));
   press(OTPV_BTN_CIRCLE);
   CHECK(s->view == VIEW_PLAYS && settle() && focus() == "play:g13" && open_category()->page == 2 && !strcmp(open_category()->id, "game"));
   CHECK(!s_resume.set);
@@ -819,6 +1205,17 @@ static void longest() {
   open_shelf("server:1", "category:pop");
   CHECK(settle());
   shot("plays_longest");
+  for (long long total : {60LL, 1234LL, 61725LL}) {
+    open_category()->total = total;
+    open_category()->next_page = 2;
+    draw();
+    for (const Said& one : said)
+      if (one.text.find(" / ") != std::string::npos) {
+        printf("%s: size %.1f\n", one.text.c_str(), one.size);
+        CHECK(one.left >= 870 && one.right <= 1050);  // between the two buttons
+      }
+  }
+  open_category()->next_page = 0;
   hang = true;
   tap_on("play:wide1");
   shot("picking_longest");
@@ -953,6 +1350,9 @@ int main(int argc, char** argv) {
   messages();
   put_plays("fanmade", "game", some("g", 45));
   fingers();
+  directions();
+  whole_pages();
+  held_down();
   picking();
   picking_elsewhere();
   results();
