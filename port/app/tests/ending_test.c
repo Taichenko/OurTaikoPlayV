@@ -1,5 +1,5 @@
 // The ending over the play (draw_ending) with two lanes: that every picture of the four clips is there and where
-// upstream's clips have it, that beside a longer one the words of a shorter one stay, which of the scene's canvases
+// upstream's clips have it, that the words of both stay until the cover is shut, which of the scene's canvases
 // lie over it, and where the touch drum is meanwhile.
 //   ending_test <empty folder> <skin> <stage> <fonts>
 // Upstream: Generated/Ending.prefab and Clips/Ending*.anim, EndingView.ShowTime, NoteLane.prefab, Play.Double.unity.
@@ -160,11 +160,11 @@ static void every_two(int below) {
   for (int up = 0; up < 4; ++up)
     for (int down = 0; down < 4; ++down) {
       const int crowns[2] = {up, down};
-      int gone = 0, others = 0, jumps = 0, dancers = 0, hop = 0, sparkles = 0;
+      int gone = 0, others = 0, jumps = 0, dancers = 0, hop = 0, sparkles = 0, aloft = 0;
       g.ending_duration = fmaxf(LASTS(up), LASTS(down));
       const int last = (int)(g.ending_duration * 60 + 0.5f);
       for (int lane = 0; lane < 2; ++lane) {
-        const int crown = crowns[lane], waits = crown == 1 && last > 180;
+        const int crown = crowns[lane], waits = crown == 1;
         OtpvSeat* const seat = is_below(&g, p1) == lane ? p1 : p2;
         Drawn before[2] = {0};
         seat->ending_crown = crown;
@@ -172,8 +172,7 @@ static void every_two(int below) {
           g.ending_t = (float)frame / 60;
           s_count = 0;
           draw_ending(&g, seat, &LANES[lane]);
-          // Alike in length, the clear's words go with the clip's own last two frames.
-          if (frame >= THERE_AT[crown] && (waits || crown != 1 || frame < 179)) gone += !whole(crown);
+          if (frame >= THERE_AT[crown]) gone += !whole(crown);
           if (!waits || frame < 161) {
             others += !as_the_clip(crown, frame, LANES[lane].top);
             continue;
@@ -185,6 +184,7 @@ static void every_two(int below) {
             if (!d) continue;
             if (before[k].x1 > 0) jumps += fabsf(d->x0 - before[k].x0) > 0.1f || fabsf(d->y0 - before[k].y0) > 12 || fabsf(d->y1 - before[k].y1) > 6;
             hop += before[k].x1 > 0 && d->y0 != before[k].y0;
+            aloft += frame >= last && fabsf(d->y1 - (LANES[lane].top + 246)) > 0.5f;
             before[k] = *d;
           }
           sparkles += one_named("game/ending/clear_s184") != NULL;
@@ -192,11 +192,12 @@ static void every_two(int below) {
         if (waits) {
           want("  the dancers beside the words that wait are there", dancers, 0);
           want("  they jump nowhere", jumps, 0);
-          want("  they hop, and the sparkles come again", hop > 40 && sparkles > 60, 1);
+          want("  nor stay in the air when it is over", aloft, 0);
+          if (last > 180) want("  they hop, and the sparkles come again", hop > 40 && sparkles > 60, 1);
         }
       }
       printf(" the player %s, crown %d over crown %d\n", below ? "below" : "above", up, down);
-      want("  frames without either's words until the longer is over", gone, 0);
+      want("  frames without either's words until the cover is shut", gone, 0);
       want("  frames that are not the clip's own", others, 0);
     }
   s_only_seen = 0;

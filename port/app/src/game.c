@@ -6449,18 +6449,15 @@ float otpv_ending_sample(const OtpvEndClip* clip, int layer, int ch, float t) {
   return otpv_end_dequant(ch, v0 + (int)((v1 - v0) * u));
 }
 
-// As the user asked, unlike upstream: beside a longer ending the words stay for as long as that one runs. Only the
-// clear's go before the clip is over, with its last two frames; a fail keeps its own. The clear's picture at frame 89,
+// As the user asked, unlike upstream: with two lanes the words stay in both until the cover is shut. Only the clear's
+// go before that, with the last two frames of its clip; the others keep their own. The clear's picture at frame 89,
 // once the flash is gone, is that at 161, after the last sparkle: what is between comes again.
 #define CLEAR_AGAIN_FROM (89.0f / 60.0f)
 #define CLEAR_AGAIN_TO (161.0f / 60.0f)
-static int ending_waits(const OtpvGame* g, int crown) {
-  return crown == 1 && g->ending_duration > otpv_end_clips[1].length;
-}
+static int ending_waits(const OtpvGame* g, int crown) { return crown == 1 && g->second; }
 static float ending_clip_sec(const OtpvGame* g, int crown, float t) {
-  if (!ending_waits(g, crown)) return t;
-  t = fminf(t, g->ending_duration);
-  return t < CLEAR_AGAIN_TO ? t : CLEAR_AGAIN_FROM + fmodf(t - CLEAR_AGAIN_FROM, CLEAR_AGAIN_TO - CLEAR_AGAIN_FROM);
+  if (!ending_waits(g, crown) || t < CLEAR_AGAIN_TO) return t;
+  return CLEAR_AGAIN_FROM + fmodf(fminf(t, g->ending_duration) - CLEAR_AGAIN_FROM, CLEAR_AGAIN_TO - CLEAR_AGAIN_FROM);
 }
 // Its dancers would stand still all that time. They are the full combo's pictures: they hop when those do there,
 // which both of the longer clips have at the same frames. How far up they are, and `*tall` their height.
@@ -6543,7 +6540,7 @@ static void draw_ending(const OtpvGame* g, const OtpvSeat* seat, const LanePlace
     float py = otpv_ending_sample(clip, li, OTPV_END_CH_POSY, t);
     if (ending_waits(g, seat->ending_crown)) {
       float tall;
-      py += ending_hop(sprite, g->ending_t, &tall);
+      py += ending_hop(sprite, fminf(g->ending_t, g->ending_duration), &tall);  // on the floor under the cover
       h *= tall;
     }
     const float pvx = otpv_ending_sample(clip, li, OTPV_END_CH_PIVX, t);
