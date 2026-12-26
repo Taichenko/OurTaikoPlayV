@@ -928,7 +928,8 @@ void otanim_draw_clip(Otanim* a, int clip, double seconds, float area_x, float a
     if (opa > 255) opa = 255;
 
     if (p->blend) gfx_set_blend((int)p->blend);
-    if (is_upright(here, p) && !cuts && sx > 0) {
+    // In the next frame as well: one that begins to turn is not the box around it on the way there.
+    if (is_upright(here, p) && (!match || is_upright(there, p)) && !cuts && sx > 0) {
       float left = 1e9f, top = 1e9f, right = -1e9f, bottom = -1e9f;
       for (int k = 0; k < 4; ++k) {
         const float x = area_x + (corners[2 * k] - a->vx0) * sx;

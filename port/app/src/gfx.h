@@ -12,12 +12,14 @@ void gfx_vita_init(void);
 void gfx_vita_fini(void);
 void gfx_vita_begin(void);
 void gfx_vita_end(void);
+void gfx_vita_shown(void* buffer);  // on the display's thread, as a finished buffer is about to be shown
 // What the frames since the last call asked of the GPU, and the textures' memory, for the log.
 typedef struct {
   int draws, calls, corners;  // draw calls made, and those asked for, of which many are made as one
   int gpu_wait_us;            // spent waiting for the GPU to be through with an earlier frame
   int lost, refused;          // since the start: draws without room for their corners, textures without memory
   int texture_kb, texture_kb_of, texture_blocks, ring_kb;
+  int edge_us, edge_off;      // the longest that the rows beside the layout took; of those looked at, not written since the start
 } GfxVitaStats;
 void gfx_vita_stats(GfxVitaStats* out);
 int gfx_vita_gpu_us(unsigned frame);  // what it took for one of the last 16 frames, counted from 1; known once the next is drawn

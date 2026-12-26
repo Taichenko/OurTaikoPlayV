@@ -329,10 +329,10 @@ int main(void) {
       const struct mallinfo heap = mallinfo();  // its `arena` is what the C library holds of its 128 MB
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
-               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of %d | sound: starved %d late %d clipped %d | %s",
+               "textures %d of %d KB in %d, refused %d, lost %d | edges %d us, %d off | free KB %d, heap %d of %d | sound: starved %d late %d clipped %d | %s",
                fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
                (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
-               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(heap.uordblks / 1024),
+               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, gfx.edge_us, gfx.edge_off, mem.size_user / 1024, (int)(heap.uordblks / 1024),
                (int)(heap.arena / 1024), starved, late, clipped, clocks);
       update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
