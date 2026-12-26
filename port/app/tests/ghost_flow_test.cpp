@@ -176,8 +176,9 @@ static int login_state() {
   online_login_state(&l);
   return l.state;
 }
-static void to_focus(const char* key) {
-  for (int i = 0; i < 12 && focus() != key; ++i) press(OTPV_BTN_DOWN);
+static void to_focus(const char* key, uint32_t way = OTPV_BTN_DOWN, uint32_t back = OTPV_BTN_UP) {
+  for (int i = 0; i < 12 && focus() != key; ++i) press(way);
+  for (int i = 0; i < 12 && focus() != key; ++i) press(back);
   CHECK(focus() == key);
 }
 static bool list_here() { return s && !s->ask && s->view == VIEW_PLAYS && open_category()->count == 3; }
@@ -305,7 +306,7 @@ int main(int argc, char** argv) {
   sign_in_and_enter();
   CHECK(wait_until([] { return s->server_count == 1 && !s->ask && focus() == "server:1"; }));
   press(OTPV_BTN_CIRCLE);
-  to_focus("category:pop");
+  to_focus("category:pop", OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE);
   CHECK(wait_until(list_here));
   shot("flow_plays");

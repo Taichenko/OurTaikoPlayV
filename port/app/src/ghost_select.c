@@ -25,6 +25,12 @@
 #define CONNECT_MS 10000.0     // connectSeconds
 #define SERVER_CHECK_MS 250.0
 #define SERVERS 2
+// A held key goes on as it does on the wheel: after KeyRepeat's first wait, then a step for each of its slides (wheel.c's
+// MOVE_MS). A page is there for as long as SettingsOverlay.Press waits, to be seen on the way.
+#define HELD_MS 200.0
+#define STEP_MS 120.0
+#define PAGE_MS 350.0
+#define SAME_ROW 12            // PlateUi.RowTolerance
 #define CATEGORIES 20          // four rows of five, which is all there is room for over the way back
 
 // PlateUi's colours
@@ -86,6 +92,10 @@ static struct State {
   int control_count, focus;  // -1 without any that can be pressed
   int moved;                 // by the player, since `context` began
   char focus_key[KEY_BYTES], context[KEY_BYTES + 48];
+  float across;              // where a way up or down began, which has led to `across_key`
+  char across_key[KEY_BYTES];
+  uint32_t held;             // the button that goes on while it is down, 0 for none
+  double step_at;
 
   int starting, failed, left;
   OnlineReplay picked;
@@ -120,6 +130,8 @@ void ghost_select_show(const GhostOutcome* outcome) {
 static Server* open_server(void) { return s->server < 0 ? NULL : &s->servers[s->server]; }
 static Category* open_category(void) { return s->server < 0 || s->category < 0 ? NULL : &s->servers[s->server].categories[s->category]; }
 static int pages_of(const Category* c) { return c->count ? (c->count + PAGE_ROWS - 1) / PAGE_ROWS : 1; }
+static int more_to_come(const Category* c) { return c->count && c->next_page; }
+static int can_turn(const Category* c, int delta) { return delta < 0 ? c->page > 0 : c->page + 1 < pages_of(c) || more_to_come(c); }
 static const char* named(const char* name) { return name[strspn(name, " \t\r\n")] ? name : tr("玩家"); }  // MultiText.Name
 
 // ---------------------------------------------------------------- the lists
@@ -190,6 +202,7 @@ static void resume_page(Category* c) {
     focus_key(key);
   }
   s_resume.set = 0;
+  load_near_end(open_server(), c);
 }
 
 static void take_page(Category* c) {
@@ -392,6 +405,19 @@ static int control(const char* key) {
   return -1;
 }
 
+// Where the focus was: when that can no longer be pressed, what is nearest to it in its row.
+static int kept_focus(void) {
+  int i = 0, best = -1;
+  while (i < s->control_count && strcmp(s->controls[i].key, s->focus_key)) ++i;
+  if (i == s->control_count || s->controls[i].enabled) return i < s->control_count ? i : -1;
+  const Control* was = &s->controls[i];
+  for (i = 0; i < s->control_count; ++i) {
+    const Control* c = &s->controls[i];
+    if (c->enabled && fabsf(c->y - was->y) < SAME_ROW && (best < 0 || fabsf(c->x - was->x) < fabsf(s->controls[best].x - was->x))) best = i;
+  }
+  return best;
+}
+
 static void focus_on(int i) {
   s->focus = i;
   snprintf(s->focus_key, sizeof s->focus_key, "%s", i < 0 ? "" : s->controls[i].key);
@@ -433,8 +459,9 @@ static void lay_out(void) {
   }
   if (s->view == VIEW_PLAYS) {
     const Category* c = open_category();
-    place(ON_PREV, 0, "prev", 300, 92, 760, 950, SLATE, c->page > 0 && !s->starting);
-    place(ON_NEXT, 0, "next", 300, 92, 1160, 950, SLATE, c->page + 1 < pages_of(c) && !s->starting);
+    // 40 farther apart than upstream's, whose gap has no room for "12 / 34".
+    place(ON_PREV, 0, "prev", 300, 92, 720, 950, SLATE, can_turn(c, -1) && !s->starting);
+    place(ON_NEXT, 0, "next", 300, 92, 1200, 950, SLATE, can_turn(c, 1) && !s->starting);
   }
 
   char context[sizeof s->context];
@@ -447,7 +474,7 @@ static void lay_out(void) {
     s->focus = -1;
     return;
   }
-  const int kept = control(s->focus_key), wanted = control(preferred);
+  const int kept = kept_focus(), wanted = control(preferred);
   int focus = s->moved && kept >= 0 ? kept : wanted >= 0 ? wanted : kept;
   for (int i = 0; focus < 0 && i < s->control_count; ++i)
     if (s->controls[i].enabled) focus = i;
@@ -456,11 +483,42 @@ static void lay_out(void) {
 
 static int accepts(const OtpvGame* g) { return s && !g->cover && !s->left && !s->starting; }
 
-static void move(OtpvGame* g, int delta) {
+// The next one to the side, -1 or 1, in the row of the focus; -1 at its end.
+static int beside(int direction) {
+  const Control* here = &s->controls[s->focus];
+  int best = -1;
+  for (int i = 0; i < s->control_count; ++i) {
+    const Control* c = &s->controls[i];
+    const float along = (c->x - here->x) * (float)direction;
+    if (!c->enabled || fabsf(c->y - here->y) >= SAME_ROW || along <= 0) continue;
+    if (best < 0 || along < (s->controls[best].x - here->x) * (float)direction) best = i;
+  }
+  return best;
+}
+
+// PlateUi.MoveRow: the nearest row above (-1) or below (1), and what is nearest to `across` in it; of two as near the right one,
+// which below a page is the next page.
+static int in_next_row(int direction, float across) {
+  const Control* here = &s->controls[s->focus];
+  int best = -1;
+  for (int i = 0; i < s->control_count; ++i) {
+    const Control *c = &s->controls[i], *b = best < 0 ? NULL : &s->controls[best];
+    const float down = (c->y - here->y) * (float)direction, nearer = b ? (b->y - c->y) * (float)direction : 0;
+    if (!c->enabled || down < SAME_ROW || nearer <= -SAME_ROW) continue;
+    if (!b || nearer >= SAME_ROW || fabsf(c->x - across) <= fabsf(b->x - across)) best = i;
+  }
+  return best;
+}
+
+// By where the controls are. It stops at the edges without a sound, as PlateUi.MoveRow and the dan courses' pages do.
+static void move(OtpvGame* g, int side, int down) {
   if (s->focus < 0) return;
-  int i = s->focus;
-  do i = (i + delta + s->control_count) % s->control_count; while (!s->controls[i].enabled);
-  focus_on(i);
+  const float across = strcmp(s->across_key, s->focus_key) ? s->controls[s->focus].x : s->across;
+  const int to = down ? in_next_row(down, across) : beside(side);
+  if (to < 0) return;
+  focus_on(to);
+  s->across = across;
+  snprintf(s->across_key, sizeof s->across_key, "%s", down ? s->focus_key : "");
   s->moved = 1;
   s->failed = 0;
   sfx(g, OTPV_ACT_SFX_MOVE);
@@ -482,8 +540,16 @@ static void drop_questions(void) {
   s->ask = NULL;
 }
 
+// The view above, on what this one was opened with.
+static void back_to(View view, const char* key) {
+  s->view = view;
+  context_now(s->context);
+  focus_key(key);
+}
+
 // One view up; from the servers, to Entry.
 static void go_back(OtpvGame* g) {
+  char key[KEY_BYTES];
   s->failed = 0;
   sfx(g, OTPV_ACT_SFX_MOVE);
   if (s->view == VIEW_RESULT) {
@@ -491,9 +557,11 @@ static void go_back(OtpvGame* g) {
   } else if (s->view == VIEW_PLAYS) {
     s_resume.set = 0;  // of a page that never came: it is not to turn those of another category
     drop_page(open_category());
-    s->view = VIEW_CATEGORIES;
+    snprintf(key, sizeof key, "category:%s", open_category()->id);
+    back_to(VIEW_CATEGORIES, key);
   } else if (s->view == VIEW_CATEGORIES) {
-    s->view = VIEW_SERVERS;
+    snprintf(key, sizeof key, "server:%d", open_server()->number);
+    back_to(VIEW_SERVERS, key);
   } else {
     s->left = 1;
     s_resume.set = 0;
@@ -502,11 +570,32 @@ static void go_back(OtpvGame* g) {
   }
 }
 
-static void turn_page(int delta) {
+// To the page before or after, 0 without one. The focus stays in its row, or in the last one there is, or on its button.
+// Past the last page that is here, a new press asks again for one that failed; a held one does not.
+static int turn_page(int delta, int held) {
   Category* c = open_category();
-  const int page = c->page + delta;
-  if (page >= 0 && page < pages_of(c)) c->page = page;
-  load_near_end(open_server(), c);
+  const int page = c->page + delta, turns = page >= 0 && page < pages_of(c);
+  if (turns) {
+    const Control* on = s->focus < 0 ? NULL : &s->controls[s->focus];
+    char key[KEY_BYTES];
+    snprintf(key, sizeof key, "%s", s->focus_key);
+    if (on && on->what == ON_PLAY) {
+      const int same = on->index + delta * PAGE_ROWS;
+      play_key(key, c->rows[same < c->count ? same : c->count - 1].of.score_id);
+    }
+    c->page = page;
+    context_now(s->context);
+    focus_key(key);
+  }
+  if (turns || (delta > 0 && !(held && c->error[0]))) load_near_end(open_server(), c);
+  return turns;
+}
+
+// L and R.
+static void flip(OtpvGame* g, int delta, int held) {
+  if (s->view != VIEW_PLAYS || !turn_page(delta, held)) return;
+  s->failed = 0;
+  sfx(g, OTPV_ACT_SFX_MOVE);
 }
 
 static void press(OtpvGame* g) {
@@ -522,8 +611,8 @@ static void press(OtpvGame* g) {
       break;
     case ON_CATEGORY: open_plays(on.index); break;
     case ON_PLAY: pick(g, &open_category()->rows[on.index].of); break;
-    case ON_PREV: turn_page(-1); break;
-    case ON_NEXT: turn_page(1); break;
+    case ON_PREV: turn_page(-1, 0); break;
+    case ON_NEXT: turn_page(1, 0); break;
     case ON_OK: close_result(); break;
     case ON_BACK: go_back(g); break;
   }
@@ -531,15 +620,32 @@ static void press(OtpvGame* g) {
 
 void ghost_select_tap(OtpvGame* g, int x, int y) {
   if (!accepts(g)) return;
+  s->held = 0;
   for (int i = s->control_count - 1; i >= 0; --i) {  // the one on top first
     const Control* c = &s->controls[i];
     if (!c->enabled || !panel_hit(x, y, c->x - c->w / 2, c->y - c->h / 2, c->w, c->h)) continue;
     focus_on(i);
+    s->across_key[0] = 0;
     s->moved = 1;
     press(g);
     lay_out();
     return;
   }
+}
+
+// The one button that moves something now: just pressed, or still down and its time has come. The times are the clock's, so
+// that a slow frame does not put off the ones after it.
+static uint32_t stepping(const OtpvGame* g, uint32_t pressed) {
+  static const uint32_t PAGES = OTPV_BTN_L | OTPV_BTN_R, STEPS = PAGES | OTPV_BTN_LEFT | OTPV_BTN_RIGHT | OTPV_BTN_UP | OTPV_BTN_DOWN;
+  if (pressed) {
+    s->held = pressed & STEPS & (~(pressed & STEPS) + 1);  // one of them
+    s->step_at = s->ms + (s->held & PAGES ? PAGE_MS : HELD_MS);
+    return s->held;
+  }
+  if (!(g->menu_held & s->held) || g->pointer.down) s->held = 0;
+  if (!s->held || s->ms < s->step_at) return 0;
+  s->step_at += s->held & PAGES ? PAGE_MS : STEP_MS;
+  return s->held;
 }
 
 void ghost_select_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
@@ -553,11 +659,20 @@ void ghost_select_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
   }
   if (!s || g->screen != OTPV_SCREEN_GHOST_SELECT) return;  // the battle has begun
   lay_out();
-  if (!accepts(g) || !pressed) return;
-  if (pressed & OTPV_BTN_CROSS) go_back(g);
-  else if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_START)) press(g);
-  else if (pressed & (OTPV_BTN_LEFT | OTPV_BTN_UP | OTPV_BTN_L)) move(g, -1);
-  else if (pressed & (OTPV_BTN_RIGHT | OTPV_BTN_DOWN | OTPV_BTN_R)) move(g, 1);
+  if (!accepts(g)) {
+    s->held = 0;
+    return;
+  }
+  if (pressed & (OTPV_BTN_CROSS | OTPV_BTN_CIRCLE | OTPV_BTN_START)) {
+    s->held = 0;
+    if (pressed & OTPV_BTN_CROSS) go_back(g);
+    else press(g);
+    lay_out();
+    return;
+  }
+  const uint32_t step = stepping(g, pressed);
+  if (step & (OTPV_BTN_L | OTPV_BTN_R)) flip(g, step & OTPV_BTN_L ? -1 : 1, !pressed);
+  else if (step) move(g, !!(step & OTPV_BTN_RIGHT) - !!(step & OTPV_BTN_LEFT), !!(step & OTPV_BTN_DOWN) - !!(step & OTPV_BTN_UP));
   else return;
   lay_out();
 }
@@ -700,11 +815,17 @@ static const char* status_text(char out[256]) {
   if (!s->server_count) return s->ms > CONNECT_MS ? tr("没有在线的服务器，无法进行幽灵对战。") : tr("连接中…");
   const Category* c = s->view == VIEW_PLAYS ? open_category() : NULL;
   if (!c) return out;
-  if (c->ask && !c->count) return tr("加载中…");
+  if (c->ask && c->page + 1 >= pages_of(c)) return tr("加载中…");
   if (!strcmp(c->error, "SERVER_NOT_CONNECTED")) return tr("离线");
   if (!strcmp(c->error, "HTTP_404")) return tr("没有回放列表");
   if (c->error[0]) return c->error;
   return c->count ? out : c->id[0] ? tr("该分类还没有游玩记录。") : tr("该服务器还没有任何游玩记录。");
+}
+
+// Of all the server has, as far as it has told.
+static int pages_in_all(const Category* c) {
+  const long long told = (c->total + PAGE_ROWS - 1) / PAGE_ROWS;
+  return more_to_come(c) && told > pages_of(c) ? told > 99999 ? 99999 : (int)told : pages_of(c);
 }
 
 static void draw_status(float y) {
@@ -817,14 +938,24 @@ static void draw_result(void) {
   draw_side(o, 0, first ? 556 : 430, !first || draw ? 1 : 2);
 }
 
+static void draw_keys(void) {
+  const Category* c = s->view == VIEW_PLAYS ? open_category() : NULL;
+  Hint keys[4];
+  int n = 0;
+  if (s->view != VIEW_RESULT) keys[n++] = (Hint){HINT_DPAD, HINT_STICK, tr("选择"), 0};
+  if (c && (can_turn(c, -1) || can_turn(c, 1))) keys[n++] = (Hint){HINT_L, HINT_R, tr("翻页"), 0};
+  keys[n++] = (Hint){HINT_CIRCLE, HINT_NONE, tr("确定"), 0};
+  keys[n++] = (Hint){HINT_CROSS, HINT_NONE, tr("返回"), 0};
+  hints_line(keys, n, 960, 1048, WHITE, s->starting ? 0.45f : 1);  // nothing is taken then
+}
+
 void ghost_select_draw(const OtpvGame* g) {
   (void)g;
-  const Hint KEYS[] = {{HINT_DPAD, HINT_STICK, tr("选择"), 0}, {HINT_CIRCLE, HINT_NONE, tr("确定"), 0}, {HINT_CROSS, HINT_NONE, tr("返回"), 0}};
   sel_tex("ghost/ghost_bg.png", 0, 0, 1920, 1080, WHITE);
   if (!s) return;
   icon("ghost/ghost_mark.png", 92, 76, 112, 112, WHITE);
   label(tr("幽灵对战"), 58, 164, 74, 0, WHITE, -1);
-  hints_line(KEYS, 3, 960, 1048, WHITE, 1);
+  draw_keys();
   char text[224], count[64];
   switch (s->view) {
     case VIEW_SERVERS: draw_heading(tr("选择服务器"), ""); break;
@@ -844,8 +975,8 @@ void ghost_select_draw(const OtpvGame* g) {
   if (s->view == VIEW_SERVERS) draw_status(800);
   if (s->view == VIEW_PLAYS) {
     const Category* c = open_category();
-    snprintf(text, sizeof text, "%d / %d", c->page + 1, pages_of(c));
-    label(text, 36, 960, 948, 0, WHITE, 0);
+    snprintf(text, sizeof text, "%d / %d", c->page + 1, pages_in_all(c));
+    label(text, 36, 960, 948, 170, WHITE, 0);
     draw_status(c->count ? 866 : 560);
   }
 }
