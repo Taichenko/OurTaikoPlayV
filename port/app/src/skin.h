@@ -19,6 +19,11 @@ GfxTexture* skin_get(const char* rel);
 // Its w x h pixels, for the caller to free, on any thread.
 uint32_t* skin_read(const char* rel, int* w, int* h);
 
+// Some sheets are kept without what is empty around each of their pictures: of a cell of cell_w x cell_h only the w x h at
+// (x, y), side by side as the cells were. NULL: the picture is as in the skin.
+typedef struct { short cell_w, cell_h, x, y, w, h; } SkinTrim;
+const SkinTrim* skin_trim(const char* rel);
+
 // The same outside of the cache: for the caller to free.
 GfxTexture* skin_load(const char* rel);
 
@@ -43,12 +48,22 @@ void skin_frame(void);  // once a frame
 int skin_patient(int on);  // returns what it was
 int skin_missing(void);  // how many times that was since it was last asked: once none in a frame, the screen is whole
 int skin_unexpected(const char** last);  // how many pictures no list had since the last call, and one of them
+// The account of what was therefore not drawn, for the log. skin_drawn ends a frame, `unseen` when a cover was shut in front of
+// it; skin_late gives a picture once it is not waited for any more, NULL without one: ask until then.
+typedef struct {
+  char rel[96];
+  int frames;       // that people saw without it
+  int screen, ms;   // where the first of them was
+} SkinLate;
+void skin_drawn(int unseen, int screen, int ms);
+const SkinLate* skin_late(void);
 
 // Frees every cached picture whose path starts with `prefix` (memory optimisation when leaving
 // a screen: e.g. the 3 MB song-select backdrop).
 void skin_evict(const char* prefix);
 #ifndef __vita__
 int skin_cached(const char* prefix);  // how many of those take memory, for the tests
+void skin_slow(int us_per_kb);        // the threads take at least that long for a picture's pixels, as the console's do
 #endif
 
 void skin_shutdown(void);

@@ -113,8 +113,6 @@ play game/gogo_time/fire.png
 play game/notes/notes_atlas.png
 play game/balloon/pop.png
 play game/hit_effect/firework.png
-play game/gauge/rainbow_hard.png
-play game/gauge/rainbow_normal.png
 play game/hit_effect/outer_good.png
 play game/hit_effect/outer_ok.png
 play game/hit_effect/outer_good_big.png

@@ -4364,7 +4364,11 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
       loading = !song_ahead_ready();
       if (!loading && song_ahead_chart(0) && !g->loading_chart) {
         g->loading_chart = loading = 1;
-        for (int i = 0; i < seat_count(g); ++i) chart_pictures(g, song_ahead_chart(i), skin_expect_too);
+        for (int i = 0; i < seat_count(g); ++i) {
+          chart_pictures(g, song_ahead_chart(i), skin_expect_too);
+          for (int row = 0; row <= 4; ++row)
+            if (option_badge_path(&g->seats[i], row)) skin_expect_too(option_badge_path(&g->seats[i], row));
+        }
         g->loading_step = PRELOAD_SETTLE;
       }
       // Who comes with a look of their own comes in it, unless that takes too long.
@@ -4963,6 +4967,14 @@ static void cel_uv(const char* rel, float sx, float sy, float sw, float sh, floa
                    uint32_t tint) {
   const float ex = 0.5f * w / sw, ey = 0.5f * h / sh;
   dtex_uv(rel, sx + 0.5f, sy + 0.5f, sw - 1.0f, sh - 1.0f, x + ex, y + ey, w - 2.0f * ex, h - 2.0f * ey, tint);
+}
+
+// One picture of a sheet that skin.c keeps without its empty borders, placed as the whole of it.
+static void trimmed_cel(const char* rel, int column, int row, float x, float y, float w, float h, uint32_t tint) {
+  const SkinTrim* t = skin_trim(rel);
+  const float sx = w / (float)t->cell_w, sy = h / (float)t->cell_h;
+  dtex_uv(rel, (float)(column * t->w), (float)(row * t->h), (float)t->w, (float)t->h, x + (float)t->x * sx, y + (float)t->y * sy,
+          (float)t->w * sx, (float)t->h * sy, tint);
 }
 
 // A part of a sheet `w` wide (below zero: mirrored) and `h` tall, turned by `degrees` anticlockwise about the
@@ -5969,7 +5981,7 @@ static void draw_soul(const OtpvGame* g, const OtpvSeat* seat, const LanePlace* 
   if (full) {
     char fire[64];
     snprintf(fire, sizeof fire, "game/gauge/tamashii_fire/%d.png", flame);
-    dtex_r(fire, 1757, at->fire, 240, 240);
+    trimmed_cel(fire, 0, 0, 1757, at->fire, 240, 240, WHITE);
   }
   dtex_r(clear ? "game/gauge/tamashii.png" : "game/gauge/tamashii_dark.png", 1790.0f,
          at->soul, 88.0f, 88.0f);
@@ -6380,7 +6392,7 @@ static void draw_kusudama(const OtpvGame* g) {
   char kp[64];
   snprintf(kp, sizeof kp, "game/kusudama/kusudama/%d.png", open_f);
   const float w = 2040.0f * sc, h = 1872.0f * sc;
-  sel_tex(kp, 960.0f - w * 0.5f, -1527.0f + 936.0f - h * 0.5f + drop, w, h, tint);
+  trimmed_cel(kp, 0, 0, 960.0f - w * 0.5f, -1527.0f + 936.0f - h * 0.5f + drop, w, h, tint);
   const float ct = shown - 0.33333f;
   float moved = 0.0f;
   if (ct > 0.0f && ct < 0.11667f) { float u = ct / 0.11667f; moved = -420.0f * u * (2.0f - u); }
@@ -6691,21 +6703,16 @@ static void draw_lane(const OtpvGame* g, const LaneShown* l) {
   // GOGO fire (8 cels of 440x440 in a 4x2 sheet, UI Additive.mat). GogoEntry.anim: in 0.03334 s, smoothly,
   // from scale 1.351 to 3.474 and alpha .699 to .82; from 0.06668 to 0.3334 back, the scale slowing down.
   if (seat->gogo_active) {
-    GfxTexture* fire = skin_get("game/gogo_time/fire.png");
-    if (fire) {
-      const float t = seat->gogo_timer;
-      const float in = smooth01(t / 0.03334f), back = fminf(1.0f, fmaxf(0.0f, (t - 0.06668f) / 0.26672f));
-      const float side = 440.0f * (1.351f + 2.123f * in * (1.0f - back) * (1.0f - back));
-      const float fa = 0.699f + 0.121f * in * (1.0f - smooth01(back));
-      const int cel = ((int)(t / 0.03334f)) % 8;
-      // NoteLane.prefab GogoEffects/Fire: 440x440 about (626,-109), moved along by PlayerLane.ShiftJudge.
-      gfx_set_blend(GFX_BLEND_ADD);
-      gfx_texture_draw_uv(fire, (float)(cel % 4) * 440.0f, (float)(cel / 4) * 440.0f, 440.0f,
-                          440.0f, DSX(626.0f + l->judge_dx - side * 0.5f),
-                          DSY(LANE_TOP_D + 109.0f + l->judge_dy - side * 0.5f), DSW(side), DSH(side),
-                          white_a(fa));
-      gfx_set_blend(GFX_BLEND_ALPHA);
-    }
+    const float t = seat->gogo_timer;
+    const float in = smooth01(t / 0.03334f), back = fminf(1.0f, fmaxf(0.0f, (t - 0.06668f) / 0.26672f));
+    const float side = 440.0f * (1.351f + 2.123f * in * (1.0f - back) * (1.0f - back));
+    const float fa = 0.699f + 0.121f * in * (1.0f - smooth01(back));
+    const int cel = ((int)(t / 0.03334f)) % 8;
+    // NoteLane.prefab GogoEffects/Fire: 440x440 about (626,-109), moved along by PlayerLane.ShiftJudge.
+    gfx_set_blend(GFX_BLEND_ADD);
+    trimmed_cel("game/gogo_time/fire.png", cel % 4, cel / 4, 626.0f + l->judge_dx - side * 0.5f,
+                LANE_TOP_D + 109.0f + l->judge_dy - side * 0.5f, side, side, white_a(fa));
+    gfx_set_blend(GFX_BLEND_ALPHA);
   }
 
   // Fireworks under the lane when GOGO starts (30 frames at 60 fps, six positions).
@@ -6724,7 +6731,7 @@ static void draw_lane(const OtpvGame* g, const LaneShown* l) {
       GfxTexture* burst = skin_get(epath);
       const float bw = burst ? (float)gfx_texture_width(burst) : 0, bh = burst ? (float)gfx_texture_height(burst) : 0;
       for (int i = 0; i < 6 && burst; ++i)
-        turned_uv(epath, 0, 0, bw, bh, px[i], py[i] + (l->at->flipped ? 264.0f : 0.0f), i < 4 ? 392.0f : -392.0f, 762.0f, 0.5f, turn[i], WHITE);
+        turned_uv(epath, 0, 0, bw, bh, px[i], py[i] + (l->at->flipped ? 264.0f : 0.0f), i < 4 ? 2.0f * bw : -2.0f * bw, 2.0f * bh, 0.5f, turn[i], WHITE);
     }
   }
 }
@@ -6950,8 +6957,7 @@ static void draw_lane_front(const OtpvGame* g, const LaneShown* l) {
       const float rs = big ? (t < 0.05f ? 0.4f + 0.6f * (t / 0.05f) : 1.0f) : 1.0f;
       const float rw = 336.0f * rs;
       gfx_set_blend(GFX_BLEND_ADD);
-      dtex_uv(sheet, (float)(cel * 336), 0.0f, 336.0f, 336.0f, judge_x - rw * 0.5f,
-              judge_y - rw * 0.5f, rw, rw, OTPV_RGBA(255, 255, 255, (uint32_t)(a * 255.0f)));
+      trimmed_cel(sheet, cel, 0, judge_x - rw * 0.5f, judge_y - rw * 0.5f, rw, rw, OTPV_RGBA(255, 255, 255, (uint32_t)(a * 255.0f)));
       gfx_set_blend(GFX_BLEND_ALPHA);
     }
   }
