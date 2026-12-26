@@ -66,8 +66,9 @@ bool PlateSet::read(const Json& set, const Json& items) {
   return true;
 }
 
-void plate_compose(const PlateSet& set, const Json& profile, OnlinePlate* out) {
+void plate_compose(const PlateSet& set, const Json& profile, int side, OnlinePlate* out) {
   memset(out, 0, sizeof *out);
+  out->side = side;
   auto file = [&](const std::string& id) {
     const auto found = set.files.find(id);
     return found == set.files.end() ? std::string() : found->second;
@@ -83,8 +84,9 @@ void plate_compose(const PlateSet& set, const Json& profile, OnlinePlate* out) {
   const bool has_dan = rank >= DAN_FIRST && rank < DAN_COUNT;
   if (has_title) put(out->title, name);
 
-  // StateFor: always 1P's side
-  const std::string state = !has_title && !has_dan ? "1p_coin" : std::string("1p") + (has_title ? "_shougou" : "") + (has_dan ? "_dani" : "");
+  // StateFor
+  const std::string player = side ? "2p" : "1p";
+  const std::string state = !has_title && !has_dan ? player + "_coin" : player + (has_title ? "_shougou" : "") + (has_dan ? "_dani" : "");
   for (const Json& row : set.states[state.c_str()].items) {
     const std::string& role = row["role"].text;
     if (out->row_count == ONLINE_PLATE_ROWS) break;

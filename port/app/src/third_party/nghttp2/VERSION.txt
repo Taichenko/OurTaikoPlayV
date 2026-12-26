@@ -1,0 +1,5 @@
+nghttp2 1.72.0, the library alone (lib/*.c, lib/*.h and lib/includes/nghttp2), unchanged.
+From https://github.com/nghttp2/nghttp2/releases/download/v1.72.0/nghttp2-1.72.0.tar.gz
+SHA-256 of that archive: 443b05d6cae9ffe934257d350c6fb93a68d0a082503f09030a08f4b32d798dcd
+Licence: MIT, in full in COPYING; lib/sfparse.c and .h carry the same terms with their own names.
+Left out: the build files, the documentation, the programs, the tests, and third-party.

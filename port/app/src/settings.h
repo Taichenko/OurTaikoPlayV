@@ -28,6 +28,7 @@ typedef struct {
   int version;          // always SETTINGS_VERSION once loaded
   int audio_offset_ms;  // A: moves the chart against the music. Below 0 earlier, above 0 later.
   int judge_offset_ms;  // B: moves the judgment alone, the same way.
+  int auto_offset;      // a chart is moved by how far it is off its music, under A (song_measure.h)
   int judge_custom;     // the three below for every course, and no score is kept
   int judge_ms[3];      // 良, 可, 不可: how far off a press may be
   int input_delay_ms;   // what a drum press waits before it is judged, heard and shown
@@ -36,11 +37,13 @@ typedef struct {
   int lyrics;           // display.lyrics
   int language;         // general.language: a Lang, or LANG_SYSTEM
   int volume[VOLUMES];  // percent
+  int balance_loudness; // every song about as loud as the others
   int server_line;      // ONLINE_LINE_*
   int speed, vanish, inverse, random, neiro;  // the options every song starts with
   int table_courses, table_scope;
   int timing_display, judge_counter, practice_review;
   int hidden_pages;
+  int remote_two_player, world_mode;  // general.remoteTwoPlayer, worldMode: on Entry, once they can be entered (modes.h)
   int keys[KEYS];       // OTPV_BTN_* each
   // The player's own, for when a scheme is in use (keyscheme.h): the last faces that were none of the schemes, all
   // 0 when there have been none, and 暂停 and 重新开始 as last chosen, whether or not the scheme leaves them.
@@ -53,6 +56,7 @@ void settings_set_judge(OtpvSettings* s, int window, int ms);
 // KeyboardBindings.Set: takes the buttons from whatever else had them.
 void settings_set_key(OtpvSettings* s, int key, int buttons);
 int settings_default_key(int key);
+int option_step_speed(int value, int direction);  // of 流速, in tenths
 // A NULL path keeps them in memory only. A file of an earlier version is brought up to this one.
 void settings_load(OtpvSettings* s, const char* path);
 int settings_save(const OtpvSettings* s, const char* path);

@@ -17,6 +17,8 @@ void curtain_status(const char* text, int error);
 const char* curtain_status_text(void);
 // SongTransition.ShowTime: draws the closing or the opening half `t` seconds in.
 void curtain_draw(float t, int opening);
+float curtain_info(float t, int opening);  // how much of the song's title there is by then
+void curtain_hintless(int on);  // the players stand where the hint is (RemoteLoadView)
 // Whether that hides all of the screen behind it.
 int curtain_covers(float t, int opening);
 void curtain_free(void);

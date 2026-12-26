@@ -4,6 +4,7 @@
 #ifndef OTPV_ONLINE_H
 #define OTPV_ONLINE_H
 
+#include "don_outfit.h"
 #include "songlib.h"
 
 #ifdef __cplusplus
@@ -22,14 +23,18 @@ int online_enabled(void);
 typedef struct {
   OtpvSongEntry* songs;
   int song_count;
+  int front;  // places before `songs`, of the same block, for the device's own: the game takes the block as it is
   OtpvFolder* folders;
   int folder_count;
   int* lists;
   char* text;
+  OtpvScoreIndex index;  // of the songs
+  int lang;              // their titles', and the folders': songlib_name_songs and songlib_name_folders if it is another now
 } OnlineLibrary;
 
-// The newest lists that were not taken yet, or NULL. Their titles are in the language of when they were made:
-// songlib_name_songs and songlib_name_folders are for what is taken.
+// How many places are left before the songs of the lists made from now on; until this is said, OTPV_MAX_LOCAL_SONGS.
+void online_leave_front(int songs);
+// The newest lists that were not taken yet, or NULL.
 OnlineLibrary* online_take_library(void);
 void online_free_library(OnlineLibrary* library);
 // The lists came from the servers in this run, not only from the copy kept before.
@@ -72,8 +77,24 @@ typedef struct {
   char tja_path[256], ogg_path[256];
   char lyrics_path[256], background_path[256];  // "" for none
   double offset_sec;
+  char audio_hash[72];  // OnlineChart.AudioHash
 } OnlinePrepare;
 void online_prepare_state(OnlinePrepare* out);
+
+// OnlineChart.Blocks: every side of a song's courses, as the server listed them when online_prepare last fetched the
+// song. Returns how many: none for a song that is not kept, or was fetched by a version that kept one side only.
+// It reads the memory card.
+typedef struct {
+  int course;           // OtpvCourseInfo.course_id
+  int side;             // 0 single, 1 P1, 2 P2
+  int level;
+  long long id;         // difficultyId
+  char hash[72];        // chartHash
+} OnlineBlock;
+#define ONLINE_MAX_BLOCKS (OTPV_MAX_COURSES * 3)
+int online_song_blocks(const OtpvSongEntry* song, OnlineBlock out[ONLINE_MAX_BLOCKS]);
+// OnlineChart.Block: the one a seat (0: 1P, 1: 2P) plays on a course, alone or as one of two; NULL when it has none.
+const OnlineBlock* online_seat_block(const OnlineBlock* blocks, int count, int course, int seat, int together);
 
 // The excerpt song select plays; NULL when none is wanted any more. The last ones stay, and are there at once.
 void online_preview(const OtpvSongEntry* song);
@@ -81,6 +102,12 @@ int online_preview_ready(const OtpvSongEntry* song, char* path, int size, double
 
 // The song's cover: whether it is here, and its file. Asking fetches it; ask again every frame it is wanted.
 int online_cover(const OtpvSongEntry* song, char* path, int size);
+// The same of a playlist's picture (OnlineManager.LoadCover): 1 it is here, 0 on its way, -1 there is none to be had.
+// One is fetched at a time, a song's or a playlist's: the last that was asked for.
+int online_folder_cover(const OtpvFolder* folder, char* path, int size);
+// Another player's account picture (MultiAvatars.Get) by its address, for pictures_get: 1 it is here, 0 on its way, -1
+// there is none to be had. They come one after the other, and a song's excerpt and cover go before them.
+int online_picture(const char* url, char* path, int size);
 
 // ---- the game's page (GitHubProject.cs) ----
 
@@ -102,6 +129,7 @@ typedef struct {
 #define ONLINE_MAX_INPUTS 100000
 typedef struct {
   int course;  // OtpvCourseInfo.course_id
+  int side;    // the block played, 1 P1 or 2 P2; 0 for the single one, or what stands for it in the song list
   int good, ok, bad, rolls, max_combo;
   int crown;  // PlayResult.StoredCrown
   int adlib_good, adlib_ok, mines;
@@ -112,11 +140,17 @@ typedef struct {
   int speed, inverse, display, random;  // PlayOptions, the speed in tenths
   const int* flipped;                   // which notes `random` turned
   int flipped_count;
+  // ScoreMatch: the remote two-player play it is one seat of, 32 hex; NULL for none. The seat is 1 or 2.
+  const char* match;
+  int match_seat;
 } OnlinePlay;
 
 // Queues a finished play for the account that plays. It is kept in a file until the server has it. Returns 0
 // when nothing is queued: for a guest, and for a chart that never was here.
 int online_submit(const OtpvSongEntry* song, const OnlinePlay* play);
+// RemoteSession.Takes: whether the song's server takes the scores of remote two-player play ("remoteScoreMatchVersion").
+// Only such a song may be picked there; one that was played nevertheless waits in the queue until its server does.
+int online_takes_remote(const OtpvSongEntry* song);
 // ---- 段位道場 (OnlineClient.Dans, SubmitDanAttempt) ----
 // The courses a server lists, as JSON for dan_build_pages; for free(). NULL for none.
 char* online_dans(int server);
@@ -129,10 +163,12 @@ int online_found_dan(char** text);
 // does a single one. Returns 0 when nothing is queued: the songs' scores are then to go up alone.
 int online_submit_dan(int server, const char* course, int verdict, int count, const OtpvSongEntry* const* songs, const OnlinePlay* plays);
 
-// The account's own bests take the place of what the servers' songs among these say. Returns 0 when there
+// The account's own bests take the place of what the first `count` of the index's songs say. Returns 0 when there
 // are none to go by: a guest, or they have not come yet.
-int online_bests(OtpvSongEntry* songs, int count);
+int online_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
 int online_has_bests(void);
+// The account's best score on one side of a song's course, whether or not a list shows that side (or the song). 0 for none.
+int online_best_score(const OtpvSongEntry* song, int course, int side);
 int online_bests_version(void);  // another one once they changed
 
 // ---- accounts (AccountStore, AccountCenter) ----
@@ -140,9 +176,10 @@ int online_bests_version(void);  // another one once they changed
 typedef struct {
   char id[33];
   char username[64], nickname[64];
+  int once;  // in online_accounts: who plays, and is not kept here
 } OnlineAccount;
 
-// The accounts kept on this device, the last used first.
+// The accounts kept on this device, the last used first, and before them one that plays only this once.
 int online_accounts(OnlineAccount* out, int max);
 // Who plays: returns 0 for a guest.
 int online_current(OnlineAccount* out);
@@ -158,7 +195,7 @@ typedef enum {
 typedef struct {
   int state;
   OnlineAccount who;
-  char message[160];  // why it failed
+  char message[160];  // what a sign-in is doing, or why it failed
   char picture[256];  // the authorized account's, "" until it is here
 } OnlineLogin;
 
@@ -202,6 +239,7 @@ enum {
 };
 #define ONLINE_PLATE_ROWS 12
 typedef struct {
+  int side;         // whose badge it has: 0 1P's, 1 2P's
   char title[128];  // "" for none
   OnlinePlateRow rows[ONLINE_PLATE_ROWS];  // from the back
   int row_count;
@@ -212,8 +250,17 @@ typedef struct {
 
 // The interface has another language: the plate's title is worn in it, and asked for again.
 void online_language_changed(void);
-// What the player's plate is made of, when that is something else than `*version` says; it says so then.
-int online_plate(OnlinePlate* out, int* version);
+// What the player's plate is made of on a side (0 1P's, 1 2P's), when that is something else than `*version` says; it says so then.
+int online_plate(int side, OnlinePlate* out, int* version);
+// The plate of somebody of whom only the name is known (GhostMode.cs), on 1P's or 2P's side. 0 while there is no set.
+int online_plain_plate(int side, OnlinePlate* out);
+
+// ---- the look of the player's Don (DonDownloads) ----
+// What it wears, when that is something else than `*version` says; it says so then. Part of the sign-in.
+int online_don(DonDress* out, int* version);
+// What the account wore when it last signed in here; 0 if that is not known, or not here. Reads files: not for the
+// game's thread, any other may ask.
+int online_last_don(const char* account, DonDress* out);
 
 #ifdef __cplusplus
 }

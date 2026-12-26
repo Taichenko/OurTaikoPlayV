@@ -1,5 +1,7 @@
 #include <cmath>
 #include "tja.hpp"
+#include "fraction.hpp"
+#include "lines.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -106,19 +108,6 @@ void number_as_listed(std::vector<T>& notes) {
   for (std::size_t i = 0; i < list.v.size(); ++i) notes[(std::size_t)list.v[i].index].number = (int)i;
 }
 
-std::string trim(const std::string& s) {
-  std::size_t a = 0, b = s.size();
-  while (a < b && (unsigned char)s[a] <= 0x20) ++a;
-  while (b > a && (unsigned char)s[b - 1] <= 0x20) --b;
-  return s.substr(a, b - a);
-}
-
-std::string upper(std::string s) {
-  for (char& c : s)
-    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-  return s;
-}
-
 // Leading '#COMMAND' of a line, uppercased, without the argument.
 std::string command_name(const std::string& line) {
   if (line.empty() || line[0] != '#') return std::string();
@@ -127,43 +116,69 @@ std::string command_name(const std::string& line) {
   return upper(line.substr(1, sp - 1));
 }
 
-double to_double(const std::string& s, double fallback) {
-  if (s.empty()) return fallback;
-  const char* c = s.c_str();
-  char* end = nullptr;
-  double v = std::strtod(c, &end);
-  if (end == c) return fallback;
-  return v;
+// The white space int.TryParse and double.TryParse let pass, which is less than Trim takes.
+std::string narrow_trim(const std::string& s) {
+  const char* const SPACE = " \t\n\v\f\r";
+  const std::size_t a = s.find_first_not_of(SPACE);
+  return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(SPACE) - a + 1);
 }
 
-int to_int(const std::string& s, int fallback) {
-  if (s.empty()) return fallback;
-  const char* c = s.c_str();
+// double.TryParse: a decimal number, infinity or nan, and nothing else.
+bool plain_double(const std::string& written, double* out) {
+  const std::string s = narrow_trim(written);
+  std::size_t i = 0, digits = 0;
+  const auto run = [&] {
+    const std::size_t from = i;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    return i - from;
+  };
+  if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+  const std::string word = upper(s.substr(i, 9));
+  if (word == "INFINITY" || word == "NAN") {
+    *out = word == "NAN" ? NAN : s[0] == '-' ? -INFINITY : INFINITY;
+    return true;
+  }
+  digits = run();
+  if (i < s.size() && s[i] == '.') ++i, digits += run();
+  if (!digits) return false;
+  if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+    ++i;
+    if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+    if (!run()) return false;
+  }
+  if (i != s.size()) return false;
+  *out = std::strtod(s.c_str(), nullptr);
+  return true;
+}
+
+// TjaNumber.Normalize: a comma within is a decimal point, those at the end are nothing.
+std::string plain_number(const std::string& s) {
+  std::string t = trim(s);
+  while (!t.empty() && (t.back() == ',' || t.back() == ' ')) t.pop_back();
+  for (char& c : t) if (c == ',') c = '.';
+  return t;
+}
+
+// TjaNumber.TryParse.
+bool read_double(const std::string& s, double* out) { return plain_double(plain_number(s), out); }
+
+// For what upstream gives no chart without: where it does not read, the number it begins with, else `fallback`.
+double to_double(const std::string& s, double fallback) {
+  double v = 0.0;
+  if (read_double(s, &v)) return v;
   char* end = nullptr;
-  long v = std::strtol(c, &end, 10);
-  if (end == c) return fallback;
-  return (int)v;
+  v = std::strtod(s.c_str(), &end);
+  return end == s.c_str() ? fallback : v;
 }
 
 // A whole number and nothing else (int.TryParse, NumberStyles.Integer).
 bool whole_int(const std::string& s, int* out) {
-  const std::string t = trim(s);
+  const std::string t = narrow_trim(s);
   if (t.empty()) return false;
   char* end = nullptr;
-  const long v = std::strtol(t.c_str(), &end, 10);
-  if (end == t.c_str() || *end != 0) return false;
+  const long long v = std::strtoll(t.c_str(), &end, 10);
+  if (end == t.c_str() || *end != 0 || v < INT32_MIN || v > INT32_MAX) return false;
   *out = (int)v;
-  return true;
-}
-
-// A number and nothing else (TjaNumber.TryParse).
-bool whole_double(const std::string& s, double* out) {
-  const std::string t = trim(s);
-  if (t.empty()) return false;
-  char* end = nullptr;
-  const double v = std::strtod(t.c_str(), &end);
-  if (end == t.c_str() || *end != 0) return false;
-  *out = v;
   return true;
 }
 
@@ -205,8 +220,20 @@ NoteKind kind_of(char c) {
   }
 }
 
+// SongInfo.DifficultyOf: a name or a number, up to a _. One that is none is Oni here; upstream does not list the song.
 Course course_of(const std::string& v) {
-  const std::string u = upper(trim(v));
+  const std::string u = upper(v.substr(0, v.find('_')));
+  int number = 0;
+  if (whole_int(u, &number) && number >= 0 && number < 5) return (Course)number;
+  if (u == "EASY") return Course::Easy;
+  if (u == "NORMAL") return Course::Normal;
+  if (u == "HARD") return Course::Hard;
+  if (u == "EDIT" || u == "URA" || u == "URAO") return Course::Edit;
+  return Course::Oni;
+}
+
+// What COURSE was before it was read as upstream reads it, for CourseChart.records.
+Course course_of_records(const std::string& u) {
   if (u == "EASY" || u == "0") return Course::Easy;
   if (u == "NORMAL" || u == "1") return Course::Normal;
   if (u == "HARD" || u == "2") return Course::Hard;
@@ -229,6 +256,7 @@ struct Timing {
   int mode = 0;            // 0 NM, 1 BM, 2 HB
   double sudden_show = 1e30, sudden_move = 1e30;
   bool barline = true, gogo = false;
+  double offset_ms = 0.0;  // ParseOptions.exact
 
   double start[3] = {0, 0, 0}, lost[3] = {0, 0, 0}, run_whole[3] = {0, 0, 0};
   double run_bpm = 0.0, run_measure = 0.0;
@@ -278,28 +306,62 @@ struct Timing {
     ms = start[0]; beat = start[1]; clock16 = start[2];
   }
   void move_measure() { move(15000.0 / bpm * measure * 16.0, 4.0 * measure, measure * 16.0); }
-  double now() const { return on_grid(ms); }
+  double now() const { return on_grid(ms - offset_ms); }
 };
 
-// TjaParser.Scroll: a real (SCROLL X) or a complex value (SCROLL X+Yi / Xi).
-bool parse_scroll_value(const std::string& src, double* ox, double* oy) {
-  std::string t;
-  t.reserve(src.size());
-  for (char c : src) if (c != ' ' && c != '\t') t.push_back(c);
-  *oy = 0.0;
-  const std::size_t ip = t.find('i');
-  if (ip == std::string::npos) { *ox = to_double(t, 1.0); return true; }
-  std::string prefix = t.substr(0, ip);
-  if (prefix.empty() || prefix == "+") { *ox = 0.0; *oy = 1.0; return true; }
-  if (prefix == "-") { *ox = 0.0; *oy = -1.0; return true; }
-  std::size_t split = std::string::npos;
-  for (std::size_t i = 1; i < prefix.size(); ++i) {
-    if (prefix[i] == '+' || prefix[i] == '-') { split = i; break; }
+// Regex.Replace(s, "inf(?:inity)?", "Infinity", IgnoreCase)
+std::string with_infinity(const std::string& s) {
+  const std::string u = upper(s);
+  std::string out;
+  for (std::size_t i = 0; i < s.size();) {
+    const int size = u.compare(i, 8, "INFINITY") == 0 ? 8 : u.compare(i, 3, "INF") == 0 ? 3 : 0;
+    if (size) out += "Infinity";
+    else out += s[i];
+    i += size ? size : 1;
   }
-  if (split == std::string::npos) { *ox = 0.0; *oy = to_double(prefix, 1.0); return true; }
-  *ox = to_double(prefix.substr(0, split), 0.0);
-  const std::string ys = prefix.substr(split);
-  *oy = (ys == "+") ? 1.0 : (ys == "-") ? -1.0 : to_double(ys, 0.0);
+  return out;
+}
+
+// TjaParser.ComplexParts: a new part begins at a sign, or after a space; but the sign of an exponent.
+std::vector<std::string> complex_parts(const std::string& s) {
+  const auto exponent = [&](std::size_t i) { return s[i] == 'e' || s[i] == 'E'; };
+  std::vector<std::string> parts;
+  std::size_t from = 0;
+  bool after_space = true;  // or at the start
+  for (std::size_t i = 0; i < s.size();) {
+    std::size_t to = i;
+    while (const std::size_t n = space_at(s, to)) to += n;
+    if (!after_space && !exponent(i - 1) && to < s.size() && (s[to] == '+' || s[to] == '-' || (to > i && !exponent(to)))) {
+      parts.push_back(s.substr(from, i - from));
+      from = to;
+    }
+    after_space = to > i;
+    i = to > i ? to : i + 1;
+  }
+  parts.push_back(s.substr(from));
+  return parts;
+}
+
+// TjaParser.Scroll: a real number, or a complex one: X+Yi, X Yi, Yi. false, with nothing read, for anything else.
+bool read_scroll(const std::string& s, double* x, double* y) {
+  double read[2] = {0.0, 0.0};
+  if (s.find('i') == std::string::npos) {
+    if (!read_double(with_infinity(s), &read[0])) return false;
+  } else {
+    const std::vector<std::string> parts = complex_parts(s);
+    const std::size_t first = !parts[0].empty() && parts[0].back() == 'i';
+    for (std::size_t k = first; k < 2 && k - first < parts.size(); ++k) {
+      std::string part = with_infinity(parts[k - first]);
+      part.erase(std::remove(part.begin(), part.end(), ' '), part.end());
+      if (k == 1 && !part.empty() && part.back() == 'i') {
+        while (!part.empty() && part.back() == 'i') part.pop_back();
+        if (part.empty() || part.back() == '+' || part.back() == '-') part += '1';
+      }
+      if (!plain_double(part, &read[k])) return false;
+    }
+  }
+  *x = read[0];
+  *y = read[1];
   return true;
 }
 
@@ -360,12 +422,45 @@ static void moji_stream(const std::vector<Note*>& n, int start, int end, bool de
   if (!alternate) return;
   for (int i = start + 1; i < start + dons; i += 2) n[i]->moji = kKo;
 }
+
+// ---------------------------------------------------------------- ParseOptions.exact
+
+// The clock long notes score by (TimingState.ScoreTime and what it runs on), in fractions.
+struct ScoreClock {
+  Fraction time, measure{1}, beat_micros{500000}, position;  // position: since the measure's start, in beats
+  int slots = 0, steps = 0;                                  // taken since, all of one length
+
+  Fraction beats() const { return measure * Fraction(Whole(4), Whole((uint64_t)slots)); }
+  void settle() {
+    if (!steps) return;
+    const Fraction by = beats() * Fraction((uint64_t)steps);
+    steps = 0;
+    position = position + by;
+    time = time + beat_micros * by;
+  }
+  void step(int of) { slots = of; ++steps; }
+  void set_bpm(const Fraction& bpm) { beat_micros = (Fraction(60000000) / bpm + Fraction(Whole(1), Whole(2))).floor(); }
+};
+
+struct ExactReader {
+  Exact* out = nullptr;
+  std::string bpm, offset, level, course = "Oni";  // the headers as written
+  bool has_bpm = false, has_offset = false, has_level = false;
+  const double* given_offset = nullptr;
+  ScoreClock clock, branch_clock;
+  std::vector<std::pair<int, Fraction>> open;                     // long notes: their place as written, the clock at their head
+  std::vector<std::pair<int, std::string>> longs;
+  struct Entry { int list; char kind; int at; };                  // `at`: the place as written
+  std::vector<Entry> entries;
+};
+
 struct Parser {
   Song* song = nullptr;
+  std::unique_ptr<ExactReader> exact;
   std::vector<std::string>* warnings = nullptr;
 
   // Headers in force for the next #START.
-  Course course = Course::Oni;
+  Course course = Course::Oni, records = Course::Oni;
   double level = 0.0;
   int start_mode = 0;
   bool seen_course = false;
@@ -391,6 +486,13 @@ struct Parser {
   int pending_notes = 0;
 
   CourseChart* chart() { return &song->courses[(std::size_t)course_index]; }
+
+  void refuse(const std::string& why) {
+    if (exact && exact->out && exact->out->refused.empty()) exact->out->refused = why;
+  }
+  void entry(char kind, std::size_t at) {
+    if (exact) exact->entries.push_back({in_route() ? 1 + 3 * branch + route : 0, kind, (int)at});
+  }
 
   void warn(const std::string& msg) {
     if (warnings && warnings->size() < 512) warnings->push_back(msg);
@@ -437,6 +539,7 @@ struct Parser {
     b.route = route_id();
     b.branch_start = branch_bar;
     chart()->bars.push_back(b);
+    entry('b', chart()->bars.size() - 1);
     branch_bar = false;
     for (int r = first_route(); r <= last_route(); ++r) {
       last_bar[r] = b.time_ms; bar_set[r] = true;
@@ -459,16 +562,28 @@ struct Parser {
   // TjaParser.CloseRoll. A long note opened outside the routes and ended inside one is an error
   // upstream; its recovery is followed: the first route to end it gives its end.
   std::vector<char> closed;
-  void close_roll(int head) {
+  void close_roll(int head, const Fraction* padding = nullptr) {
     CourseChart* c = chart();
     Note& n = c->notes[(std::size_t)head];
-    if (in_route() && n.branch < 0) warn("a long note started before the branch ends in a route");
+    if (in_route() && n.branch < 0) {
+      warn("a long note started before the branch ends in a route");
+      refuse("a long note opened before the routes ends inside one");
+    }
     if ((std::size_t)head >= closed.size()) closed.resize((std::size_t)head + 1, 0);
     if (!closed[(std::size_t)head]) {
       closed[(std::size_t)head] = 1;
       n.end_ms = t.now();
       n.end_scroll_clock16 = t.clock16;
+      if (exact) {
+        exact->clock.settle();
+        for (const auto& one : exact->open) {
+          if (one.first != head) continue;
+          const Fraction lasts = exact->clock.time - one.second;
+          exact->longs.emplace_back(head, (padding ? lasts + *padding : lasts).text());
+        }
+      }
     }
+    entry('t', (std::size_t)head);
     for (int r = first_route(); r <= last_route(); ++r) {
       if (open_roll[r] != head) continue;
       open_roll[r] = -1;
@@ -511,7 +626,7 @@ struct Parser {
       if (bar_set[r]) { judge = any ? std::max(judge, last_bar[r]) : last_bar[r]; any = true; }
       if (end_set[r]) { end = any_end ? std::max(end, roll_end[r]) : roll_end[r]; any_end = true; }
     }
-    if (!any) judge = on_grid(-240000.0 / song->courses[(std::size_t)course_index].bpm);
+    if (!any) judge = on_grid(-240000.0 / song->courses[(std::size_t)course_index].bpm - t.offset_ms);
     if (wait_for_rolls && any_end && end > judge) judge = std::min(end, t.now());
     return judge;
   }
@@ -537,8 +652,8 @@ struct Parser {
       from = to + 1;
     }
     double expert = 0.0, master = 0.0;
-    if (parts.size() < 3 || parts[0].empty() || !whole_double(parts[1], &expert) ||
-        !whole_double(parts[2], &master)) {
+    if (parts.size() < 3 || parts[0].empty() || !read_double(parts[1], &expert) ||
+        !read_double(parts[2], &master)) {
       warn("unreadable #BRANCHSTART condition: " + arg);
       return;
     }
@@ -565,6 +680,10 @@ struct Parser {
     if (branch >= 0) end_branch();
     add_clock_point();
     branch_start = t;
+    if (exact) {
+      exact->clock.settle();
+      exact->branch_clock = exact->clock;
+    }
     Branch b;
     b.time_ms = b.end_ms = t.now();
     read_condition(b, arg);
@@ -577,8 +696,9 @@ struct Parser {
   }
 
   void select_route(int selected) {
-    if (branch < 0) { warn("a route marker outside a branch"); return; }
-    if (routes_seen[selected]) { warn("a route written twice"); return; }
+    if (branch < 0) { warn("a route marker outside a branch"); refuse("a route marker outside a branch"); return; }
+    if (routes_seen[selected]) { warn("a route written twice"); refuse("a route written twice"); return; }
+    if (exact) exact->clock = exact->branch_clock;
     routes_seen[selected] = true;
     t = branch_start;
     route = selected; has_route = true; branch_bar = true;
@@ -595,10 +715,16 @@ struct Parser {
       if (!added_bar) { add_bar(); added_bar = true; }
       const char ch = tok[0];
       const NoteKind kind = kind_of(ch);
+      if (exact) check_note(tok, kind);
       int heads[3];
       const int open = open_rolls(heads);
       if (kind == NoteKind::LongEnd) {
-        for (int h = 0; h < open; ++h) close_roll(heads[h]);
+        if (exact && open) {
+          const Fraction padding = tail_padding(slots);
+          for (int h = 0; h < open; ++h) close_roll(heads[h], &padding);
+        } else {
+          for (int h = 0; h < open; ++h) close_roll(heads[h]);
+        }
       } else if (kind != NoteKind::None || ch == 'E') {
         // A long note's head while one is open is a blank; any other note ends the open one.
         bool blank = kind == NoteKind::None;
@@ -630,14 +756,25 @@ struct Parser {
             if (written > 0) note.balloon_hits = written;
           }
           c->notes.push_back(note);
+          entry('n', c->notes.size() - 1);
+          if (exact && is_long_start(kind)) {
+            exact->clock.settle();
+            exact->open.emplace_back((int)c->notes.size() - 1, exact->clock.time);
+          }
           if (is_long_start(kind))
             for (int r = first_route(); r <= last_route(); ++r) open_roll[r] = (int)c->notes.size() - 1;
         }
       }
       t.step(slots);
+      if (exact) exact->clock.step(slots);
+    }
+    if (exact) {
+      exact->clock.settle();
+      exact->clock.position = Fraction();
     }
     if (!added_bar) {
       add_bar();
+      if (exact) exact->clock.time = exact->clock.time + exact->clock.beat_micros * exact->clock.measure * Fraction(4);
       t.move_measure();
     }
     t.end_run();
@@ -645,6 +782,24 @@ struct Parser {
     ++c->measures;
     pending.clear();
     pending_notes = 0;
+  }
+
+  // What upstream refuses in a measure's characters (TjaParser.Flush).
+  void check_note(const std::string& tok, NoteKind kind) {
+    if (kind == NoteKind::None && tok[0] != '0' && tok[0] != 'E') refuse("an unsupported note: " + tok);
+    if (tok.size() == 1) return;
+    if (kind != NoteKind::Balloon && kind != NoteKind::Kusudama) refuse("a balloon count on a note that is no balloon: " + tok);
+    if (inline_count(tok) < 0) refuse("an invalid balloon count: " + tok);
+  }
+
+  // An 8 off the beat still sounds for its own slot, a twelfth of a beat of it at most.
+  Fraction tail_padding(int slots) {
+    ScoreClock& clock = exact->clock;
+    clock.settle();
+    if ((clock.position * Fraction(4)).whole()) return Fraction();
+    clock.slots = slots;
+    const Fraction beats = clock.beats(), most(Whole(1), Whole(12));
+    return (beats < most ? beats : most) * clock.beat_micros;
   }
 
   // Before a branch command and at the end: the commands waiting, or notes without a comma.
@@ -660,14 +815,17 @@ struct Parser {
     course_index = (int)song->courses.size() - 1;
     CourseChart* c = chart();
     c->course = course;
+    c->records = records;
     c->level = level;
     c->bpm = song->bpm > 0.0 ? song->bpm : 120.0;
     c->side = player == "P1" ? 1 : player == "P2" ? 2 : 0;
+    if (exact) begin_exact(c);
     for (int x : balloons[0]) c->balloon_total += x;
     in_body = true;
     t = Timing{};
     t.bpm = c->bpm;
     t.mode = start_mode;
+    if (exact) t.offset_ms = on_grid((exact->given_offset ? *exact->given_offset : exact->has_offset ? song->offset_sec : 0.0) * 1000.0);
     route = 0; has_route = branch_bar = false; branch = -1;
     duration = 0.0;
     closed.clear();
@@ -679,6 +837,38 @@ struct Parser {
       bar_set[r] = end_set[r] = false;
     }
     add_clock_point();
+  }
+
+  void begin_exact(CourseChart* c) {
+    ExactReader& x = *exact;
+    c->exact = std::make_shared<Exact>();
+    x.out = c->exact.get();
+    x.clock = x.branch_clock = ScoreClock();
+    x.open.clear();
+    x.longs.clear();
+    x.entries.clear();
+    int number = 0;
+    const bool numbered = whole_int(x.course, &number) && number >= 0 && number < 5;
+    x.out->course = numbered ? course_name((Course)number) : x.course.substr(0, x.course.find('_'));
+    Fraction bpm(120), read;
+    if (x.has_bpm && (!Fraction::read(plain_number(x.bpm), &bpm) || bpm.zero() || bpm.negative())) {
+      refuse("BPM does not read: " + x.bpm);
+      bpm = Fraction(120);
+    }
+    if (x.has_offset && !x.given_offset && !Fraction::read(plain_number(x.offset), &read)) refuse("OFFSET does not read: " + x.offset);
+    if (x.has_level && !Fraction::read(plain_number(x.level), &read)) refuse("LEVEL does not read: " + x.level);
+    x.clock.set_bpm(bpm);
+  }
+
+  // Places as written become places in upstream's list, which the notes and bar lines have been given by now.
+  void end_exact(CourseChart& c) {
+    ExactReader& x = *exact;
+    x.out->lists.resize(1 + 3 * c.branches.size());
+    for (const ExactReader::Entry& e : x.entries)
+      x.out->lists[(std::size_t)e.list].push_back({e.kind, e.kind == 'b' ? c.bars[(std::size_t)e.at].number : c.notes[(std::size_t)e.at].number});
+    for (const auto& one : x.longs) x.out->longs.push_back({c.notes[(std::size_t)one.first].number, one.second});
+    std::sort(x.out->longs.begin(), x.out->longs.end(), [](const Exact::Long& a, const Exact::Long& b) { return a.number < b.number; });
+    x.out = nullptr;
   }
 
   void end_block() {
@@ -694,6 +884,7 @@ struct Parser {
     const auto by_time = [](const auto& a, const auto& b) { return a.time_ms < b.time_ms; };
     number_as_listed(c.notes);
     number_as_listed(c.bars);
+    if (exact) end_exact(c);
     std::stable_sort(c.notes.begin(), c.notes.end(), by_time);
     std::stable_sort(c.bars.begin(), c.bars.end(), by_time);
     std::stable_sort(c.gogos.begin(), c.gogos.end(), by_time);
@@ -719,7 +910,26 @@ struct Parser {
       }
     }
     c.duration_ms = last;
-    c.end_ms = duration;
+    c.end_ms = exact ? std::max(duration, t.now()) : duration;
+  }
+
+  void exact_measure(const std::string& arg, std::size_t slash) {
+    Fraction over, under;
+    if (!Fraction::read(plain_number(arg.substr(0, slash)), &over) || !Fraction::read(plain_number(arg.substr(slash + 1)), &under) || under.zero()) return;
+    exact->clock.settle();
+    exact->clock.measure = over / under;
+  }
+  void exact_bpm(const std::string& arg) {
+    Fraction bpm;
+    if (!Fraction::read(plain_number(arg), &bpm) || bpm.zero() || bpm.negative()) return refuse("#BPMCHANGE does not read: " + arg);
+    exact->clock.settle();
+    exact->clock.set_bpm(bpm);
+  }
+  void exact_delay(const std::string& arg) {
+    Fraction seconds;
+    if (!Fraction::read(plain_number(arg), &seconds)) return;
+    exact->clock.settle();
+    exact->clock.time = exact->clock.time + seconds * Fraction(1000000);
   }
 
   // ---- a command line -----------------------------------------------------------
@@ -731,17 +941,24 @@ struct Parser {
 
     if (name == "MEASURE") {
       const std::size_t slash = arg.find('/');
+      const std::string two = slash == std::string::npos ? arg : arg.substr(0, arg.find('/', slash + 1));  // of 3/4/4
       double a = 0.0, b = 0.0;
-      if (slash != std::string::npos && whole_double(arg.substr(0, slash), &a) &&
-          whole_double(arg.substr(slash + 1), &b)) {
+      if (slash != std::string::npos && read_double(two.substr(0, slash), &a) &&
+          read_double(two.substr(slash + 1), &b)) {
         const double length = (double)((float)a / (float)b);  // divided as floats, as OpenTaiko does
-        if (length > 0.0 && !std::isinf(length)) { t.measure = length; return; }
+        if (length > 0.0 && !std::isinf(length)) {
+          t.measure = length;
+          if (exact) exact_measure(two, slash);
+          return;
+        }
       }
       warn("unreadable #MEASURE");
+      refuse("#MEASURE does not read: " + arg);
       return;
     }
     if (name == "BPMCHANGE") {
       const double v = to_double(arg, 0.0);
+      if (exact) exact_bpm(arg);
       if (!(v > 0.0) || std::isinf(v)) { warn("#BPMCHANGE with a non-positive value"); return; }
       t.bpm = v;
       add_tempo(t.now());
@@ -750,19 +967,16 @@ struct Parser {
     }
     if (name == "DELAY") {
       double v = 0.0;
-      if (!whole_double(arg, &v) || std::isnan(v) || std::isinf(v)) { warn("unreadable #DELAY"); return; }
+      if (!read_double(arg, &v) || std::isnan(v) || std::isinf(v)) { warn("unreadable #DELAY"); return; }
       const double start = t.now();
+      if (exact) exact_delay(arg);
       // The beat stands still, the scroll clock keeps running (OpenTaiko dbNowBMScollTime).
       t.move(v * 1000.0, 0.0, v * 1000.0 * t.bpm / 15000.0);
       add_tempo(start);
       return;
     }
     if (name == "SCROLL") {
-      double sx = t.scroll, sy = t.scroll_y;
-      if (parse_scroll_value(arg, &sx, &sy)) {
-        t.scroll = sx;
-        t.scroll_y = sy;
-      }
+      if (!read_scroll(arg, &t.scroll, &t.scroll_y)) warn("unreadable #SCROLL");  // and the one before stays
       return;
     }
     if (name == "NMSCROLL") { t.mode = 0; return; }
@@ -772,7 +986,7 @@ struct Parser {
       std::vector<std::string> a;
       split_blanks(arg, a);
       double show = 0.0, move = 0.0;
-      if (a.size() >= 2 && whole_double(a[0], &show) && whole_double(a[1], &move)) {
+      if (a.size() >= 2 && read_double(a[0], &show) && read_double(a[1], &move)) {
         t.sudden_show = std::fabs(show * 1000.0) >= 1.0 ? show : 1e30;
         t.sudden_move = std::fabs(move * 1000.0) >= 1.0 ? std::trunc(move * 1000.0) / 1000.0 : 1e30;
       }
@@ -781,11 +995,9 @@ struct Parser {
     if (name == "JPOSSCROLL") {
       std::vector<std::string> a;
       split_blanks(arg, a);
-      if (a.size() >= 2) {
-        const double seconds = to_double(a[0], 0.0);
-        double mx = 0.0, my = 0.0;
-        parse_scroll_value(a[1], &mx, &my);
-        const int dir = a.size() >= 3 ? to_int(a[2], 0) : 0;
+      double seconds = 0.0, mx = 0.0, my = 0.0;
+      int dir = 0;
+      if (a.size() >= 2 && read_double(with_infinity(a[0]), &seconds) && read_scroll(a[1], &mx, &my) && (a.size() < 3 || whole_int(a[2], &dir))) {
         if (dir == 0) { mx = -mx; my = -my; }
         JudgeMove m;  // moves on every route count
         m.time_ms = t.now();
@@ -802,9 +1014,9 @@ struct Parser {
       split_blanks(arg, a);
       double percent = 0.0, ms = 0.0;
       if (!a.empty() && a[0].size() > 1 && a[0].back() == '%') a[0].pop_back();
-      if (a.empty() || a.size() > 2 || !whole_double(a[0], &percent) ||
+      if (a.empty() || a.size() > 2 || !read_double(a[0], &percent) ||
           !(percent >= 0.0 && percent <= 100.0) ||
-          (a.size() == 2 && (!whole_double(a[1], &ms) || std::isnan(ms) || std::isinf(ms)))) {
+          (a.size() == 2 && (!read_double(a[1], &ms) || std::isnan(ms) || std::isinf(ms)))) {
         warn("unreadable #LANE_ALPHA");
         return;
       }
@@ -822,7 +1034,11 @@ struct Parser {
     if (name == "GOGOEND") { set_gogo(false); return; }
     if (name == "BARLINEOFF") { t.barline = false; return; }
     if (name == "BARLINEON") { t.barline = true; return; }
-    if (name == "SECTION") { c->sections.push_back(t.now()); return; }
+    if (name == "SECTION") {
+      c->sections.push_back(t.now());
+      if (exact) exact->out->sections.emplace_back(branch_id(), route_id());
+      return;
+    }
     if (name == "LEVELHOLD") {
       if (in_route()) c->branches[(std::size_t)branch].hold[route] = true;
       else c->level_holds.push_back(t.now());
@@ -831,7 +1047,7 @@ struct Parser {
     if (name == "BRANCHSTART") { start_branch(arg); return; }
     if (name == "BRANCHEND") {
       if (branch >= 0) end_branch();
-      else warn("#BRANCHEND without #BRANCHSTART");
+      else warn("#BRANCHEND without #BRANCHSTART"), refuse("#BRANCHEND without #BRANCHSTART");
       return;
     }
     if (name == "N") { select_route(0); return; }
@@ -844,44 +1060,55 @@ struct Parser {
   void body_line(const std::string& l) {
     for (std::size_t i = 0; i < l.size(); ++i) {
       const char ch = l[i];
-      if (ch == ' ' || ch == '\t' || ch == '\r') continue;
+      if (const std::size_t n = space_at(l, i)) { i += n - 1; continue; }
       if (ch == ',') { flush_measure(); continue; }
       if (ch == '[') {
         const std::size_t close = l.find(']', i);
-        if (close == std::string::npos) return;
-        if (!pending.empty() && pending.back().size() == 1) pending.back().append(l.substr(i, close - i + 1));
+        if (close == std::string::npos) return refuse("a [ that is not closed: " + l);
+        if (i == 0 || pending.empty() || pending.back().size() != 1) refuse("a [ without a note before it: " + l);
+        if (!pending.empty() && pending.back().size() == 1)
+          for (std::size_t k = i; k <= close;) {
+            if (const std::size_t n = space_at(l, k)) k += n;
+            else pending.back() += l[k++];
+          }
         i = close;
         continue;
       }
       pending.emplace_back(1, ch);
-      ++pending_notes;
+      if (ch != '#') ++pending_notes;  // a # among the notes is a command without a name
     }
   }
 
-  void header(const std::string& l) {
-    const std::size_t colon = l.find(':');
-    if (colon == std::string::npos) return;
-    const std::string key = upper(trim(l.substr(0, colon)));
-    const std::string val = trim(l.substr(colon + 1));
-
+  void header(const Line& l) {
+    const std::string &key = l.key, &val = l.value;
     if (key == "COURSE") {
       course = course_of(val);
+      records = course_of_records(upper(val));
+      if (exact) exact->course = val, exact->has_level = false;
       level = 0.0;
       start_mode = 0;
       seen_course = true;
       for (int r = 0; r < 3; ++r) balloons[r] = global_balloons[r];
       return;
     }
-    if (key == "LEVEL") { level = to_double(val, 0.0); return; }
+    if (key == "LEVEL") {
+      level = to_double(val, 0.0);
+      if (exact) exact->level = val, exact->has_level = true;
+      return;
+    }
     if (key == "BALLOON" || key == "BALLOONNOR" || key == "BALLOONEXP" || key == "BALLOONMAS") {
       const int r = key == "BALLOONEXP" ? 1 : key == "BALLOONMAS" ? 2 : 0;
       std::vector<int> hits;
-      if (!balloon_list(val, hits)) { warn("unreadable " + l); return; }
+      if (!balloon_list(val, hits)) { warn("unreadable " + l.text); return; }
       balloons[r] = hits;
       if (!seen_course) global_balloons[r] = hits;
       return;
     }
-    if (key == "BPM") { song->bpm = to_double(val, 120.0); return; }
+    if (key == "BPM") {
+      song->bpm = to_double(val, 120.0);
+      if (exact) exact->bpm = val, exact->has_bpm = true;
+      return;
+    }
     if (key == "TITLE") { song->title = val; return; }
     if (key == "SUBTITLE") { song->subtitle = val; return; }
     if (key == "ARTIST") { song->artist = val; return; }
@@ -890,6 +1117,7 @@ struct Parser {
     if (key == "WAVE") { song->wave = val; return; }
     if (key == "BGMOVIE" || key == "MOVIE") { song->bgmovie = val; return; }
     if (key == "BGIMAGE") { song->bgimage = val; return; }
+    if (key == "SCENEPRESET") { song->scene_preset = val; return; }
     if (key == "PREIMAGE") { song->preimage = val; return; }
     if (key == "LYRICS" || key == "LYRICFILE") {
       const bool first = song->lyrics.empty();
@@ -901,56 +1129,73 @@ struct Parser {
       }
       return;
     }
-    if (key == "OFFSET") { song->offset_sec = to_double(val, 0.0); return; }
-    if (key == "DEMOSTART") { song->demo_start_sec = to_double(val, 0.0); return; }
+    if (key == "OFFSET") {
+      song->offset_sec = to_double(val, 0.0);
+      if (exact) exact->offset = val, exact->has_offset = true;
+      return;
+    }
+    if (key == "DEMOSTART") {
+      if (!read_double(val, &song->demo_start_sec)) song->demo_start_sec = 0.0;
+      return;
+    }
   }
 
-  // ---- the single entry point for one raw line ---------------------------
-  void line(std::string l) {
-    const std::size_t slash = l.find("//");
-    if (slash != std::string::npos) l.erase(slash);
-    l = trim(l);
-    if (l.empty()) return;
-
-    if (l[0] == '#') {
-      const std::string name = command_name(l);
-      if (name == "START") {
-        if (in_body) end_block();
-        begin_block(upper(trim(l.substr(6))));
-        return;
-      }
-      if (name == "END") {
+  // ---- the single entry point for one line --------------------------------
+  void line(const Line& l) {
+    switch (l.kind) {
+      case LineKind::Start: begin_block(l.value); return;
+      case LineKind::End:
         if (in_body) end_block();
         return;
-      }
-      if (!in_body) {
+      case LineKind::Header: header(l); return;
+      case LineKind::Other: {
         // A scroll command after COURSE: and before #START sets how the block begins.
+        const std::string name = command_name(l.text);
         if (seen_course && name == "NMSCROLL") start_mode = 0;
         if (seen_course && name == "BMSCROLL") start_mode = 1;
         if (seen_course && name == "HBSCROLL") start_mode = 2;
         return;
       }
-      if (name == "BRANCHSTART" || name == "BRANCHEND" || name == "N" || name == "E" || name == "M") {
-        flush_commands();
-        command(l);
-        return;
-      }
-      pending.push_back(l);  // applied where it stands when the measure is flushed
+      case LineKind::Body: break;
+    }
+    if (l.text[0] != '#') return body_line(l.text);
+    const std::string name = command_name(l.text);
+    if (name == "BRANCHSTART" || name == "BRANCHEND" || name == "N" || name == "E" || name == "M") {
+      if (pending_notes > 0) refuse("a measure without its comma before a branch command");
+      flush_commands();
+      command(l.text);
       return;
     }
-    if (in_body) body_line(l);
-    else header(l);
+    pending.push_back(l.text);  // applied where it stands when the measure is flushed
   }
 
-  // SeatBlocks.Reads("p1") for one player: a course's single block, else its 1P one. The first
-  // block of a course and side counts.
-  void finish() {
-    if (in_body) end_block();
+  // The records of a block stay where they have been. The one that once stood for a course keeps that name; where the
+  // name now is another's too, that one takes the name this one leaves.
+  void settle_records() {
+    CourseChart* once[5] = {};
+    for (CourseChart& c : song->courses) {
+      CourseChart*& had = once[(int)c.records];
+      if (!had || c.side < had->side) had = &c;
+    }
+    for (CourseChart& c : song->courses) c.records = c.course;
+    for (int old = 0; old < 5; ++old) {
+      if (!once[old] || (int)once[old]->course == old) continue;
+      for (CourseChart& c : song->courses)
+        if ((int)c.course == old) c.records = once[old]->course;
+      once[old]->records = (Course)old;
+    }
+  }
+
+  // SeatBlocks.Reads("p1") for one player: a course's single block, else its 1P one; and where upstream lists no such
+  // course, its 2P one. The first block of a course and side counts.
+  void finish(bool sides) {
+    if (exact) return;
+    settle_records();
     std::vector<CourseChart> kept;
     for (int side = 0; side < 3; ++side) {
       for (CourseChart& c : song->courses) {
         bool have = c.side != side;
-        for (const CourseChart& k : kept) have |= k.course == c.course;
+        for (const CourseChart& k : kept) have |= k.course == c.course && (!sides || k.side == side);
         if (!have) kept.push_back(std::move(c));
       }
     }
@@ -990,35 +1235,31 @@ const char* course_name(Course c) {
   return "?";
 }
 
-ParseResult parse(const char* text, std::size_t len) {
+int seat_side(unsigned sides, int seat, bool together) {
+  static const int ORDER[2][2][3] = {{{0, 1, -1}, {0, 2, 1}}, {{1, 0, -1}, {2, 0, 1}}};
+  for (int side : ORDER[together][seat])
+    if (side >= 0 && (sides >> side & 1)) return side;
+  return -1;
+}
+
+ParseResult parse(const char* text, std::size_t len, const ParseOptions& options) {
   ParseResult r;
   if (text == nullptr || len == 0) {
     r.error = "empty input";
     return r;
   }
 
-  std::size_t start = 0;
-  if (len >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB &&
-      (unsigned char)text[2] == 0xBF)
-    start = 3;
-
   Parser p;
   p.song = &r.song;
   p.warnings = &r.warnings;
-
-  std::string cur;
-  cur.reserve(256);
-  for (std::size_t i = start; i <= len; ++i) {
-    const bool eol = (i == len) || text[i] == '\n';
-    if (!eol) {
-      cur.push_back(text[i]);
-      continue;
-    }
-    if (!cur.empty() && cur.back() == '\r') cur.pop_back();
-    p.line(cur);
-    cur.clear();
+  if (options.exact) {
+    p.exact.reset(new ExactReader);
+    p.exact->given_offset = options.offset_sec;
   }
-  p.finish();
+
+  Lines lines(text, len);
+  for (Line line; lines.next(&line);) p.line(line);
+  p.finish(options.sides);
 
   r.ok = !r.song.courses.empty();
   if (!r.ok && r.error.empty()) r.error = "no COURSE block found";

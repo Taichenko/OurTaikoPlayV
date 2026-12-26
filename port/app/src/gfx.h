@@ -20,6 +20,9 @@ typedef struct {
   int texture_kb, texture_kb_of, texture_blocks, ring_kb;
 } GfxVitaStats;
 void gfx_vita_stats(GfxVitaStats* out);
+int gfx_vita_gpu_us(unsigned frame);  // what it took for one of the last 16 frames, counted from 1; known once the next is drawn
+int gfx_vita_fence_us(void);  // how long the last frame waited for it to be through with an earlier one
+int gfx_vita_swap_us(void);   // and to be handed over, while others wait to be shown
 
 // Colors are packed as 0xAABBGGRR (matching libvita2d / little-endian RGBA).
 #define OTPV_RGBA(r, g, b, a) \
@@ -37,6 +40,9 @@ void gfx_vita_stats(GfxVitaStats* out);
 
 void gfx_rect(float x, float y, float w, float h, uint32_t color);
 void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color);
+// All of the screen in `shade` and that shape over it, as with the two above one after the other. But no pixel is
+// blended twice: the console's GPU has no time for a layer that covers the screen.
+void gfx_shaded_box(uint32_t shade, float x, float y, float w, float h, float r, uint32_t color);
 void gfx_circle(float cx, float cy, float r, uint32_t color);
 
 enum { GFX_BLEND_ALPHA = 0, GFX_BLEND_ADD = 1 };
@@ -51,6 +57,11 @@ void gfx_whole_screen(void);
 // Font faces: the UI face (ResourceHanRoundedCN), the song-title face (大江户勘亭流) and 方正胖娃.
 enum { GFX_FONT_UI = 0, GFX_FONT_TITLE = 1, GFX_FONT_ZH = 2, GFX_FONT_FACES = 3 };
 void gfx_font_load(int face, const char* path);
+// Reads what the game's reader needs to know of a face, on any thread; it does so itself at the first use otherwise.
+void gfx_font_open(int face);
+int gfx_font_ready(int face);  // it has been read
+// From now on the game's reader leaves the memory card alone: gfx_glyph is -1 for what is not in the memory.
+void gfx_font_no_card(void);
 
 // One character, `px` pixels to the em, its origin (fx, fy) into a pixel. Several threads can ask, each as a
 // `reader` of its own: 0 the game's.
@@ -62,7 +73,8 @@ typedef struct {
 } GfxGlyph;
 int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, GfxGlyph* out);
 float gfx_glyph_advance(int face, uint32_t c);  // in ems
-int gfx_glyph_ink(int face, uint32_t c, float x[2]);  // from where to where it goes, in ems; 0 for a blank
+int gfx_glyph_ink(int reader, int face, uint32_t c, float x[2]);  // from where to where it goes, in ems; 0 for a blank
+void gfx_glyph_done(int reader);  // it asks nothing more for a while: what it holds of the faces goes
 
 // ---- textures (real skin PNGs) ----
 typedef struct GfxTexture GfxTexture;
@@ -70,6 +82,7 @@ typedef struct GfxTexture GfxTexture;
 GfxTexture* gfx_texture_load(const char* path);
 // A chart's own picture: PNG or JPEG, averaged down by a whole factor while it still covers the screen.
 GfxTexture* gfx_picture_load(const char* path);
+uint32_t* gfx_picture_read(const char* path, int* w, int* h);  // its pixels, for the caller to free, on any thread
 GfxTexture* gfx_texture_load_mem(const void* png_data, int png_size);
 void gfx_texture_free(GfxTexture* tex);
 int gfx_texture_width(const GfxTexture* tex);
@@ -88,8 +101,16 @@ void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float
 // uv = texture coordinates in texels (0..width, 0..height, v down); nverts is a multiple of 3.
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts,
                            uint32_t tint);
-// A texture of `w` x `h` colours, row by row; `px` may be NULL for a clear one.
+// A texture of `w` x `h` colours, row by row; with `px` NULL there is anything in it.
 GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h);
+// The same on any thread; NULL where it would have to wait, or to take what the game's thread may need: that one
+// makes it then.
+GfxTexture* gfx_texture_ahead(const uint32_t* px, int w, int h);
+// What of it can be seen through (gfx_cover.h), found on any thread; it is the texture's from then on. One that is
+// written into later must have none.
+struct GfxCover;
+void gfx_texture_cover(GfxTexture* tex, struct GfxCover* cover);
+void gfx_texture_opaque(GfxTexture* tex);  // nothing can be seen through it: a mesh of it need not be blended
 // Writes into a part of it that nothing drawn so far has used.
 void gfx_texture_write(GfxTexture* tex, int x, int y, int w, int h, const uint32_t* px);
 // Upright pieces of one texture, together: a text.
@@ -100,7 +121,9 @@ void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, ui
 // Asks for the picture behind a plate: the frame in which this is first called, once it is drawn, and
 // blurred. 0 in that frame, and the plate must stay out of it; 1 from the next one on.
 int gfx_glass_ready(void);
-// The picture, all of the screen at half its size; NULL where there is none (the plate is its tint).
+// The picture, all of the screen at half its size, with the plate's tint over it already: the plate is one opaque
+// layer. NULL where there is none (the plate is its tint).
+#define GFX_GLASS_TINT OTPV_RGBA(20, 26, 43, 230)
 const GfxTexture* gfx_glass(void);
 void gfx_glass_release(void);  // no plate is up: the next one takes a new picture
 
@@ -119,20 +142,37 @@ typedef struct {
 } GfxModelVertex;
 // 1 when the target exists (it is made at the first call); 0: draw the model some other way.
 int gfx_model_ready(void);
-// begin .. end draw outside gfx_vita_begin/end: they are GPU scenes of their own.
-void gfx_model_begin(void);
-// Bilinear. A sheet with power-of-two sides repeats, as the source's do; another one clamps.
-void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
-                        const uint16_t* idx, int nidx);
-void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
-                     uint32_t color);
-// Ends the model and makes the composite, one texel a screen pixel: the footprint average, and the
-// black rim out of 16 taps `thickness` target pixels out. (fx, fy) is where in its first screen
-// pixel the area begins (0..1).
-void gfx_model_end(float thickness, float fx, float fy);
+// A pose is what the model consists of, where the GPU reads it: made once, on any thread, and drawn as often as is
+// wanted. How many there is room for (0: no target). One that was drawn must stay as it is for POSES_KEEP frames.
+int gfx_model_poses(void);
+// Room for poses of at most so many bytes (gfx_model_bytes; 0: the plain Don's) from now on, while the GPU has none of
+// the old ones to draw: how many there are.
+int gfx_model_room(unsigned bytes);
+unsigned gfx_model_bytes(int verts, int corners);  // of one part: textured, or a line's
+// And one place each for what does not move, made on demand for so many bytes and given back with 0: its number, or -1.
+// What was in it goes once the GPU is through with it.
+enum { GFX_MODEL_BACK, GFX_MODEL_STILL, GFX_MODEL_APART };
+int gfx_model_apart(int which, unsigned bytes);
+void gfx_model_pose(int pose);  // starts a new one in the place of an old
+// Bilinear. A sheet with power-of-two sides repeats, as the source's do; another one clamps. `opaque`: these triangles
+// have nothing of it that is not.
+void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts,
+                        const uint16_t* idx, int nidx, int opaque);
+// `faded`: each corner's u is how opaque it is there (0..1).
+void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
+                     uint32_t color, int faded);
+// Draws it, outside gfx_vita_begin/end as these are GPU scenes of their own and one a frame at most, and makes the
+// composite, one texel a screen pixel: the footprint average, and the black rim out of 16 taps `thickness` target
+// pixels out. (fx, fy) is where in its first screen pixel the area begins (0..1). `behind`: a pose that is not drawn
+// but hides what is behind it (DonModel.shader's masks), or -1. The composite is kept as one of these pictures: 0, or
+// one more that is taken from the textures' memory. 0: there is no room for it.
+#define GFX_MODEL_PICTURE_BYTES ((GFX_MODEL_SIZE / 2 + 8) * (GFX_MODEL_SIZE / 2 + 8) * 4)  // of each but the first
+#define GFX_MODEL_PICTURES 10
+int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx, float fy);
+void gfx_model_forget(int picture);  // not 0
 // Shows the composite with its first texel at screen (x, y), `scale` screen pixels to a texel, premultiplied,
 // faded by alpha.
-void gfx_model_show(float x, float y, float scale, float alpha);
+void gfx_model_show(int picture, float x, float y, float scale, float alpha);
 
 #ifdef __cplusplus
 }

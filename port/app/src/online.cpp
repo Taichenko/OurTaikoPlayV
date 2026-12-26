@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -35,10 +36,16 @@ static void otpv_mkdir(const char* p) { mkdir(p, 0777); }
 #include <psp2/kernel/threadmgr.h>
 #endif
 
+#include "don_looks.h"
 #include "json.h"
 #include "net.h"
+#include "online_replays.h"
 #include "plate_set.h"
-#include "version.h"
+#include "presence.h"
+#include "replay.h"
+#include "site_rooms.h"
+#include "stage_downloads.h"
+#include "tja.hpp"
 
 namespace {
 
@@ -71,6 +78,17 @@ struct Record {
     long long id = 0;
     std::string hash;
   } blocks[OTPV_MAX_COURSES];
+  std::vector<OnlineBlock> sides;  // all there are, those among them; none in a file of an older version
+
+  // What a play's score names.
+  Block block_of(const OnlinePlay& play) const {
+    if (play.course < 0 || play.course >= OTPV_MAX_COURSES) return Block();
+    if (!play.side) return blocks[play.course];
+    Block found;
+    for (const OnlineBlock& b : sides)
+      if (b.course == play.course && b.side == play.side) found.id = b.id, found.hash = b.hash;
+    return found;
+  }
 };
 
 // A play that waits for its server (PendingScoreUpload): <key>.json in the folder "scores", or
@@ -80,20 +98,27 @@ struct Upload {
   int server = 0;
   long long order = 0;
   long long dan = 0;  // when a 段位 attempt was made (PendingDanAttempt), whose course `song` is; 0 for a play
+  std::string match;  // the remote two-player play it is one seat of (ScoreMatch), "" for none
+  int match_seat = 0; // 1 1P, 2 2P
 };
 
 // The account's best on a course (OnlineScore).
 struct Best {
   int score = 0, crown = 0, rank = 0, counts[4] = {};
+  uint64_t key = 0;  // the course's score_key
+  int side = 0;
   bool latest = true;
 };
 
 struct Listing {  // a category or a playlist
   std::string id, names[LANGUAGES];
   int genre = 0;
+  std::string preset;               // its scenePreset
   std::vector<std::string> charts;  // a playlist's
+  Resource cover;                   // and its picture, without a hash for none
   bool operator==(const Listing& o) const {
-    return id == o.id && std::equal(names, names + LANGUAGES, o.names) && genre == o.genre && charts == o.charts;
+    return id == o.id && std::equal(names, names + LANGUAGES, o.names) && genre == o.genre && preset == o.preset && charts == o.charts &&
+           cover.hash == o.cover.hash;
   }
 };
 typedef std::map<std::string, std::vector<Listing>> Playlists;  // by source
@@ -136,12 +161,23 @@ thread_local Waiter waiter = WAIT_WORK;
 
 class Wake {
  public:
+  // Before the first request, which may leave no semaphores (threads_vita.h).
+  void make() {
+    for (int i = 0; i < WAITERS; ++i)
+      if (!made_[i]) made_[i] = sync_make(nullptr, each_[i].native_handle());
+  }
   void notify_all() {
     for (std::condition_variable& c : each_) c.notify_one();
   }
   // Until something was asked for or it is time to look again, but for no longer than that.
   void nap(Lock& lock, std::chrono::milliseconds most) {
-    each_[waiter].wait_for(lock, std::min(most, std::chrono::milliseconds(500)));
+    if (made_[waiter]) {
+      each_[waiter].wait_for(lock, std::min(most, std::chrono::milliseconds(500)));
+      return;
+    }
+    lock.unlock();
+    usleep(SYNC_LOOK_US);
+    lock.lock();
   }
   // Until `done`, or for so long; returns whether it is done.
   template <class Done> bool wait_for(Lock& lock, std::chrono::milliseconds most, Done done) {
@@ -159,6 +195,7 @@ class Wake {
 
  private:
   std::condition_variable each_[WAITERS];
+  bool made_[WAITERS] = {};
 };
 
 struct State {
@@ -177,20 +214,21 @@ struct State {
 
   OnlineLibrary* library = nullptr;
   bool connected = false, list_wanted = false;
+  bool presence = false;               // its thread was asked for
   enum { UP, LINE, LISTS } starting = UP;  // the first lists: the line is chosen, they are fetched
   int listed[3] = {};                  // songs, by server
   int task = ONLINE_TASK_NONE;         // the one that runs
   Line task_said;                      // OnlineTask.text
 
   // What the worker is to do, the first of these first.
-  bool prepare_wanted = false, plate_wanted = false, vote_ask_wanted = false, stars_wanted = false;
+  bool prepare_wanted = false, plate_wanted = false, stages_wanted = false, vote_ask_wanted = false, stars_wanted = false;
   bool preview_wanted = false, cover_wanted = false;  // the song thread's
   enum LoginJob { NO_LOGIN, PASSWORD, USE_ACCOUNT, SIGN_IN, CHECK } login_job = NO_LOGIN;
   std::string username, password;      // of a sign-in that is about to begin; wiped as it does
   std::vector<std::pair<OtpvSongEntry, int>> votes;
   std::vector<std::string> logouts;  // tokens nobody uses any more
   OtpvSongEntry prepare_song, vote_song, preview_song, cover_song;
-  std::atomic<bool> prepare_cancel{false}, preview_cancel{false}, cover_cancel{false}, plate_cancel{false}, login_cancel{false};
+  std::atomic<bool> prepare_cancel{false}, preview_cancel{false}, cover_cancel{false}, picture_cancel{false}, plate_cancel{false}, login_cancel{false};
 
   std::vector<Upload> uploads;         // of every account, the oldest first
   std::chrono::steady_clock::time_point upload_at, bests_at;  // not before
@@ -198,10 +236,14 @@ struct State {
   std::unordered_map<std::string, Best> bests;  // by best_key, of the account that plays
   int bests_version = 0;
   Playlists own_lists;                 // that account's
+  int own_version = 0;                 // another one once they are others
+  int front = OTPV_MAX_LOCAL_SONGS;    // online_leave_front
   bool relist_wanted = false;          // they changed
   std::string dans[3];                 // by server: its 段位 courses as it lists them
   int dans_version = 0;
   bool names_client[3] = {};           // by server: a replay may say what it was played on
+  bool takes_remote[3] = {};           // OnlineEndpoint.TakesRemoteScoreMatches
+  std::set<std::string> refused_remote;  // RefusedRemoteScores: keys that wait for the next catalog
   bool dan_wanted = false;             // the course of a code
   int dan_server = 0, dan_state = 0;   // online_found_dan's
   std::string dan_code, dan_found;
@@ -217,13 +259,22 @@ struct State {
   std::string vote_id;                 // the song my_vote is of
   Excerpt excerpts[EXCERPTS];
   unsigned excerpt_turn = 0;           // the last Excerpt.used
-  std::map<std::string, std::string> covers;  // by song, "" for one that has none
-  OnlinePlate plate;
+  std::map<std::string, Resource> folder_covers;  // the playlists' pictures, by hash
+  std::string cover_folder;                       // the one asked for, instead of cover_song's
+  std::map<std::string, std::string> pictures;    // online_picture's files by address, "" for one that is not to be had
+  std::vector<std::string> pictures_wanted;       // the first is at hand
+  std::map<std::string, std::string> covers;  // by song or by a playlist's hash, "" for one that has none
+  OnlinePlate plates[2], plain_plates[2];  // by the side they stand on
   int plate_version = 0;
   bool plate_busy = false;             // the worker is at it
   bool plate_fresh = false;            // the set is the site's of today
 
+  DonDress don;                        // what the player's Don wears (DonDownloads.For)
+  int don_version = 0;
+
   std::vector<Account> accounts;       // those kept
+  std::string accounts_text;           // as they go into their file, while accounts_unsaved
+  bool accounts_unsaved = false;
   Account current;                     // token "" for a guest
   bool current_kept = false, last_guest = false, expired = false;
   std::string session;                 // the current account's, for the site
@@ -336,11 +387,16 @@ struct Catalog {
   std::vector<Listing> categories, playlists;
   std::vector<Chart> charts;
   int dan_version = 0, replay_client_version = 0;
+  double remote_match_version = 0;
   Json dans;
 };
 
+// Before "|" and the course's name: what a chart's scores are kept under, the account's as the device's.
+std::string score_name(const std::string& source, const std::string& song) { return "net:" + source + ":" + song; }
+
+const char* const COURSES[] = {"Easy", "Normal", "Hard", "Oni", "Edit"};
+
 int course_of(const std::string& name) {
-  static const char* const COURSES[] = {"Easy", "Normal", "Hard", "Oni", "Edit"};
   for (int i = 0; i < 5; ++i)
     if (name == COURSES[i]) return i;
   return -1;  // Tower, Dan
@@ -349,16 +405,33 @@ int course_of(const std::string& name) {
 // The keys of a LocalizedText for the interface's languages, by Lang.
 const char* const LANG_KEYS[LANGUAGES] = {"en", "ja", "zh"};
 
+int side_of_block(const Json& d) { return d["side"].text == "single" ? 0 : d["side"].text == "p1" ? 1 : 2; }
+
 // A chart's "difficulties" as courses: for one player a course's single chart, else its 1P one
 // (SeatBlocks.Reads).
 void choose_blocks(const Json& list, const Json* (&chosen)[OTPV_MAX_COURSES], int (&side_of)[OTPV_MAX_COURSES]) {
   for (const Json& d : list.items) {
-    const int course = course_of(d["course"].text);
-    const int side = d["side"].text == "single" ? 0 : d["side"].text == "p1" ? 1 : 2;
+    const int course = course_of(d["course"].text), side = side_of_block(d);
     if (course < 0 || (chosen[course] && side_of[course] <= side)) continue;
     chosen[course] = &d;
     side_of[course] = side;
   }
+}
+
+std::vector<OnlineBlock> read_blocks(const Json& list) {
+  std::vector<OnlineBlock> out;
+  for (const Json& d : list.items) {
+    OnlineBlock b = {};
+    b.course = course_of(d["course"].text);
+    b.side = side_of_block(d);
+    b.level = (int)d["level"].number;
+    b.id = (long long)d["id"].number;
+    put(b.hash, d["chartHash"].text);
+    bool twice = false;
+    for (const OnlineBlock& other : out) twice |= other.course == b.course && other.side == b.side;
+    if (b.course >= 0 && b.id > 0 && !twice) out.push_back(b);
+  }
+  return out;
 }
 
 void read_courses(const Json& list, const std::string& key, OtpvSongEntry* entry) {
@@ -401,7 +474,7 @@ bool read_chart(JsonReader& in, Catalog* out) {
   e->offset_sec = v["offset"].number;
   e->demo_start = v["demoStart"].number;
   e->builtin_idx = -1;
-  read_courses(v["difficulties"], "net:" + out->id + ":" + id, e);
+  read_courses(v["difficulties"], score_name(out->id, id), e);
   if (!e->num_courses) return true;
 
   // SongSearchQuery.Matches: a line each, "#" before the numbers a keyword has to equal
@@ -423,6 +496,26 @@ bool read_chart(JsonReader& in, Catalog* out) {
   return true;
 }
 
+// OnlineResource.From: without a hash if it is none that can be fetched.
+Resource checked_resource(const std::string& path, const std::string& hash, double size, const std::string& type, long long limit) {
+  Resource r;
+  // Distribution.ValidPath
+  bool valid = !path.empty() && path.size() <= 1024 && path[0] != '/' && path.find_first_of("?#\\%:") == std::string::npos;
+  for (unsigned char c : path) valid = valid && c > ' ' && c != 0x7F;
+  for (size_t at = 0; valid && at <= path.size();) {
+    const size_t end = std::min(path.find('/', at), path.size());
+    const std::string part = path.substr(at, end - at);
+    valid = !part.empty() && part != "." && part != "..";
+    at = end + 1;
+  }
+  if (!valid || !is_hex(hash, 64) || size <= 0 || size > (double)limit) return r;
+  r.path = path;
+  r.hash = hash;
+  r.type = type;
+  r.size = (long long)size;
+  return r;
+}
+
 Listing listing_of(const Json& v) {
   Listing listing;
   listing.id = v["id"].text;
@@ -431,7 +524,10 @@ Listing listing_of(const Json& v) {
     listing.names[lang] = songlib_blank(name) ? v["title"].text : name;
   }
   listing.genre = songlib_genre_frame(v["genre"].text.c_str());
+  listing.preset = v["scenePreset"].text;
   for (const Json& id : v["chartIds"].items) listing.charts.push_back(id.str());
+  // OnlinePlaylist.MaxCoverBytes
+  listing.cover = checked_resource(v["songListCoverPath"].text, v["songListCoverSha256"].text, v["songListCoverSize"].number, "image/webp", 8LL << 20);
   return listing;
 }
 
@@ -479,11 +575,12 @@ bool read_catalogs(const std::string& path, std::vector<Catalog>* out) {
           if (part == "charts") return in.array([&] { return read_chart(in, c); });
           if (part == "categories") return read_listings(in, &c->categories);
           if (part == "playlists") return read_listings(in, &c->playlists);
-          if (part != "genreFrame" && part != "danVersion" && part != "scoreReplayClientVersion") return in.value(nullptr);
+          if (part != "genreFrame" && part != "danVersion" && part != "scoreReplayClientVersion" && part != "remoteScoreMatchVersion") return in.value(nullptr);
           Json frame;
           if (!in.value(&frame)) return false;
           if (part == "danVersion") c->dan_version = (int)frame.number;
           else if (part == "scoreReplayClientVersion") c->replay_client_version = (int)frame.number;
+          else if (part == "remoteScoreMatchVersion") c->remote_match_version = frame.is_number() ? frame.number : 0;
           else if (frame.number >= 0 && frame.number <= 12) c->genre = (int)frame.number;
           return true;
         });
@@ -503,16 +600,17 @@ const char* server_id(int number) { return number == 1 ? "fanmade" : "official";
 const char* server_name(int number) { return number == 1 ? "OurTaiko Fanmade" : "OurTaiko Database"; }  // ServerConfig.BuiltIn
 
 // OnlineManager.BuildFolders: a source with its categories, then its playlists.
-OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
+OnlineLibrary* build_library(std::vector<Catalog>& catalogs, int front) {
   struct Folder { OtpvFolder folder; std::vector<int> songs; };
   std::vector<Folder> folders;
   size_t count = 0, text = 0, listed = 0;
-  auto add = [&](const std::string* names, int genre, int parent) {
+  auto add = [&](const std::string* names, int genre, int parent, const std::string& preset = "") {
     Folder f = {};
     for (int lang = 0; names && lang < LANGUAGES; ++lang) put(f.folder.names[lang], names[lang]);
     songlib_name_folders(&f.folder, 1);
     f.folder.genre = genre;
     f.folder.parent = parent;
+    put(f.folder.preset, preset);
     folders.push_back(f);
     return folders.size() - 1;
   };
@@ -522,7 +620,12 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     for (const Chart& chart : c.charts) text += chart.search.size() + 1;
   }
   OnlineLibrary* out = (OnlineLibrary*)calloc(1, sizeof *out);
-  out->songs = (OtpvSongEntry*)calloc(count + 1, sizeof *out->songs);
+  if (!out) return nullptr;
+  OtpvSongEntry* const block = (OtpvSongEntry*)calloc((size_t)front + count + 1, sizeof *out->songs);  // one more: room_song's
+  if (block) {
+    out->front = front;
+    out->songs = block + front;
+  }
   out->text = (char*)malloc(text + 1);
   if (!out->songs || !out->text) { online_free_library(out); return nullptr; }
 
@@ -531,7 +634,12 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     if (c.charts.empty()) continue;
     const size_t source = add(nullptr, c.genre, -1), first = folders.size();
     put(folders[source].folder.title, c.name);
-    for (const Listing& category : c.categories) add(category.names, category.genre, (int)source);
+    folders[source].folder.server = server_number(c.id);
+    for (const Listing& category : c.categories) {
+      const size_t f = add(category.names, category.genre, (int)source, category.preset);
+      folders[f].folder.server = server_number(c.id);
+      if (is_id(category.id)) put(folders[f].folder.category, category.id);  // whole, or it would ask for another
+    }
     std::vector<std::pair<std::string, int>> places;  // of each id
     for (Chart& chart : c.charts) {
       const int at = out->song_count++;
@@ -555,8 +663,10 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     }
     std::sort(places.begin(), places.end());
     for (const Listing& playlist : c.playlists) {
-      const size_t f = add(playlist.names, playlist.genre, (int)source);
+      const size_t f = add(playlist.names, playlist.genre, (int)source, playlist.preset);
       folders[f].folder.playlist = 1;
+      folders[f].folder.server = server_number(c.id);
+      put(folders[f].folder.cover, playlist.cover.hash);
       for (const std::string& id : playlist.charts) {
         const auto found = std::lower_bound(places.begin(), places.end(), std::make_pair(id, 0));
         std::vector<int>& songs = folders[f].songs;
@@ -588,7 +698,11 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
     list += f->songs.size();
   }
   for (int i = 0; i < out->song_count; ++i) out->songs[i].folder = place[(size_t)out->songs[i].folder];
+  out->lang = lang_now();
   songlib_name_songs(out->songs, out->song_count);
+  songlib_name_folders(out->folders, out->folder_count);
+  if (out->lang != lang_now()) out->lang = -1;  // changed right now: some of each
+  if (!songlib_index_scores(out->songs, out->song_count, &out->index)) { online_free_library(out); return nullptr; }
   return out;
 }
 
@@ -596,31 +710,55 @@ OnlineLibrary* build_library(std::vector<Catalog>& catalogs) {
 bool publish_catalog(const std::string& path) {
   std::vector<Catalog> catalogs;
   if (!read_catalogs(path, &catalogs)) return false;
-  {
-    Lock lock(g.mutex);
-    g.relist_wanted = false;
-    g.names_client[1] = g.names_client[2] = false;
-    for (Catalog& c : catalogs) {
-      const int server = server_number(c.id);
-      if (server) g.names_client[server] = c.replay_client_version == 1;
-      if (server) g.dans[server] = c.dan_version == 1 ? json_text(c.dans) : "";
-      const auto own = g.own_lists.find(c.id);
-      if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
+  // Its text is made before the lock is taken: the game's thread wants that several times a frame.
+  std::map<int, std::string> dans;
+  for (Catalog& c : catalogs) {
+    if (server_number(c.id)) dans[server_number(c.id)] = c.dan_version == 1 ? json_text(c.dans) : "";
+    c.dans = Json();
+  }
+  for (;;) {
+    int own_version, front;
+    std::vector<size_t> own_count;
+    {
+      Lock lock(g.mutex);
+      g.relist_wanted = false;
+      own_version = g.own_version;
+      front = g.front;
+      g.names_client[1] = g.names_client[2] = g.takes_remote[1] = g.takes_remote[2] = false;
+      for (Catalog& c : catalogs) {
+        const int server = server_number(c.id);
+        if (server) g.names_client[server] = c.replay_client_version == 1;
+        if (server) g.takes_remote[server] = c.remote_match_version == 1;
+        const auto own = g.own_lists.find(c.id);
+        own_count.push_back(own == g.own_lists.end() ? 0 : own->second.size());
+        if (own != g.own_lists.end()) c.playlists.insert(c.playlists.begin(), own->second.begin(), own->second.end());
+        for (const Listing& playlist : c.playlists)
+          if (!playlist.cover.hash.empty()) g.folder_covers[playlist.cover.hash] = playlist.cover;
+      }
     }
-  }
-  OnlineLibrary* library = build_library(catalogs);
-  if (!library || !library->song_count) {
+    OnlineLibrary* library = build_library(catalogs, front);
+    if (!library || !library->song_count) {
+      online_free_library(library);
+      return false;
+    }
+    int listed[3] = {};
+    for (int i = 0; i < library->song_count; ++i) ++listed[library->songs[i].server == 1 ? 1 : 2];
+    Lock lock(g.mutex);
+    if (own_version != g.own_version && !g.stop) {  // somebody else plays by now: their lists, not the last one's
+      lock.unlock();
+      online_free_library(library);
+      for (size_t i = 0; i < catalogs.size(); ++i)
+        catalogs[i].playlists.erase(catalogs[i].playlists.begin(), catalogs[i].playlists.begin() + (long)own_count[i]);
+      continue;
+    }
+    std::copy(listed, listed + 3, g.listed);
+    for (auto& d : dans) g.dans[d.first].swap(d.second);
+    ++g.dans_version;
+    std::swap(library, g.library);
+    lock.unlock();
     online_free_library(library);
-    return false;
+    return true;
   }
-  Lock lock(g.mutex);
-  g.listed[1] = g.listed[2] = 0;
-  for (int i = 0; i < library->song_count; ++i) ++g.listed[library->songs[i].server == 1 ? 1 : 2];
-  ++g.dans_version;
-  std::swap(library, g.library);
-  lock.unlock();
-  online_free_library(library);
-  return true;
 }
 
 std::string hash_of_file(const std::string& path) {
@@ -673,25 +811,8 @@ std::string source_url(int server) { return site() + "/api/v2/sources/" + server
 
 std::string chart_url(const OtpvSongEntry& song) { return source_url(song.server) + "/charts/" + song.online_id; }
 
-Resource read_resource(const Json& v, long long limit) {
-  Resource r;
-  const std::string& path = v["path"].text;
-  // Distribution.ValidPath
-  bool valid = !path.empty() && path.size() <= 1024 && path[0] != '/' && path.find_first_of("?#\\%:") == std::string::npos;
-  for (unsigned char c : path) valid = valid && c > ' ' && c != 0x7F;
-  for (size_t at = 0; valid && at <= path.size();) {
-    const size_t end = std::min(path.find('/', at), path.size());
-    const std::string part = path.substr(at, end - at);
-    valid = !part.empty() && part != "." && part != "..";
-    at = end + 1;
-  }
-  const double size = v["size"].number;
-  if (!valid || !is_hex(v["sha256"].text, 64) || size <= 0 || size > (double)limit) return r;
-  r.path = path;
-  r.hash = v["sha256"].text;
-  r.type = v["contentType"].text;
-  r.size = (long long)size;
-  return r;
+Resource read_resource(const Json& v, long long limit, const char* where = "path") {
+  return checked_resource(v[where].text, v["sha256"].text, v["size"].number, v["contentType"].text, limit);
 }
 
 // NetRequest.keep_on for what song select shows and plays. The focus moves on faster than files come. Were each
@@ -844,17 +965,20 @@ void choose_line() {
         use_line(first == 1);
         g.root = askers[first].root;
       }
-    } else if (!changed()) {
-      note("online: no server line answered");
     }
+    const bool none = !(askers[first].done && askers[first].good) && !changed();
     for (LineAsker& a : askers) a.cancel = true;  // the line not waited for need not go on
+    lock.unlock();  // what is said may wait for others, and the game's thread would wait along
+    if (none) note("online: no server line answered");
   }
   Lock lock(g.mutex);
   if (wish != ONLINE_LINE_AUTOMATIC) use_line(wish == ONLINE_LINE_MAINLAND);
   if (!g.line_chosen) g.plate_wanted = true;
   g.line_chosen = true;
   g.wake.notify_all();
-  note(std::string("online: asking ") + (g.mainland ? "the mainland line" : "the origin line"));
+  const bool mainland = g.mainland;
+  lock.unlock();
+  note(std::string("online: asking ") + (mainland ? "the mainland line" : "the origin line"));
 }
 
 // Said in more than one place.
@@ -902,8 +1026,17 @@ std::string fetch_catalog(NetClient& net, const std::string& path, bool had) {
   return reply.status == 200 ? "API_JSON_INVALID" : reply.status ? "HTTP " + std::to_string(reply.status) : no_answer(reply);
 }
 
-// OnlineManager.LoadSongListAsync at the start and whenever the settings ask for it. While the site cannot be
-// reached it is asked again by itself, ever less often.
+// With the mutex held. Somebody is about to play and the lists never came: they are asked for now, not when the wait
+// between two tries is over. Where a try runs already it may be too early for the site: if it fails, the next one
+// follows soon, but not again and again (catalog_main).
+void ask_lists() {
+  if (g.connected) return;
+  g.list_wanted = true;
+  g.wake.notify_all();
+}
+
+// OnlineManager.LoadSongListAsync at the start and whenever the settings or ask_lists ask for it. While the site
+// cannot be reached it is asked again by itself, ever less often.
 void* catalog_main(void*) {
   thread_be(PRIORITY_COVERS + 5, CORE_HELPERS);
   waiter = WAIT_CATALOG;
@@ -913,8 +1046,14 @@ void* catalog_main(void*) {
   bool had = publish_catalog(path);
   publishing.unlock();
   NetClient net;
-  double wait = 30;
+  double wait = 0;       // seconds until the next try
+  bool hurried = false;  // one came soon, and no whole wait has passed since
   while (!g.stop) {
+    {
+      Lock lock(g.mutex);
+      if (g.list_wanted) wait = 0;
+      g.list_wanted = false;  // from here on it says that somebody asked during this try
+    }
     choose_line();
     {
       Lock lock(g.mutex);
@@ -927,23 +1066,34 @@ void* catalog_main(void*) {
     if (error.empty()) {
       g.connected = true;
       if (!g.plate_fresh) g.plate_wanted = true;
+      g.stages_wanted = !stage::has_index();
+      g.refused_remote.clear();
+      if (g.takes_remote[1] || g.takes_remote[2]) g.upload_at = std::chrono::steady_clock::now();  // a remote play's score may go up now
     }
     g.starting = State::UP;
     show_task(ONLINE_TASK_LIST,
               error.empty() ? say("%s   •   %s", {songs_of(1), songs_of(2)}) : item(SITE_NAME, failed(error)), false);
+    // Soon only once until 30 s or more have passed in peace, however often somebody asks meanwhile.
+    const bool soon = g.list_wanted && !hurried;
+    wait = soon ? 5 : g.list_wanted || wait < 30 ? 30 : std::min(wait * 2, 600.0);
+    hurried = hurried || soon;
     g.list_wanted = false;
+    const std::string said = error.empty() ? "online: " + std::to_string(g.listed[1]) + " and " + std::to_string(g.listed[2]) + " songs"
+                                           : "online: no song lists: " + error + (g.connected ? "" : "; asked again in " + std::to_string((int)wait) + " s");
     g.wake.notify_all();
+    lock.unlock();
+    note(said);
+    lock.lock();
     // The settings may ask in the meantime: for another line alone, or for the lists.
     for (;;) {
       auto asked = [] { return g.stop.load() || g.list_wanted || g.line_wanted; };
       if (g.connected) g.wake.wait(lock, asked);
-      else g.wake.wait_for(lock, std::chrono::milliseconds((long long)(wait * 1000)), asked);
+      else if (!g.wake.wait_for(lock, std::chrono::milliseconds((long long)(wait * 1000)), asked) && wait >= 30) hurried = false;
       if (g.stop || g.list_wanted || !g.line_wanted || !g.connected) break;
       lock.unlock();
       choose_line();
       lock.lock();
     }
-    wait = std::min(wait * 2, 600.0);
   }
   join_askers();
   return nullptr;
@@ -967,7 +1117,7 @@ bool file_is(const std::string& path, const Resource& r) {
 // already or not. With `finish_ms`, one that is nearly here comes even if it is cancelled.
 // Returns 0 when it is there, else the HTTP status, or -1 for anything else that went wrong.
 int fetch_file(NetClient& net, const Resource& r, const std::string& path, const std::atomic<bool>& cancel, const Report& report,
-               int finish_ms = 0) {
+               int finish_ms = 0, const std::function<void(long long)>& on_bytes = nullptr) {
   report(say(N_("校验中")));
   if (file_is(path, r)) {
     report(say(N_("已缓存")));
@@ -991,6 +1141,7 @@ int fetch_file(NetClient& net, const Resource& r, const std::string& path, const
       got += (long long)n;
       if (got > (r.size ? r.size : 8LL << 20) || fwrite(data, 1, n, file) != n) return false;
       hash.add(data, n);
+      if (on_bytes) on_bytes(got);
       const int percent = r.size ? (int)(got * 100 / r.size) : shown;
       if (percent != shown) {
         shown = percent;
@@ -1044,6 +1195,7 @@ bool read_record(const OtpvSongEntry& song, Record* out) {
     out->blocks[i].id = (long long)v["blocks"].items[(size_t)i]["id"].number;
     out->blocks[i].hash = v["blocks"].items[(size_t)i]["chartHash"].text;
   }
+  out->sides = read_blocks(v["sides"]);
   return true;
 }
 
@@ -1056,7 +1208,12 @@ void write_record(const OtpvSongEntry& song, const Record& r) {
   std::string blocks;
   for (const Record::Block& b : r.blocks)
     blocks += (blocks.empty() ? "{\"id\":" : ",{\"id\":") + std::to_string(b.id) + ",\"chartHash\":" + json_quote(b.hash) + "}";
-  write_file(record_path(song), std::string("{\"offset\":") + offset + ",\"blocks\":[" + blocks + "]" + ",\"tja\":" + part(r.tja) + ",\"audio\":" + part(r.audio) +
+  static const char* const SIDES[] = {"single", "p1", "p2"};
+  std::string sides;
+  for (const OnlineBlock& b : r.sides)
+    sides += (sides.empty() ? "{\"course\":\"" : ",{\"course\":\"") + std::string(COURSES[b.course]) + "\",\"side\":\"" + SIDES[b.side] + "\",\"id\":" +
+             std::to_string(b.id) + ",\"level\":" + std::to_string(b.level) + ",\"chartHash\":" + json_quote(b.hash) + "}";
+  write_file(record_path(song), std::string("{\"offset\":") + offset + ",\"blocks\":[" + blocks + "],\"sides\":[" + sides + "]" + ",\"tja\":" + part(r.tja) + ",\"audio\":" + part(r.audio) +
                                     (r.lyrics.hash.empty() ? "" : ",\"lyrics\":" + part(r.lyrics)) +
                                     (r.background.hash.empty() ? "" : ",\"background\":" + part(r.background)) + "}");
 }
@@ -1099,6 +1256,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
       r.blocks[i].id = (long long)(*chosen[i])["id"].number;
       r.blocks[i].hash = (*chosen[i])["chartHash"].text;
     }
+    r.sides = read_blocks(chart.json["difficulties"]);
     if (r.tja.hash.empty() || r.audio.hash.empty()) break;
     if (r.audio.hash != chart.json["audioHash"].text) continue;  // CHART_UPDATING
     if (r.audio.type != "audio/ogg" && r.audio.type != "audio/mpeg") {
@@ -1148,6 +1306,7 @@ void prepare(NetClient& net, const OtpvSongEntry& song) {
     put(g.prepare.background_path, background);
     g.prepare_said = say(N_("正在加载音频…"));
     g.prepare.offset_sec = r.offset;
+    put(g.prepare.audio_hash, r.audio.hash);
   } else {
     g.prepare_said = error;
   }
@@ -1235,6 +1394,16 @@ void cover(NetClient& net, const OtpvSongEntry& song) {
   else if (!strcmp(g.cover_song.online_id, song.online_id) && !g.cover_wanted) g.cover_song.online_id[0] = 0;  // asked for again when it is shown again
 }
 
+// OnlineClient.PlaylistCoverAsync.
+void folder_cover(NetClient& net, const Resource& r) {
+  const std::atomic<bool>& cancel = g.cover_cancel;
+  std::string path = object_path(r, ".webp");
+  if (fetch_file(net, r, path, cancel, [](const Line&) {}, FINISH_COVER_MS) != 0) path.clear();
+  Lock lock(g.mutex);
+  if (!cancel || !path.empty()) g.covers[r.hash] = path;
+  else if (g.cover_folder == r.hash && !g.cover_wanted) g.cover_folder.clear();
+}
+
 // GitHubProject.Read: a question that fails leaves the last count as it is.
 void ask_stars(NetClient& net) {
   NetRequest request;
@@ -1260,23 +1429,30 @@ struct {
 
 // Puts a plate on: with `fetch`, what of it is not here is downloaded first; else it is left out.
 void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::string& player, bool fetch) {
-  OnlinePlate plate;
-  plate_compose(set, profile, &plate);
-  for (auto& file : plate.files) {
-    if (!file[0]) continue;
-    Resource r;
-    r.hash = file;
-    r.path = "nameplate/items/" + r.hash + ".otanim";
-    const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
-    std::string& here = plates.whole[r.hash];
-    if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
-    if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const Line&) {}) == 0 : file_is(kept, r))) here = kept;
-    if (!here.empty()) put(file, here);
-    else file[0] = 0;
+  OnlinePlate own[2], plain[2];
+  const auto compose = [&](const Json& of, int side, OnlinePlate* plate) {
+    plate_compose(set, of, side, plate);
+    for (auto& file : plate->files) {
+      if (!file[0]) continue;
+      Resource r;
+      r.hash = file;
+      r.path = "nameplate/items/" + r.hash + ".otanim";
+      const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
+      std::string& here = plates.whole[r.hash];
+      if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
+      if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const Line&) {}) == 0 : file_is(kept, r))) here = kept;
+      if (!here.empty()) put(file, here);
+      else file[0] = 0;
+    }
+  };
+  for (int side = 0; side < 2; ++side) {
+    compose(profile, side, &own[side]);
+    compose(Json(), side, &plain[side]);
   }
   Lock lock(g.mutex);
-  if (g.current.id != player || g.plate_cancel || (g.plate_version && !memcmp(&plate, &g.plate, sizeof plate))) return;
-  g.plate = plate;
+  if (g.current.id != player || g.plate_cancel || (g.plate_version && !memcmp(own, g.plates, sizeof own))) return;
+  memcpy(g.plates, own, sizeof own);
+  memcpy(g.plain_plates, plain, sizeof plain);
   ++g.plate_version;
 }
 
@@ -1397,7 +1573,8 @@ void load_accounts() {
   g.last_guest = v["lastGuest"].number != 0;
 }
 
-// With the mutex held.
+// With the mutex held. The worker writes them: a file takes tens of milliseconds, and the game's thread asks for the
+// mutex several times a frame.
 void save_accounts() {
   std::sort(g.accounts.begin(), g.accounts.end(), [](const Account& a, const Account& b) { return a.used > b.used; });
   if (g.accounts.size() > ONLINE_MAX_ACCOUNTS) g.accounts.resize(ONLINE_MAX_ACCOUNTS);
@@ -1408,8 +1585,24 @@ void save_accounts() {
             ",\"nickname\":" + json_quote(a.nickname) + ",\"avatarUrl\":" + json_quote(a.avatar) + ",\"lastUsed\":" + std::to_string(a.used) + "}";
   }
   text += std::string("],\"lastGuest\":") + (g.last_guest ? "true" : "false") + "}";
+  wipe(&g.accounts_text);
+  g.accounts_text.swap(text);
+  g.accounts_unsaved = true;
+  g.wake.notify_all();
+}
+
+// The worker's, and once it is gone online_stop's.
+void write_accounts() {
+  std::string text;
+  {
+    Lock lock(g.mutex);
+    if (!g.accounts_unsaved) return;
+    g.accounts_unsaved = false;
+    text.swap(g.accounts_text);
+  }
   const std::string iv = net_random(16);
   const std::string sealed = iv + net_aes(true, accounts_key("encryption"), iv, text);
+  wipe(&text);
   if (sealed.size() > 16) write_file(g.dir + "/account.dat", sealed + hmac(accounts_key("authentication"), sealed));
 }
 
@@ -1460,6 +1653,82 @@ void use_settings(const std::string& text) {
   ++g.settings_version;
 }
 
+// ---------------------------------------------------------------- the Don's look (DonDownloads.cs)
+
+const long long DON_FILE_LIMIT = 8 << 20;  // the largest seen is under 1 MB
+std::string looks_path() { return g.dir + "/don-looks.json"; }
+
+// The path of one of an answer's files that is here and whole, else "". Where it came from does not matter: OurTaikoPlay
+// 1 remembered another address.
+std::string don_file(const Json& file) {
+  Resource r;
+  const double size = file["size"].number;
+  if (!is_hex(file["sha256"].text, 64) || !(size > 0 && size <= (double)DON_FILE_LIMIT)) return "";
+  r.hash = file["sha256"].text;
+  r.size = (long long)size;
+  const std::string path = object_path(r, ".don");
+  return file_is(path, r) ? path : "";
+}
+
+// The files of an answer that are not here (DownloadAsync). Any that cannot be had, or is no such file, is a failure.
+bool don_download(NetClient& net, const Json& answer, const std::atomic<bool>& cancel, const Report& report) {
+  std::vector<Resource> lacking;
+  long long all = 0, before = 0;
+  for (const DonFile& file : don_look_files(answer)) {
+    const Resource r = read_resource(*file.json, DON_FILE_LIMIT, "3dCharaPath");
+    if (r.hash.empty()) return false;
+    if (file_is(object_path(r, ".don"), r)) continue;
+    lacking.push_back(r);
+    all += r.size;
+  }
+  const auto megabytes = [](long long n) {
+    char out[24];
+    snprintf(out, sizeof out, "%.2f", (double)n / 1048576.0);
+    return std::string(out);
+  };
+  for (const Resource& r : lacking) {
+    const auto on_bytes = [&](long long got) {
+      report(say(N_("正在下载 %s 的 3D 咚酱… %s / %s MB"), {std::string("1P"), megabytes(before + got), megabytes(all)}));
+    };
+    on_bytes(0);
+    if (fetch_file(net, r, object_path(r, ".don"), cancel, [](const Line&) {}, 0, on_bytes)) return false;
+    before += r.size;
+  }
+  return true;
+}
+
+// DonDownloads.FetchAsync: what the account chose, or what it wore last if that cannot be had, or the plain Don.
+DonDress fetch_don(NetClient& net, const std::string& player, const std::atomic<bool>& cancel, const Report& report) {
+  static const DonDress PLAIN = {DON_LOOK_DEFAULT, {}};
+  DonDress dress;
+  if (!is_id(player)) return PLAIN;
+  report(say(N_("正在准备 %s 的 3D 咚酱…"), {std::string("1P")}));
+  NetRequest request;
+  request.url = site() + "/api/v2/users/" + player + "/don";
+  request.timeout_sec = 30;
+  request.limit = 64 * 1024;
+  const Answer answer = call(net, request, cancel);
+  if (answer.outcome == OK && don_download(net, answer.json, cancel, report) && don_look_dress(answer.json, don_file, &dress)) {
+    don_looks_remember(looks_path(), player, answer.json);
+    return dress;
+  }
+  if (!cancel) note("the Don of the player: " + (answer.outcome == OK ? std::string("a file could not be had") : answer.error));
+  const Json last = don_looks_recall(looks_path(), player);
+  return last.type == Json::OBJECT && don_look_dress(last, don_file, &dress) ? dress : PLAIN;
+}
+
+// With the mutex held.
+void wear_don(const DonDress& dress) {
+  if (g.don_version && !memcmp(&dress, &g.don, sizeof dress)) return;
+  g.don = dress;
+  ++g.don_version;
+}
+
+void forget_don() {  // DonDownloads.Forget
+  static const DonDress PLAIN = {DON_LOOK_DEFAULT, {}};
+  wear_don(PLAIN);
+}
+
 std::string settings_path(const std::string& player) { return g.dir + "/settings-" + player + ".json"; }
 
 // With the mutex held: the player who sat here leaves, and a sign-in for this once goes with them.
@@ -1473,9 +1742,11 @@ void unseat() {
   g.bests_ready = g.bests_wanted = false;
   ++g.bests_version;
   g.relist_wanted = g.relist_wanted || !g.own_lists.empty();
+  if (!g.own_lists.empty()) ++g.own_version;
   g.own_lists.clear();
   g.settings_wanted = false;
   use_settings("");
+  forget_don();
 }
 
 // With the mutex held: the account centre refuses the account, which is no longer kept.
@@ -1494,6 +1765,10 @@ void login_failed(const Line& message) {
 
 // LoginPanel.SignIn, OnlineManager.SeatAsync: only an account the centre refuses does not play.
 void sign_in(NetClient& net, Account account, bool save) {
+  {
+    Lock lock(g.mutex);
+    if (!g.login_cancel) g.login_said = say(CHECKING_ACCOUNT);
+  }
   std::string session;
   const Answer answer = trade(net, account.token, g.login_cancel, &session);
   if (answer.status == 401) {
@@ -1510,12 +1785,20 @@ void sign_in(NetClient& net, Account account, bool save) {
     account.nickname = now.nickname;
     account.avatar = now.avatar;
   }
+  // OnlineManager.FetchDonsAsync: the login panel waits for it.
+  const DonDress don = fetch_don(net, account.id, g.login_cancel, [](const Line& line) {
+    Lock lock(g.mutex);
+    if (!g.login_cancel) g.login_said = line;
+  });
+  const std::string settings = is_hex(account.id, 32) ? read_file(settings_path(account.id)) : "";
   Lock lock(g.mutex);
   if (g.login_cancel) return;
+  g.login_said = Line();
   if (g.current.token != account.token) unseat();
   g.current = account;
   g.current_kept = save;
   g.session = session;
+  wear_don(don);
   g.last_guest = false;
   if (save) {
     long long last = 0;  // the Vita's clock may be wrong: an order is all that is needed
@@ -1531,7 +1814,8 @@ void sign_in(NetClient& net, Account account, bool save) {
   save_accounts();
   g.login.who = shown(account);
   g.login.state = ONLINE_LOGIN_DONE;
-  if (is_hex(account.id, 32)) use_settings(read_file(settings_path(account.id)));
+  if (answer.outcome != OFFLINE) ask_lists();
+  if (is_hex(account.id, 32)) use_settings(settings);
   g.plate_wanted = g.bests_wanted = g.settings_wanted = true;
   g.bests_at = g.upload_at = std::chrono::steady_clock::now();
 }
@@ -1582,10 +1866,12 @@ void password_login(NetClient& net, std::string username, std::string password) 
 }
 
 // OnlineEndpoint.AuthorizedAsync: with the player's session, traded once more when it ran out. Not sent
-// when somebody else than `player` plays by now ("" for whoever does).
-Answer authorized(NetClient& net, NetRequest request, const std::string& player = "") {
+// when somebody else than `player` plays by now ("" for whoever does). `sent`: with which session the answer is the
+// site's, "" for one that is not.
+Answer authorized(NetClient& net, NetRequest request, const std::string& player = "", std::string* sent = nullptr) {
   Answer answer;
   for (int attempt = 0; attempt < 2; ++attempt) {
+    if (sent) sent->clear();
     std::string token, session, account;
     {
       Lock lock(g.mutex);
@@ -1605,6 +1891,7 @@ Answer authorized(NetClient& net, NetRequest request, const std::string& player 
       if (g.current.token == token) g.session = session;
     }
     request.bearer = session;
+    if (sent) *sent = session;
     answer = call(net, request, g.stop);
     if (answer.status != 401) return answer;
     Lock lock(g.mutex);
@@ -1677,6 +1964,8 @@ void load_uploads() {
     u.server = v["server"].number == 1 ? 1 : 2;
     u.order = (long long)v["order"].number;
     u.dan = (long long)v["dan"].number;
+    u.match = v["match"].text;
+    u.match_seat = v["matchSeat"].number == 2 ? 2 : 1;
     bool twice = false;
     for (const Upload& other : g.uploads) twice = twice || other.key == u.key;
     if (!twice) g.uploads.push_back(u);
@@ -1684,12 +1973,13 @@ void load_uploads() {
   std::sort(g.uploads.begin(), g.uploads.end(), [](const Upload& a, const Upload& b) { return a.order < b.order; });
 }
 
-// With the mutex held: the oldest play of who plays now on `server` that is behind `after`.
+// With the mutex held: the oldest play of who plays now on `server` that is behind `after`. A remote play's waits for a
+// server that takes it with its match: it never goes up without.
 const Upload* next_upload(int server, long long after) {
   if (g.current.id.empty()) return nullptr;
   const std::string account = queue_account(server, g.current.id);
   for (const Upload& u : g.uploads)
-    if (u.server == server && u.order > after && u.account == account) return &u;
+    if (u.server == server && u.order > after && u.account == account && (u.match.empty() || (g.takes_remote[server] && !g.refused_remote.count(u.key)))) return &u;
   return nullptr;
 }
 
@@ -1711,7 +2001,9 @@ void add_best(int server, const Json& v, std::unordered_map<std::string, Best>* 
   const char* const COUNTS[4] = {"good", "ok", "bad", "drumroll"};
   for (int i = 0; i < 4; ++i) b.counts[i] = whole(v[COUNTS[i]]);
   b.latest = v["isLatest"].type != Json::BOOL || v["isLatest"].number != 0;
-  const auto put_in = out->emplace(best_key(server, v["songId"].str(), course, side == "p1" ? 1 : side == "p2" ? 2 : 0), b);
+  b.side = side == "p1" ? 1 : side == "p2" ? 2 : 0;
+  b.key = songlib_hash(score_name(server_id(server), v["songId"].str()) + "|" + v["course"].text);
+  const auto put_in = out->emplace(best_key(server, v["songId"].str(), course, b.side), b);
   Best& kept = put_in.first->second;
   // A score of the song's current files comes before any score of replaced ones.
   if (!put_in.second && ((b.latest && !kept.latest) || (b.latest == kept.latest && b.score > kept.score))) kept = b;
@@ -1787,6 +2079,7 @@ void load_bests(NetClient& net) {
     ++g.bests_version;
     if (own != g.own_lists) {
       g.own_lists.swap(own);
+      ++g.own_version;
       g.relist_wanted = true;
     }
   } else if (answer.outcome == OFFLINE || answer.status >= 500 || answer.status == 429) {
@@ -1845,7 +2138,12 @@ void check_account(NetClient& net) {
   }
   fetch_settings(net);
   load_bests(net);
+  const DonDress don = fetch_don(net, account.id, g.stop, [](const Line& line) {
+    Lock lock(g.mutex);
+    show_task(ONLINE_TASK_LOGIN, line, true);
+  });
   Lock lock(g.mutex);
+  if (g.current.token == account.token && !g.stop) wear_don(don);
   show_task(ONLINE_TASK_LOGIN, item(std::string("1P ") + SITE_NAME, say(N_("已登录为 %s"), {account.nickname})), false);
 }
 
@@ -1920,8 +2218,16 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
       request.url = source_url(u.server) + "/game/scores";
       request.method = "POST";
       request.body = body["body"].text;
+      // OnlineClient.WithMatch: the rest stays the text that was queued.
+      if (!u.match.empty())
+        request.body.replace(request.body.size() - 1, 1, ",\"match\":{\"id\":" + json_quote(u.match) + ",\"seat\":" + std::to_string(u.match_seat) + ",\"remote\":true}}");
       request.key = u.key;
       answer = authorized(net, request, player);
+      if (answer.outcome != OK && answer.status == 400 && !u.match.empty()) {
+        Lock lock(g.mutex);
+        g.refused_remote.insert(u.key);
+        return 1;
+      }
     }
   }
   if (answer.outcome == OK) {
@@ -1941,9 +2247,13 @@ int upload(NetClient& net, const Upload& u, const std::string& player) {
   return 1;
 }
 
+// With the mutex held. The first time that somebody can be spoken for: a thread takes tens of milliseconds to make,
+// which are not the game's to wait.
+bool presence_wanted() { return !g.presence && g.connected && !g.current.token.empty(); }
+
 // With the mutex held.
 bool wants_worker() {
-  return g.stop || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.accounts_unsaved || g.stop || presence_wanted() || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
@@ -1992,7 +2302,10 @@ void* work_main(void*) {
     Lock lock(g.mutex);
     wait_for_work(lock);
     if (g.stop) return nullptr;
-    if (g.prepare_wanted) {
+    if (g.accounts_unsaved) {
+      lock.unlock();
+      write_accounts();
+    } else if (g.prepare_wanted) {
       g.prepare_wanted = false;
       g.prepare_cancel = false;
       const OtpvSongEntry song = g.prepare_song;
@@ -2012,6 +2325,10 @@ void* work_main(void*) {
       else if (job == State::CHECK) check_account(net);
       else sign_in(net, account, save);
       wipe(&password);
+    } else if (presence_wanted()) {
+      g.presence = true;
+      lock.unlock();
+      presence_begin();
     } else if (g.dan_wanted) {
       g.dan_wanted = false;
       const std::string code = g.dan_code, url = source_url(g.dan_server) + "/game/dans/" + code;
@@ -2032,6 +2349,13 @@ void* work_main(void*) {
       lock.lock();
       g.plate_busy = false;
       if (g.plate_cancel) g.plate_wanted = true;  // something more pressing came: again after it
+    } else if (g.stages_wanted) {  // StageDownloads.RefreshAsync
+      g.stages_wanted = false;
+      g.plate_cancel = false;
+      lock.unlock();
+      stage::refresh(net, g.plate_cancel);
+      lock.lock();
+      if (g.plate_cancel) g.stages_wanted = true;
     } else if (g.settings_wanted) {
       g.settings_wanted = false;
       lock.unlock();
@@ -2084,16 +2408,30 @@ void* song_main(void*) {
   NetClient net;
   for (;;) {
     Lock lock(g.mutex);
-    g.wake.wait(lock, [] { return g.stop || g.preview_wanted || g.cover_wanted; });
+    g.wake.wait(lock, [] { return g.stop || g.preview_wanted || g.cover_wanted || !g.pictures_wanted.empty(); });
     // The game asks for both in one frame, for the cover first; what is heard goes before it.
     g.wake.wait_for(lock, std::chrono::milliseconds(50), [] { return g.stop || g.preview_wanted; });
     if (g.stop) return nullptr;
+    if (!g.preview_wanted && !g.cover_wanted) {
+      if (g.pictures_wanted.empty()) continue;  // taken back in that while
+      const std::string url = g.pictures_wanted.front();
+      g.picture_cancel = false;
+      lock.unlock();
+      const std::string path = avatar(net, url, g.picture_cancel);
+      lock.lock();
+      if (g.picture_cancel && path.empty()) continue;  // again after what goes before it
+      g.pictures_wanted.erase(std::remove(g.pictures_wanted.begin(), g.pictures_wanted.end(), url), g.pictures_wanted.end());
+      g.pictures[url] = path;
+      continue;
+    }
     const bool sound = g.preview_wanted;
     (sound ? g.preview_wanted : g.cover_wanted) = false;
     (sound ? g.preview_cancel : g.cover_cancel) = false;
     const OtpvSongEntry song = sound ? g.preview_song : g.cover_song;
+    const Resource picture = sound || g.cover_folder.empty() ? Resource() : g.folder_covers[g.cover_folder];
     lock.unlock();
     if (sound) preview(net, song);
+    else if (!picture.hash.empty()) folder_cover(net, picture);
     else cover(net, song);
   }
 }
@@ -2103,7 +2441,7 @@ void* song_main(void*) {
 // drops the whole replay for it, so only one whose catalog has "scoreReplayClientVersion" 1 is sent it. This is
 // settled as the play is queued: a body that changed between two tries would be another score to the server.
 std::string score_body(const Record& r, const OnlinePlay* play, bool client) {
-  std::string body = "{\"difficultyId\":" + std::to_string(r.blocks[play->course].id);
+  std::string body = "{\"difficultyId\":" + std::to_string(r.block_of(*play).id);
   auto number = [&](const char* name, int value) { body += std::string(",\"") + name + "\":" + std::to_string(value); };
   number("good", play->good);
   number("ok", play->ok);
@@ -2115,28 +2453,7 @@ std::string score_body(const Record& r, const OnlinePlay* play, bool client) {
     body += ",\"adlib\":[" + std::to_string(play->adlib_good) + "," + std::to_string(play->adlib_ok) + "]";
   if (play->mines > 0) number("mines", play->mines);
   body += ",\"replay_data\":";
-  // PlayRecord.ToJson
-  bool recorded = play->inputs && play->input_count <= ONLINE_MAX_INPUTS && play->flipped_count <= ONLINE_MAX_INPUTS;
-  for (int i = 0; recorded && i < play->input_count; ++i) recorded = fabs(play->inputs[i].ms) <= 86400000.0;  // no NaN either
-  if (recorded) {
-    body += "{\"version\":2";
-    number("audio_offset_ms", play->audio_offset_ms);
-    number("visual_offset_ms", play->visual_offset_ms);
-    body += ",\"inputs\":[";
-    for (int i = 0; i < play->input_count; ++i) {
-      char pair[48];
-      snprintf(pair, sizeof pair, "%s[%.15g,%d]", i ? "," : "", play->inputs[i].ms, play->inputs[i].type);
-      body += pair;
-    }
-    body += "],\"options\":{\"speed\":" + std::to_string(play->speed) + ",\"inverse\":" + (play->inverse ? "true" : "false") +
-            ",\"display\":" + (play->display ? "true" : "false") + ",\"random\":" + std::to_string(play->random) + ",\"flipped\":[";
-    for (int i = 0; i < play->flipped_count; ++i) body += (i ? "," : "") + std::to_string(play->flipped[i]);
-    body += "]}";
-    if (client) body += ",\"client\":{\"platform\":\"PS Vita\",\"version\":\"" OTPV_VERSION "\"}";
-    body += "}";
-  } else {
-    body += "null";
-  }
+  body += replay_text(*play, client);
   return body;
 }
 
@@ -2155,6 +2472,7 @@ int keep_upload(Upload* made, const std::string& body) {
   }
   const std::string text = "{\"order\":" + std::to_string(u.order) + ",\"account\":" + json_quote(u.account) + ",\"server\":" + std::to_string(u.server) +
                            ",\"song\":" + json_quote(u.song) + ",\"chart\":" + json_quote(u.chart) + ",\"audio\":" + json_quote(u.audio) + (u.dan ? ",\"dan\":" + std::to_string(u.dan) : "") +
+                           (u.match.empty() ? "" : ",\"match\":" + json_quote(u.match) + ",\"matchSeat\":" + std::to_string(u.match_seat)) +
                            ",\"body\":" + json_quote(body) + "}";
   if (!write_file(upload_path(u.key), text)) return 0;
   Lock lock(g.mutex);
@@ -2177,33 +2495,136 @@ void begin_login(State::LoginJob job, int state) {
 
 }  // namespace
 
+const char* const ONLINE_DISTRIBUTION = DISTRIBUTION;
+std::string online_distribution_root(NetClient& net, const std::atomic<bool>& cancel) { return distribution_root(net, cancel); }
+std::string online_source_url(int server) { return source_url(server); }
+int online_course(const std::string& name) { return course_of(name); }
+bool online_read_song(const std::string& json, int server, OtpvSongEntry* out) {
+  Catalog catalog;
+  catalog.id = server_id(server);
+  JsonReader in(json_source(json));
+  if (!read_chart(in, &catalog) || catalog.charts.empty()) return false;
+  *out = catalog.charts[0].entry;
+  out->server = server;
+  out->search = catalog.charts[0].search.c_str();
+  songlib_name_songs(out, 1);
+  out->search = nullptr;  // it goes with the catalog, and the places in it
+  memset(out->names, 0, sizeof out->names);
+  return true;
+}
+
+std::string online_player() {
+  if (!g.started) return "";
+  Lock lock(g.mutex);
+  return g.connected && !g.current.token.empty() ? g.current.id : "";
+}
+std::string online_site() { return site(); }
+std::string online_avatar(NetClient& net, const std::string& url, const std::atomic<bool>& cancel) { return avatar(net, url, cancel); }
+Presence::Reply online_authorized(NetClient& net, const NetRequest& request, const std::string& player) {
+  Presence::Reply reply;
+  Answer answer = authorized(net, request, player, &reply.bearer);
+  if (reply.bearer.empty()) return reply;
+  reply.status = answer.status;
+  reply.json = std::move(answer.json);
+  return reply;
+}
+
+std::string online_room_session(NetClient& net, const std::string& player, bool renew, const std::atomic<bool>& cancel, std::string* session) {
+  std::string token;
+  {
+    Lock lock(g.mutex);
+    if (g.current.token.empty() || g.current.id != player) return "SIGN_IN_REQUIRED";
+    token = g.current.token;
+    *session = g.session;
+  }
+  // Without one, the site did not answer when the player signed in, or has refused the last.
+  if (!renew && !session->empty()) return "";
+  const Answer answer = trade(net, token, cancel, session);
+  Lock lock(g.mutex);
+  if (g.current.token != token) return "SIGN_IN_REQUIRED";
+  if (answer.status == 401) {  // OnlineManager.Expire
+    forget(g.current.id);
+    g.expired = g.plate_wanted = true;
+    g.wake.notify_all();
+  }
+  if (answer.outcome != OK) return "AUTH_REQUIRED";
+  g.session = *session;
+  return "";
+}
+
+bool online_read_chart(const std::string& source, const std::string& json, OtpvSongEntry* out) {
+  Catalog one;
+  one.id = source;
+  size_t at = 0;
+  JsonReader in([&](char* to, int size) {
+    const size_t n = json.copy(to, (size_t)size, at);
+    at += n;
+    return (int)n;
+  });
+  if (!read_chart(in, &one) || one.charts.empty()) return false;
+  OtpvSongEntry& e = one.charts[0].entry;
+  e.server = server_number(source);
+  e.search = one.charts[0].search.c_str();
+  songlib_name_songs(&e, 1);
+  e.search = nullptr;
+  memset(e.names, 0, sizeof e.names);
+  *out = e;
+  return true;
+}
+
+int online_read_blocks(const std::string& json, OnlineBlock out[ONLINE_MAX_BLOCKS]) {
+  Json v;
+  if (!json_parse(json, &v)) return 0;
+  const std::vector<OnlineBlock> all = read_blocks(v["difficulties"]);
+  const size_t n = std::min(all.size(), (size_t)ONLINE_MAX_BLOCKS);
+  std::copy_n(all.begin(), n, out);
+  return (int)n;
+}
+
+static std::atomic<void (*)(void)> at_stop[2];
+void online_at_stop(void (*stop)(void)) {
+  for (auto& at : at_stop) {
+    void (*one)(void) = nullptr;
+    if (at.compare_exchange_strong(one, stop) || one == stop) return;
+  }
+}
+
 extern "C" {
 
 int online_start(const char* data_dir, const char* seed_dir, const char* ca_file, const char* secret) {
-  if (g.started || !data_dir || !net_start(ca_file ? ca_file : "")) return 0;
+  if (g.started || !data_dir) return 0;
+  sync_make(g.mutex.native_handle(), nullptr);
+  sync_make(g.publishing.native_handle(), nullptr);
+  g.wake.make();
+  don_looks_prepare();
+  presence_prepare();
+  if (!net_start(ca_file ? ca_file : "")) return 0;
   g.seed = seed_dir ? seed_dir : "";
   plates.set = PlateSet();
   plates.whole.clear();
   plates.opened = false;
-  g.plate_version = 0;
+  g.plate_version = g.don_version = 0;
   g.dir = std::string(data_dir) + "/online";
   g.secret = secret ? secret : "";
   otpv_mkdir(g.dir.c_str());
   g.accounts.clear();
   g.current = Account();
   g.session.clear();
-  g.connected = g.current_kept = g.last_guest = g.expired = false;
+  g.connected = g.presence = g.current_kept = g.last_guest = g.expired = false;
   g.line_wanted = g.line_chosen = g.list_wanted = g.plate_fresh = g.settings_wanted = g.mainland = false;
   g.root.clear();
   memset(&g.task, 0, sizeof g.task);
   use_settings("");
+  g.accounts_unsaved = false;
   load_accounts();
   load_uploads();
   for (Excerpt& e : g.excerpts) e = Excerpt();
   g.bests.clear();
   g.own_lists.clear();
-  g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = false;
-  g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = false;
+  g.bests_wanted = g.bests_ready = g.relist_wanted = g.dan_wanted = g.stages_wanted = false;
+  g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.picture_cancel = g.plate_cancel = g.login_cancel = false;
+  g.pictures.clear();
+  g.pictures_wanted.clear();
   g.plate_wanted = true;
   g.plate_busy = false;
   g.starting = State::LINE;
@@ -2227,12 +2648,18 @@ void online_stop(void) {
   if (!g.started) return;
   {
     Lock lock(g.mutex);
-    g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = g.login_cancel = true;
+    g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.picture_cancel = g.plate_cancel = g.login_cancel = true;
     g.wake.notify_all();
   }
+  stage_choose_stop();
+  online_replays_stop();
+  for (auto& at : at_stop)
+    if (void (*const stop)(void) = at.exchange(nullptr)) stop();
   pthread_join(g.work_thread, nullptr);
+  presence_stop();  // which that one begins
   pthread_join(g.song_thread, nullptr);
   pthread_join(g.catalog_thread, nullptr);
+  write_accounts();
   online_free_library(g.library);
   g.library = nullptr;
   g.started = false;
@@ -2240,6 +2667,11 @@ void online_stop(void) {
 }
 
 int online_enabled(void) { return g.started; }
+
+void online_leave_front(int songs) {
+  Lock lock(g.mutex);
+  g.front = songs;
+}
 
 OnlineLibrary* online_take_library(void) {
   if (!g.started) return nullptr;
@@ -2251,7 +2683,8 @@ OnlineLibrary* online_take_library(void) {
 
 void online_free_library(OnlineLibrary* library) {
   if (!library) return;
-  free(library->songs);
+  if (library->songs) free(library->songs - library->front);
+  songlib_free_index(&library->index);
   free(library->folders);
   free(library->lists);
   free(library->text);
@@ -2343,6 +2776,10 @@ void online_prepare(const OtpvSongEntry* song) {
   Lock lock(g.mutex);
   g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
   g.preview_wanted = g.cover_wanted = false;
+  g.picture_cancel = true;  // whoever still wants one asks again
+  g.pictures_wanted.clear();
+  g.cover_song.online_id[0] = 0;
+  g.cover_folder.clear();
   memset(&g.prepare, 0, sizeof g.prepare);
   g.prepare_said = say(g.started ? CHECKING_SERVER : DOWNLOAD_FAILED);
   g.prepare.state = g.started ? 0 : -1;
@@ -2377,6 +2814,7 @@ void online_preview(const OtpvSongEntry* song) {
   Excerpt* here = song ? find_excerpt(id) : nullptr;
   if (here) here->used = ++g.excerpt_turn;
   g.preview_wanted = song && !here;
+  if (g.preview_wanted) g.picture_cancel = true;
   if (song) g.preview_song = *song;
   else memset(&g.preview_song, 0, sizeof g.preview_song);
   if (g.preview_wanted) g.wake.notify_all();
@@ -2401,8 +2839,41 @@ int online_cover(const OtpvSongEntry* song, char* path, int size) {
   }
   if (!strcmp(g.cover_song.online_id, song->online_id)) return 0;
   g.cover_song = *song;
+  g.cover_folder.clear();
   g.cover_cancel = true;  // of the one before
-  g.cover_wanted = true;
+  g.cover_wanted = g.picture_cancel = true;
+  g.wake.notify_all();
+  return 0;
+}
+
+int online_folder_cover(const OtpvFolder* folder, char* path, int size) {
+  if (!g.started || !folder->cover[0]) return -1;
+  Lock lock(g.mutex);
+  const auto known = g.covers.find(folder->cover);
+  if (known != g.covers.end()) {
+    snprintf(path, (size_t)size, "%s", known->second.c_str());
+    return known->second.empty() ? -1 : 1;
+  }
+  if (g.cover_folder == folder->cover) return 0;
+  if (!g.folder_covers.count(folder->cover)) return -1;
+  g.cover_folder = folder->cover;
+  g.cover_song.online_id[0] = 0;
+  g.cover_cancel = true;
+  g.cover_wanted = g.picture_cancel = true;
+  g.wake.notify_all();
+  return 0;
+}
+
+int online_picture(const char* url, char* path, int size) {
+  if (!g.started || !url[0]) return -1;
+  Lock lock(g.mutex);
+  const auto known = g.pictures.find(url);
+  if (known != g.pictures.end()) {
+    snprintf(path, (size_t)size, "%s", known->second.c_str());
+    return known->second.empty() ? -1 : 1;
+  }
+  if (std::find(g.pictures_wanted.begin(), g.pictures_wanted.end(), url) != g.pictures_wanted.end()) return 0;
+  g.pictures_wanted.push_back(url);
   g.wake.notify_all();
   return 0;
 }
@@ -2445,6 +2916,23 @@ void online_vote(const OtpvSongEntry* song, int value) {
   g.wake.notify_all();
 }
 
+int online_song_blocks(const OtpvSongEntry* song, OnlineBlock out[ONLINE_MAX_BLOCKS]) {
+  Record r;
+  if (!g.started || !song->server || !read_record(*song, &r)) return 0;
+  std::copy(r.sides.begin(), r.sides.end(), out);
+  return (int)r.sides.size();
+}
+
+const OnlineBlock* online_seat_block(const OnlineBlock* blocks, int count, int course, int seat, int together) {
+  unsigned sides = 0;
+  for (int i = 0; i < count; ++i)
+    if (blocks[i].course == course) sides |= 1u << blocks[i].side;
+  const int side = ot::tja::seat_side(sides, seat, together != 0);
+  for (int i = 0; i < count; ++i)
+    if (blocks[i].course == course && blocks[i].side == side) return &blocks[i];
+  return nullptr;
+}
+
 int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
   if (!g.started || !song || !song->server || play->course < 0 || play->course >= OTPV_MAX_COURSES) return 0;
   const int server = song->server == 1 ? 1 : 2;
@@ -2456,17 +2944,27 @@ int online_submit(const OtpvSongEntry* song, const OnlinePlay* play) {
     client = g.names_client[server];
   }
   Record r;
-  if (player.empty() || !read_record(*song, &r) || r.blocks[play->course].id <= 0) return 0;
+  if (player.empty() || !read_record(*song, &r) || r.block_of(*play).id <= 0) return 0;
   const std::string body = score_body(r, play, client) + "}";
   Upload u;
   // The key is the play's for good, so a play sent twice is still one score.
   u.key = upload_key(body);
   u.account = queue_account(song->server, player);
   u.song = song->online_id;
-  u.chart = r.blocks[play->course].hash;
+  u.chart = r.block_of(*play).hash;
   u.audio = r.audio.hash;
   u.server = server;
+  if (play->match && play->match[0]) {
+    if (!is_hex(play->match, 32)) return 0;
+    u.match = play->match;
+    u.match_seat = play->match_seat == 2 ? 2 : 1;
+  }
   return keep_upload(&u, body);
+}
+
+int online_takes_remote(const OtpvSongEntry* song) {
+  Lock lock(g.mutex);
+  return song->server && g.takes_remote[song->server == 1 ? 1 : 2];
 }
 
 int online_submit_dan(int server, const char* course, int verdict, int count, const OtpvSongEntry* const* songs, const OnlinePlay* plays) {
@@ -2484,9 +2982,9 @@ int online_submit_dan(int server, const char* course, int verdict, int count, co
     // OnlineClient.DanAttemptScore: the score as it goes up alone, and what else the server checks then.
     Record r;
     const OnlinePlay& play = plays[i];
-    const bool known = songs[i]->server == server && play.course >= 0 && play.course < OTPV_MAX_COURSES && read_record(*songs[i], &r) && r.blocks[play.course].id > 0;
+    const bool known = songs[i]->server == server && read_record(*songs[i], &r) && r.block_of(play).id > 0;
     body += i ? "," : "";
-    body += known ? score_body(r, &play, client) + ",\"chartHash\":" + json_quote(r.blocks[play.course].hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
+    body += known ? score_body(r, &play, client) + ",\"chartHash\":" + json_quote(r.block_of(play).hash) + ",\"audioHash\":" + json_quote(r.audio.hash) + "}" : "null";
   }
   Upload u;
   u.key = upload_key(body);
@@ -2525,20 +3023,22 @@ int online_found_dan(char** text) {
   return g.dan_state;
 }
 
-int online_bests(OtpvSongEntry* songs, int count) {
+int online_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index) {
   Lock lock(g.mutex);
   if (!g.bests_ready) return 0;
-  for (int i = 0; i < count; ++i) {
-    if (!songs[i].server) continue;
-    for (int k = 0; k < songs[i].num_courses; ++k) {
-      OtpvCourseInfo* c = &songs[i].courses[k];
-      const auto found = g.bests.empty() ? g.bests.end() : g.bests.find(best_key(songs[i].server, songs[i].online_id, c->course_id, c->side));
-      const Best best = found == g.bests.end() ? Best() : found->second;
+  songlib_clear_bests(songs, count, index);
+  const OtpvScorePlace* const end = index->places + index->count;
+  for (const auto& played : g.bests) {
+    const Best& best = played.second;
+    for (const OtpvScorePlace* p = songlib_place(index, best.key); p && p < end && p->key == best.key; ++p) {
+      OtpvCourseInfo* c = p->song < count ? &songs[p->song].courses[p->course] : nullptr;
+      if (!c || c->side != best.side) continue;
       c->best_score = best.score;
       c->best_crown = best.crown;
       c->best_rank = best.rank;
       memcpy(c->best_counts, best.counts, sizeof c->best_counts);
-      c->has_counts = found != g.bests.end();
+      c->has_counts = 1;
+      index->scored[p->song] = 1;
     }
   }
   return 1;
@@ -2549,14 +3049,31 @@ int online_has_bests(void) {
   return g.bests_ready;
 }
 
+int online_best_score(const OtpvSongEntry* song, int course, int side) {
+  if (!song->server) return 0;
+  Lock lock(g.mutex);
+  const auto best = g.bests.find(best_key(song->server, song->online_id, course, side > 0 ? side : 0));
+  return g.bests_ready && best != g.bests.end() ? best->second.score : 0;
+}
+
 int online_bests_version(void) {
   Lock lock(g.mutex);
   return g.bests_version;
 }
 
+// With the mutex held: whether who plays is not among the accounts kept here.
+static bool plays_once() {
+  return !g.current.token.empty() &&
+         std::none_of(g.accounts.begin(), g.accounts.end(), [](const Account& a) { return a.id == g.current.id; });
+}
+
 int online_accounts(OnlineAccount* out, int max) {
   Lock lock(g.mutex);
   int n = 0;
+  if (n < max && plays_once()) {  // LoginPanel.Begin
+    out[n] = shown(g.current);
+    out[n++].once = 1;
+  }
   std::vector<Account> sorted = g.accounts;
   std::sort(sorted.begin(), sorted.end(), [](const Account& a, const Account& b) { return a.used > b.used; });
   for (const Account& a : sorted)
@@ -2580,12 +3097,19 @@ void online_use_guest(void) {
   Lock lock(g.mutex);
   unseat();
   g.last_guest = g.plate_wanted = true;
+  ask_lists();
   save_accounts();
   g.wake.notify_all();
 }
 
 void online_use_account(const char* id) {
   Lock lock(g.mutex);
+  if (g.current.id == id && plays_once()) {
+    g.login_account = g.current;
+    g.login_save = false;
+    begin_login(State::USE_ACCOUNT, ONLINE_LOGIN_WORKING);
+    return;
+  }
   for (const Account& a : g.accounts)
     if (a.id == id) {
       g.login_account = a;
@@ -2644,11 +3168,33 @@ void online_language_changed(void) {
   g.wake.notify_all();
 }
 
-int online_plate(OnlinePlate* out, int* version) {
+int online_don(DonDress* out, int* version) {
+  if (!g.started) return 0;
+  Lock lock(g.mutex);
+  if (*version == g.don_version) return 0;
+  *out = g.don;
+  *version = g.don_version;
+  return 1;
+}
+
+int online_last_don(const char* account, DonDress* out) {
+  if (!g.started) return 0;
+  const Json last = don_looks_recall(looks_path(), account);
+  return last.type == Json::OBJECT && don_look_dress(last, don_file, out);
+}
+
+int online_plate(int side, OnlinePlate* out, int* version) {
   Lock lock(g.mutex);
   if (*version == g.plate_version) return 0;
-  *out = g.plate;
+  *out = g.plates[side];
   *version = g.plate_version;
+  return 1;
+}
+
+int online_plain_plate(int side, OnlinePlate* out) {
+  Lock lock(g.mutex);
+  if (!g.plate_version) return 0;
+  *out = g.plain_plates[side];
   return 1;
 }
 

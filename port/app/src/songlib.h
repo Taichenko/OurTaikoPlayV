@@ -181,10 +181,14 @@ typedef struct {
   const char* text;            // an N_() instead of them: the game's own folder
   int genre;   // GenreFrame, 0 for none
   int parent;  // -1 for a source folder
+  int server;            // the OtpvSongEntry.server of an online source and of what is in it, 0 for the device's
+  char category[33];     // a catalog category's id, "" for everything else
   int playlist;          // its songs are listed in other folders of the source too
+  char cover[65];        // and it may have a picture of its own: online_folder_cover's, "" without
   int search;            // a source's part of a search's results
   const int* songs;      // the songs right in it, as indices into the library
   int song_count;
+  char preset[48];  // SongFolder.ScenePreset: the backdrop for the charts in it that ask for none, "" for none
 } OtpvFolder;
 
 typedef struct {
@@ -207,6 +211,7 @@ typedef struct {
   OtpvChartEvent* events;
   int event_count;
   char background[300];  // BGIMAGE's path, "" for none
+  char preset[48];       // SCENEPRESET
   char* lyrics;          // the paths of LYRICS' files, one to a line; NULL for none
   double bpm;
   double offset_ms;
@@ -238,14 +243,44 @@ int* songlib_link_folders(const OtpvSongEntry* songs, int count, OtpvFolder* fol
 int songlib_genre_frame(const char* genre);
 // One of a song's courses, its score kept under `key`.
 void songlib_set_course(OtpvCourseInfo* c, int course_id, double level, const char* key);
+// The block one player plays alone: the course's single one, else its 1P one, else its 2P one.
 int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out);
+// SongDefinition.ParseBlock: that side's block (0 single, 1 P1, 2 P2) and no other in its place; 0 when there is none.
+int songlib_load_side(const OtpvSongEntry* entry, int course_slot, int side, OtpvLoadedChart* out);
 void songlib_free_chart(OtpvLoadedChart* c);
+// The seconds of its music at which a note of any of its courses is struck, on every route, in no order. For free().
+int songlib_note_times(const OtpvSongEntry* entry, double** out);
 // NoteMoji.Assign, after the options changed the notes' kinds (PlayOptions.cs).
 void songlib_assign_moji(OtpvLoadedChart* c);
 
 void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count);
+
+// Finds the course a best belongs to, so that putting the bests on thousands of songs costs what was played and not
+// what there is. Made on the thread that makes the songs.
+typedef struct {
+  uint64_t key;     // OtpvCourseInfo.score_key
+  int song, course;
+} OtpvScorePlace;
+typedef struct {
+  OtpvScorePlace* places;  // in the order of their keys
+  int count;
+  uint8_t* scored;         // of each song, whether one of its courses may have a best
+  int songs;
+} OtpvScoreIndex;
+int songlib_index_scores(const OtpvSongEntry* songs, int count, OtpvScoreIndex* out);  // 0 without the memory
+void songlib_free_index(OtpvScoreIndex* index);
+// The first place of a key, NULL for none; those with the same key follow it.
+const OtpvScorePlace* songlib_place(const OtpvScoreIndex* index, uint64_t key);
+// No best on any of the songs. `songs` are those the index was made of, or as many of the first as there is room for.
+void songlib_clear_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
+// The device's own bests, from memory: they were read with songlib_load_scores.
+void songlib_show_scores(OtpvSongEntry* songs, int count, OtpvScoreIndex* index);
+// The best is raised at once; its files, on the memory card, are for songlib_write_scores.
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
                         int score, int crown, int rank, const int counts[4]);
+// Writes what was saved, on any thread; nothing if there is nothing. songlib_load_scores does so first.
+void songlib_write_scores(void* unused);
+void songlib_prepare(void);  // its lock; before the network starts (threads_vita.h)
 
 #ifdef __cplusplus
 }

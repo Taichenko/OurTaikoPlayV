@@ -38,10 +38,13 @@ static void kept(void) {
   settings_load(&a, path);
   want("a file from before keeps its three", a.audio_offset_ms == -12 && a.judge_offset_ms == 7 && !a.lyrics, 1);
   want("what it lacks is as usual", a.volume[VOLUME_MASTER] == 100 && a.neiro == 0 && a.judge_ms[2] == 108, 1);
+  want("songs are evened out, charts are not moved", a.balance_loudness == 1 && a.auto_offset == 0, 1);
   want("what is out of range is not", a.speed, 40);
   want("a button does one thing", a.keys[KEY_PAUSE], 0);
   a.neiro = NEIRO_MUTE;
   a.hidden_pages = 5;
+  a.balance_loudness = 0;
+  a.auto_offset = 1;
   settings_set_judge(&a, 0, 90);
   want("saved", settings_save(&a, path), 1);
   settings_load(&b, path);
@@ -158,18 +161,18 @@ static void navigate(void) {
     settings_overlay_input(&o, &s, 0, 0, 0);
     want("a held key goes on by itself", steps >= 8 && steps <= 14 && s.audio_offset_ms == steps + 1, 1);
   }
-  const int rows = o.row_count;
+  const int rows = o.row_count, moved = s.audio_offset_ms;
+  key(OTPV_BTN_DOWN);
+  want("under it the automatic one", (key(OTPV_BTN_CIRCLE) & SETTINGS_CHANGED) && s.auto_offset && s.audio_offset_ms == moved, 1);
   key(OTPV_BTN_DOWN);
   key(OTPV_BTN_DOWN);
   key(OTPV_BTN_CIRCLE);
   want("the custom windows bring their rows", o.row_count == rows + 3 && s.judge_custom, 1);
-  want("the focus stays on its row", o.row, 2);
+  want("the focus stays on its row", o.row, 3);
   key(OTPV_BTN_LEFT);
   want("left turns it off", !s.judge_custom && o.row_count == rows, 1);
   want("off already", key(OTPV_BTN_LEFT), 0);
-  key(OTPV_BTN_UP);
-  key(OTPV_BTN_UP);
-  key(OTPV_BTN_UP);
+  for (int i = 0; i < 4; ++i) key(OTPV_BTN_UP);
   want("past the first row is the rail", o.zone, ZONE_RAIL);
 
   go(PAGE_SOUND);
@@ -178,6 +181,8 @@ static void navigate(void) {
   key(OTPV_BTN_DOWN);
   key(OTPV_BTN_DOWN);
   want("the voice's too", key(OTPV_BTN_RIGHT) == (SETTINGS_CHANGED | SETTINGS_SPEECH) && s.volume[VOLUME_VOICE] == 105, 1);
+  key(OTPV_BTN_DOWN);
+  want("and the last evens songs out", (key(OTPV_BTN_CIRCLE) & SETTINGS_CHANGED) && !s.balance_loudness && o.row == o.row_count - 1, 1);
 
   go(PAGE_PERSONAL);
   key(OTPV_BTN_CIRCLE);
@@ -365,22 +370,22 @@ static void play(void) {
   begin();
   at(8);
   frame(OTPV_BTN_CROSS);  // 咚 in type G, as ○ is 咔
-  want("custom windows judge", g.ok + g.bad, 1);
+  want("custom windows judge", p1->ok + p1->bad, 1);
   finish_song(&g);
-  want("such a play is no record", g.res_high_diff, 0);
+  want("such a play is no record", p1->res_high_diff, 0);
 
   open_chart("", "1111,\n1111,", 0);
   g.settings.input_delay_ms = 50;
   begin();
   at(-50);
   game_update(&g, 0.001f, 0, 0, OTPV_BTN_CROSS);
-  want("a press waits", g.good, 0);
+  want("a press waits", p1->good, 0);
   at(5);
-  want("and is judged as it comes out", g.good == 1 && fabs(g.last_offset_ms) < 5, 1);
+  want("and is judged as it comes out", p1->good == 1 && fabs(p1->last_offset_ms) < 5, 1);
   game_update(&g, 0.001f, 0, 0, OTPV_BTN_CROSS);
   frame(OTPV_BTN_START);
   want("the pause", g.paused, 1);
-  want("drops those that wait", g.press_count, 0);
+  want("drops those that wait", p1->press_count, 0);
 
   open_chart("", "1111,\n1111,", 0);
   g.settings.timing_display = TIMING_OK;
@@ -389,13 +394,13 @@ static void play(void) {
   begin();
   at(0);
   frame(OTPV_BTN_START);
-  want("a button does what it is bound to", g.good == 1 && !g.paused, 1);
-  want("a good hit's timing stays out", g.real_ms - g.timing_ms > 1e6, 1);
+  want("a button does what it is bound to", p1->good == 1 && !g.paused, 1);
+  want("a good hit's timing stays out", g.real_ms - p1->timing_ms > 1e6, 1);
   at(530);
   frame(OTPV_BTN_CROSS);
-  want("one no longer bound does nothing", g.ok, 0);
+  want("one no longer bound does nothing", p1->ok, 0);
   frame(OTPV_BTN_START);
-  want("an ok one's shows", g.ok == 1 && g.real_ms - g.timing_ms < 100, 1);
+  want("an ok one's shows", p1->ok == 1 && g.real_ms - p1->timing_ms < 100, 1);
   frame(OTPV_BTN_SELECT);
   want("the restart key", g.cover == 1 && g.cover_to == OTPV_SCREEN_PLAY, 1);
 
@@ -404,14 +409,14 @@ static void play(void) {
   begin();
   at(0);
   frame(OTPV_BTN_LS_LEFT | OTPV_BTN_RS_DOWN);
-  want("both sticks strike a big don", g.good == 1 && g.combo == 1, 1);
+  want("both sticks strike a big don", p1->good == 1 && p1->combo == 1, 1);
   at(500);
   frame(OTPV_BTN_RS_UP);
-  want("in type G no side of one is a ka", g.good, 1);
+  want("in type G no side of one is a ka", p1->good, 1);
   keyscheme_apply(&g.settings, SCHEME_E);
   at(1000);
   frame(OTPV_BTN_LS_LEFT | OTPV_BTN_RS_RIGHT);
-  want("in type E some are", g.good, 2);
+  want("in type E some are", p1->good, 2);
   frame(OTPV_BTN_START);
   want("paused", g.paused, 1);
   const int focus = g.pause.focus;
@@ -452,15 +457,15 @@ static void play(void) {
   g.settings.speed = 15;
   g.settings.neiro = 3;
   frame(0);
-  want("other defaults are the next song's options", g.opt_speed == 15 && g.opt_neiro == 3, 1);
-  g.opt_speed = 20;
+  want("other defaults are the next song's options", p1->opt_speed == 15 && p1->opt_neiro == 3, 1);
+  p1->opt_speed = 20;
   frame(0);
-  want("a change for the song at hand stays", g.opt_speed, 20);
+  want("a change for the song at hand stays", p1->opt_speed, 20);
   begin();
-  want("in play too", g.opt_speed, 20);
+  want("in play too", p1->opt_speed, 20);
   g.screen = OTPV_SCREEN_SELECT;
   frame(0);
-  want("back at the songs it is gone", g.opt_speed, 15);
+  want("back at the songs it is gone", p1->opt_speed, 15);
 }
 
 // general.language, the first row of 画面.
@@ -532,27 +537,27 @@ static void button_lines(const char* fonts) {
     Hint hints[HINTS_MAX];
     g.select_phase = 0;
     for (g.searching = 0; g.searching < 2; ++g.searching)
-      for (g.auto_play = 0; g.auto_play < 2; ++g.auto_play) strip = fmaxf(strip, hints_width(hints, hints_wheel(&g, hints)));
-    g.searching = g.auto_play = 0;
+      for (p1->auto_play = 0; p1->auto_play < 2; ++p1->auto_play) strip = fmaxf(strip, hints_width(hints, hints_wheel(&g, hints)));
+    g.searching = p1->auto_play = 0;
     strip = fmaxf(strip, hints_width(hints, hints_entry(&g, hints)));
     g.select_phase = 2;
     g.songs[g.sel_song].num_courses = 2;
     g.songs[g.sel_song].courses[0].course_id = 3;
     g.songs[g.sel_song].courses[1].course_id = 4;
-    for (g.diff_ura = 0; g.diff_ura < 2; ++g.diff_ura) {
+    for (p1->diff_ura = 0; p1->diff_ura < 2; ++p1->diff_ura) {
       float width = 0;
-      for (g.diff_focus = -2; g.diff_focus < 3; ++g.diff_focus) {
+      for (p1->diff_focus = -2; p1->diff_focus < 3; ++p1->diff_focus) {
         const float now = hints_width(hints, hints_courses(&g, hints));
         if (width > 0 && fabsf(now - width) > 0.01f) want("the strip stays while the focus moves", 0, 1);
         width = now;
       }
-      g.diff_focus = 3;
+      p1->diff_focus = 3;
       strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
     }
-    g.diff_ura = 0;
-    g.option_open = 1;
-    for (g.option_row = 0; g.option_row < 7; ++g.option_row) strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
-    g.option_open = 0;
+    p1->diff_ura = 0;
+    p1->option_open = 1;
+    for (p1->option_row = 0; p1->option_row < 7; ++p1->option_row) strip = fmaxf(strip, hints_width(hints, hints_courses(&g, hints)));
+    p1->option_open = 0;
     fits("the strip along the bottom", lang, 960 + strip * 0.5f, 1662);  // where the frames' panel begins
   }
   lang_set(LANG_ZH);

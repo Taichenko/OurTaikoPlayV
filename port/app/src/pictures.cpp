@@ -1,4 +1,5 @@
 #include "pictures.h"
+#include "gfx_cover.h"
 
 #include <pthread.h>
 
@@ -17,6 +18,7 @@
 #include "asset_io.h"
 #include "threads_vita.h"
 #include "webp.h"
+#include "work.h"
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -51,10 +53,10 @@ pthread_t g_thread;
 bool g_running, g_stop, g_at_once;
 unsigned g_clock;
 
-bool decode(const unsigned char* data, size_t size, Picture* out) {
-  if (webp_is(data, size)) return webp_decode(data, size, SOURCE_LIMIT, out);
+bool decode(const unsigned char* data, size_t size, Picture* out, int most = SOURCE_LIMIT) {
+  if (webp_is(data, size)) return webp_decode(data, size, most, out);
   int w = 0, h = 0, channels = 0;
-  if (!stbi_info_from_memory(data, (int)size, &w, &h, &channels) || w > SOURCE_LIMIT || h > SOURCE_LIMIT) return false;
+  if (!stbi_info_from_memory(data, (int)size, &w, &h, &channels) || w > most || h > most) return false;
   unsigned char* px = stbi_load_from_memory(data, (int)size, &w, &h, &channels, 4);
   if (!px) return false;
   out->w = w;
@@ -110,6 +112,25 @@ Picture shrunk(const Picture& from, int x0, int y0, int w, int h, int to_w, int 
 bool make(const std::string& path, int side, int disc, Picture* out) {
   Picture whole;
   if (!decode(path, &whole) || whole.w < 1 || whole.h < 1) return false;
+  if (disc == PICTURE_CARD) {
+    // MultiHudView: the middle square, `side` of the card's height, under inset.png, which leaves a pixel or two free.
+    const int middle = std::min(whole.w, whole.h);
+    const Picture square = shrunk(whole, (whole.w - middle) / 2, (whole.h - middle) / 2, middle, middle, side, side);
+    const int x0 = (side - PICTURE_CARD_W) / 2, y0 = (side - PICTURE_CARD_H) / 2;
+    const float FREE = 2, ROUND = 8;
+    out->w = PICTURE_CARD_W, out->h = PICTURE_CARD_H;
+    out->px.resize((size_t)out->w * (size_t)out->h);
+    for (int y = 0; y < out->h; ++y)
+      for (int x = 0; x < out->w; ++x) {
+        const uint32_t p = square.px[(size_t)(y0 + y) * (size_t)side + (size_t)(x0 + x)];
+        const float dx = fabsf((float)x + 0.5f - (float)out->w * 0.5f) - ((float)out->w * 0.5f - FREE - ROUND);
+        const float dy = fabsf((float)y + 0.5f - (float)out->h * 0.5f) - ((float)out->h * 0.5f - FREE - ROUND);
+        const float past = hypotf(std::max(dx, 0.0f), std::max(dy, 0.0f)) + std::min(std::max(dx, dy), 0.0f) - ROUND;
+        const float cover = std::min(1.0f, std::max(0.0f, 0.5f - past));
+        out->px[(size_t)y * (size_t)out->w + (size_t)x] = (p & 0xFFFFFFu) | (uint32_t)((float)(p >> 24) * cover) << 24;
+      }
+    return true;
+  }
   if (disc) {
     const int middle = std::min(whole.w, whole.h);
     *out = shrunk(whole, (whole.w - middle) / 2, (whole.h - middle) / 2, middle, middle, side, side);
@@ -144,7 +165,7 @@ void* thread_main(void*) {
     for (Entry* e : g_entries)
       if (e->state == Entry::WANTED && (!next || e->used > next->used)) next = e;
     if (!next) {
-      g_wake.wait(lock);
+      sync_wait(g_wake.native_handle(), g_mutex.native_handle());
       continue;
     }
     next->state = Entry::READING;  // and so it is not let go of
@@ -157,9 +178,11 @@ void* thread_main(void*) {
       made = make(path, side, disc, &picture);
     } catch (const std::bad_alloc&) {  // too large for what is left
     }
+    GfxTexture* const texture = made ? gfx_texture_ahead(picture.px.data(), picture.w, picture.h) : nullptr;
     lock.lock();
-    next->picture = std::move(picture);
-    next->state = made ? Entry::READ : Entry::NONE;
+    if (texture) next->texture = texture;
+    else next->picture = std::move(picture);
+    next->state = texture ? Entry::SHOWN : made ? Entry::READ : Entry::NONE;
   }
   return nullptr;
 }
@@ -185,6 +208,12 @@ void let_go(Entry* e) {
 }  // namespace
 
 extern "C" {
+
+void pictures_prepare(void) {
+  static bool made;
+  if (!made) sync_make(g_mutex.native_handle(), g_wake.native_handle());
+  made = true;
+}
 
 GfxTexture* pictures_get(const char* path, int side, int disc) {
   if (!path || !*path) return nullptr;
@@ -225,20 +254,24 @@ GfxTexture* pictures_get(const char* path, int side, int disc) {
 void pictures_at_once(void) { g_at_once = true; }
 int pictures_are_at_once(void) { return g_at_once; }
 
-uint32_t* pictures_decode(const void* data, int size, int* w, int* h) {
+uint32_t* pictures_decode(const void* data, int size, int* w, int* h) { return pictures_decode_within(data, size, SOURCE_LIMIT, w, h); }
+
+uint32_t* pictures_decode_within(const void* data, int size, int most, int* w, int* h) {
   Picture picture;
-  if (size <= 0 || !decode((const unsigned char*)data, (size_t)size, &picture) || picture.px.empty()) return nullptr;
+  const struct Work { int was = work_on(WORK_DECODE); ~Work() { work_on(was); } } work;
+  if (size <= 0 || !decode((const unsigned char*)data, (size_t)size, &picture, most) || picture.px.empty()) return nullptr;
   uint32_t* px = (uint32_t*)malloc(picture.px.size() * 4);
   if (!px) return nullptr;
   memcpy(px, picture.px.data(), picture.px.size() * 4);
   *w = picture.w;
   *h = picture.h;
+  work_did(WORK_DECODE, picture.px.size() * 4);
   return px;
 }
 
 int pictures_is_webp(const void* data, int size) { return size > 0 && webp_is((const unsigned char*)data, (size_t)size); }
 
-GfxTexture* pictures_webp(const char* path) {
+uint32_t* pictures_webp(const char* path, int* w, int* h) {
   Picture picture;
   FILE* f = fopen(path, "rb");
   unsigned char head[16];
@@ -247,7 +280,11 @@ GfxTexture* pictures_webp(const char* path) {
   if (!webp || !decode(std::string(path), &picture) || picture.px.empty()) return nullptr;
   const int by = std::min(picture.w / OTPV_SCREEN_W, picture.h / 540);
   if (by >= 2) picture = shrunk(picture, 0, 0, picture.w / by * by, picture.h / by * by, picture.w / by, picture.h / by);
-  return gfx_texture_create(picture.px.data(), picture.w, picture.h);
+  uint32_t* px = (uint32_t*)malloc(picture.px.size() * 4);
+  if (px) memcpy(px, picture.px.data(), picture.px.size() * 4);
+  *w = picture.w;
+  *h = picture.h;
+  return px;
 }
 
 void pictures_run(void (*job)(void*), void* arg) {

@@ -85,6 +85,13 @@ typedef enum {
   SFX_VOICE_DAN_GLAD,
   SFX_DAN_POPUP,
   SFX_VOICE_PRESENTED,
+  SFX_ROOM_JOINED,  // the file is in a bench build alone (room_screen.h)
+  SFX_VOICE_HIGH_SCORE_2P,  // in the order of 1P's
+  SFX_VOICE_FULL_COMBO_2P,
+  SFX_VOICE_RESULT_MISS_2P,
+  SFX_VOICE_RESULT_NEAR_2P,
+  SFX_VOICE_RESULT_SUCCESS_2P,
+  SFX_VOICE_RESULT_PERFECT_2P,
   SFX_KINDS
 } OtSfxKind;
 
@@ -96,9 +103,20 @@ void audio_use_hit_sounds(int set);
 
 int audio_init(void);
 void audio_fini(void);
-// Since the start, for the log: buffers the music was not decoded in time for, and buffers that came too late.
-void audio_stats(int* starved, int* late);
+// Since the start, for the log: buffers the music was not decoded in time for, buffers that came too late, and samples
+// that were louder than there is room for.
+void audio_stats(int* starved, int* late, int* clipped);
+// What the song and the preview are played at for how loud they are (audio_level_gain), 1 as they are. A change is heard
+// over a while, but for music that has not begun.
+void audio_set_levels(float song, float preview);
+// Decodes the files that song_measure.h measures.
+struct MeasureSource;
+const struct MeasureSource* audio_measure_source(void);
 void audio_play_sfx(OtSfxKind kind);
+// SFX_DON or SFX_KA, from the touch panel's thread; 0 if they are not there yet.
+int audio_play_hit_now(int ka);
+// How many of those began since the last call, the time that took them together, and the longest of them.
+void audio_hits_heard(int* count, int* us, int* most_us);
 void audio_stop_sfx(OtSfxKind kind);
 // Whether the sound was asked for and has not ended (nor been cut short) yet.
 int audio_sfx_playing(OtSfxKind kind);
@@ -106,6 +124,8 @@ int audio_sfx_playing(OtSfxKind kind);
 // balloon_pop.ogg, ...) and loads the rest in the background. Call after audio_init().
 void audio_load_skin_sounds(const char* sounds_dir);
 
+// Has the file opened on another thread meanwhile, for the audio_song_load that follows.
+void audio_song_ahead(const char* ogg_path);
 // Starts/stops song BGM from an .ogg path (NULL/missing -> silent/metronome mode).
 int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms);
 void audio_song_stop(void);
@@ -113,11 +133,15 @@ void audio_song_pause(int paused);
 // A paused song goes on from `chart_ms` of the chart's clock, `rate` times as fast; before the music's
 // start in silence.
 void audio_song_seek(double chart_ms, double rate);
+// A paused song that was just loaded goes on so that the first of the music is heard at `zero_sec` of
+// sceKernelGetProcessTimeWide's clock, in silence until then. Neither reads the card nor waits for who does.
+void audio_song_start_at(double zero_sec);
 // SongEnd.Fade: the music's volume (1 to 0) while the ending plays.
 void audio_song_set_fade(float fade);
 double audio_song_time_ms(void);
 int audio_song_has_bgm(void);
 int audio_song_over(void);  // it has been played to its end, or there is none
+double audio_song_length(void);  // in seconds, 0 without one
 
 // The menus' music, looping; NULL stops it. It opens in the background.
 void audio_music_play(const char* ogg_path);

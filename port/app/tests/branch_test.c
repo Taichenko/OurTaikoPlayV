@@ -3,6 +3,7 @@
 //   branch_test <empty folder for a chart> [<skin> <stage> <fonts> <folder for pictures>]
 // The cases and the values wanted are upstream's: Tests/Finished/EditMode/BranchTests.cs,
 // Tests/Finished/PlayMode/BranchLaneFlowTests.cs and TJAParser's LaneAlphaTests.cs.
+#include "pictures.h"
 #include "play_test.h"
 #include "ui_font.h"
 
@@ -26,30 +27,30 @@ static void open_branches(const char* headers, const char* body, int automatic) 
   s_decided = 0;
 }
 static void go(double ms, unsigned press) {
-  const int before = g.branch.next_event;
+  const int before = p1->branch.next_event;
   game_update(&g, 1.0f / 60.0f, ms, 1, press);
-  for (int i = before; i < g.branch.next_event; ++i)
-    if (g.chart.events[i].kind == OTPV_EVENT_BRANCH && s_decided < 16)
-      s_history[s_decided++] = g.chart.branches[g.chart.events[i].branch].selected;
-  s_value = g.branch.last_value;
+  for (int i = before; i < p1->branch.next_event; ++i)
+    if (p1->chart.events[i].kind == OTPV_EVENT_BRANCH && s_decided < 16)
+      s_history[s_decided++] = p1->chart.branches[p1->chart.events[i].branch].selected;
+  s_value = p1->branch.last_value;
 }
-static double chart_end(void) { return g.chart.duration_ms + 1000.0; }
+static double chart_end(void) { return p1->chart.duration_ms + 1000.0; }
 static void play(double step) {
   for (double t = -2000.0; t < chart_end(); t += step) go(t, 0);
   go(chart_end(), 0);
 }
 static double decision(int branch) {
-  for (int i = 0; i < g.chart.event_count; ++i)
-    if (g.chart.events[i].kind == OTPV_EVENT_BRANCH && g.chart.events[i].branch == branch)
-      return (g.chart.events[i].time_ms - g.chart.offset_ms) / 1000.0;
+  for (int i = 0; i < p1->chart.event_count; ++i)
+    if (p1->chart.events[i].kind == OTPV_EVENT_BRANCH && p1->chart.events[i].branch == branch)
+      return (p1->chart.events[i].time_ms - p1->chart.offset_ms) / 1000.0;
   return 1e9;
 }
 static const OtpvNote* on_route(int route) {
-  for (int i = 0; i < g.chart.note_count; ++i)
-    if (g.chart.notes[i].branch == 0 && g.chart.notes[i].route == route) return &g.chart.notes[i];
+  for (int i = 0; i < p1->chart.note_count; ++i)
+    if (p1->chart.notes[i].branch == 0 && p1->chart.notes[i].route == route) return &p1->chart.notes[i];
   return NULL;
 }
-static double alpha_at(double s) { return branch_lane_alpha_at(&g.chart, s * 1000.0); }
+static double alpha_at(double s) { return branch_lane_alpha_at(&p1->chart, s * 1000.0); }
 
 extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
@@ -77,6 +78,7 @@ static void pictures(const char* out) {
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
+  pictures_at_once();  // nothing of it is left to a thread
 
   printf("RoutesShareStartAndRestoreTiming, EachRouteReadsItsOwnBalloonList\n");
   const char* timing = "7008,\n#BRANCHSTART p,50,80\n#N\n#BPMCHANGE 240\n#SCROLL 2\n#MEASURE 3/4\n#DELAY 0.25\n"
@@ -91,16 +93,16 @@ int main(int argc, char** argv) {
   want("balloons N", on_route(0)->balloon_hits, 3);
   want("balloons E", on_route(1)->balloon_hits, 5);
   want("balloons M", on_route(2)->balloon_hits, 5);
-  want("after the branch: time", g.chart.notes[g.chart.note_count - 1].time_ms, 4000);
-  want("after the branch: balloon", g.chart.notes[g.chart.note_count - 1].balloon_hits, 4);
+  want("after the branch: time", p1->chart.notes[p1->chart.note_count - 1].time_ms, 4000);
+  want("after the branch: balloon", p1->chart.notes[p1->chart.note_count - 1].balloon_hits, 4);
   open_branches("BALLOONNOR:10,20,23\nBALLOONEXP:11,21,24\nBALLOONMAS:12,22,25\n",
              "7008,\n#BRANCHSTART p,50,80\n#N\n7008,\n#E\n7008,\n#M\n7008,\n#BRANCHEND\n7008,", 1);
-  want("lists: common", g.chart.notes[0].balloon_hits, 10);
+  want("lists: common", p1->chart.notes[0].balloon_hits, 10);
   want("lists: N", on_route(0)->balloon_hits, 20);
   want("lists: E", on_route(1)->balloon_hits, 21);
   want("lists: M", on_route(2)->balloon_hits, 22);
-  want("lists: common, after", g.chart.notes[g.chart.note_count - 1].balloon_hits, 23);
-  want("no judged note: 良 is worth", g.base_good_score, 1000000);
+  want("lists: common, after", p1->chart.notes[p1->chart.note_count - 1].balloon_hits, 23);
+  want("no judged note: 良 is worth", p1->base_good_score, 1000000);
 
   printf("LevelHold\n");
 #define BACK "0000,\n0000,\n#BRANCHSTART p,101,102" ROUTES
@@ -163,14 +165,14 @@ int main(int argc, char** argv) {
   open_branches("", LEAD "\n#BRANCHSTART p,50,80" ROUTES, 0);
   go(4000, 0);
   go(6000, OTPV_BTN_L);
-  want("a ka where only the unplayed route has one: good", g.good, 0);
+  want("a ka where only the unplayed route has one: good", p1->good, 0);
   go(6000, OTPV_BTN_SQUARE);
-  want("the played route's don: good", g.good, 1);
-  const int score = g.score;
+  want("the played route's don: good", p1->good, 1);
+  const int score = p1->score;
   go(8900, 0);
-  want("good", g.good, 1);
-  want("bad", g.bad, 4);
-  want("score", g.score, 125000);
+  want("good", p1->good, 1);
+  want("bad", p1->bad, 4);
+  want("score", p1->score, 125000);
   want("score, before the end", score, 125000);
 
   printf("ConsecutiveBranchesAndCoarseAutoplayMatchSmallSteps\n");
@@ -179,14 +181,14 @@ int main(int argc, char** argv) {
   go(chart_end(), 0);
   want_routes("one step", "MM");
   int active = 0;
-  for (int i = 0; i < g.chart.note_count; ++i) active += branch_active(&g.chart, g.chart.notes[i].branch, g.chart.notes[i].route);
-  want("good: every note played", g.good, active);
-  want("bad", g.bad, 0);
-  const int coarse = g.score;
+  for (int i = 0; i < p1->chart.note_count; ++i) active += branch_active(&p1->chart, p1->chart.notes[i].branch, p1->chart.notes[i].route);
+  want("good: every note played", p1->good, active);
+  want("bad", p1->bad, 0);
+  const int coarse = p1->score;
   open_branches("", LEAD "\n#BRANCHSTART p,50,80" BLOCK "\n#BRANCHSTART p,50,80" BLOCK, 1);
   play(1000.0 / 120);
   want_routes("small steps", "MM");
-  want("the same score", g.score, coarse);
+  want("the same score", p1->score, coarse);
 
   printf("DecisionsKeepCountingAndASectionOnAnyRouteResets\n");
 #define EMPTY "\n#BRANCHEND\n0000,\n0000,\n#BRANCHSTART p,50,80" ROUTES
@@ -199,9 +201,9 @@ int main(int argc, char** argv) {
 
   printf("ARollStaysOnItsRouteAcrossTheOthers\n");
   open_branches("", "#BRANCHSTART p,50,80\n#N\n5000,\n#E\n0008,", 1);
-  want("notes", g.chart.note_count, 1);
-  want("its route", g.chart.notes[0].route, 0);
-  want("it runs to #END", g.chart.notes[0].end_ms, 2000);
+  want("notes", p1->chart.note_count, 1);
+  want("its route", p1->chart.notes[0].route, 0);
+  want("it runs to #END", p1->chart.notes[0].end_ms, 2000);
 
   printf("CommonMeasuresRestoreNormalLabelAndBackground\n");
 #define ONE "\n#N\n1000,\n#E\n2000,\n#M\n3000,\n#BRANCHEND\n"
@@ -212,7 +214,7 @@ int main(int argc, char** argv) {
     char what[64];
     go(at[i], 0);
     snprintf(what, sizeof what, "the lane at %.1f s", at[i] / 1000);
-    want(what, g.lane_route, shown[i]);
+    want(what, p1->lane_route, shown[i]);
   }
 
   printf("LaneAlphaTests\n");
@@ -222,19 +224,19 @@ int main(int argc, char** argv) {
   want("faded", alpha_at(3), 0);
   want("fading up to the command", alpha_at(3.75), 0.5);
   want("after", alpha_at(4), 1);
-  want("an unreadable one is dropped", g.chart.lane_alpha_count, 2);
+  want("an unreadable one is dropped", p1->chart.lane_alpha_count, 2);
 
   // The servers' own hashes of charts with branches check the numbers themselves (tja_golden.py --served).
   printf("The notes turned by random, as a replay names them\n");
   open_branches("", "#BRANCHSTART p,50,80\n#N\n1212121212121212,\n1212,\n#E\n2222222222222222,\n1111,\n#M\n1122112211221122,\n1221,\n#BRANCHEND\n1212,", 1);
-  g.opt_random = 2;
-  apply_modifiers(&g);
-  submit_play(&g, 0);
+  p1->opt_random = 2;
+  apply_modifiers(&g, p1);
+  submit_play(&g, p1, 0);
   {
     const OtpvNote* by_place[256] = {0};
     int turned = 0, named = 0, rising = 1, placed = 0, own_order = 1;
-    for (int i = 0; i < g.chart.note_count; ++i) {
-      const OtpvNote* n = &g.chart.notes[i];
+    for (int i = 0; i < p1->chart.note_count; ++i) {
+      const OtpvNote* n = &p1->chart.notes[i];
       if (n->number >= 0 && n->number < 256 && !by_place[n->number]) { by_place[n->number] = n; ++placed; }
       own_order &= n->number == i;
       turned += n->kind != n->plain_kind;
@@ -244,7 +246,7 @@ int main(int argc, char** argv) {
       rising &= i == 0 || s_turned[i] > s_turned[i - 1];
     }
     for (int i = 1; i < placed; ++i) rising &= by_place[i]->time_ms >= by_place[i - 1]->time_ms;
-    want("every note has a place", placed, g.chart.note_count);
+    want("every note has a place", placed, p1->chart.note_count);
     want("not the port's own order", own_order, 0);
     want("the inputs go with it", s_recorded, 1);
     want("some are turned", turned > 0, 1);

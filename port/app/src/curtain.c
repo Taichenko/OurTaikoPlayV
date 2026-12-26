@@ -50,9 +50,12 @@ int curtain_load(const char* title, const char* subtitle, int wait) {
   static int step;
   const int pictures = (int)(sizeof PICTURES / sizeof *PICTURES);
   if (step == 0) curtain_status("", 0);
-  if (step < pictures && !wait && !skin_want(PICTURES[step])) return 1;
-  if (step < pictures) skin_get(PICTURES[step]);
-  else {
+  if (step < pictures && !wait && !skin_want(PICTURES[step])) return -1;
+  if (step < pictures) {
+    const int patient = skin_patient(0);
+    skin_get(PICTURES[step]);
+    skin_patient(patient);
+  } else {
     line_set(&g_title, title, 0);
     line_set(&g_subtitle, subtitle, 0);
     step = 0;
@@ -95,10 +98,15 @@ static void half(float left, float cx, float sx) {
   gfx_texture_draw_uv(t, left, 0, 480, 540, DSX(cx - 480 * sx), DSY(0), DSW(960 * sx), 540, WHITE);
 }
 
+// SongTransition.InfoAlpha
+float curtain_info(float t, int opening) { return opening ? clamp01(1 - fmaxf(0, t) / 0.133f) : clamp01((t - 0.266f) / 0.266f); }
+
+static int g_hintless;
+void curtain_hintless(int on) { g_hintless = on; }
+
 // SongTransition.Show, layer by layer.
 void curtain_draw(float t, int opening) {
-  const float f = frame_at(t, opening);
-  const float info = opening ? clamp01(1 - fmaxf(0, t) / 0.133f) : clamp01((t - 0.266f) / 0.266f);
+  const float f = frame_at(t, opening), info = curtain_info(t, opening);
   const float don = lumen_sample(&otpv_load_don_a, f, 0), katsu = lumen_sample(&otpv_load_katsu_a, f, 0);
   const int covers = curtain_covers(t, opening);
   if (!covers) {
@@ -126,7 +134,7 @@ void curtain_draw(float t, int opening) {
     const float w = 1600 * (opening ? 1.5f - 0.5f * info : 0.25f + 0.75f * info), h = 256 * (opening ? 0.1f + 0.9f * info : 1);
     GfxTexture* band = skin_get(PICTURE("band"));
     if (band) gfx_texture_draw(band, DSX(960 - w * 0.5f), DSY(400 - h * 0.5f), DSW(w), DSH(h), white_a(info));
-    picture(PICTURE("hint"), HINT_X, DSY(568) + HINT_Y, info);
+    if (!g_hintless) picture(PICTURE("hint"), HINT_X, DSY(568) + HINT_Y, info);
     line_draw(&g_title, info);
     line_draw(&g_subtitle, info);
   }

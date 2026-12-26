@@ -81,8 +81,10 @@ void title_begin(OtpvGame* g, void (*also)(void)) {
   memset(&g->title, 0, sizeof g->title);
   expect_screen(OTPV_SCREEN_TITLE);
   skin_get(POSTER);   // nothing is shown before it is here
+  skin_patient(1);
   skin_want(PEOPLE);  // first; and Entry's are asked for before anything moves
   expect_screen(OTPV_SCREEN_ENTRY);
+  pictures_prepare();
   s_opening.game = g;
   s_opening.also = also;
   s_opening.through = 0;
@@ -118,8 +120,8 @@ static void prepare(OtpvGame* g) {
     open_library(g);
     log_line("%d songs, %d ms into the title page", g->song_count, (int)t->ms);
     ++t->step;
-  } else if (t->step == TITLE_AHEAD) {  // title_draw has asked for Entry's
-    ++t->step;
+  } else if (t->step == TITLE_AHEAD) {
+    if (++t->ahead > ENTRY_AHEAD_PARTS) ++t->step;  // title_draw asks for one of Entry's
   } else if (t->step == TITLE_DON) {
     if (g->settings.chara_3d) {  // its textures, and once what only its first picture costs
       don3d_place_still();
@@ -142,11 +144,16 @@ static void tell(TitleScreen* t, int ready, int online, const char* activity) {
 }
 
 // The card's characters are made before it fades in, on the thread.
-static int card_ahead(void) { return text_ahead_in(GFX_FONT_UI, DSH(44), 0, "Presented by") & text_ahead_in(GFX_FONT_UI, DSH(150), 0, "OurTaiko"); }
+#define CARD_WAIT_MS 3000
+static int card_ahead(void) {
+  for (int i = 0; i < GFX_FONT_FACES; ++i)
+    if (!text_ready(i)) return 0;
+  return text_ahead_in(GFX_FONT_UI, DSH(44), 0, "Presented by") & text_ahead_in(GFX_FONT_UI, DSH(150), 0, "OurTaiko");
+}
 
 void title_update(OtpvGame* g, float dt_sec) {
   TitleScreen* t = &g->title;
-  if (t->ms == 0 && (t->held_ms == 0 || (t->held_ms < 500 && !card_ahead()))) {
+  if (t->ms == 0 && (t->held_ms == 0 || (t->held_ms < CARD_WAIT_MS && !card_ahead()))) {
     t->held_ms += dt_sec * 1000.0;
     return;
   }
@@ -212,12 +219,12 @@ static void draw_page(int page, float alpha) {
 
 void title_draw(const OtpvGame* g) {
   const TitleScreen* t = &g->title;
-  if (t->step == TITLE_TEXTS) {
+  if (t->step == TITLE_TEXTS && t->poster_ms + t->ms > 0) {  // the card's have been first
     text_only_asked(1);
     for (int page = 0; page < TITLE_PAGES; ++page) draw_page(page, 1);
     text_only_asked(0);
-  } else if (t->step == TITLE_AHEAD && title_still(t->ms)) {
-    draw_entry_ahead(g);
+  } else if (t->step == TITLE_AHEAD && t->ahead) {
+    draw_entry_ahead(g, t->ahead - 1);
   }
   gfx_rect(0, 0, 960, 544, OTPV_RGB(0, 0, 0));
   if (t->ms == 0) {  // the first frame is, pixel for pixel, what the console showed until now

@@ -19,6 +19,7 @@ static const struct {
     FIELD(version, 0, SETTINGS_VERSION, SETTINGS_VERSION),
     FIELD(audio_offset_ms, -9999, 9999, 0),
     FIELD(judge_offset_ms, -9999, 9999, 0),
+    FIELD(auto_offset, 0, 1, 0),
     FIELD(judge_custom, 0, 1, 0),
     NAMED("judge_good_ms", judge_ms[0], 1, 300, 25),
     NAMED("judge_ok_ms", judge_ms[1], 1, 300, 75),
@@ -38,6 +39,7 @@ static const struct {
     NAMED("volume_drum", volume[VOLUME_DRUM], 0, 200, 100),
     NAMED("volume_effects", volume[VOLUME_EFFECTS], 0, 200, 100),
     NAMED("volume_voice", volume[VOLUME_VOICE], 0, 200, 100),
+    FIELD(balance_loudness, 0, 1, 1),
     FIELD(server_line, ONLINE_LINE_AUTOMATIC, ONLINE_LINE_MAINLAND, ONLINE_LINE_AUTOMATIC),
     FIELD(speed, 1, 40, 10),
     FIELD(vanish, 0, 1, 0),
@@ -50,6 +52,8 @@ static const struct {
     FIELD(judge_counter, 0, 1, 1),
     FIELD(practice_review, 0, 1, 1),
     FIELD(hidden_pages, 0, (1 << PAGES) - 1, 0),
+    FIELD(remote_two_player, 0, 1, 0),
+    FIELD(world_mode, 0, 1, 0),
 #define PRESSED(name, key, usual) NAMED(name, keys[key], 0, OTPV_BTN_ALL, usual)
     PRESSED("key_left_don", KEY_LEFT_DON, 0),  // these four: SCHEME_DEFAULT's
     PRESSED("key_right_don", KEY_RIGHT_DON, 0),
@@ -193,4 +197,18 @@ int calibration_apply(TimingCalibration* c, OtpvSettings* now, int which, const 
   if (which == CALIBRATE_AUDIO) c->audio_applied = 1;
   else c->judge_applied = 1;
   return 1;
+}
+
+// PlayOptions.StepSpeed: 0.1 steps to 2.0, then 3.0 and 4.0, wrapping at both ends.
+int option_step_speed(int value, int direction) {
+  if (direction > 0) {
+    if (value >= 40) return 1;
+    if (value >= 30) return 40;
+    if (value >= 20) return 30;
+    return value + 1;
+  }
+  if (value <= 1) return 40;
+  if (value <= 20) return value - 1;
+  if (value <= 30) return 20;
+  return 30;
 }

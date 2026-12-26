@@ -1,4 +1,5 @@
 #include "gfx.h"
+#include "gfx_cover.h"
 #include "gfx_blur.h"
 #include "gfx_settle.h"
 
@@ -11,8 +12,11 @@
 static float g_fb[OTPV_SCREEN_W * OTPV_SCREEN_H][3];
 static int g_blend = GFX_BLEND_ALPHA;
 
-// What a frame asks of the Vita's GPU, for gfx_soft_stats: draw calls, corners, pixels blended.
-static struct { int draws, corners; long pixels; int textures; long bytes, blocks; } g_stats;
+// What a frame asks of the Vita's GPU, for gfx_soft_stats: draw calls, corners, pixels, and how many of them the GPU
+// has to shade, as it leaves out what an opaque shape hides (gfx_vita2d.c).
+static struct { int draws, corners; long pixels; int textures; long bytes, blocks, unlike; } g_stats;
+static uint16_t g_layers[OTPV_SCREEN_W * OTPV_SCREEN_H];
+static int g_solid;  // what is being drawn is opaque
 
 static void count_draw(int corners) {
   ++g_stats.draws;
@@ -20,14 +24,17 @@ static void count_draw(int corners) {
 }
 static void count_texture(int w, int h, int sign) {
   const long bytes = (long)((w + 7) & ~7) * h * 4;
-  g_stats.textures += sign;
-  g_stats.bytes += sign * bytes;
-  g_stats.blocks += sign * ((bytes + 0x3FFFF) & ~0x3FFFFL);  // a memory block each, as vita2d has them
+  __atomic_fetch_add(&g_stats.textures, sign, __ATOMIC_RELAXED);  // gfx_texture_ahead is any thread's
+  __atomic_fetch_add(&g_stats.bytes, sign * bytes, __ATOMIC_RELAXED);
+  __atomic_fetch_add(&g_stats.blocks, sign * ((bytes + 0x3FFFF) & ~0x3FFFFL), __ATOMIC_RELAXED);  // a memory block each, as vita2d has them
 }
+long gfx_soft_bytes(void) { return __atomic_load_n(&g_stats.bytes, __ATOMIC_RELAXED); }  // of all textures
 void gfx_soft_stats(const char* name) {
-  printf("GFX %-28s draws %4d corners %6d screens blended %5.1f textures %3d, %6.1f MB, in blocks %6.1f MB\n", name, g_stats.draws,
-         g_stats.corners, (double)g_stats.pixels / (OTPV_SCREEN_W * OTPV_SCREEN_H), g_stats.textures, (double)g_stats.bytes / 1048576,
-         (double)g_stats.blocks / 1048576);
+  long shaded = 0;
+  for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i) shaded += g_layers[i];
+  printf("GFX %-28s draws %4d corners %6d screens drawn %5.2f shaded %5.2f textures %3d, %6.1f MB, in blocks %6.1f MB, plans %d%s\n", name, g_stats.draws,
+         g_stats.corners, (double)g_stats.pixels / (OTPV_SCREEN_W * OTPV_SCREEN_H), (double)shaded / (OTPV_SCREEN_W * OTPV_SCREEN_H),
+         g_stats.textures, (double)g_stats.bytes / 1048576, (double)g_stats.blocks / 1048576, gfx_cover_made, g_stats.unlike ? ", NOT OPAQUE" : "");
 }
 
 void gfx_set_blend(int mode) { g_blend = mode; }
@@ -54,6 +61,8 @@ const uint32_t* gfx_soft_pixels(void) { return (const uint32_t*)g_fb; }
 void gfx_soft_clear(uint32_t color) {
   g_stats.draws = g_stats.corners = 0;
   g_stats.pixels = 0;
+  __atomic_store_n(&gfx_cover_made, 0, __ATOMIC_RELAXED);
+  memset(g_layers, 0, sizeof g_layers);
   g_whole = 0;
   for (int i = 0; i < OTPV_SCREEN_W * OTPV_SCREEN_H; ++i)
     for (int c = 0; c < 3; ++c) g_fb[i][c] = light_of(color >> (8 * c));
@@ -68,6 +77,11 @@ void gfx_clip_off(void) { gfx_clip(0, OTPV_SCREEN_H); }
 
 static inline void blend(int x, int y, const float rgb[3], float a) {
   if ((float)y + 0.5f < g_clip_top || (float)y + 0.5f >= g_clip_bottom) return;
+  g_layers[y * OTPV_SCREEN_W + x] = (uint16_t)(g_solid ? 1 : g_layers[y * OTPV_SCREEN_W + x] + 1);
+  if (g_solid) {
+    if (a < 0.995f) ++g_stats.unlike;
+    a = 1;
+  }
   float* d = g_fb[y * OTPV_SCREEN_W + x];
   const float keep = g_blend == GFX_BLEND_ALPHA ? 1.0f - a : 1.0f;
   for (int c = 0; c < 3; ++c) d[c] = fminf(1.0f, rgb[c] * a + d[c] * keep);
@@ -88,8 +102,20 @@ void gfx_rect(float x, float y, float w, float h, uint32_t color) {
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
   count_draw(4);
   if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
+  g_solid = g_blend == GFX_BLEND_ALPHA && color >> 24 == 255;
   for (int py = y0; py < y1; ++py)
     for (int px = x0; px < x1; ++px) blend_px(px, py, color);
+  g_solid = 0;
+}
+
+static int in_round_rect(float fx, float fy, float x, float y, float w, float h, float r) {
+  if (fx < x || fx > x + w || fy < y || fy > y + h) return 0;
+  float dx = 0.0f, dy = 0.0f;
+  if (fx < x + r) dx = (x + r) - fx;
+  else if (fx > x + w - r) dx = fx - (x + w - r);
+  if (fy < y + r) dy = (y + r) - fy;
+  else if (fy > y + h - r) dy = fy - (y + h - r);
+  return dx * dx + dy * dy <= r * r;
 }
 
 void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color) {
@@ -102,21 +128,35 @@ void gfx_round_rect(float x, float y, float w, float h, float r, uint32_t color)
   if (y0 < 0) y0 = 0;
   if (x1 > OTPV_SCREEN_W) x1 = OTPV_SCREEN_W;
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
-  const float r2 = r * r;
   count_draw(36);
   if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
+  g_solid = g_blend == GFX_BLEND_ALPHA && color >> 24 == 255;
   for (int py = y0; py < y1; ++py) {
     for (int px = x0; px < x1; ++px) {
-      const float fx = (float)px + 0.5f, fy = (float)py + 0.5f;
-      if (fx < x || fx > x + w || fy < y || fy > y + h) continue;
-      float dx = 0.0f, dy = 0.0f;
-      if (fx < x + r) dx = (x + r) - fx;
-      else if (fx > x + w - r) dx = fx - (x + w - r);
-      if (fy < y + r) dy = (y + r) - fy;
-      else if (fy > y + h - r) dy = fy - (y + h - r);
-      if (dx * dx + dy * dy <= r2) blend_px(px, py, color);
+      if (in_round_rect((float)px + 0.5f, (float)py + 0.5f, x, y, w, h, r)) blend_px(px, py, color);
     }
   }
+  g_solid = 0;
+}
+
+void gfx_shaded_box(uint32_t shade, float x, float y, float w, float h, float r, uint32_t color) {
+  if (color >> 24 == 255) {
+    gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, shade);
+    gfx_round_rect(x, y, w, h, r, color);
+    return;
+  }
+  const float under[4] = {light_of(shade), light_of(shade >> 8), light_of(shade >> 16), (float)(shade >> 24) / 255.0f};
+  const float over[4] = {light_of(color), light_of(color >> 8), light_of(color >> 16), (float)(color >> 24) / 255.0f};
+  float both[4];
+  gfx_cover_fold(under, over, both);
+  count_draw(16 + 4 * 10);
+  count_draw(36);
+  g_stats.pixels += (long)OTPV_SCREEN_W * OTPV_SCREEN_H;
+  for (int py = 0; py < OTPV_SCREEN_H; ++py)
+    for (int px = 0; px < OTPV_SCREEN_W; ++px) {
+      const float* c = in_round_rect((float)px + 0.5f, (float)py + 0.5f, x, y, w, h, r) ? both : under;
+      blend(px, py, c, c[3]);
+    }
 }
 
 void gfx_circle(float cx, float cy, float r, uint32_t color) {
@@ -175,6 +215,10 @@ int gfx_glyph(int reader, int face, uint32_t c, float px, float fx, float fy, Gf
   return 1;
 }
 
+void gfx_font_open(int face) { (void)face; }
+int gfx_font_ready(int face) { (void)face; return 1; }
+void gfx_font_no_card(void) {}
+
 float gfx_glyph_advance(int face, uint32_t c) {
   int advance = 0, bearing = 0;
   if (!g_fonts[face].ready) return 0;
@@ -182,7 +226,10 @@ float gfx_glyph_advance(int face, uint32_t c) {
   return (float)advance * stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, 1);
 }
 
-int gfx_glyph_ink(int face, uint32_t c, float x[2]) {
+void gfx_glyph_done(int reader) { (void)reader; }
+
+int gfx_glyph_ink(int reader, int face, uint32_t c, float x[2]) {
+  (void)reader;
   int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
   if (!g_fonts[face].ready || !stbtt_GetCodepointBox(&g_fonts[face].info, (int)c, &x0, &y0, &x1, &y1) || x1 <= x0) return 0;
   const float s = stbtt_ScaleForMappingEmToPixels(&g_fonts[face].info, 1);
@@ -292,8 +339,10 @@ int gfx_soft_save_png(const char* path) {
 
 struct GfxTexture {
   uint32_t* px;
+  GfxCover* cover;
   int w;
   int h;
+  int opaque;
 };
 
 GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
@@ -306,6 +355,14 @@ GfxTexture* gfx_texture_create(const uint32_t* px, int w, int h) {
   t->h = h;
   count_texture(w, h, 1);
   return t;
+}
+
+void gfx_texture_opaque(GfxTexture* t) { t->opaque = 1; }
+GfxTexture* gfx_texture_ahead(const uint32_t* px, int w, int h) { return gfx_texture_create(px, w, h); }
+
+void gfx_texture_cover(GfxTexture* t, GfxCover* cover) {
+  gfx_cover_free(t->cover);
+  t->cover = cover;
 }
 
 void gfx_texture_write(GfxTexture* t, int x, int y, int w, int h, const uint32_t* px) {
@@ -330,7 +387,10 @@ static void draw_texel(const GfxTexture* t, int x, int y, float u, float v, cons
     for (int i = 0; i < 3; ++i) c[i] += share * light_of(p >> (8 * i));
     a += share * (float)(p >> 24) / 255.0f;
   }
-  if (a <= 0) return;
+  if (a <= 0 && !g_solid) {
+    if ((float)y + 0.5f >= g_clip_top && (float)y + 0.5f < g_clip_bottom) ++g_layers[y * OTPV_SCREEN_W + x];
+    return;
+  }
   for (int i = 0; i < 3; ++i) c[i] *= tint[i];
   blend(x, y, c, a * tint[3]);
 }
@@ -352,31 +412,41 @@ GfxTexture* gfx_texture_load(const char* path) {
   }
   stbi_image_free(data);
   t->px = px; t->w = w; t->h = h;
+  t->cover = gfx_cover_of(px, w, h, 0);
   count_texture(w, h, 1);
   return t;
 }
 
-GfxTexture* gfx_picture_load(const char* path) {
-  GfxTexture* t = gfx_texture_load(path);
-  if (!t) return NULL;
-  const int kx = t->w / OTPV_SCREEN_W, ky = t->h / 540, k = kx < ky ? kx : ky;
-  if (k < 2) return t;
-  const int w = t->w / k, h = t->h / k;
-  for (int y = 0; y < h; ++y)
-    for (int x = 0; x < w; ++x) {
+uint32_t* gfx_picture_read(const char* path, int* out_w, int* out_h) {
+  FILE* file = path && *path ? asset_open(path) : NULL;
+  if (!file) return NULL;
+  int w = 0, h = 0, ch = 0;
+  uint32_t* px = (uint32_t*)stbi_load_from_file(file, &w, &h, &ch, 4);  // red first, as OTPV_RGBA has it
+  fclose(file);
+  if (!px) return NULL;
+  const int kx = w / OTPV_SCREEN_W, ky = h / 540, k = kx < ky ? kx : ky;
+  *out_w = k < 2 ? w : w / k;
+  *out_h = k < 2 ? h : h / k;
+  for (int y = 0; k >= 2 && y < *out_h; ++y)
+    for (int x = 0; x < *out_w; ++x) {
       unsigned sum[4] = {0, 0, 0, 0};
       for (int j = 0; j < k; ++j)
         for (int i = 0; i < k; ++i) {
-          const uint32_t p = t->px[(y * k + j) * t->w + x * k + i];
+          const uint32_t p = px[(y * k + j) * w + x * k + i];
           for (int c = 0; c < 4; ++c) sum[c] += (p >> (8 * c)) & 0xFF;
         }
       const unsigned n = (unsigned)(k * k);
-      t->px[y * w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
+      px[y * *out_w + x] = OTPV_RGBA(sum[0] / n, sum[1] / n, sum[2] / n, sum[3] / n);
     }
-  count_texture(t->w, t->h, -1);
-  t->w = w;
-  t->h = h;
-  count_texture(w, h, 1);
+  return px;
+}
+
+GfxTexture* gfx_picture_load(const char* path) {
+  int w = 0, h = 0;
+  uint32_t* px = gfx_picture_read(path, &w, &h);
+  GfxTexture* t = px ? gfx_texture_create(px, w, h) : NULL;
+  if (t) gfx_texture_cover(t, gfx_cover_of(px, w, h, 0));
+  free(px);
   return t;
 }
 
@@ -384,6 +454,7 @@ void gfx_texture_free(GfxTexture* tex) {
   if (!tex) return;
   count_texture(tex->w, tex->h, -1);
   free(tex->px);
+  gfx_cover_free(tex->cover);
   free(tex);
 }
 
@@ -416,7 +487,17 @@ void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, ui
   if (!tex || !(tint >> 24)) return;
   count_draw(6 * n);
   const float k[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
-  for (; n > 0; --n) draw_piece(tex, p++, k);
+  for (; n > 0; --n, ++p) {
+    GfxCoverPlan plan;
+    if (!gfx_cover_plan(tex->cover, p, g_blend == GFX_BLEND_ALPHA && tint >> 24 == 255, &plan)) {
+      draw_piece(tex, p, k);
+      continue;
+    }
+    for (int i = 0; i < plan.softs; ++i) draw_piece(tex, &plan.soft[i], k);
+    g_solid = 1;
+    for (int i = 0; i < plan.solids; ++i) draw_piece(tex, &plan.solid[i], k);
+    g_solid = 0;
+  }
 }
 
 void gfx_texture_draw_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh,
@@ -478,7 +559,9 @@ void gfx_texture_draw_quad(const GfxTexture* tex, const float xy[8], const float
 void gfx_texture_draw_tris(const GfxTexture* tex, const float* xy, const float* uv, int nverts, uint32_t tint) {
   if (!tex) return;
   count_draw(nverts);
+  g_solid = tex->opaque && g_blend == GFX_BLEND_ALPHA && tint >> 24 == 255;
   for (int i = 0; i + 2 < nverts; i += 3) draw_tri(tex, &xy[2 * i], &uv[2 * i], tint);
+  g_solid = 0;
 }
 
 void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
@@ -492,14 +575,42 @@ void gfx_solid_tris(const float* xy, int nverts, uint32_t color) {
 static uint32_t g_mcol[GFX_MODEL_SIZE * GFX_MODEL_SIZE][4];
 static float g_mz[GFX_MODEL_SIZE * GFX_MODEL_SIZE][4];
 static uint32_t g_mres[GFX_MODEL_SIZE * GFX_MODEL_SIZE];
-static uint32_t g_mcomp[MODEL_COMP * MODEL_COMP];
+static uint32_t* g_mcomp[GFX_MODEL_PICTURES];
 
 int gfx_model_ready(void) { return 1; }
 
-void gfx_model_begin(void) {
-  memset(g_mcol, 0, sizeof g_mcol);
-  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i)
-    for (int k = 0; k < 4; ++k) g_mz[i][k] = 1.0f;
+// The poses, as they were given.
+#define MODEL_POSES 8
+#define MODEL_PARTS 80
+static struct {
+  struct { const GfxTexture* tex; GfxModelVertex* v; uint16_t* idx; int n; uint32_t color; int faded; } part[MODEL_PARTS];
+  int parts;
+} g_poses[MODEL_POSES + GFX_MODEL_APART];
+
+int gfx_model_poses(void) { return MODEL_POSES; }
+int gfx_model_apart(int which, unsigned bytes) { return bytes ? MODEL_POSES + which : -1; }
+int gfx_model_room(unsigned bytes) { (void)bytes; return MODEL_POSES; }
+unsigned gfx_model_bytes(int verts, int corners) { return (unsigned)verts * 20u + (unsigned)corners * 2u; }
+
+void gfx_model_pose(int pose) {
+  for (int i = 0; i < g_poses[pose].parts; ++i) {
+    free(g_poses[pose].part[i].v);
+    free(g_poses[pose].part[i].idx);
+  }
+  g_poses[pose].parts = 0;
+}
+
+static void add_part(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color, int faded) {
+  if (g_poses[pose].parts == MODEL_PARTS || nidx < 3) return;
+  const int k = g_poses[pose].parts++;
+  g_poses[pose].part[k].tex = tex;
+  g_poses[pose].part[k].v = (GfxModelVertex*)malloc((size_t)nverts * sizeof *v);
+  g_poses[pose].part[k].idx = (uint16_t*)malloc((size_t)nidx * sizeof *idx);
+  memcpy(g_poses[pose].part[k].v, v, (size_t)nverts * sizeof *v);
+  memcpy(g_poses[pose].part[k].idx, idx, (size_t)nidx * sizeof *idx);
+  g_poses[pose].part[k].n = nidx;
+  g_poses[pose].part[k].color = color;
+  g_poses[pose].part[k].faded = faded;
 }
 
 // Bilinear; (x, y) in texels. Outside the sheet it repeats or clamps.
@@ -535,7 +646,7 @@ static uint32_t pack4(const float c[4]) {
 }
 
 static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxModelVertex* b,
-                      const GfxModelVertex* c, uint32_t color) {
+                      const GfxModelVertex* c, uint32_t color, int faded, int hides) {
   static const float k_sx[4] = {0.375f, 0.875f, 0.125f, 0.625f};
   static const float k_sy[4] = {0.125f, 0.375f, 0.625f, 0.875f};
   const double den = (double)(b->x - a->x) * (c->y - a->y) - (double)(c->x - a->x) * (b->y - a->y);
@@ -560,6 +671,10 @@ static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxM
         if (wb < 0.0 || wc < 0.0 || wb + wc > 1.0) continue;
         const float z = (float)(a->z + wb * (b->z - a->z) + wc * (c->z - a->z));
         if (z > g_mz[at][k]) continue;
+        if (hides) {
+          g_mz[at][k] = z;
+          continue;
+        }
         if (!shaded) {
           shaded = 1;
           if (tex) {
@@ -571,6 +686,12 @@ static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxM
                           (float)(a->v + tb * (b->v - a->v) + tc * (c->v - a->v)) * (float)tex->h, src);
           } else {
             for (int i = 0; i < 4; ++i) src[i] = (float)((color >> (8 * i)) & 0xFF);
+            if (faded) {
+              const double cx = x + 0.5, cy = y + 0.5;
+              const double tb = ((cx - a->x) * (c->y - a->y) - (c->x - a->x) * (cy - a->y)) / den;
+              const double tc = ((b->x - a->x) * (cy - a->y) - (cx - a->x) * (b->y - a->y)) / den;
+              src[3] = 255.0f * fminf(1.0f, fmaxf(0.0f, (float)(a->u + tb * (b->u - a->u) + tc * (c->u - a->u))));
+            }
           }
         }
         g_mz[at][k] = z;
@@ -587,21 +708,37 @@ static void model_tri(const GfxTexture* tex, const GfxModelVertex* a, const GfxM
   }
 }
 
-void gfx_model_textured(const GfxTexture* tex, const GfxModelVertex* v, int nverts,
-                        const uint16_t* idx, int nidx) {
-  (void)nverts;
-  if (!tex) return;
-  for (int i = 0; i + 2 < nidx; i += 3) model_tri(tex, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], 0);
+void gfx_model_textured(int pose, const GfxTexture* tex, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, int opaque) {
+  (void)opaque;
+  if (tex) add_part(pose, tex, v, nverts, idx, nidx, 0, 0);
 }
 
-void gfx_model_solid(const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx,
-                     uint32_t color) {
-  (void)nverts;
-  for (int i = 0; i + 2 < nidx; i += 3)
-    model_tri(NULL, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], color);
+void gfx_model_solid(int pose, const GfxModelVertex* v, int nverts, const uint16_t* idx, int nidx, uint32_t color, int faded) {
+  add_part(pose, NULL, v, nverts, idx, nidx, color, faded);
 }
 
-void gfx_model_end(float thickness, float fx, float fy) {
+static void model_parts(int pose, int hides) {
+  for (int p = 0; p < g_poses[pose].parts; ++p) {
+    const GfxModelVertex* v = g_poses[pose].part[p].v;
+    const uint16_t* idx = g_poses[pose].part[p].idx;
+    for (int i = 0; i + 2 < g_poses[pose].part[p].n; i += 3)
+      model_tri(g_poses[pose].part[p].tex, &v[idx[i]], &v[idx[i + 1]], &v[idx[i + 2]], g_poses[pose].part[p].color, g_poses[pose].part[p].faded, hides);
+  }
+}
+
+void gfx_model_forget(int picture) {
+  free(g_mcomp[picture]);
+  g_mcomp[picture] = NULL;
+}
+
+int gfx_model_draw(int pose, int behind, int picture, float thickness, float fx, float fy) {
+  if (!g_mcomp[picture] && !(g_mcomp[picture] = (uint32_t*)malloc(MODEL_COMP * MODEL_COMP * 4))) return 0;
+  uint32_t* const comp = g_mcomp[picture];
+  memset(g_mcol, 0, sizeof g_mcol);
+  for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i)
+    for (int k = 0; k < 4; ++k) g_mz[i][k] = 1.0f;
+  if (behind >= 0) model_parts(behind, 1);
+  model_parts(pose, 0);
   for (int i = 0; i < GFX_MODEL_SIZE * GFX_MODEL_SIZE; ++i) {
     float sum[4] = {0, 0, 0, 0};
     for (int k = 0; k < 4; ++k)
@@ -623,12 +760,15 @@ void gfx_model_end(float thickness, float fx, float fy) {
                       ty + sinf(ang) * thickness, s);
         if (s[3] > out[3]) out[3] = s[3];
       }
-      g_mcomp[y * MODEL_COMP + x] = pack4(out);
+      comp[y * MODEL_COMP + x] = pack4(out);
     }
   }
+  return 1;
 }
 
-void gfx_model_show(float x, float y, float scale, float alpha) {
+void gfx_model_show(int picture, float x, float y, float scale, float alpha) {
+  const uint32_t* const comp = g_mcomp[picture];
+  if (!comp) return;
   const float side = (float)MODEL_COMP * scale;
   for (int py = (int)floorf(y); py <= (int)ceilf(y + side); ++py)
     for (int px = (int)floorf(x); px <= (int)ceilf(x + side); ++px) {
@@ -641,7 +781,7 @@ void gfx_model_show(float x, float y, float scale, float alpha) {
         const int tx = left + (k & 1), ty = top + (k >> 1);
         const float share = (k & 1 ? fx : 1.0f - fx) * (k >> 1 ? fy : 1.0f - fy);
         if (share <= 0.0f || tx < 0 || ty < 0 || tx >= MODEL_COMP || ty >= MODEL_COMP) continue;
-        const uint32_t p = g_mcomp[ty * MODEL_COMP + tx];
+        const uint32_t p = comp[ty * MODEL_COMP + tx];
         for (int c = 0; c < 3; ++c) s[c] += share * light_of(p >> (8 * c));
         s[3] += share * (float)(p >> 24) / 255.0f;
       }
@@ -692,8 +832,13 @@ int gfx_glass_ready(void) {
   }
   uint32_t* px = at.px ? malloc((size_t)(at.w * at.h) * sizeof *px) : NULL;
   if (px) {
-    for (int i = 0; i < at.w * at.h; ++i) px[i] = OTPV_RGB(value_of(at.px[i][0]), value_of(at.px[i][1]), value_of(at.px[i][2]));
+    const float share = (float)(GFX_GLASS_TINT >> 24) / 255.0f;
+    for (int i = 0; i < at.w * at.h; ++i) {
+      for (int c = 0; c < 3; ++c) at.px[i][c] = at.px[i][c] * (1 - share) + light_of(GFX_GLASS_TINT >> (8 * c)) * share;
+      px[i] = OTPV_RGB(value_of(at.px[i][0]), value_of(at.px[i][1]), value_of(at.px[i][2]));
+    }
     g_glass = gfx_texture_create(px, at.w, at.h);
+    if (g_glass) g_glass->opaque = 1;
   }
   free(px);
   free(at.px);

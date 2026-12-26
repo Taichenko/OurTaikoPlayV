@@ -6,6 +6,8 @@
 #include <string.h>
 #include <zlib.h>
 
+#include "work.h"
+
 #ifdef __vita__
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/sysmem.h>
@@ -32,12 +34,12 @@ static volatile int g_stop;
 static SceUID g_file = -1, g_block = -1, g_thread = -1;
 static int file_open(const char* path) { return (g_file = sceIoOpen(path, SCE_O_RDONLY, 0)) >= 0; }
 static int file_read(void* to, uint32_t n, uint32_t at) {
-  for (uint32_t got = 0; got < n;) {
-    const int k = sceIoPread(g_file, (char*)to + got, n - got, at + got);
-    if (k <= 0) return 0;
-    got += (uint32_t)k;
-  }
-  return 1;
+  const int was = work_on(WORK_FILES);
+  uint32_t got = 0;
+  for (int k; got < n && (k = sceIoPread(g_file, (char*)to + got, n - got, at + got)) > 0;) got += (uint32_t)k;
+  work_did(WORK_FILES, got);
+  work_on(was);
+  return got == n;
 }
 static void file_close(void) {
   if (g_file >= 0) sceIoClose(g_file);
@@ -95,6 +97,11 @@ static const Item* find(const char* name) {
 
 int pack_has(const char* name) { return find(name) != NULL; }
 
+int pack_pixels(const char* name) {
+  const Item* it = find(name);
+  return it ? it->w * it->h : 0;
+}
+
 // The entry's bytes and `more` after them.
 static void* unpack(const Item* it, uint32_t more) {
   uint8_t *own = NULL, *out = (uint8_t*)malloc(it->raw + more);
@@ -102,6 +109,8 @@ static void* unpack(const Item* it, uint32_t more) {
   if (g_kept && __atomic_load_n(&g_have, __ATOMIC_ACQUIRE) >= it->at + it->size) in = g_kept + it->at;
   else if ((own = (uint8_t*)malloc(it->size)) && file_read(own, it->size, it->at)) in = own;
   int ok = 0;
+  const int was = work_on(WORK_DECODE);
+  work_did(WORK_DECODE, it->raw);
   z_stream z;
   memset(&z, 0, sizeof z);
   if (in && out && inflateInit2(&z, -15) == Z_OK) {
@@ -112,6 +121,7 @@ static void* unpack(const Item* it, uint32_t more) {
     ok = inflate(&z, Z_FINISH) == Z_STREAM_END && z.total_out == it->raw;
     inflateEnd(&z);
   }
+  work_on(was);
   free(own);
   if (ok) return out;
   free(out);
@@ -138,7 +148,7 @@ char* pack_list(const char* screen) {
 #ifdef __vita__
 static int keep_thread(SceSize n, void* arg) {
   (void)n; (void)arg;
-  enum { PIECE = 256 * 1024 };
+  enum { PIECE = 64 * 1024 };  // the card does one read after the other, and somebody waits for another's
   while (!g_stop && g_have < g_size) {
     const uint32_t at = g_have, k = g_size - at < PIECE ? g_size - at : PIECE;
     if (!file_read(g_kept + at, k, at)) break;

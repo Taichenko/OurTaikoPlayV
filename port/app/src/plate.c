@@ -33,9 +33,9 @@ typedef struct {
   int ready;        // set by the thread that read it
 } Worn;
 
-static Worn* g_worn;     // what is drawn
-static Worn* g_next;     // what is being read
-static int g_version, g_scene = -1, g_given;
+// What is drawn, and what is being read: the player's, and in a play of two that of the other seat.
+static struct { Worn *worn, *next; } g_on[2];
+static int g_version, g_side, g_scene = -1, g_given;
 static double g_sec;
 static Otanim* g_rank;     // the effect's clip: "idle", which is empty, is none
 static double g_rank_sec;  // into it
@@ -120,7 +120,7 @@ static void read_worn(void* arg) {
       w->clips[i] = -1;
     }
   w->items[ONLINE_PLATE_PLATES] = open_item(p->files[ONLINE_PLATE_PLATES], clips, n);
-  clips[0] = "1p";
+  clips[0] = p->side ? "2p" : "1p";
   w->items[ONLINE_PLATE_BADGES] = open_item(p->files[ONLINE_PLATE_BADGES], clips, 1);
   for (int i = 0; i < p->row_count; ++i)
     if (p->rows[i].role == ONLINE_PLATE_BLANK) {
@@ -141,19 +141,33 @@ static void read_worn(void* arg) {
     w->items[ONLINE_PLATE_SHAPE] = NULL;
   }
   free(cover);
+  for (int i = 0; i < ONLINE_PLATE_FILES; ++i) otanim_make_ahead(w->items[i]);
   __atomic_store_n(&w->ready, 1, __ATOMIC_RELEASE);
 }
 
-static void start(const OnlinePlate* plate) {
-  g_next = (Worn*)calloc(1, sizeof *g_next);
-  if (!g_next) return;
-  g_next->plate = *plate;
-  pictures_run(read_worn, g_next);
+static void start(int who, const OnlinePlate* plate) {
+  Worn* const w = g_on[who].next = (Worn*)calloc(1, sizeof *w);
+  if (!w) return;
+  w->plate = *plate;
+  pictures_run(read_worn, w);
 }
 
 void plate_wear(const OnlinePlate* plate) {
   g_given = 1;
-  start(plate);
+  start(0, plate);
+}
+
+void plate_side(int side) {
+  if (side != g_side) g_version = 0;
+  g_side = side;
+}
+
+// What the other seat is to wear, once the thread has read what it was to wear before.
+static OnlinePlate g_other;
+static enum { OTHER_IS, OTHER_WANTED, OTHER_GOES } g_other_is;
+void plate_wear_other(const OnlinePlate* plate) {
+  if (plate) g_other = *plate;
+  g_other_is = plate ? OTHER_WANTED : OTHER_GOES;
 }
 
 void plate_update(float dt_sec, int scene) {
@@ -164,18 +178,27 @@ void plate_update(float dt_sec, int scene) {
   g_rank_sec += dt_sec;
   g_sec = scene == g_scene ? g_sec + dt_sec : 0;
   g_scene = scene;
-  if (g_next && __atomic_load_n(&g_next->ready, __ATOMIC_ACQUIRE)) {
-    discard(g_worn);
-    g_worn = g_next;
-    g_next = NULL;
+  for (int i = 0; i < 2; ++i) {
+    if (!g_on[i].next || !__atomic_load_n(&g_on[i].next->ready, __ATOMIC_ACQUIRE)) continue;
+    discard(g_on[i].worn);
+    g_on[i].worn = g_on[i].next;
+    g_on[i].next = NULL;
   }
   OnlinePlate plate;
-  if (!g_next && !g_given && online_plate(&plate, &g_version)) start(&plate);
+  if (!g_on[0].next && !g_given && online_plate(g_side, &plate, &g_version)) start(0, &plate);
+  if (g_on[1].next || !g_other_is) return;
+  if (g_other_is == OTHER_WANTED) {
+    start(1, &g_other);
+  } else {
+    discard(g_on[1].worn);
+    g_on[1].worn = NULL;
+  }
+  g_other_is = OTHER_IS;
 }
 
 int plate_play_rank(const char* clip) {
   int place = 0;
-  for (int i = 0; g_worn && i < g_worn->plate.row_count; ++i) place |= g_worn->plate.rows[i].role == ONLINE_PLATE_RANKUP;
+  for (int i = 0; g_on[0].worn && i < g_on[0].worn->plate.row_count; ++i) place |= g_on[0].worn->plate.rows[i].role == ONLINE_PLATE_RANKUP;
   char path[256];
   snprintf(path, sizeof path, "%s/nameplate/lumen-rankup.otanim", stage_root());
   Otanim* next = place ? open_item(path, &clip, 1) : NULL;
@@ -188,11 +211,14 @@ int plate_play_rank(const char* clip) {
 
 // The pictures have been stopped (pictures_stop), so nothing is being read any more.
 void plate_free(void) {
-  discard(g_worn);
-  discard(g_next);
+  for (int i = 0; i < 2; ++i) {
+    discard(g_on[i].worn);
+    discard(g_on[i].next);
+    g_on[i].worn = g_on[i].next = NULL;
+  }
   otanim_free(g_rank);
   g_rank = NULL;
-  g_worn = g_next = NULL;
+  g_other_is = OTHER_IS;
   g_version = g_given = 0;
 }
 
@@ -221,9 +247,8 @@ static void row_text(const OnlinePlateRow* r, float room, float x, float y, floa
   text_draw_spaced(DSX(x + r->x), DSY(y + r->y - text_lift(r->size)), size * 0.5f, spacing * 0.5f, with_alpha(r->color, alpha), r->stroke > 0, s);
 }
 
-void plate_draw(const char* name, float x, float y, float alpha) {
+static void draw_worn(const Worn* w, const char* name, float x, float y, float alpha) {
   if (alpha <= 0.002f) return;
-  const Worn* w = g_worn;
   if (!w) {  // PlateComposition.TextOnly
     const OnlinePlateRow row = {.x = 226, .y = 53, .width = 190, .size = 30, .stroke = 3, .color = WHITE};
     row_text(&row, row.width, x, y, alpha, name);
@@ -260,9 +285,13 @@ void plate_draw(const char* name, float x, float y, float alpha) {
         break;
       case ONLINE_PLATE_BLANK: item(w, ONLINE_PLATE_BLANKS, 0, x, y, alpha, 0); break;
       case ONLINE_PLATE_RANKUP:
-        if (g_rank) otanim_draw_clip(g_rank, 0, g_rank_sec, DSX(x), DSY(y), DSW(PLATE_W), DSH(PLATE_H), alpha, 1, NULL, 0);
+        if (g_rank && w == g_on[0].worn) otanim_draw_clip(g_rank, 0, g_rank_sec, DSX(x), DSY(y), DSW(PLATE_W), DSH(PLATE_H), alpha, 1, NULL, 0);
         break;
       default: row_text(r, r->width, x, y, alpha, name); break;
     }
   }
 }
+
+void plate_draw(const char* name, float x, float y, float alpha) { draw_worn(g_on[0].worn, name, x, y, alpha); }
+
+void plate_draw_other(const char* name, float x, float y, float alpha) { draw_worn(g_on[1].worn, name, x, y, alpha); }

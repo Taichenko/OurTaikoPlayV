@@ -8,6 +8,7 @@ Only pictures that the game draws whole (never by pixel UV coordinates) are down
 usage:
   python optimize_assets.py --skin <OTPlayNijiiroSkin/Graphics> --stage <OurTaikoPlay/.../Resources/Stage>
                             --fonts <make_fonts.py's output> --out <output dir>
+  python optimize_assets.py --skin <...> --only rating --out <output dir>      (these folders of the skin alone)
 """
 import argparse
 import io
@@ -31,14 +32,27 @@ SKIN_DIRS = [
     "result/background", "result/bottom", "result/gauge", "result/score", "result/crown",
     "result",
     "ui/material_symbols",  # global/rainbow_transition: curtain_bake.py
-    "rating", "multi",
+    "rating", "multi", "remote", "ghost",
     "dan_select", "dan_loading", "dan_result", "game/dan_info", "game/gauge_dan", "song_select/dan_transition",
 ]
-# Of multi/ (the online rooms' art) only what ChartRatingPrompt is drawn with.
-MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png"]
+# Of multi/ (the online rooms' art) only what something is drawn with: ChartRatingPrompt and the cards of friends who
+# came, and then room_parts.c.
+MULTI_FILES = ["multi/panel.png", "multi/plate.png", "multi/focus.png",
+               "multi/inset.png", "multi/disc.png", "multi/bubble.png", "multi/check.png", "multi/wait.png", "multi/offline.png",
+               "multi/crown_host.png", "multi/open.png", "multi/lock.png", "multi/mark.png",
+               "multi/room_bg.png", "multi/clock.png"] + ["multi/stamps/%d.png" % i for i in range(16)]
+# And what ghost_select.c is.
+GHOST_MULTI_FILES = ["multi/inset.png", "multi/disc.png", "multi/ribbon.png", "multi/crown_clear.png", "multi/crown_fc.png", "multi/crown_dfc.png"]
+MULTI_FILES += GHOST_MULTI_FILES
+# And of the scoreboard of a round (room_play.c).
+ROUND_FILES = ["multi/bar.png"]
+MULTI_FILES += ROUND_FILES
+# remote_screen.c's; Entry's two boards of the folder are staged with its others (stage_mode_boards).
+REMOTE_FILES = ["remote/remote_bg.png", "remote/remote_mark.png", "remote/remote_ring.png", "remote/remote_seat.png"]
+REMOTE_BOARDS = ["remote/remote_board_closed.png", "remote/remote_board_open.png"]
 
 # Flip-book sheets that select_bake.py packs instead.
-SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"]
+SKIP_FILES = ["song_select/yellow_box/s_crown_dfc.png", "song_select/yellow_box/s_crown_fc.png"] + REMOTE_BOARDS
 
 # Files the game draws whole, safe to store at half resolution (source size shown for reference).
 HALF_PNG_SUFFIXES = [
@@ -55,9 +69,10 @@ HALF_PNG_SUFFIXES = [
     "result/background/bg_sky_clear.png", "result/background/background_1p.png",
     "result/background/bg_header.png", "result/background/bg_fuji.png",
     "result/background/bg_fuji_clear.png", "result/background/footer_1p.png",
-    "result/score/overlay/0.png",
+    "result/background/footer_2p/0.png", "result/background/footer_2p/1.png",
+    "result/score/overlay/0.png", "result/score/overlay/1.png",
     "result/crown/gleam.png",
-    "game/lane/1p_lane_cover.png", "game/lane/drum.png", "game/lane/drum_don.png",
+    "game/lane/1p_lane_cover.png", "game/lane/2p_lane_cover.png", "game/lane/drum.png", "game/lane/drum_don.png",
     "game/lane/drum_kat.png", "game/lane/lane_score_cover.png", "game/lane/lane_hit_circle.png",
     "game/hit_effect/judge_good.png", "game/hit_effect/judge_ok.png", "game/hit_effect/judge_bad.png",
     "game/drumroll_counter/bubble.png",
@@ -77,7 +92,13 @@ HALF_PNG_PREFIXES = [
     # 段位道場: every picture is drawn whole, each digit is one of its own
     "dan_select/", "dan_loading/", "dan_result/", "game/dan_info/", "game/gauge_dan/", "game/lane/dan_",
     "song_select/dan_transition/",
+    "multi/stamps/", "ghost/",
 ]
+HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES + ROUND_FILES + REMOTE_FILES
+
+# ChartRatingPrompt's faces, 512 x 512 in the skin and drawn 204 design px wide: two texels to a pixel of the
+# console, as they stand half a pixel off its rows.
+RATING_FACE = 204
 
 # The 26-layer Ending clips reference these frames (port/tools/ending_bake.py writes the
 # manifest). Stored at half resolution like the other whole-drawn textures: the Vita renders
@@ -122,7 +143,7 @@ def stage_ending(skin_root: str, out_root: str) -> None:
 OTANIM_FILES = [
     "header/practice", "scene/practice", "header/dojo", "scene/dojo",
     "header/common_0", "scene/common_0", "clear/common_0", "footer/common_0",
-    "renda/common_0",
+    "crowd/common_0", "renda/common_0",
     "dancers/common_0_0", "dancers/common_0_1", "dancers/common_0_2",
     "dancers/common_0_3", "dancers/common_0_4",
 ]
@@ -151,8 +172,8 @@ def downscale_png(data: bytes, factor: float = 0.5) -> bytes:
     return buf.getvalue()
 
 
-def stage_skin(skin_root: str, out_root: str) -> None:
-    for d in SKIN_DIRS:
+def stage_skin(skin_root: str, out_root: str, dirs=SKIN_DIRS) -> None:
+    for d in dirs:
         src = os.path.join(skin_root, d)
         for dp, dn, fn in os.walk(src):
             for name in sorted(fn):
@@ -164,7 +185,12 @@ def stage_skin(skin_root: str, out_root: str) -> None:
                     continue
                 dst_full = os.path.join(out_root, "skin", rel_actual)
                 os.makedirs(os.path.dirname(dst_full), exist_ok=True)
-                if want_half(rel_actual):
+                if rel_actual.startswith("rating/"):
+                    with open(full, "rb") as f:
+                        data = f.read()
+                    with open(dst_full, "wb") as f:
+                        f.write(downscale_png(data, RATING_FACE / Image.open(io.BytesIO(data)).width))
+                elif want_half(rel_actual):
                     with open(full, "rb") as f:
                         data = f.read()
                     try:
@@ -192,6 +218,19 @@ def stage_touch_drum(skin_root: str, out_root: str) -> None:
     Image.open(os.path.join(skin_root, rel)).convert("RGBA").crop((396, 614, 1524, 1080)).save(buf, format="PNG")
     with open(dst, "wb") as f:
         f.write(downscale_png(buf.getvalue()))
+
+
+def stage_mode_boards(skin_root: str, stage_root: str, out_root: str) -> None:
+    """Entry's boards of the modes that are not announced (modes.h), beside its others. World mode has its own art."""
+    dst = os.path.join(out_root, "skin", "entry", "mode_select")
+    os.makedirs(dst, exist_ok=True)
+    for src in (os.path.join(skin_root, "remote"), os.path.join(stage_root, "..", "..", "World", "Art")):
+        for name in sorted(os.listdir(src)):
+            if name.endswith(("_board_closed.png", "_board_open.png")):
+                with open(os.path.join(src, name), "rb") as f:
+                    small = downscale_png(f.read())
+                with open(os.path.join(dst, name), "wb") as f:
+                    f.write(small)
 
 
 def repack_otanim(src_path: str, dst_path: str) -> None:
@@ -232,20 +271,28 @@ def stage_stage_assets(stage_root: str, out_root: str) -> None:
             continue
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         repack_otanim(src, dst)
+    shutil.copyfile(os.path.join(stage_root, "catalog.json"), os.path.join(dst_root, "catalog.json"))
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--skin", required=True)
-    ap.add_argument("--stage", required=True)
-    ap.add_argument("--fonts", required=True)
+    ap.add_argument("--stage")
+    ap.add_argument("--fonts")
+    ap.add_argument("--only", nargs="+", metavar="DIR", choices=SKIN_DIRS)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    if not a.only and not (a.stage and a.fonts):
+        ap.error("--stage and --fonts are needed without --only")
 
     os.makedirs(a.out, exist_ok=True)
+    if a.only:
+        stage_skin(a.skin, a.out, a.only)
+        return 0
     stage_skin(a.skin, a.out)
     stage_ending(a.skin, a.out)
     stage_touch_drum(a.skin, a.out)
+    stage_mode_boards(a.skin, a.stage, a.out)
     # EntryAbout's icons (Resources/About), each as large as it is shown.
     about = os.path.join(a.out, "skin", "about")
     os.makedirs(about, exist_ok=True)

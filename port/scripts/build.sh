@@ -35,7 +35,7 @@ export PATH=$VITASDK/bin:$build/venv/bin:$PATH
 
 stale=0
 for f in skin/don/don3d.bin skin/global/rainbow_transition/stars.png \
-  skin/global/overlay/touch_drum.png fonts/faces.bin; do
+  skin/global/overlay/touch_drum.png skin/entry/mode_select/world_board_open.png fonts/faces.bin stage/crowd/common_0.otanim stage/catalog.json; do
   [[ -f $OTPV_ASSETS/$f ]] || stale=1
 done
 if [[ ${1:-} == --assets ]] || ((stale)); then
@@ -45,6 +45,7 @@ if [[ ${1:-} == --assets ]] || ((stale)); then
   "$python" "$root/port/tools/curtain_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
   "$python" "$root/port/tools/don_bake.py"
 fi
+[[ $OTPV_ASSETS/skin/don/don3d.bin -nt $root/port/tools/don_bake.py ]] || "$python" "$root/port/tools/don_bake.py"
 [[ $OTPV_ASSETS/skin/select/ura_to_oni/0.png -nt $root/port/tools/select_bake.py ]] ||
   "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
 [[ $OTPV_ASSETS/skin/hints/buttons.png -nt $root/port/tools/hint_icons.py ]] ||
@@ -52,6 +53,8 @@ fi
 poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.json
 [[ -f ${poster%/*}/people.png && $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
   "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
+# Upstream has drawn these anew under the names they had, so that a file being there says nothing: staged every time.
+"$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" --only rating multi remote ghost --out "$OTPV_ASSETS"
 mkdir -p "$OTPV_ASSETS/skin/pad" && cp "$root/port/app/assets/pad/pad.png" "$OTPV_ASSETS/skin/pad/"
 # What an earlier build staged and nothing shows any more.
 rm -rf "$OTPV_ASSETS/skin/global/course_guide" "$OTPV_ASSETS"/skin/select/{guide_ka,guide_don,ura_to_ura,ura_to_oni}.png

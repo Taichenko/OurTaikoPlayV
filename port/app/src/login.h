@@ -24,6 +24,7 @@ typedef struct {
   int save;
   OnlineAccount accounts[ONLINE_MAX_ACCOUNTS];
   int account_count;
+  int discs;            // on the pedestals, instead of Dons
   float turned;         // the item at the front of the ring, on its way to the cursor's
   int dragging;
   float drag_x, drag_speed;
@@ -50,6 +51,8 @@ LoginAct login_drag_end(LoginPanel* p);
 // LoginPanel.LeavePedestal: where the Don of whoever just joined stood, and how large; 0 when it was not one
 // of the ring's.
 int login_leaves_ring(const LoginPanel* p, float* x, float* y, float* scale);
+// Each frame: asks for the ring's Dons, which come one by one. Without `dons` (3D角色 is off) discs stand there.
+void login_stills(LoginPanel* p, int dons);
 void login_draw(const LoginPanel* p);
 
 #ifdef __cplusplus

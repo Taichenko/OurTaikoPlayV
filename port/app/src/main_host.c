@@ -2,12 +2,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
+#include "friends.h"
 #include "game.h"
 #include "gfx.h"
 #include "keyscheme.h"
 #include "lang.h"
 #include "pictures.h"
+#include "second_demo.h"
 #include "skin.h"
 #include "stage.h"
 #include "text.h"
@@ -39,6 +42,7 @@ static void save_frame(const OtpvGame* g, const char* path) {
 }
 
 static OtpvGame game;
+static OtpvSeat* const p1 = &game.seats[0];
 static const char* out_dir = ".";
 
 static void press(uint32_t button) {
@@ -105,7 +109,7 @@ static int practise(void) {
   shot("practice_play.png");
   press(OTPV_BTN_START);
   run(30);
-  if (!game.paused || !game.practice.reviewed || !game.good) return 0;
+  if (!game.paused || !game.practice.reviewed || !p1->good) return 0;
   shot("practice_review.png");
   for (int i = 0; i < 20; ++i) press(OTPV_BTN_DOWN);
   run(30);
@@ -128,21 +132,42 @@ static int practise(void) {
   run(45);
   if (!until(OTPV_SCREEN_PLAY) || !game.practice_mode || !game.paused || game.song_ms > left || game.song_ms < left - 5000) return 0;
   // By hand, on the touch drum: both thumbs, the right one after the left, in either layout.
-  game.auto_play = 0;
+  p1->auto_play = 0;
   press(OTPV_BTN_START);
   run(60 * 4);
   if (game.paused) return 0;
   if (!game_touch_drum(&game, 860, 980)) return 0;
   run(4);
-  if (!(game.flash_l_don > 0)) return 0;
+  if (!(p1->flash_l_don > 0)) return 0;
   shot("play_drum_hit.png");
   game.settings.drum_pad_sides = 1;
   if (!game_touch_drum(&game, 1300, 700)) return 0;
   run(4);
-  if (!(game.flash_r_ka > 0)) return 0;
+  if (!(p1->flash_r_ka > 0)) return 0;
   shot("play_drum_sides_hit.png");
   game.settings.drum_pad_sides = 0;
   return 1;
+}
+
+// The cards of friends who came, over Entry and song select.
+static int friends_come(void) {
+  static const char* const NAMES[] = {"どんちゃん", "Katsu-chan", "一位名字特别特别特别特别特别长的好友", "Bachio"};  // FriendOnlineStack.png's
+  press(OTPV_BTN_CIRCLE);
+  run(120);
+  for (int i = 0; i < 4; ++i) {
+    PresenceNews news = {{0}, {0}, i == 0, {0}};
+    snprintf(news.id, sizeof news.id, "%032d", i);
+    snprintf(news.name, sizeof news.name, "%s", NAMES[i]);
+    friends_came(&news);
+    if (i == 0 || i == 2) run(30);
+    if (i == 0) shot("friends_entry.png");
+    if (i == 2) shot("friends_long.png");
+  }
+  run(30);
+  shot("friends_stack.png");
+  run(60 * 6);
+  char name[192], line[192];
+  return !friends_shown(0, name, line, sizeof name);
 }
 
 // The program from its start: the three pages, the line about what is being done, and Entry.
@@ -164,7 +189,66 @@ static int title_page(const char* songs_dir, OtpvCallbacks cb) {
   }
   for (int i = 0; i < 300 && (game.screen == OTPV_SCREEN_TITLE || game.cover); ++i) press(0);
   shot("title_entry.png");
+  if (!friends_come()) return 0;
   return game.screen == OTPV_SCREEN_ENTRY && game.title.left;
+}
+
+// OTPV_SECOND=ghost, =partner or =alone: the first song of a Songs folder with somebody on the second lane (second_demo.c), from
+// Entry to the result, a picture each second. With OTPV_BELOW the player has the lower lane.
+static int second_lane(const char* who) {
+  char name[64];
+  while (game.cover) run(1);
+  press(OTPV_BTN_CIRCLE);
+  run(130);
+  press(OTPV_BTN_CIRCLE);
+  settle();
+  run(40);
+  for (int i = 0; i < 400 && wheel_focus(&game.wheel)->kind != WHEEL_SONG; ++i) {
+    press(wheel_focus(&game.wheel)->kind == WHEEL_FOLDER ? OTPV_BTN_CIRCLE : OTPV_BTN_RIGHT);
+    run(20);
+  }
+  run(60);
+  press(OTPV_BTN_CIRCLE);
+  run(60);
+  for (int i = 0; i < 6 && p1->diff_focus < 3; ++i) press(OTPV_BTN_RIGHT);
+  if (game.screen != OTPV_SCREEN_SELECT || p1->diff_focus != 3) return 30;
+  p1->auto_play = 1;
+  p1->opt_speed = 10;
+  if (strcmp(who, "alone")) second_demo(&game, !strcmp(who, "partner") ? SECOND_REMOTE : SECOND_GHOST, getenv("OTPV_BELOW") != NULL, 0);
+  for (int i = 0; i < 6 && game.screen == OTPV_SCREEN_SELECT; ++i) {
+    press(OTPV_BTN_CIRCLE);
+    run(10);
+  }
+  for (int i = 0; i < 1200 && game.screen != OTPV_SCREEN_PLAY; ++i) {
+    press(0);
+    game_prepare(&game);  // which dresses the other Don
+  }
+  if (!until(OTPV_SCREEN_PLAY)) return 31;
+  for (int at = 0; game.screen == OTPV_SCREEN_PLAY && at < 90000; at += 500) {
+    while (game.screen == OTPV_SCREEN_PLAY && game.song_ms < at) {
+      press(0);
+      game_prepare(&game);
+    }
+    snprintf(name, sizeof name, "%s_%05d.png", who, at);
+    shot(name);
+  }
+  settle();
+  const OtpvSeat* const p2 = &game.seats[1];
+  printf("theirs: score=%d good=%d ok=%d bad=%d rolls=%d max_combo=%d\n", p2->score, p2->good, p2->ok, p2->bad, p2->rolls, p2->max_combo);
+  if (game.screen != OTPV_SCREEN_RESULT) return 32;
+  if (strcmp(who, "ghost")) return 0;
+  static const double AT[] = {1500, 3500, 6000, 9000, 14000};
+  for (size_t i = 0; i < sizeof AT / sizeof *AT; ++i) {
+    while (game.res_ms < AT[i]) press(0);
+    snprintf(name, sizeof name, "boards_%05d.png", (int)AT[i]);
+    shot(name);
+  }
+  press(OTPV_BTN_RIGHT);
+  run(4);
+  shot("boards_turning.png");
+  run(30);
+  shot("boards_timing.png");
+  return game.seats[0].res_page && game.seats[1].res_page ? 0 : 33;
 }
 
 int main(int argc, char** argv) {
@@ -175,7 +259,13 @@ int main(int argc, char** argv) {
   const char* font_dir = (argc > 3) ? argv[3] : "build/assets/fonts";
   skin_set_root(skin_dir);
   don3d_set_root(skin_dir);
+  if (getenv("OTPV_DON") && don3d_guest_wears(getenv("OTPV_DON")) && (don3d_read(), don3d_ready()))  // there before anything is seen
+    for (int i = 0; i < 2000 && (i < 10 || !don3d_dressed()); ++i) {
+      don3d_prepare();
+      usleep(1000);
+    }
   stage_set_root(argc > 4 ? argv[4] : "ref/OurTaikoPlay/Assets/OurTaiko/Resources/Stage");
+  if (getenv("OTPV_DATA")) stage_library_start(getenv("OTPV_DATA"));  // a player's Stage folder and the fetched files are in it
   char fpath[600];
   snprintf(fpath, sizeof fpath, "%s/ui.ttf", font_dir);
   gfx_font_load(GFX_FONT_UI, fpath);
@@ -191,6 +281,8 @@ int main(int argc, char** argv) {
   const char* songs_dir = (argc > 5) ? argv[5] : NULL;
   pictures_at_once();
   game_init(&game, songs_dir, NULL, NULL, cb);
+
+  if (getenv("OTPV_SECOND")) return second_lane(getenv("OTPV_SECOND"));
 
   // 1) Entry: the credit rows, the join, the mode list
   press(OTPV_BTN_CIRCLE);
@@ -241,8 +333,11 @@ int main(int argc, char** argv) {
   run(40);
   shot("entry_practice.png");
   press(OTPV_BTN_DOWN);
+  run(40);
+  shot("entry_ghost.png");
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_DOWN);  // the end of the list
-  if (game.entry_focus != 4) return 11;
+  if (game.entry_focus != 5) return 11;
   run(40);
   shot("entry_settings.png");
   press(OTPV_BTN_CIRCLE);
@@ -255,10 +350,16 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE);  // 演奏
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);
   press(OTPV_BTN_DOWN);
+  press(OTPV_BTN_CIRCLE);
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_RIGHT);
-  EXPECT(game.settings.audio_offset_ms == -3 && game.settings.judge_offset_ms == 1);
+  EXPECT(game.settings.audio_offset_ms == -3 && game.settings.auto_offset && game.settings.judge_offset_ms == 1);
+  press(OTPV_BTN_UP);
   run(30);
   shot("settings_play.png");
+  press(OTPV_BTN_CIRCLE);
+  EXPECT(!game.settings.auto_offset);
+  press(OTPV_BTN_DOWN);
   press(OTPV_BTN_DOWN);
   press(OTPV_BTN_CIRCLE);
   EXPECT(game.settings.judge_custom);
@@ -291,6 +392,15 @@ int main(int argc, char** argv) {
       press(OTPV_BTN_CROSS);
       run(20);
     }
+    if (i == 1) {
+      for (int k = 0; k < VOLUMES; ++k) press(OTPV_BTN_DOWN);
+      EXPECT(game.settings.balance_loudness);
+      run(40);
+      shot("settings_balance.png");
+      press(OTPV_BTN_CIRCLE);
+      EXPECT(!game.settings.balance_loudness);
+      press(OTPV_BTN_CIRCLE);
+    }
     if (i == 3) {
       for (int k = 0; k < 4; ++k) press(OTPV_BTN_DOWN);
       press(OTPV_BTN_CIRCLE);
@@ -299,7 +409,7 @@ int main(int argc, char** argv) {
       shot("settings_list.png");
       press(OTPV_BTN_CIRCLE);
       press(0);
-      EXPECT(game.settings.neiro == 1 && game.opt_neiro == 1);
+      EXPECT(game.settings.neiro == 1 && p1->opt_neiro == 1);
       run(20);
       shot("settings_personal_low.png");
     }
@@ -364,7 +474,20 @@ int main(int argc, char** argv) {
   game.login.cursor = LOGIN_ACCOUNTS;
   game.login.turned = LOGIN_ACCOUNTS;
   game.login.shown_sec = 1;
+  for (int i = 0; i < 20; ++i) {  // the ring's Dons come one by one
+    game_update(&game, 0, 0, 0, 0);
+    game_prepare(&game);
+  }
   shot("login.png");
+  game.login.cursor = LOGIN_GUEST;
+  game.login.turned = LOGIN_GUEST;
+  shot("login_guest.png");
+  game.login.cursor = LOGIN_ACCOUNTS + 1;
+  game.login.turned = LOGIN_ACCOUNTS + 1;
+  game.login.accounts[1].once = 1;
+  game.login.discs = 1;
+  shot("login_once.png");
+  game.login.accounts[1].once = game.login.discs = 0;
   game.login.cursor = LOGIN_ACCOUNTS + 2;
   game.login.turned = LOGIN_NEW;
   shot("login_empty.png");
@@ -382,6 +505,11 @@ int main(int argc, char** argv) {
   game.login.save = 1;
   game.login.login.who = game.login.accounts[0];
   shot("login_save.png");
+  game.login.stage = LOGIN_WORKING;
+  game.login.cursor = LOGIN_ACCOUNTS;
+  game.login.turned = LOGIN_ACCOUNTS;
+  snprintf(game.login.login.message, sizeof game.login.login.message, tr("正在下载 %s 的 3D 咚酱… %s / %s MB"), "1P", "1.25", "3.40");
+  shot("login_working.png");
   memset(&game.login, 0, sizeof game.login);
   tap(1844, 80);
   run(20);
@@ -390,8 +518,7 @@ int main(int argc, char** argv) {
   press(OTPV_BTN_CIRCLE);
   run(20);
   if (game.page_card.visible) return 11;
-  for (int i = 0; i < 4; ++i) press(OTPV_BTN_UP);
-  if (game.entry_focus) return 11;
+  while (game.entry_focus) press(OTPV_BTN_UP);
   run(40);
 
   // Entry -> song select: the root's folders, in and out of one, then a song.
@@ -519,11 +646,11 @@ int main(int argc, char** argv) {
   run(50);
   press(OTPV_BTN_CIRCLE);
   run(60);
-  if (game.diff_focus != -2) return 6;  // no course was decided on yet
+  if (p1->diff_focus != -2) return 6;  // no course was decided on yet
   shot("select_back.png");
   press(OTPV_BTN_RIGHT);
   press(OTPV_BTN_CIRCLE);
-  if (!game.option_open) return 6;
+  if (!p1->option_open) return 6;
   run(22);
   press(OTPV_BTN_DOWN);
   press(OTPV_BTN_RIGHT);
@@ -538,11 +665,11 @@ int main(int argc, char** argv) {
   run(10);
   shot("option_closing.png");
   run(20);
-  if (game.option_open || game.opt_speed != 10) return 6;
-  for (int guard = 0; guard < 5 && game.diff_focus < 3; ++guard) {
-    const int before = game.diff_focus;
+  if (p1->option_open || p1->opt_speed != 10) return 6;
+  for (int guard = 0; guard < 5 && p1->diff_focus < 3; ++guard) {
+    const int before = p1->diff_focus;
     press(OTPV_BTN_RIGHT);
-    if (game.diff_focus == before) break;
+    if (p1->diff_focus == before) break;
   }
   run(5);
   shot("select_diff.png");
@@ -552,7 +679,7 @@ int main(int argc, char** argv) {
     shot("select_late.png");
     game.sel_ms = now;
   }
-  if (game.diff_focus == 3) {
+  if (p1->diff_focus == 3) {
     press(OTPV_BTN_RIGHT);
     if (game.diff_ura_at >= 0) {
       run(20);
@@ -581,25 +708,26 @@ int main(int argc, char** argv) {
   shot("curtain_open.png");
   for (int i = 0; i < 1400; ++i) {
     game_update(&game, 1.0f / 60.0f, 0.0, 0, 0);
-    if (game.song_ms >= 20500.0 && game.gogo_active) break;
+    if (game.song_ms >= 20500.0 && p1->gogo_active) break;
   }
   {
     int pending = 0, vis = 0;
-    for (int i = 0; i < game.chart.note_count; ++i) {
-      const OtpvNote* n = &game.chart.notes[i];
+    for (int i = 0; i < p1->chart.note_count; ++i) {
+      const OtpvNote* n = &p1->chart.notes[i];
       if (n->state == 0) ++pending;
       double x = 618.0 + n->scroll * (n->time_ms - game.song_ms) * n->bpm / 240000.0 * 1440.0;
       if (n->state == 0 && x > -240 && x < 2160) ++vis;
     }
     printf("dbg play: song_ms=%.1f notes=%d pending=%d visible=%d gogo=%d combo=%d score=%d good=%d ok=%d bad=%d\n",
-           game.song_ms, game.chart.note_count, pending, vis, game.gogo_active,
-           game.combo, game.score, game.good, game.ok, game.bad);
+           game.song_ms, p1->chart.note_count, pending, vis, p1->gogo_active,
+           p1->combo, p1->score, p1->good, p1->ok, p1->bad);
   }
   snprintf(path, sizeof path, "%s/play.png", out_dir);
   save_frame(&game, path);
   static const struct { int sides, size; const char* name; } DRUMS[] = {
       {0, 50, "play_drum_50.png"}, {0, 150, "play_drum_150.png"}, {1, 50, "play_drum_sides_50.png"},
       {1, 100, "play_drum_sides.png"}, {1, 150, "play_drum_sides_150.png"}};
+  p1->auto_play = 0;  // which has no drum
   for (int i = 0; i < (int)(sizeof DRUMS / sizeof *DRUMS); ++i) {
     game.settings.drum_pad_sides = DRUMS[i].sides;
     game.settings.drum_pad_size = DRUMS[i].size;
@@ -607,6 +735,7 @@ int main(int argc, char** argv) {
   }
   game.settings.drum_pad_sides = 0;
   game.settings.drum_pad_size = 100;
+  p1->auto_play = 1;
 
   // 4) Result screen (run to song end), grabbing Ending clip frames on the way
   {
@@ -644,45 +773,45 @@ int main(int argc, char** argv) {
       shot(SHOTS[i].name);
       if (i == 1) filling = game;
     }
-    if (game.screen != OTPV_SCREEN_RESULT || game.song_ms != stopped || !game.res_seq.message_done) return 9;
+    if (game.screen != OTPV_SCREEN_RESULT || game.song_ms != stopped || !p1->res_seq.message_done) return 9;
     press(OTPV_BTN_RIGHT);
     run(4);
     shot("result_turn.png");
     run(15);
-    if (game.res_page != 1) return 14;
+    if (p1->res_page != 1) return 14;
     shot("result_detail.png");
     // A don while the gauge fills lands everything and stays; so does turning the page.
     const OtpvGame settled = game;
     game = filling;
     press(OTPV_BTN_CIRCLE);
-    if (!game.res_seq.message_done || game.cover || game.screen != OTPV_SCREEN_RESULT) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 15;
+    if (!p1->res_seq.message_done || game.cover || game.screen != OTPV_SCREEN_RESULT) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 15;
     run(60);
     shot("result_skip.png");
     // A play by hand that failed with a new best: its bubble, its plate and its timing page.
     game = settled;
-    game.auto_play = 0;
-    game.opt_speed = 20;
-    game.opt_display = 1;
-    game.res_clear = game.res_crown = 0;
-    game.res_high_diff = 1234;
-    game.gauge = 2500;
-    game.res_success_at = game.res_fuji_at = -1;
-    game.res_page = 0;
+    p1->auto_play = 0;
+    p1->opt_speed = 20;
+    p1->opt_display = 1;
+    p1->res_clear = p1->res_crown = 0;
+    p1->res_high_diff = 1234;
+    p1->gauge = 2500;
+    p1->res_success_at = game.res_fuji_at = -1;
+    p1->res_page = 0;
     for (int i = 0; i < 200; ++i)
-      game.hit_offsets[i] = (float)((i * 37 % 61) + (i * 17 % 43) - 58);
-    game.hit_offset_count = 200;
-    result_seq_begin(&game.res_seq, 12, 0, 0, 1, 1);
+      p1->hit_offsets[i] = (float)((i * 37 % 61) + (i * 17 % 43) - 58);
+    p1->hit_offset_count = 200;
+    result_seq_begin(&p1->res_seq, 12, 0, 0, 1, 1);
     game.res_reveal_at = -1;
-    for (int f = 0; f < 60 * 20 && !game.res_seq.message_done; ++f) press(0);
+    for (int f = 0; f < 60 * 20 && !p1->res_seq.message_done; ++f) press(0);
     run(60);
     shot("result_failed.png");
     press(OTPV_BTN_RIGHT);
     run(15);
     double sum = 0;
-    for (int i = 0; i < 200; ++i) sum += game.hit_offsets[i];
-    calibration_begin(&game.calibration, &game.played, 200, sum / 200);
+    for (int i = 0; i < 200; ++i) sum += p1->hit_offsets[i];
+    calibration_begin(&p1->calibration, &p1->played, 200, sum / 200);
     shot("result_timing.png");
-    const int suggested = calibration_recommended(&game.calibration, CALIBRATE_JUDGE);
+    const int suggested = calibration_recommended(&p1->calibration, CALIBRATE_JUDGE);
     press(OTPV_BTN_SQUARE);
     if (!suggested || game.settings.judge_offset_ms != suggested) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 19;
     press(OTPV_BTN_SQUARE);  // once a play
@@ -691,17 +820,42 @@ int main(int argc, char** argv) {
     shot("result_adjusted.png");
     settings_defaults(&game.settings);
     rating_open(&game.rating, game.songs[game.sel_song].title);
-    press(OTPV_BTN_RIGHT);
-    shot("rating.png");
+    static const char* const ANSWERS[] = {"rating_good.png", "rating_skip.png", "rating_bad.png"};
+    for (int i = 0; i < 3; ++i) {
+      shot(ANSWERS[i]);
+      press(OTPV_BTN_RIGHT);
+    }
+    // A play that just cleared and a full combo, on both pages and with the question over the second.
+    for (int crown = 1; crown <= 2; ++crown) {
+      char name[40];
+      game = settled;
+      p1->res_crown = crown;
+      p1->res_seq.full = 0;
+      p1->good -= 20;
+      p1->ok = crown == 1 ? 17 : 20;
+      p1->bad = crown == 1 ? 3 : 0;
+      press(OTPV_BTN_LEFT);
+      run(15);
+      snprintf(name, sizeof name, "result_%s.png", crown == 1 ? "clear" : "combo");
+      shot(name);
+      press(OTPV_BTN_RIGHT);
+      run(15);
+      if (p1->res_page != 1) return fprintf(stderr, "main_host.c:%d\n", __LINE__), 14;
+      snprintf(name, sizeof name, "result_%s_detail.png", crown == 1 ? "clear" : "combo");
+      shot(name);
+      rating_open(&game.rating, game.songs[game.sel_song].title);
+      snprintf(name, sizeof name, "result_%s_rating.png", crown == 1 ? "clear" : "combo");
+      shot(name);
+    }
     game = settled;
     press(OTPV_BTN_LEFT);
     run(15);
-    if (game.res_page != 0) return 14;
+    if (p1->res_page != 0) return 14;
   } else fprintf(stderr, "Expected Result, got screen %d\n", game.screen);
 
   printf("songs=%d  final_screen=%d  score=%d  good=%d ok=%d bad=%d rolls=%d max_combo=%d\n",
-         game.song_count, (int)game.screen, game.score, game.good, game.ok, game.bad,
-         game.rolls, game.max_combo);
+         game.song_count, (int)game.screen, p1->score, p1->good, p1->ok, p1->bad,
+         p1->rolls, p1->max_combo);
 
   if (finished) {
     press(OTPV_BTN_CIRCLE);

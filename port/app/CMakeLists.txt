@@ -72,18 +72,33 @@ add_compile_options(-O2 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -W
 add_executable(${PROJECT_NAME}
   src/main_vita.c
   src/gfx_vita2d.c
+  src/gfx_cover.c
+  src/frames_vita.c
+  src/pace.c
+  src/work.c
+  src/locks_vita.c
+  src/song_ahead.c
+  src/song_measure.c
+  src/loudness.c
+  src/chart_offset.c
+  src/mixer.c
+  src/don_poses.c
   src/audio_vita.c
   src/mp3_file.c
   src/game.c
+  src/kusudama.c
   src/dan_select.c
   src/dan_play.c
   src/dan_result.c
   src/song_clock.c
+  src/audio_pace.c
   src/practice.c
   src/pause_menu.c
   src/about.c
+  src/modes.c
   src/hints.c
   src/title.c
+  src/friends.c
   src/skin.c
   src/pack.c
   src/gpu_heap.c
@@ -91,7 +106,17 @@ add_executable(${PROJECT_NAME}
   src/otanim.c
   src/plate.c
   src/stage.c
+  src/stage_catalog.cpp
+  src/stage_downloads.cpp
+  src/stage_library.cpp
+  src/stage_pack.c
+  src/png_half.c
   src/don3d.c
+  src/don_model.c
+  src/don_look.c
+  src/don_looks.cpp
+  src/don_outfit.cpp
+  src/glb.cpp
   src/branch.c
   src/wheel.c
   src/result_seq.c
@@ -108,24 +133,46 @@ add_executable(${PROJECT_NAME}
   src/settings_overlay.c
   src/pad_diagram.c
   src/prompts.c
+  src/plates.c
+  src/room_parts.c
+  src/room_gallery.c
+  src/ghost_select.c
+  src/room_screen.c
+  src/room_select.c
+  src/room_play.c
+  src/room_result.c
+  src/remote_outcome.c
+  src/remote_flow.c
+  src/remote_play.c
+  src/remote_screen.c
+  src/remote_load.c
+  src/remote_result.c
+  src/remote_scene.c
+  src/ghost_battle.c
   src/login.c
   src/qr.c
   src/keyboard_vita.c
   src/touch_panel.c
   src/touch_vita.c
   src/bench_vita.c
+  src/second_demo.c
+  src/bench_line.c
   src/songlib.cpp
   src/charset.cpp
   src/lyric_track.cpp
   src/lyrics.cpp
   src/dan.cpp
   src/online.cpp
+  src/online_replays.cpp
+  src/replay.cpp
+  src/presence.cpp
   src/plate_set.cpp
   src/pictures.cpp
   src/webp.cpp
   src/json.cpp
   src/net.cpp
   src/net_crypto.cpp
+  src/crypto_locks.c
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja/tja.cpp
 )
 
@@ -134,6 +181,22 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   $ENV{VITASDK}/arm-vita-eabi/include/freetype2
   ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja
 )
+
+# Live connections. An archive, so that the linker takes from it what somebody calls and nothing else.
+file(GLOB NGHTTP2_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/nghttp2/lib/*.c)
+set_source_files_properties(${NGHTTP2_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-ffunction-sections")
+add_library(grpc_line STATIC src/grpc_line.c src/sock.c ${NGHTTP2_SOURCES})
+target_include_directories(grpc_line PRIVATE src/third_party/nghttp2/lib/includes)
+target_compile_definitions(grpc_line PRIVATE NGHTTP2_STATICLIB
+  HAVE_ARPA_INET_H HAVE_NETINET_IN_H HAVE_CLOCK_GETTIME HAVE_DECL_CLOCK_MONOTONIC=1)
+
+add_library(chart_digest STATIC src/chart_digest.cpp)  # likewise
+target_include_directories(chart_digest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src/tja)
+
+# Rooms of the site's players: likewise, until a screen opens one.
+add_library(multi STATIC src/multi.cpp src/multi_session.cpp src/multi_wire.c src/site_rooms.cpp src/room_run.cpp src/room_wire.c src/room_link.c)
+add_library(remote STATIC src/remote.cpp src/remote_session.cpp src/remote_link.cpp src/remote_wire.c
+  src/remote_clock.c src/remote_drum.c src/remote_timing.c src/remote_charts.cpp)  # likewise
 
 string(REGEX REPLACE "^0([0-9])" "\\1" OTPV_VERSION ${VITA_VERSION})  # as people are told it
 target_compile_definitions(${PROJECT_NAME} PRIVATE CURL_STATICLIB OTPV_VERSION="${OTPV_VERSION}")
@@ -146,10 +209,24 @@ endif()
 # libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
 # pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,-u,pthread_cancel -Wl,--wrap=inet_pton -Wl,--wrap=gethostbyname)
+# frames_vita.c looks at what vita2d shows, and when.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceDisplaySetFrameBuf -Wl,--wrap=sceDisplayWaitVblankStart)
+# locks_vita.c looks after who waits for whom.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=__malloc_lock -Wl,--wrap=__malloc_unlock)
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=__sfp -Wl,--wrap=__sfp_lock_acquire -Wl,--wrap=__sfp_lock_release)
+foreach(f lock_new read_lock write_lock unlock lock_free)  # crypto_locks.c
+  target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=CRYPTO_THREAD_${f})
+endforeach()
 # Room between the code and the data for what vita-elf-create puts there, or it may find none.
 target_link_options(${PROJECT_NAME} PRIVATE -Wl,--defsym=__sce_headroom=0x4000)
+# gfx_vita2d.c gives vita2d's scene another surface.
+target_link_options(${PROJECT_NAME} PRIVATE -Wl,--wrap=sceGxmBeginScene)
 
 target_link_libraries(${PROJECT_NAME}
+  remote
+  multi
+  grpc_line
+  chart_digest
   curl
   ssl
   crypto
@@ -192,7 +269,11 @@ target_link_libraries(${PROJECT_NAME}
 set(STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound" "${STAGE_DIR}/data/plate")
 file(COPY "${OTPV_SKIN_DIR}" DESTINATION "${STAGE_DIR}/data" PATTERN "tj_select" EXCLUDE PATTERN "select_nijiiro" EXCLUDE)
-file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "crowd" EXCLUDE)
+if(NOT OTPV_BENCH)  # the screens of the rooms (room_screen.h, remote_screen.h) are in no other build yet
+  file(REMOVE_RECURSE "${STAGE_DIR}/data/skin/remote")
+  file(REMOVE "${STAGE_DIR}/data/skin/multi/room_bg.png" "${STAGE_DIR}/data/skin/multi/clock.png" "${STAGE_DIR}/data/skin/multi/bar.png")
+endif()
+file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "catalog.json")
 file(COPY "${OTPV_FONT_DIR}" DESTINATION "${STAGE_DIR}/data")
 # A guest's nameplate, for before the console has fetched its own (nameplate_fetch.py); a build without it goes on.
 set(PLATE_ARGS)
@@ -218,12 +299,16 @@ file(GLOB_RECURSE OTPV_PICTURES "${STAGE_DIR}/data/skin/*.png")
 file(REMOVE ${OTPV_PICTURES})
 file(COPY "${OTPV_PACK}" DESTINATION "${STAGE_DIR}/data/skin")
 set(SOUND_ARGS)
+set(ROOM_SOUNDS)
+if(OTPV_BENCH)
+  set(ROOM_SOUNDS song_select/entry_2p_add.ogg)
+endif()
 # What audio_vita.c's SKIN_SOUNDS and main_vita.c's MUSIC name.
 set(HIT_SOUNDS)
 foreach(n RANGE 20)  # settings.h: NEIRO_SETS
   list(APPEND HIT_SOUNDS hit_sounds/${n}/don.ogg hit_sounds/${n}/ka.ogg)
 endforeach()
-foreach(s ${HIT_SOUNDS}
+foreach(s ${HIT_SOUNDS} ${ROOM_SOUNDS}
   don.ogg ka.ogg balloon_pop.ogg kusudama_pop.ogg adlib.ogg entry/select_mode.ogg
   song_select/ura_switch.ogg song_select/cancel.ogg song_select/voice_start_song_1p.ogg
   combo/50_1p.ogg combo/100_1p.ogg combo/200_1p.ogg combo/300_1p.ogg combo/400_1p.ogg
@@ -235,7 +320,9 @@ foreach(s ${HIT_SOUNDS}
   result/scorerank_c.ogg result/crown_silver_c.ogg result/crown_gold_c.ogg
   result/crown_rainbow_c.ogg result/high_score_voice_1p.ogg result/full_combo_voice_1p.ogg
   result/max_fail_voice_1p.ogg result/fail_voice_1p.ogg result/clear_voice_1p.ogg
-  result/max_clear_voice_1p.ogg entry/bgm.ogg song_select/bgm.ogg result/bgm.ogg
+  result/max_clear_voice_1p.ogg result/high_score_voice_2p.ogg result/full_combo_voice_2p.ogg
+  result/max_fail_voice_2p.ogg result/fail_voice_2p.ogg result/clear_voice_2p.ogg
+  result/max_clear_voice_2p.ogg entry/bgm.ogg song_select/bgm.ogg result/bgm.ogg
   dan_select/bgm.ogg dan_result/bgm.ogg
   dan_select/dan_select.ogg dan_select/confirm_box.ogg dan_select/dan_confirm.ogg
   song_select/dan_intro.ogg game/dan_failed.ogg game/fusuma_close.ogg
