@@ -7642,6 +7642,13 @@ static void result_digits(const char* sheet, int first, int cells, int value, fl
 }
 
 #define RESULT_LINE_EM 1.277f  // PangWa SDF.asset: m_LineHeight 81.75 at m_PointSize 64
+static void draw_result_words(const OtpvSeat* seat, float cx, float s, float a) {
+  static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
+  const char* const* const text = TEXTS[result_message(seat)];
+  const float line = text[1] ? 52 * RESULT_LINE_EM * s : 0;
+  for (int i = 0; i < 2 && text[i]; ++i) sel_text_c(cx, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(text[i]));
+}
+
 static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, float slide, float alpha) {
   const int right = on_right(g, seat);
   const float clear = result_clear(g, seat), ox = slide + (right ? BOARD_APART : 0);
@@ -7696,17 +7703,13 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
   draw_rank_anim(seat, ox, alpha);
   draw_result_crown(seat, ox, alpha);
   if (q->message_done) {  // result_msg: half size to an overshoot, settled at 150 ms
-    static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
-    const int message = result_message(seat);
     const float f = OTPV_MSG_START + (float)((q->now - q->message_ms) * 0.06);
     const float s = lumen_sample(&otpv_msg_sx, f, 1), a = lumen_sample(&otpv_msg_a, f, 1) * alpha;
     char path[64];
-    snprintf(path, sizeof path, "result/crown/message/%d.png", message + (right ? 4 : 0));
+    snprintf(path, sizeof path, "result/crown/message/%d.png", result_message(seat) + (right ? 4 : 0));
     const float cx = (right ? 1249 : 670) + slide;
     result_sprite(path, 0, 1, cx, 796, 520, 340, s, a);
-    const float line = TEXTS[message][1] ? 52 * RESULT_LINE_EM * s : 0;
-    for (int i = 0; i < 2 && TEXTS[message][i]; ++i)
-      sel_text_c(cx, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(TEXTS[message][i]));
+    draw_result_words(seat, cx, s, a);
   }
   draw_result_soul_gauge(seat, right, right ? 947 + slide : ox, alpha);
   const float tag = (right ? 1509 : 2) + slide;
@@ -7916,7 +7919,8 @@ static void render_result(const OtpvGame* g) {
   // Under the shut cover, for its letters: made as the page turns, they would cost the turn its frames.
   for (int b = 0; b < board_count(g) && g->cover == 2 && g->cover_t < 0; ++b) draw_result_timing_page(g, &g->seats[b], 0, 1);
   draw_result_background(g, clear, 1);
-  if (cover >= 1.0f) return;
+  // Nor do the title and the names wait for the fade.
+  if (cover >= 1.0f && !(g->cover == 2 && g->cover_t < 0)) return;
   if (song_played(g)) sel_text_fit(960, 82, 56, 1730, WHITE, 1, song_played(g)->title);
 
   for (int b = 0; b < board_count(g); ++b) {
@@ -7980,6 +7984,8 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
   } else if (screen == OTPV_SCREEN_SELECT && part && g->room_select.on) {
     room_select_draw_ahead(part);
 #endif
+  } else if (screen == OTPV_SCREEN_RESULT && part) {
+    for (int b = 0; b < board_count(g) && part == 1; ++b) draw_result_words(&g->seats[b], on_right(g, &g->seats[b]) ? 1249 : 670, 1, 1);
   } else if (part) {
   } else if (screen == OTPV_SCREEN_RESULT && g->rating_due) {
     static RatingPrompt rating;
