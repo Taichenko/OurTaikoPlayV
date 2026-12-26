@@ -50,9 +50,8 @@ fi
   "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
 [[ $OTPV_ASSETS/skin/hints/buttons.png -nt $root/port/tools/hint_icons.py ]] ||
   "$python" "$root/port/tools/hint_icons.py" --out "$OTPV_ASSETS"
-poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.json
-[[ -f ${poster%/*}/people.png && $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
-  "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
+# Every time, of the port's own list (contributors_fetch.py): it compares what is there, which no time stamp can tell.
+"$python" "$root/port/tools/title_bake.py" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
 # Upstream has drawn these anew under the names they had, so that a file being there says nothing: staged every time.
 "$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" --only rating multi remote ghost --out "$OTPV_ASSETS"
 mkdir -p "$OTPV_ASSETS/skin/pad" && cp "$root/port/app/assets/pad/pad.png" "$OTPV_ASSETS/skin/pad/"

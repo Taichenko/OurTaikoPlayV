@@ -3,14 +3,16 @@
 #define OTPV_TITLE_PEOPLE_H
 
 #define TITLE_FACE 90          // pixels, each with one more about it
-#define TITLE_FACE_COLUMNS 4
-#define TITLE_PEOPLE_COUNT 4
+#define TITLE_FACE_COLUMNS 6
+#define TITLE_PEOPLE_COUNT 6
 // `cell` of title/people.png, -1 without an avatar.
 static const struct { const char* name; int cell; } TITLE_PEOPLE[] = {
     {"Barry", 0},
     {"Ichika", 1},
     {"hxndxn", 2},
-    {"HenXingXingBuKanChongJi31", 3},
+    {"Taichenko", 3},
+    {"Dyrox", 4},
+    {"HenXingXingBuKanChongJi31", 5},
 };
 
 #endif  // OTPV_TITLE_PEOPLE_H
