@@ -21,14 +21,22 @@ static int drawn(int pose, int behind, int picture, float thickness, float fx, f
 }
 
 static double g_cost[2], g_clock, g_until;  // ms: a pose of either Don, the time, and when the thread is done with its pose
-static int g_busy, g_own;                   // g_busy: atomic
+static int g_busy, g_own;                   // g_busy and g_clock: atomic, for the thread may take a pose up as the time is set
+static double now(void) {
+  double ms;
+  __atomic_load(&g_clock, &ms, __ATOMIC_ACQUIRE);
+  return ms;
+}
+static void set_now(double ms) {
+  __atomic_store(&g_clock, &ms, __ATOMIC_RELEASE);
+}
 static void slow(int by, int place, const DonPose* pose) {
   (void)place;
   if (!by) {
     ++g_own;
     return;
   }
-  g_until = g_clock + g_cost[pose->who];
+  g_until = now() + g_cost[pose->who];
   __atomic_store_n(&g_busy, 1, __ATOMIC_RELEASE);
   while (__atomic_load_n(&g_busy, __ATOMIC_ACQUIRE)) usleep(5);
 }
@@ -41,12 +49,12 @@ static int at_work(void) {
   return 0;
 }
 static void pass(double ms) {
-  const double end = g_clock + ms;
+  const double end = now() + ms;
   while (at_work() && g_until <= end) {
-    g_clock = g_until;
+    set_now(g_until);
     __atomic_store_n(&g_busy, 0, __ATOMIC_RELEASE);
   }
-  g_clock = end;
+  set_now(end);
 }
 
 typedef struct { int winces, late, most, refreshes, seen, made, own, old; } Told;  // old: refreshes with a picture older than a turn's
