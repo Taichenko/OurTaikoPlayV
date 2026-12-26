@@ -23,9 +23,10 @@ Otanim* otanim_load_clips(const char* dir, const char* name, const char* const* 
 // A NULL name is the file's first clip.
 #define OTANIM_CLIPS 8
 Otanim* otanim_open(const char* path, const char* const* clips, int n);
-// All of its clips, in the file's order. `scale` below 1 makes the picture's sides that much smaller.
+// All of its clips, in the file's order. `scale` below 1 makes the picture's sides that much smaller. With OTANIM_STEADY
+// what moves sideways is stored a little softer, so that it does not flicker as it goes by.
 #define OTANIM_MOST_CLIPS 64
-enum { OTANIM_HALVED, OTANIM_WHOLE };  // the picture is halved already, or it is a player's own file and is not
+enum { OTANIM_HALVED, OTANIM_WHOLE, OTANIM_STEADY };  // the picture is halved already, or it is a player's own file and is not
 Otanim* otanim_open_all(const char* path, int picture, float scale);
 int otanim_clip_count(const Otanim* a);
 const char* otanim_clip_name(const Otanim* a, int clip);

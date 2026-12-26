@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <zlib.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 #include "gfx.h"
 #include "gfx_cover.h"
@@ -503,6 +506,108 @@ static void scale_down(Otanim* a, float scale) {
   if (fit) a->px = fit;
 }
 
+// ---------------------------------------------------------------- what scrolls
+// A band goes by at 1.5 px a frame of upstream's 1920, 0.75 here: drawn between the pixels, a picture is as sharp as it
+// is stored in one frame and blurred in the next, every fourth alike, and its fine lines flicker at 15 Hz. (At 1920
+// they are twice as wide.) So what moves sideways is stored without the lines of one pixel that make the difference:
+// -1 4 10 4 -1 sixteenths of a pixel and those beside it leaves nothing of them and nearly all of what is wider.
+static uint32_t steady_pixel(const uint32_t* from[5]) {
+  static const int WEIGHTS[5] = {-1, 4, 10, 4, -1};
+  int sum[4] = {0};
+  for (int k = 0; k < 5; ++k) {
+    const uint32_t p = *from[k];
+    const int share = WEIGHTS[k] * (int)(p >> 24);
+    for (int c = 0; c < 3; ++c) sum[c] += share * (int)(p >> 8 * c & 255);
+    sum[3] += share;
+  }
+  if (sum[3] <= 0) return 0;
+  uint32_t out = 0;
+  for (int c = 0; c < 3; ++c) {
+    const int v = sum[c] <= 0 ? 0 : (sum[c] + sum[3] / 2) / sum[3];
+    out |= (uint32_t)(v > 255 ? 255 : v) << 8 * c;
+  }
+  const int alpha = (sum[3] + 8) >> 4;
+  return out | (uint32_t)(alpha > 255 ? 255 : alpha) << 24;
+}
+
+// `n` pixels of a row, whose ends are the part's: beyond them is another. `line` has room for them and four more.
+static void steady_row(uint32_t* row, int n, uint32_t* line) {
+  memcpy(line + 2, row, (size_t)n * 4);
+  line[0] = line[1] = row[0];
+  line[n + 2] = line[n + 3] = row[n - 1];
+  int x = 0;
+#ifdef __ARM_NEON
+  for (; x + 4 <= n; x += 4) {
+    const uint32_t* at = line + x;
+    // Where all are opaque, as most are, or none is.
+    uint32_t all = at[0], any = at[0];
+    for (int k = 1; k < 8; ++k) all &= at[k], any |= at[k];
+    if (!(any >> 24)) continue;
+    if (all >> 24 == 255) {
+      const uint8x16_t a = vreinterpretq_u8_u32(vld1q_u32(at)), b = vreinterpretq_u8_u32(vld1q_u32(at + 1)), c = vreinterpretq_u8_u32(vld1q_u32(at + 2)),
+                       d = vreinterpretq_u8_u32(vld1q_u32(at + 3)), e = vreinterpretq_u8_u32(vld1q_u32(at + 4));
+      int16x8_t low = vreinterpretq_s16_u16(vshlq_n_u16(vaddl_u8(vget_low_u8(b), vget_low_u8(d)), 2));
+      int16x8_t high = vreinterpretq_s16_u16(vshlq_n_u16(vaddl_u8(vget_high_u8(b), vget_high_u8(d)), 2));
+      low = vaddq_s16(low, vreinterpretq_s16_u16(vmull_u8(vget_low_u8(c), vdup_n_u8(10))));
+      high = vaddq_s16(high, vreinterpretq_s16_u16(vmull_u8(vget_high_u8(c), vdup_n_u8(10))));
+      low = vsubq_s16(low, vreinterpretq_s16_u16(vaddl_u8(vget_low_u8(a), vget_low_u8(e))));
+      high = vsubq_s16(high, vreinterpretq_s16_u16(vaddl_u8(vget_high_u8(a), vget_high_u8(e))));
+      vst1q_u32(row + x, vreinterpretq_u32_u8(vcombine_u8(vqrshrun_n_s16(low, 4), vqrshrun_n_s16(high, 4))));
+      continue;
+    }
+    for (int k = 0; k < 4; ++k) row[x + k] = steady_pixel((const uint32_t*[5]){at + k, at + k + 1, at + k + 2, at + k + 3, at + k + 4});
+  }
+#endif
+  for (; x < n; ++x) row[x] = steady_pixel((const uint32_t*[5]){line + x, line + x + 1, line + x + 2, line + x + 3, line + x + 4});
+}
+
+// Which parts go sideways from a frame to the next one, by a look at up to so many of a clip's frames.
+#define STEADY_LOOKS 1024u
+static void find_moving(const Otanim* a, uint8_t* moves) {
+  for (int k = 0; k < a->nclips; ++k) {
+    const OtClip* c = &a->clips[k];
+    const uint32_t step = c->frame_count / STEADY_LOOKS + 1;
+    for (uint32_t f = 0; f + 1 < c->frame_count; f += step) {
+      const unsigned char *here = c->frames[f] + 2, *there = c->frames[f + 1] + 2;
+      const unsigned n = get16(c->frames[f]), later = get16(c->frames[f + 1]);
+      for (unsigned i = 0; i < n; ++i) {
+        const unsigned char* d = here + i * DRAW_BYTES;
+        const unsigned part = draw_part(d);
+        if ((int)part >= a->nparts || moves[part]) continue;
+        const unsigned char* e = i < later && draw_part(there + i * DRAW_BYTES) == part ? there + i * DRAW_BYTES : NULL;
+        for (unsigned q = 0; q < later && !e; ++q)
+          if (draw_part(there + q * DRAW_BYTES) == part) e = there + q * DRAW_BYTES;
+        if (e && get16(d + 7) != get16(e + 7)) moves[part] = 1;
+      }
+    }
+  }
+}
+
+static void steady(Otanim* a) {
+  typedef struct { int x0, y0, x1, y1; } Place;
+  uint8_t* moves = (uint8_t*)calloc((size_t)a->nparts, 1);
+  Place* done = (Place*)malloc((size_t)a->nparts * sizeof *done);
+  uint32_t* line = (uint32_t*)malloc(((size_t)a->px_w + 4) * 4);
+  int n = 0;
+  if (moves && done && line) find_moving(a, moves);
+  for (int i = 0; moves && done && line && i < a->nparts; ++i) {
+    if (!moves[i]) continue;
+    const OtPart* p = &a->parts[i];
+    const Place at = {(int)fmaxf(0, floorf(p->x0 + 0.01f)), (int)fmaxf(0, floorf(p->y0 + 0.01f)), (int)fminf((float)a->px_w, ceilf(p->x1 - 0.01f)),
+                      (int)fminf((float)a->px_h, ceilf(p->y1 - 0.01f))};
+    if (at.x1 - at.x0 < 4 || at.y1 <= at.y0) continue;
+    // Many parts are the same piece of the picture, which is done once.
+    int again = 0;
+    for (int k = 0; k < n && !again; ++k) again = at.x0 < done[k].x1 - 1 && at.x1 > done[k].x0 + 1 && at.y0 < done[k].y1 - 1 && at.y1 > done[k].y0 + 1;
+    if (again) continue;
+    done[n++] = at;
+    for (int y = at.y0; y < at.y1; ++y) steady_row(a->px + (size_t)y * (size_t)a->px_w + at.x0, at.x1 - at.x0, line);
+  }
+  free(moves);
+  free(done);
+  free(line);
+}
+
 static uint32_t get32(const unsigned char* p) { return get16(p) | get16(p + 2) << 16; }
 
 uint32_t otanim_picture_bytes(const char* path, int picture) {
@@ -533,6 +638,7 @@ typedef struct {
   int n;
   int keep;      // holds on to the picture's pixels
   int picture;   // OTANIM_WHOLE: to be halved
+  int steady;    // OTANIM_STEADY
   float scale;
   size_t room;   // Otanim.room, of a file from the site
 } OpenAs;
@@ -640,6 +746,7 @@ static Otanim* load(const char* path, const OpenAs* as) {
     otanim_free(a);
     return NULL;
   }
+  if (a->px && as->steady) steady(a);
   if (a->px) a->cover = gfx_cover_of(a->px, a->px_w, a->px_h, 1);
   return a;
 }
@@ -674,7 +781,7 @@ Otanim* otanim_open_site(const char* path, const char* const* clips, int n, cons
 }
 
 Otanim* otanim_open_all(const char* path, int picture, float scale) {
-  return load(path, &(OpenAs){.keep = 1, .picture = picture, .scale = scale});
+  return load(path, &(OpenAs){.keep = 1, .picture = picture & ~OTANIM_STEADY, .steady = picture & OTANIM_STEADY, .scale = scale});
 }
 
 int otanim_clip_count(const Otanim* a) { return a ? a->nclips : 0; }

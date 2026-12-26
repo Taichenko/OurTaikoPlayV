@@ -387,9 +387,11 @@ static int purpose(int file, const char* clip) {
 static Otanim* read_part(int file) {
   char path[600];
   Otanim* a = NULL;
+  // What scrolls by, in these; dancers and what is thrown do not.
+  const int part = part_of(file), bands = part == STAGE_HEADER || part == STAGE_SCENE || part == STAGE_CLEAR || part == STAGE_FOOTER ? OTANIM_STEADY : 0;
   // One that cannot be read leaves the next place's.
   for (int place = -1; !a && (place = find_file(file, place + 1, path, sizeof path)) >= 0;)
-    a = otanim_open_all(path, place ? OTANIM_HALVED : OTANIM_WHOLE, g_scale[file]);
+    a = otanim_open_all(path, (place ? OTANIM_HALVED : OTANIM_WHOLE) | bands, g_scale[file]);
   if (!a) return NULL;
   int hides = 0;
   for (int i = 0; i < otanim_clip_count(a); ++i) {
