@@ -402,6 +402,39 @@ static const char* const CROWNS[3][2] = {
 
 // screens.txt has a single play's; these are decoded while the last notes' screen still fades.
 static int crown_of(const OtpvGame* g, const OtpvSeat* seat);
+
+// ModifierBadgeView (Player::draw_modifiers, Nijiiro mod_badge_grid at (170,77), 44 px cells,
+// 3 columns): auto first, then speed (only above x1.0, the badge of the nearest lower
+// SpeedBadgeValue), doron, abekobe, and kimagure/detarame. Sizes are the sprites' own.
+#define LANE_BADGES 6
+static int lane_badges(const OtpvSeat* seat, const char* bd[LANE_BADGES]) {
+  int nb = 0;
+  if (seat->auto_play) bd[nb++] = "select_nijiiro/mod_auto.png";
+  if (seat->opt_speed > 10) {
+    static const int sbv[14] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 30, 35, 40};
+    static const char* const sbd[14] = {
+        "game/lane/mod_speed_x1_1.png", "game/lane/mod_speed_x1_2.png",
+        "game/lane/mod_speed_x1_3.png", "game/lane/mod_speed_x1_4.png",
+        "game/lane/mod_speed_x1_5.png", "game/lane/mod_speed_x1_6.png",
+        "game/lane/mod_speed_x1_7.png", "game/lane/mod_speed_x1_8.png",
+        "game/lane/mod_speed_x1_9.png", "game/lane/mod_speed_x2.png",
+        "game/lane/mod_speed_x2_5.png", "game/lane/mod_speed_x3.png",
+        "game/lane/mod_speed_x3_5.png", "game/lane/mod_speed_x4.png"};
+    int best = -1;
+    for (int i = 0; i < 14; ++i) if (sbv[i] <= seat->opt_speed) best = i;
+    if (best >= 0) bd[nb++] = sbd[best];
+  }
+  if (seat->opt_display) bd[nb++] = "game/lane/mod_doron.png";
+  if (seat->opt_inverse) bd[nb++] = "game/lane/mod_abekobe.png";
+  if (seat->opt_random == 1) bd[nb++] = "game/lane/mod_kimagure.png";
+  else if (seat->opt_random == 2) bd[nb++] = "game/lane/mod_detarame.png";
+  return nb;
+}
+static void expect_badges(const OtpvSeat* seat) {
+  const char* badges[LANE_BADGES];
+  for (int n = lane_badges(seat, badges); n-- > 0;) skin_expect_too(badges[n]);
+}
+
 static const char* option_badge_path(const OtpvSeat* seat, int row);
 static void expect_boards(const OtpvGame* g) {
   if (board_count(g) < 2) return;
@@ -837,6 +870,7 @@ void start_song(OtpvGame* g) {
     take_settings(g, &g->seats[1]);
     begin_seat(g, &g->seats[1], 0);
     if (g->second->begin) g->second->begin(g->second->of, g, &g->seats[1]);
+    for (int i = 0; i < 2; ++i) expect_badges(&g->seats[i]);  // a recording's options have only come with its chart
   }
   if (g->dan_mode) dan_song_started(g);
   if (!next) stage_restart();
@@ -4366,8 +4400,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
         g->loading_chart = loading = 1;
         for (int i = 0; i < seat_count(g); ++i) {
           chart_pictures(g, song_ahead_chart(i), skin_expect_too);
-          for (int row = 0; row <= 4; ++row)
-            if (option_badge_path(&g->seats[i], row)) skin_expect_too(option_badge_path(&g->seats[i], row));
+          expect_badges(&g->seats[i]);
         }
         g->loading_step = PRELOAD_SETTLE;
       }
@@ -6895,30 +6928,8 @@ static void draw_lane_front(const OtpvGame* g, const LaneShown* l) {
   if (g->dan_mode) dan_draw_doors(g);
   dtex_r(g->dan_mode ? "game/lane/dan_lane_cover.png" : l->at->cover, 0.0f, LANE_TOP_D, 498.0f, 264.0f);
   {
-    // ModifierBadgeView (Player::draw_modifiers, Nijiiro mod_badge_grid at (170,77), 44 px cells,
-    // 3 columns): auto first, then speed (only above x1.0, the badge of the nearest lower
-    // SpeedBadgeValue), doron, abekobe, and kimagure/detarame. Sizes are the sprites' own.
-    const char* bd[6];
-    int nb = 0;
-    if (seat->auto_play) bd[nb++] = SEL "mod_auto.png";
-    if (seat->opt_speed > 10) {
-      static const int sbv[14] = {11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 30, 35, 40};
-      static const char* const sbd[14] = {
-          "game/lane/mod_speed_x1_1.png", "game/lane/mod_speed_x1_2.png",
-          "game/lane/mod_speed_x1_3.png", "game/lane/mod_speed_x1_4.png",
-          "game/lane/mod_speed_x1_5.png", "game/lane/mod_speed_x1_6.png",
-          "game/lane/mod_speed_x1_7.png", "game/lane/mod_speed_x1_8.png",
-          "game/lane/mod_speed_x1_9.png", "game/lane/mod_speed_x2.png",
-          "game/lane/mod_speed_x2_5.png", "game/lane/mod_speed_x3.png",
-          "game/lane/mod_speed_x3_5.png", "game/lane/mod_speed_x4.png"};
-      int best = -1;
-      for (int i = 0; i < 14; ++i) if (sbv[i] <= seat->opt_speed) best = i;
-      if (best >= 0) bd[nb++] = sbd[best];
-    }
-    if (seat->opt_display) bd[nb++] = "game/lane/mod_doron.png";
-    if (seat->opt_inverse) bd[nb++] = "game/lane/mod_abekobe.png";
-    if (seat->opt_random == 1) bd[nb++] = "game/lane/mod_kimagure.png";
-    else if (seat->opt_random == 2) bd[nb++] = "game/lane/mod_detarame.png";
+    const char* bd[LANE_BADGES];
+    const int nb = lane_badges(seat, bd);
     for (int i = 0; i < nb; ++i) {
       GfxTexture* bt = skin_get(bd[i]);
       if (!bt) continue;
@@ -7642,11 +7653,13 @@ static void result_digits(const char* sheet, int first, int cells, int value, fl
 }
 
 #define RESULT_LINE_EM 1.277f  // PangWa SDF.asset: m_LineHeight 81.75 at m_PointSize 64
-static void draw_result_words(const OtpvSeat* seat, float cx, float s, float a) {
+static void draw_result_words(const OtpvSeat* seat, float cx, float s, float a, int moving) {
   static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
   const char* const* const text = TEXTS[result_message(seat)];
   const float line = text[1] ? 52 * RESULT_LINE_EM * s : 0;
+  text_moving(moving);
   for (int i = 0; i < 2 && text[i]; ++i) sel_text_c(cx, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(text[i]));
+  text_moving(0);
 }
 
 static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, float slide, float alpha) {
@@ -7696,7 +7709,9 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
     const float f = OTPV_HS_START + (float)((q->now - q->high_score_ms) * 0.06);
     const float y = lumen_sample(&otpv_hs_ty, f, 0), a = lumen_sample(&otpv_hs_a, f, 1) * alpha;
     sel_tex("result/score/high_score.png", 64 + ox, 266 + y, 448, 64, white_a(a));
+    text_moving(f < otpv_hs_ty.last);
     sel_text_fit(218.4f + ox, 292.6f + y, 24, 230, white_a(a), 1, tr("最高分更新！"));
+    text_moving(0);
     result_digits("result/score/high_score_num.png", 0, 10, seat->res_high_diff, 457 + ox, 296 + y, 16, 20, 14, 1, a);
   }
 
@@ -7709,7 +7724,7 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
     snprintf(path, sizeof path, "result/crown/message/%d.png", result_message(seat) + (right ? 4 : 0));
     const float cx = (right ? 1249 : 670) + slide;
     result_sprite(path, 0, 1, cx, 796, 520, 340, s, a);
-    draw_result_words(seat, cx, s, a);
+    draw_result_words(seat, cx, s, a, f < otpv_msg_sx.last ? 2 : 0);
   }
   draw_result_soul_gauge(seat, right, right ? 947 + slide : ox, alpha);
   const float tag = (right ? 1509 : 2) + slide;
@@ -7985,7 +8000,23 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     room_select_draw_ahead(part);
 #endif
   } else if (screen == OTPV_SCREEN_RESULT && part) {
-    for (int b = 0; b < board_count(g) && part == 1; ++b) draw_result_words(&g->seats[b], on_right(g, &g->seats[b]) ? 1249 : 670, 1, 1);
+    for (int b = 0; b < board_count(g); ++b) {
+      const OtpvSeat* const seat = &g->seats[b];
+      const int right = on_right(g, seat);
+      if (part == 1) {  // in every size the balloon has as it pops up, and the record as it drops in
+        for (float f = otpv_msg_sx.first; f < otpv_msg_sx.last; f += 0.25f)
+          draw_result_words(seat, right ? 1249 : 670, lumen_sample(&otpv_msg_sx, f, 1), 1, 2);
+        for (int moving = 1; moving >= 0; --moving) {
+          draw_result_words(seat, right ? 1249 : 670, 1, 1, moving);
+          text_moving(moving);
+          sel_text_fit(218.4f + (right ? BOARD_APART : 0), 292.6f + lumen_sample(&otpv_hs_ty, otpv_hs_ty.last, 0), 24, 230, WHITE, 1, tr("最高分更新！"));
+        }
+      } else if (part == 2) {  // on its way in, too
+        text_moving(1);
+        draw_result_timing_page(g, seat, 0, 1);
+        text_moving(0);
+      }
+    }
   } else if (part) {
   } else if (screen == OTPV_SCREEN_RESULT && g->rating_due) {
     static RatingPrompt rating;
