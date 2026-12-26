@@ -33,6 +33,7 @@
 //   <frames> plate <key>            presses that plate of theirs: "join", "key:4", "ready", "again"
 //   <frames> rooms [<port>]         the rooms' screen (room_screen.h) from Entry, signed in as far as it is concerned, with
 //                                   grpc_server.py's rooms on that port; without one with the site's, which take an account
+//   <frames> files <n>             four threads open, read and close n files each at once, and what went wrong
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H
 #define OTPV_BENCH_VITA_H
