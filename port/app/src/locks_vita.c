@@ -12,6 +12,7 @@
 int __real_pthread_mutex_lock(pthread_mutex_t* lock);
 void __real___malloc_lock(struct _reent* r);
 void __real___malloc_unlock(struct _reent* r);
+FILE* __real___sfp(struct _reent* r);
 
 #define PLACES 256  // two locks in one only make the wrong thread go first, and only while the game's waits
 static SceUID g_taken_by[PLACES];
@@ -111,3 +112,15 @@ void __wrap___malloc_unlock(struct _reent* r) {
   if (!--g_malloc_deep) g_malloc_by = 0;
   __real___malloc_unlock(r);
 }
+
+// fopen, fmemopen and the like: the C library looks for a FILE nobody has with no lock at all, so that two threads may be
+// given the same one, and whoever closes it first takes the file from the other. The places it has for a lock are empty.
+// malloc's is taken instead, for a few instructions: it is there already, and __sfp calls malloc itself.
+FILE* __wrap___sfp(struct _reent* r) {
+  __wrap___malloc_lock(r);
+  FILE* const f = __real___sfp(r);
+  __wrap___malloc_unlock(r);
+  return f;
+}
+void __wrap___sfp_lock_acquire(void) { __wrap___malloc_lock(_REENT); }  // as fclose gives one back
+void __wrap___sfp_lock_release(void) { __wrap___malloc_unlock(_REENT); }
