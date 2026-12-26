@@ -284,6 +284,7 @@ result game/gauge/1p_bar.png
 result game/gauge/bar_clear_bottom.png
 result game/gauge/tick.png
 result hints/buttons.png
+result result/analysis_rounded.png
 dan_select song_select/dan_transition/background.png
 dan_select dan_select/global/bg.png
 dan_select dan_select/yellow_box/total_notes_bg.png

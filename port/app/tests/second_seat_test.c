@@ -384,7 +384,8 @@ static uint32_t* draw(void) {
     gfx_soft_clear(OTPV_RGB(0, 0, 0));
     skin_frame();
     text_frame();
-    render_play(&g);
+    if (g.screen == OTPV_SCREEN_RESULT) render_result(&g);
+    else render_play(&g);
   }
   memcpy(out, gfx_soft_pixels(), PIXELS * 4);
   return out;
@@ -458,6 +459,47 @@ static void drawn(char** argv) {
   play_with(&g, NULL);
 }
 
+// The details of two plays that were struck alike (Result.Enso.unity's TimingPage and TimingPage2P, 956 apart).
+static void details(void) {
+  printf("two boards of details\n");
+  skin_evict("result/");  // around() has looked for some before there was a skin
+  write_song(ONI EASY);
+  hands(0, 0);
+  s_hands.course = p1->sel_course;
+  s_hands.both = 1;
+  open_play();
+  run_to(500);
+  g.cover = 0;
+  for (int i = 0; i < 2; ++i) {
+    OtpvSeat* const seat = &g.seats[i];
+    seat->hit_offset_count = 0;
+    for (int k = 0; k < 40; ++k) seat->hit_offsets[seat->hit_offset_count++] = (float)(k % 9);
+    for (int k = 0; k < seat->chart.note_count; ++k) seat->chart.notes[k].missed = 0;
+  }
+  finish_song(&g);
+  preload_scene(&g);
+  while (g.res_ms < 8000) game_update(&g, FRAME, 0, 0, 0);
+  turn_pages(&g, 1);
+  for (int i = 0; i < 30; ++i) game_update(&g, FRAME, 0, 0, 0);
+  want("both are turned", g.screen == OTPV_SCREEN_RESULT && p1->res_page && p2->res_page && p1->calibration.known && p2->calibration.known, 1);
+
+  for (int i = 0; i < 400 && !skin_ready("result/analysis_rounded.png"); ++i) free(draw()), usleep(5000);
+  uint32_t* const paper = draw();
+  int soft[2] = {0};  // the paper's corner in its rim: dark or light and no more, where it is not the picture's
+  for (int y = 108; y < 120; ++y)
+    for (int x = 25; x < 38; ++x)
+      for (int b = 0; b < 2; ++b) {
+        float p[3];
+        memcpy(p, paper + ((size_t)y * OTPV_SCREEN_W + (size_t)(x + 478 * b)) * 3, sizeof p);
+        soft[b] += p[1] > 0.1f && p[1] < 0.9f;
+      }
+  want("both panels have the picture's corners", soft[0] > 4 && soft[1] > 4, 1);
+  free(paper);
+
+  s_hands.both = 0;
+  play_with(&g, NULL);
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
@@ -469,7 +511,7 @@ int main(int argc, char** argv) {
   counts_as_ball();
   late();
   around();
-  if (argc > 4) drawn(argv);
+  if (argc > 4) drawn(argv), details();
   game_fini(&g);
   printf(s_fail ? "FAILED\n" : "all ok\n");
   return s_fail;

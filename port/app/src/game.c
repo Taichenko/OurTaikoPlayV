@@ -452,7 +452,7 @@ static void preload_scene(const OtpvGame* g) {
       {"game/gauge/bar_clear_top.png", 0}, {"game/gauge/bar_clear_bottom.png", 0}, {"game/gauge/tamashii.png", 0},
       {"game/gauge/tamashii_dark.png", 0}, {"game/gauge/tamashii_overlay.png", 0}, {"result/gauge/clear_ja.png", 0},
       {"result/gauge/clear_dark_ja.png", 0}, {"game/rank_result_anim/s36.png", 0}, {"game/rank_result_anim/s46.png", 0},
-      {"result/crown/message/%d.png", 4}};
+      {"result/crown/message/%d.png", 4}, {"result/analysis_rounded.png", 0}};
   static const Pictures ALONE[] = {{"result/background/footer_1p.png", 0}};
   static const Pictures DAN_SELECT[] = {
       {"song_select/dan_transition/background.png", 0}, {"dan_select/global/bg.png", 0}, {"dan_select/box/folder/%d.png", 7},
@@ -7701,8 +7701,10 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
   don_done();
 }
 
+// Image, sliced: the shape with corners of 30, drawn at the radius asked for.
 static void result_box(float cx, float cy, float w, float h, float radius, uint32_t color) {
-  gfx_round_rect(DSX(cx - w * 0.5f), DSY(cy - h * 0.5f), DSW(w), DSH(h), DSW(radius), color);
+  const float size = 64 * radius / 30;
+  sel_nineslice("result/analysis_rounded.png", cx - w * 0.5f, cy - h * 0.5f, w, h, radius, size, size, color);
 }
 
 // TimingHistogramGraphic: the judgment windows, a column per 5 ms, the zero line and the mean.
