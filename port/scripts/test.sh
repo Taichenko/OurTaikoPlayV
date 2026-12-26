@@ -7,7 +7,8 @@
 # OTPV_ASSETS names the staged assets (default build/assets); OTPV_SANITIZE=1 builds with AddressSanitizer,
 # OTPV_SANITIZE=thread with ThreadSanitizer. grpc_line_test and the *_server_tests need OpenSSL's headers and libraries,
 # which macOS has not; OTPV_OPENSSL names where they are (what OpenSSL's own `make install` made: include, lib), else
-# they are skipped there. vita_draws_test needs VitaSDK's headers (VITASDK, default ~/vitasdk) and an ARM host.
+# they are skipped there. vita_draws_test and result_background_gxm_test need VitaSDK's headers (VITASDK, default
+# ~/vitasdk) and an ARM host.
 # Logs and what the tests write are under build/tests.
 set -euo pipefail
 
@@ -55,7 +56,7 @@ arguments() {
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
     dan_play_test | friends_test | ghost_flow_test | ghost_select_test | remote_scene_test | remote_screen_test | room_parts_test | room_round_test | room_screen_test | room_select_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
-    ending_test | seats_test | second_seat_test) echo "$dir $assets/skin $assets/stage $assets/fonts" ;;
+    ending_test | result_background_gxm_test | result_background_test | seats_test | second_seat_test) echo "$dir $assets/skin $assets/stage $assets/fonts" ;;
     don_ahead_test | don_two_test) echo "$assets/skin" ;;
     don_reactions_test) echo "$dir $assets/skin" ;;
     roll_lane_test) echo "$dir $root/port/app/tests/rolls $assets/skin" ;;
@@ -75,7 +76,7 @@ arguments() {
 
 has_net() { [[ $1 == online_test || $1 == online_replays_test || $1 == ghost_select_test || $1 == ghost_flow_test || $1 == site_rooms_test || $1 == stage_downloads_test || $1 == presence_test || $1 == chart_digest_test ]]; }  # a site of their own, or real hashes
 # The console's renderer over a GPU of the test's own: only the headers of these, as the rest would hide the host's.
-has_gxm() { [[ $1 == vita_draws_test ]]; }
+has_gxm() { [[ $1 == vita_draws_test || $1 == result_background_gxm_test ]]; }
 gxm_headers() {
   local sdk=${VITASDK:-$HOME/vitasdk}/arm-vita-eabi/include h
   [[ -f $sdk/vita2d.h && -d $sdk/freetype2 ]] || { echo "no VitaSDK headers here (VITASDK=<prefix>)"; return 1; }
@@ -96,7 +97,7 @@ run() {
   log=$out/$name.log
   args=$(arguments "$name") || { echo "skipped $name"; return 0; }
   if has_gxm "$name"; then
-    args=$(gxm_headers) || { echo "skipped $name: $args"; return 0; }
+    s=$(gxm_headers) || { echo "skipped $name: $s"; return 0; }
     local flags=("${flags[@]}" "-I$out/gxm")
   fi
   compile "$source" "$out/obj/$name.o" > "$log" 2>&1 || { echo "FAILED  $name (compile): $log"; return 1; }
