@@ -8,8 +8,8 @@
 - 真机日志：`ux0:data/ourtaiko/log.txt` 已存为 [`reports/pr30-vita-log-20261226.txt`](reports/pr30-vita-log-20261226.txt)
   （857 行、0.419–1287.647 s，clocks 333/222/111/111）。5 次演奏共 41,819 帧、全部 `0 late`；贴图峰值 101,475/113,664 KB，
   `refused 0 lost 0`；无崩溃/网络错误；音频 `starved 0 late 0`，响度归一化生效。
-- 用户验收结论：**幽灵对战、联机隐藏代码存在下的日常游玩等其余表现良好**。本次需要修的是下面四个真机可见问题；
-  **先把 P0 四项修完并出包真机复测通过，再开始下一阶段的大功能**，不要同时混入联机/世界等大改动导致回归难定位。
+- 用户验收结论：**幽灵对战、联机隐藏代码存在下的日常游玩等其余表现良好**。本次需要修的是下面五个真机可见问题；
+  **先把 P0 五项修完并出包真机复测通过，再开始下一阶段的大功能**，不要同时混入联机/世界等大改动导致回归难定位。
 - 上游仍以 `OurTaiko/OurTaikoPlay` main **`502a34d55d5075c534fb2e3740350a1e892c100e`**（nightly 1.0.5-962）为准；
   规则同 [`UPSTREAM_LATEST_PLAN.md`](UPSTREAM_LATEST_PLAN.md)：源码/prefab/动画/素材为准并写 `文件:行号`，不自绘近似素材、
   不做假入口；计分基线不变（TEST PULSE `score=1005500 good=131 rolls=99 max_combo=131`；文件夹曲库
@@ -18,7 +18,7 @@
 
 ---
 
-## 1. P0：先修复这四个真机问题
+## 1. P0：先修复这五个真机问题
 
 ### 1.1 演奏界面：背景贴图闪烁
 
@@ -116,12 +116,51 @@
 连续 Miss 每次重新触发；期间打中、GOGO、过线等优先级行为符合上游；GOGO 开头此前已优化的表现不回归。
 给出改前/改后对照与上游出处。
 
-### 1.5 修复轮交付要求
+### 1.5 贡献者页面与原始仓库不符
 
-- 四个问题各自写根因、改动（文件:行号）、改前/改后截图或录屏、测试结果；能主机单元测试的补测试，线程相关跑 ASan/TSan。
+**用户现象**：游戏内标题页/贡献者页面（Presented 的 contributors 名单）与原始仓库 `OurTaiko/OurTaikoPlay` 的贡献者对不上。
+
+**已核对到的事实（供定位，不要当成最终结论）**
+
+- 移植版当前名单来自上游 `Assets/OurTaiko/Branding/Contributors.json`：`port/tools/title_bake.py` 读它，
+  生成 `port/app/src/title_people.h` 与 `build/assets/skin/title/people.png`（`title/people.png`），`port/app/src/title.c` /
+  `title.h` 在 Presented 标题页显示头像与名字，并列有开源协议页（PR #30 的 `title_people.h` 只有 4 人）。
+- PR #30 源码里的 `title_people.h` 是 4 人：`Barry`（sparkbarry）、`Ichika`（sigaer）、`hxndxn`、`HenXingXingBuKanChongJi31`。
+  他们与上游 `502a34d`（以及当前 main 快照）的 `Contributors.json` 的 4 个 login 一致，说明移植版只是照抄了上游仓库里的旧快照。
+- 但原始 GitHub 仓库 `OurTaiko/OurTaikoPlay` 的贡献者页当前列出 **7 个账号**：`sparkbarry`、`claude`、`hxndxn`、`sigaer`、
+  `Dyrox`、`Taichenko`、`HenXingXingBuKanChongJi31`。其中 `Dyrox`、`Taichenko` 是真人贡献者却不在移植版页面（也不在上游快照）上；
+  `claude` 则被上游 `Tools/contributors.config.json` 的 `"exclude": ["claude"]` 明确排除。上游脚本 `Tools/fetch_contributors.py`
+  的设计是从 `OurTaiko/OurTaikoPlay`、`OurTaiko/OurTaikoNET`、`OurTaiko/OTView` 三个仓库的贡献者合并、按跨仓库提交数降序、
+  去掉 bot（type 非 User 或 login 以 `[bot]` 结尾）及 exclude 名单，用 GitHub 资料名（无资料名用 login）与内嵌头像生成该 JSON；
+  上游构建前会跑它，仓库文件只是最近一次快照。**所以要把「页面不符」当成数据新鲜度 + 移植版生成链路的问题一起查，不要手改几个名字了事。**
+
+**修复要求**
+
+1. **以原始仓库实际贡献者页为准刷新数据**：读上游 `Tools/fetch_contributors.py`、`Tools/contributors.config.json`、
+   `Runtime/Scenes/PresentedScene.cs`（以及标题页相关 prefab/字符串），用当前 GitHub 原始仓库（`OurTaiko/OurTaikoPlay`，
+   按上游配置合并其列出的 OurTaiko 仓库）重新生成 `Contributors.json`：真实头像（256 px，base64 内嵌）、
+   GitHub 资料名/回退 login、跨仓库提交数排序、所有应感谢的人都在，bots 按上游规则排除。至少 `Dyrox`、`Taichenko` 等
+   原仓库贡献者不能漏；`claude` 是否显示遵循上游 exclude 规则并在文档中写明（若用户明确要求连它也显示，再按用户要求处理；
+   不要静默漏掉或手编头像）。
+2. **移植版生成链路**：把刷新后的 `Contributors.json`（不经运行时的离线快照）随移植版源码/构建输入固定下来，重跑
+   `title_bake.py --people <刷新后的 JSON> --font <ui.ttf> --out <staging>` 生成新的 `title/people.png` 与
+   `port/app/src/title_people.h`（它是生成文件，需提交/随包），确认 `TITLE_PEOPLE_COUNT`、顺序、名字、头像 cell 全部更新；
+   字体缺字检查通过；人数增加后布局/行数/滚动或分页仍照上游 `PresentedScene` 显示完整，不裁掉后面的人。
+   注意 `port/scripts/build.sh` 原来只按 `poster.png` 与 `Contributors.json` 的 mtime 判断要不要重跑 `title_bake.py`，
+   单纯覆盖旧时间戳文件可能继续用旧 `title_people.h`/`people.png`；应显式重跑并核对产物，或把判断改为不依赖 mtime。
+3. 不要绕过上游流程自画头像或抄错大小写；若上游脚本因网络/限流只保留旧快照，使用有权限的 GitHub token 重试或人工按同样规则
+   补齐缺的头像与资料并记录来源。移植版运行时不联网抓头像（沿用上游“构建时内嵌”的设计）。
+
+**验收**：给出刷新前后名单对照表（GitHub login / 显示名 / 头像有无 / 排序）与原仓库贡献者页依据；主机 960×544 与真机标题页
+贡献者页截图，人数、头像、姓名、顺序、开源协议页均与原始仓库/上游 `PresentedScene` 一致，无空头像/缺字/越界；三语不回归；
+文档写清根因（旧快照、生成/缓存哪一步漏更新）与如何复现再生。此项若只涉及数据/素材与主机即可验证，也必须随修复轮出包在真机上看一眼。
+
+### 1.6 修复轮交付要求
+
+- 五个问题各自写根因、改动（文件:行号）、改前/改后截图或录屏、测试结果；能主机单元测试的补测试，线程相关跑 ASan/TSan。
 - 计分基线与幽灵对战重判一致性不变；`test.sh` 不新增失败。
 - 更新 `docs/pc28/README.md`、`docs/TODO_CURRENT.md`；给出新 VPK 大小/SHA-256、`eboot.bin` SHA-256。
-- 出包真机复测步骤：至少复现四处的操作（建议录制整曲背景、完整完成演出、结算两页、故意漏音符观察小咚）；
+- 出包真机复测步骤：至少复现五处的操作（建议录制整曲背景、完整完成演出、结算两页、故意漏音符观察小咚、打开标题页/贡献者页核对名单与头像）；
   带回 `ux0:data/ourtaiko/log.txt`（再次启动前取走），看 `fps`、`held up`、`a long frame`、`textures`、`refused`、`free KB`。
 - 已记录但**不阻塞本轮**的日志观测（用户表示其余良好，保留待办即可）：229.973 s Loading 一次 513 ms（`locks 487 ms` 指向
   `text.c:278`、`pthread at 164`）与两次 Loading 的 28–29 ms/8–9 late；音频 `clipped` 累计 242,254（starved/late 0，听感需确认）；
