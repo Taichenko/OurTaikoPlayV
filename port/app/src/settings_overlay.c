@@ -24,7 +24,7 @@ enum {
   ID_SCHEME = 30,  // and the SCHEME_*
   ID_VOLUME = 40,  // and the VOLUME_* on top
   ID_KEY = 50,     // and the KEY_*
-  ID_AUTO_OFFSET = 56, ID_BALANCE,
+  ID_AUTO_OFFSET = 56,
   ID_SHOW = 60     // and the PAGE_*
 };
 
@@ -63,7 +63,6 @@ static int* place_of(OtpvSettings* s, int id) {
     case ID_AUDIO_OFFSET: return &s->audio_offset_ms;
     case ID_JUDGE_OFFSET: return &s->judge_offset_ms;
     case ID_AUTO_OFFSET: return &s->auto_offset;
-    case ID_BALANCE: return &s->balance_loudness;
     case ID_JUDGE_CUSTOM: return &s->judge_custom;
     case ID_JUDGE_GOOD: case ID_JUDGE_OK: case ID_JUDGE_BAD: return &s->judge_ms[id - ID_JUDGE_GOOD];
     case ID_INPUT_DELAY: return &s->input_delay_ms;
@@ -209,8 +208,6 @@ static void build_sound(SettingsOverlay* o) {
       N_("开始画面、选曲、连击和成绩画面的语音。0% 为静音。")};
   for (int i = 0; i < VOLUMES; ++i)
     add_number(o, SETTING_SLIDER, ID_VOLUME + i, i ? NULL : tr("音量"), trc(LABELS[i]), tr(TEXTS[i]), 0, 200, 5, 100);
-  add(o, SETTING_TOGGLE, ID_BALANCE, NULL, tr("统一歌曲音量"),
-      tr("让每首歌以相近的响度播放。关闭时，每首歌按文件允许的最大音量播放。"));
 }
 
 static int page_of(const SettingsOverlay* o) { return o->page < o->page_count ? o->pages[o->page] : -1; }

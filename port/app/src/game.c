@@ -861,7 +861,7 @@ static void read_song_ahead(const OtpvGame* g) {
   charts_played(g, asks);
   song_ahead_begin(s, asks, g->settings.lyrics, s->server ? g->online_lyrics : NULL, s->server ? g->online_background : NULL);
   emit((OtpvGame*)g, OTPV_ACT_SONG_AHEAD, s->ogg_path[0] ? s->ogg_path : NULL, 0, NULL, 0, 0, 0, 0);
-  song_measure_ask(&(MeasureAsk){.path = s->ogg_path, .song = g->settings.auto_offset ? s : NULL}, 1);
+  song_measure_ask(&(MeasureAsk){.path = s->ogg_path, .song = s}, g->settings.auto_offset);
 }
 
 int wait_for_measure(OtpvGame* g, const char* path, uint32_t pressed) {

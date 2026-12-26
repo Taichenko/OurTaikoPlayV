@@ -55,7 +55,6 @@ static double g_song_zero_us;              // when the first of the music is to 
 static volatile uint64_t g_song_silence;   // samples before the music
 static volatile uint32_t g_song_turn_of = 0;  // counts the places it was put on: a buffer made for the last is not counted
 static volatile float g_song_fade = 1.0f;
-static volatile float g_song_level = 1.0f, g_preview_level = 1.0f;  // what their loudness has them played at
 static int g_has_bgm = 0;
 
 static SceUID g_thread = -1;
@@ -636,18 +635,14 @@ static int decode_thread(SceSize args, void* argp) {
 static void mix_menu_music(int32_t* left, int32_t* right) {
   int16_t in[AUDIO_BUFSAMPLES][2];
   int n = 0;
-  static float track = 1, bgm = 1, level = 1;  // the volumes the last buffer ended with
-  static uint32_t heard;                       // the preview it was of
+  static float track = MIX_SONG, bgm = 1;  // the volumes the last buffer ended with
   float from = 1, to = 1;
   ring_lock();
   if (g_menu[MENU_PREVIEW].stream && g_menu[MENU_PREVIEW].have == g_menu[MENU_PREVIEW].generation &&
       g_menu[MENU_PREVIEW].ring.wrote >= 8 * PIECE) {
     n = ring_take(&g_menu[MENU_PREVIEW].ring, in, AUDIO_BUFSAMPLES);
-    if (heard != g_menu[MENU_PREVIEW].have) level = g_preview_level;
-    heard = g_menu[MENU_PREVIEW].have;
-    from = track * level;
-    level = mixer_glide(level, g_preview_level);
-    to = (track = g_mix.volume[VOLUME_TRACK]) * level;
+    from = track;
+    to = track = mixer_song_volume(&g_mix, 1);
   } else if (g_menu[MENU_MUSIC].stream && g_menu[MENU_MUSIC].have == g_menu[MENU_MUSIC].generation &&
              g_menu[MENU_MUSIC].ring.wrote >= 8 * PIECE) {
     from = g_music_gain;
@@ -662,6 +657,12 @@ static void mix_menu_music(int32_t* left, int32_t* right) {
   ring_unlock();
   if (n < AUDIO_BUFSAMPLES) ++g_starved;
   mixer_music((const int16_t (*)[2])in, n, 0, left, right, from, to);
+}
+
+// By the player's own volume, and by nothing that is the file's.
+static void tell_level(const char* what, const char* path) {
+  const char* name = strrchr(path, '/');
+  log_line("%s %.40s plays at %.3f of its file", what, name ? name + 1 : path, (double)(MIX_MUSIC * mixer_song_volume(&g_mix, 1)));
 }
 
 // Closes and opens the menus' streams.
@@ -711,6 +712,9 @@ static int open_thread(SceSize args, void* argp) {
       ring_unlock();
       sceKernelUnlockMutex(g_mtx, 1);
       if (!wanted) stream_close(s);
+#ifdef OTPV_BENCH
+      else if (i == MENU_PREVIEW) tell_level("the preview", path);
+#endif
     }
     char path[sizeof g_song_ahead.path];
     ring_lock();
@@ -804,7 +808,6 @@ static int audio_thread(SceSize args, void* argp) {
   static int16_t outs[4][AUDIO_BUFSAMPLES * 2] __attribute__((aligned(64)));
   uint64_t before = 0;
   uint32_t hits[2] = {0, 0};
-  float level = 1;  // the song's
   static AudioPace pace;
   for (unsigned turn = 0; g_running; ++turn) {
     int16_t* out = outs[turn % 4];
@@ -852,12 +855,9 @@ static int audio_thread(SceSize args, void* argp) {
           ++g_starved;
         }
       }
-      // Its loudness may be known only now: before the first of the music at once, and then over a while.
-      if (g_song_samples <= g_song_silence) level = g_song_level;
       ring_unlock();
-      const float volume = g_song_fade * g_mix.volume[VOLUME_TRACK], before_it = level;
-      level = mixer_glide(level, g_song_level);
-      mixer_music((const int16_t (*)[2])in, n, first, mixL, mixR, volume * before_it, volume * level);
+      const float volume = mixer_song_volume(&g_mix, g_song_fade);
+      mixer_music((const int16_t (*)[2])in, n, first, mixL, mixR, volume, volume);
     }
     mix_menu_music(mixL, mixR);
 
@@ -1077,6 +1077,7 @@ int audio_song_load(const char* ogg_path, double start_offset_ms, int lead_ms) {
   g_song_paused = 0;
   g_song_fade = 1.0f;
   g_song_active = 1;
+  if (g_has_bgm) tell_level("the song", ogg_path);
   return g_has_bgm;
 }
 
@@ -1146,11 +1147,6 @@ void audio_stats(int* starved, int* late, int* clipped) {
   *starved = g_starved;
   *late = g_late;
   *clipped = (int)g_mix.clipped;
-}
-
-void audio_set_levels(float song, float preview) {
-  g_song_level = song;
-  g_preview_level = preview;
 }
 
 // ---------------------------------------------------------------- a file to be measured (song_measure.h)

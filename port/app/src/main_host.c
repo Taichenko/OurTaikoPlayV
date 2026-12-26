@@ -392,15 +392,6 @@ int main(int argc, char** argv) {
       press(OTPV_BTN_CROSS);
       run(20);
     }
-    if (i == 1) {
-      for (int k = 0; k < VOLUMES; ++k) press(OTPV_BTN_DOWN);
-      EXPECT(game.settings.balance_loudness);
-      run(40);
-      shot("settings_balance.png");
-      press(OTPV_BTN_CIRCLE);
-      EXPECT(!game.settings.balance_loudness);
-      press(OTPV_BTN_CIRCLE);
-    }
     if (i == 3) {
       for (int k = 0; k < 4; ++k) press(OTPV_BTN_DOWN);
       press(OTPV_BTN_CIRCLE);

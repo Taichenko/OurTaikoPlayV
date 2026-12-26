@@ -12,30 +12,26 @@
 #include "threads_vita.h"
 
 #define KEPT 16          // results the game can still ask for
-#define STORE_MOST 4096  // records of the file, 48 bytes each; past that the older half goes
+#define STORE_MOST 4096  // records of the file, 32 bytes each; past that the older half goes
+#define OFFSET_METER 1   // an offset kept by another one counts as none
 
 // One line of the file; the last one of a key counts.
 typedef struct {
   uint64_t key;      // of the music's file
-  uint64_t chart;    // of the notes the offset is of, 0: there is none
-  double loudness;
-  float peak, offset_ms;
-  uint32_t meter, sure, check, none;
+  uint64_t chart;    // of the notes the offset is of
+  float offset_ms;
+  uint32_t meter, sure, check;
 } Record;
-_Static_assert(sizeof(Record) == 48, "the file's records");
+_Static_assert(sizeof(Record) == 32, "the file's records");
 
 typedef struct {
   char path[256];
-  uint64_t key;
-  AudioLevel level;
-  int has_level, has_offset;
   float offset_ms;
 } Found;
 
 typedef struct {
   char path[256];
   OtpvSongEntry song;
-  int with_chart, passing;
 } Ask;
 
 static const MeasureSource* s_source;
@@ -110,7 +106,7 @@ static void store_read(void) {
   long whole = 0;
   while (fread(&r, sizeof r, 1, f) == 1) {
     ++whole;
-    if (r.check == check_of(&r) && r.meter == LOUDNESS_METER) record_add(&r);
+    if (r.check == check_of(&r) && r.meter == OFFSET_METER) record_add(&r);
   }
   fseek(f, 0, SEEK_END);
   const int torn = ftell(f) != whole * (long)sizeof r;
@@ -131,7 +127,7 @@ static void store_read(void) {
 }
 
 static void store_add(Record r) {
-  r.meter = LOUDNESS_METER;
+  r.meter = OFFSET_METER;
   r.check = check_of(&r);
   record_add(&r);
   FILE* f = fopen(s_store_path, "ab");
@@ -140,15 +136,11 @@ static void store_add(Record r) {
   fclose(f);
 }
 
-// The last of this music, with this chart's offset where one is asked for and there.
+// The last of this music with this chart.
 static const Record* store_find(uint64_t key, uint64_t chart) {
-  const Record* any = NULL;
-  for (int i = s_record_count - 1; i >= 0; --i) {
-    if (s_records[i].key != key) continue;
-    if (!chart || s_records[i].chart == chart) return &s_records[i];
-    if (!any) any = &s_records[i];
-  }
-  return any;
+  for (int i = s_record_count - 1; i >= 0; --i)
+    if (s_records[i].key == key && s_records[i].chart == chart) return &s_records[i];
+  return NULL;
 }
 
 // ---------------------------------------------------------------- the thread
@@ -171,90 +163,66 @@ static int64_t now_ms(void) {
   return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-// Reads the whole file once. 0: it was given up.
-static int measure(const Ask* a, Found* found, double* times, int notes, uint64_t chart) {
+// Reads the whole file once, and says nothing if it is given up.
+static void measure(const Ask* a, Found* found, uint64_t key, double* times, int notes, uint64_t chart) {
   int rate = 0, channels = 0;
   const uint64_t ran = s_source->spent_us();
   const int64_t began = now_ms();
   void* stream = s_source->open(a->path, &rate, &channels);
-  LoudnessMeter meter;
-  if (!stream || !loudness_begin(&meter, rate, channels)) {
-    if (stream) s_source->close(stream);
+  if (!stream) {
     s_source->log("not measured, it does not decode: %s", a->path);
-    found->level = audio_level_unmeasured();
-    found->has_level = found->has_offset = 1;
     tell(found);
-    return 1;
+    return;
   }
   OnsetBuilder* onsets = notes ? onsets_begin(rate, channels) : NULL;
   const int16_t* samples;
   long long frames = 0;
   int n;
-  while (!given_up() && (n = s_source->read(stream, &samples)) > 0) {
-    loudness_add(&meter, samples, n);
-    if (onsets) onsets_add(onsets, samples, n);
+  while (onsets && !given_up() && (n = s_source->read(stream, &samples)) > 0) {
+    onsets_add(onsets, samples, n);
     frames += n;
   }
   s_source->close(stream);
-  found->level = loudness_level(&meter);
-  loudness_end(&meter);
   OnsetEnvelope envelope = {0};
   const int heard = onsets ? onsets_end(onsets, &envelope) : 0;
   if (given_up()) {
     free(envelope.values);
-    return 0;
+    return;
   }
-  Record r = {.key = found->key, .loudness = found->level.loudness, .peak = found->level.peak};
-  found->has_level = 1;
-  if (a->with_chart) {
-    found->has_offset = 1;
-    found->offset_ms = 0;
-    if (heard) {
-      OffsetResult result;
-      char told[320];
-      offset_measure(&envelope, times, notes, &result);
-      offset_told(&result, told, sizeof told);
-      found->offset_ms = offset_correction(&result);
-      r.sure = (uint32_t)result.confidence;
-      s_source->log("AutoOffset %s: %s%s", a->song.title, told, found->offset_ms != 0 ? " (applied)" : "");
-    }
-    r.chart = chart;
-    r.offset_ms = found->offset_ms;
+  Record r = {.key = key, .chart = chart};
+  if (heard) {
+    OffsetResult result;
+    char told[320];
+    offset_measure(&envelope, times, notes, &result);
+    offset_told(&result, told, sizeof told);
+    r.offset_ms = found->offset_ms = offset_correction(&result);
+    r.sure = (uint32_t)result.confidence;
+    s_source->log("AutoOffset %s: %s%s", a->song.title, told, found->offset_ms != 0 ? " (applied)" : "");
   }
   free(envelope.values);
-  if (!a->passing) store_add(r);
+  store_add(r);
   tell(found);
   const char* name = strrchr(a->path, '/');
-  s_source->log("measured %.40s: peak %.3f, %.1f LUFS, played at %.2f, or %.2f when songs are not evened out | %d s of music%s in %d ms, %d of them on a core",
-                name ? name + 1 : a->path, found->level.peak, found->level.loudness, audio_level_gain(found->level, 1),
-                audio_level_gain(found->level, 0), (int)(frames / rate), notes ? " and its onsets" : "", (int)(now_ms() - began), (int)((s_source->spent_us() - ran) / 1000));
-  return 1;
+  s_source->log("the onsets of %.40s: %d s of music in %d ms, %d of them on a core", name ? name + 1 : a->path, (int)(frames / rate),
+                (int)(now_ms() - began), (int)((s_source->spent_us() - ran) / 1000));
 }
 
 static void answer(const Ask* a) {
   Found found;
   memset(&found, 0, sizeof found);
   snprintf(found.path, sizeof found.path, "%s", a->path);
-  found.key = key_of(a->path);
+  const uint64_t key = key_of(a->path);
   double* times = NULL;
-  int notes = 0;
-  uint64_t chart = 0;
-  if (a->with_chart) {
-    notes = songlib_note_times(&a->song, &times);
-    chart = hash_of(HASH_FROM, times, (size_t)notes * sizeof *times) | 1;
-  }
-  const Record* kept = a->passing || !found.key ? NULL : store_find(found.key, chart);
+  const int notes = songlib_note_times(&a->song, &times);
+  const uint64_t chart = hash_of(HASH_FROM, times, (size_t)notes * sizeof *times);
+  const Record* kept = key ? store_find(key, chart) : NULL;
   if (kept) {
-    found.level = audio_level(kept->peak, kept->loudness);
-    found.has_level = 1;
-    if (a->with_chart && kept->chart == chart) {
-      found.has_offset = 1;
-      found.offset_ms = kept->offset_ms;
-      s_source->log("AutoOffset %s: %+.1f ms, as measured before%s", a->song.title, found.offset_ms, found.offset_ms != 0 ? " (applied)" : "");
-    }
+    found.offset_ms = kept->offset_ms;
+    s_source->log("AutoOffset %s: %+.1f ms, as measured before%s", a->song.title, found.offset_ms, found.offset_ms != 0 ? " (applied)" : "");
     tell(&found);
+  } else {
+    measure(a, &found, key, times, notes, chart);
   }
-  if (!found.has_level || (a->with_chart && !found.has_offset)) measure(a, &found, times, notes, chart);
   free(times);
 }
 
@@ -262,9 +230,8 @@ static void* measure_main(void* unused) {
   (void)unused;
   thread_be(PRIORITY_MEASURE, CORE_HELPERS);
   static Ask now;
-  int done = 0;
+  int done = 0, stored = 0;
   unsigned turn = 0;
-  store_read();
   for (;;) {
     pthread_mutex_lock(&s_lock);
     while (!s_quit && s_asks_turn == turn && done >= s_todo_count) sync_wait(&s_wake, &s_lock);
@@ -276,7 +243,10 @@ static void* measure_main(void* unused) {
     __atomic_store_n(&s_given_up, 0, __ATOMIC_RELEASE);
     pthread_mutex_unlock(&s_lock);
     if (quit) break;
-    if (more) answer(&now);
+    if (more) {
+      if (!stored++) store_read();
+      answer(&now);
+    }
     ++done;
   }
   free(s_records);
@@ -315,8 +285,7 @@ void song_measure_stop(void) {
 }
 
 static int same(const Ask* a, const Ask* b) {
-  return !strcmp(a->path, b->path) && a->with_chart == b->with_chart && a->passing == b->passing &&
-         (!a->with_chart || (!strcmp(a->song.tja_path, b->song.tja_path) && a->song.builtin_idx == b->song.builtin_idx));
+  return !strcmp(a->path, b->path) && !strcmp(a->song.tja_path, b->song.tja_path) && a->song.builtin_idx == b->song.builtin_idx;
 }
 
 void song_measure_ask(const MeasureAsk* asks, int count) {
@@ -326,12 +295,7 @@ void song_measure_ask(const MeasureAsk* asks, int count) {
     if (!asks[i].path || !asks[i].path[0]) continue;
     Ask* a = &s_asked[s_asked_count++];
     snprintf(a->path, sizeof a->path, "%s", asks[i].path);
-    a->with_chart = asks[i].song != NULL;
-    if (asks[i].song) a->song = *asks[i].song;
-    a->passing = asks[i].passing;
-    if (a->passing)
-      for (int k = 0; k < KEPT; ++k)
-        if (!strcmp(s_known[k].path, a->path)) s_known[k].path[0] = 0;  // the last song's
+    a->song = *asks[i].song;
   }
   s_unsent = 1;
   song_measure_frame();
@@ -343,11 +307,7 @@ void song_measure_frame(void) {
   if (pthread_mutex_trylock(&s_lock)) return;  // the next frame's then
   if (s_unsent) {
     // The one that is measured now goes on if it is asked for first again.
-    const int goes_on = s_asked_count && s_todo_count == 1 && !s_asked[0].passing && same(&s_asked[0], &s_todo[0]);
-    for (int i = 0; i < s_asked_count; ++i)
-      if (s_asked[i].passing)
-        for (int k = 0; k < KEPT; ++k)
-          if (!strcmp(s_found[k].path, s_asked[i].path)) s_found[k].path[0] = 0;
+    const int goes_on = s_asked_count && s_todo_count == 1 && same(&s_asked[0], &s_todo[0]);
     memcpy(s_todo, s_asked, sizeof s_todo);
     s_todo_count = s_asked_count;
     if (!goes_on) {
@@ -368,15 +328,8 @@ static const Found* known(const char* path) {
   return NULL;
 }
 
-int song_measure_level(const char* path, AudioLevel* out) {
-  const Found* f = known(path);
-  if (!f || !f->has_level) return 0;
-  *out = f->level;
-  return 1;
-}
-
 int song_measure_offset(const char* path, float* ms) {
   const Found* f = known(path);
-  *ms = f && f->has_offset ? f->offset_ms : 0;
-  return !s_running || !path || !path[0] || (f && f->has_offset);
+  *ms = f ? f->offset_ms : 0;
+  return !s_running || !path || !path[0] || f;
 }

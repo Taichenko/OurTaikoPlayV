@@ -31,6 +31,7 @@
 #include "touch_panel.h"
 #include "touch_vita.h"
 #include "locks_vita.h"
+#include "mixer.h"
 #include "work.h"
 #include "ui_font.h"
 #include "don3d.h"
@@ -39,10 +40,9 @@
 #define SONGS_DIR   "ux0:data/ourtaiko/songs"
 #define SCORES_PATH "ux0:data/ourtaiko/scores.bin"
 #define SETTINGS_PATH "ux0:data/ourtaiko/settings.txt"
-#define LEVELS_PATH "ux0:data/ourtaiko/audio_levels.bin"
+#define OFFSETS_PATH "ux0:data/ourtaiko/chart_offsets.bin"
 
 static OtpvGame g_game;
-static char g_song_path[256];  // what is played
 
 #ifdef OTPV_ROOMS
 static volatile int g_resumed;
@@ -103,7 +103,6 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_song_ahead(ogg_path);
       break;
     case OTPV_ACT_START_SONG:
-      strncpy(g_song_path, ogg_path ? ogg_path : "", sizeof g_song_path - 1);
       g_game.music_missing = !audio_song_load(ogg_path, offset_ms, score) && ogg_path && ogg_path[0];
       g_game.music_sec = audio_song_length();
       break;
@@ -184,24 +183,14 @@ static void play_menu_music(void) {
     else {
       const OtpvSongEntry* s = &g_game.songs[preview];
       audio_preview_play(g_game.preview_path, g_game.preview_start);
-      // A server's excerpt is written over by the next song's; a song of the device is most likely the one played next.
-      const int excerpt = s->server && strstr(g_game.preview_path, "/preview");
-      song_measure_ask(&(MeasureAsk){.path = g_game.preview_path, .song = !s->server && g_game.settings.auto_offset ? s : NULL, .passing = excerpt}, 1);
+      // A song of the device is most likely the one played next; a server's may be here in part only.
+      song_measure_ask(&(MeasureAsk){.path = g_game.preview_path, .song = s}, !s->server && g_game.settings.auto_offset);
     }
   }
   if (g_game.music != music) {
     music = g_game.music;
     audio_music_play(MUSIC[music]);
   }
-}
-
-// NativeAudioSample.Balance: as loud as the settings have it, from when that is known.
-static void set_levels(void) {
-  AudioLevel song = audio_level_unmeasured(), preview = song;
-  song_measure_frame();
-  song_measure_level(g_song_path, &song);
-  if (g_game.preview_song >= 0) song_measure_level(g_game.preview_path, &preview);
-  audio_set_levels(audio_level_gain(song, g_game.settings.balance_loudness), audio_level_gain(preview, g_game.settings.balance_loudness));
 }
 
 // The accounts kept on the memory card are sealed for this console.
@@ -257,8 +246,9 @@ int main(void) {
   log_line("graphics are up");
   audio_init();
   audio_load_skin_sounds("app0:/data/sound");
-  song_measure_start(LEVELS_PATH, audio_measure_source());
-  log_line("sound is up");
+  song_measure_start(OFFSETS_PATH, audio_measure_source());
+  log_line("sound is up: every song and preview at %.3f of its file, menu music at %.3f, sounds at %.3f, whatever the song",
+           (double)(MIX_MUSIC * MIX_SONG), (double)MIX_MUSIC, (double)MIX_EFFECTS);
   gfx_font_load(GFX_FONT_UI, "app0:/data/fonts/ui.ttf");
   gfx_font_load(GFX_FONT_TITLE, "app0:/data/fonts/title.ttf");
   gfx_font_load(GFX_FONT_ZH, "app0:/data/fonts/zh.ttf");
@@ -388,7 +378,7 @@ int main(void) {
       clock_runs = 1;
     }
     play_menu_music();
-    set_levels();
+    song_measure_frame();
 
     // SongEnd.Fade: the play screen's ending plays over the music, which fades linearly to 0
     // over the clip's duration (PlayScene.UpdateEnding).
