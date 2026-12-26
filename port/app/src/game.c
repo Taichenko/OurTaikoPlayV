@@ -6450,6 +6450,31 @@ float otpv_ending_sample(const OtpvEndClip* clip, int layer, int ch, float t) {
   return otpv_end_dequant(ch, v0 + (int)((v1 - v0) * u));
 }
 
+// As the user asked, unlike upstream: with two lanes the words stay in both until the cover is shut. Only the clear's
+// go before that, with the last two frames of its clip; the others keep their own. The clear's picture at frame 89,
+// once the flash is gone, is that at 161, after the last sparkle: what is between comes again.
+#define CLEAR_AGAIN_FROM (89.0f / 60.0f)
+#define CLEAR_AGAIN_TO (161.0f / 60.0f)
+static int ending_waits(const OtpvGame* g, int crown) { return crown == 1 && g->second; }
+static float ending_clip_sec(const OtpvGame* g, int crown, float t) {
+  if (!ending_waits(g, crown) || t < CLEAR_AGAIN_TO) return t;
+  return CLEAR_AGAIN_FROM + fmodf(fminf(t, g->ending_duration) - CLEAR_AGAIN_FROM, CLEAR_AGAIN_TO - CLEAR_AGAIN_FROM);
+}
+// Its dancers would stand still all that time. They are the full combo's pictures: they hop when those do there,
+// which both of the longer clips have at the same frames. How far up they are, and `*tall` their height.
+static float ending_hop(const char* sprite, float t, float* tall) {
+  const OtpvEndClip* const clip = &otpv_end_clips[2];
+  *tall = 1.0f;
+  if (t < CLEAR_AGAIN_TO || (strcmp(sprite, "game/ending/clear_s178.png") && strcmp(sprite, "game/ending/clear_s180.png"))) return 0.0f;
+  for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
+    const int sp = (int)otpv_ending_sample(clip, li, OTPV_END_CH_SPRITE, t);
+    if (otpv_ending_sample(clip, li, OTPV_END_CH_ENABLED, t) < 0.5f || sp < 0 || strcmp(otpv_end_sprites[sp], sprite)) continue;
+    *tall = otpv_ending_sample(clip, li, OTPV_END_CH_SCAY, t);
+    return otpv_ending_sample(clip, li, OTPV_END_CH_POSY, t) + 12.0f;  // they stand at -12
+  }
+  return 0.0f;
+}
+
 // The sprite and the alpha of a layer at `t`, NULL for none.
 static const char* ending_sprite(const OtpvGame* g, int crown, int layer, float t, float* alpha) {
   const OtpvEndClip* clip = &otpv_end_clips[crown & 3];
@@ -6487,7 +6512,7 @@ static void ending_ahead(const OtpvGame* g, const OtpvSeat* seat) {
   for (t = to > *seen && to - *seen < 8 * frame ? *seen + frame : to; ; t += frame) {
     if (t > to - 0.5f * frame) t = to;
     for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
-      const char* sprite = ending_sprite(g, crown, li, t, &alpha);
+      const char* sprite = ending_sprite(g, crown, li, ending_clip_sec(g, crown, t), &alpha);
       if (sprite) skin_expect_too(sprite);
     }
     if (t >= to) break;
@@ -6498,7 +6523,7 @@ static void ending_ahead(const OtpvGame* g, const OtpvSeat* seat) {
 static void draw_ending(const OtpvGame* g, const OtpvSeat* seat, const LanePlace* at) {
   // EndingView.cs / ClipSampler.cs: the clip's own 26 layers, switched on/off and faded by their
   // keyframes; there is no extra global fade and no black wipe (the result scene fades itself in).
-  const float t = g->ending_t;
+  const float t = ending_clip_sec(g, seat->ending_crown, g->ending_t);
   const OtpvEndClip* clip = &otpv_end_clips[seat->ending_crown & 3];
   for (int li = 0; li < OTPV_END_NLAYERS; ++li) {
     float a;
@@ -6513,7 +6538,12 @@ static void draw_ending(const OtpvGame* g, const OtpvSeat* seat, const LanePlace
               otpv_ending_sample(clip, li, OTPV_END_CH_SCAY, t);
     if (fabsf(w) < 0.5f || fabsf(h) < 0.5f) continue;  // the confetti turns over: its scale goes below zero
     const float px = otpv_ending_sample(clip, li, OTPV_END_CH_POSX, t);
-    const float py = otpv_ending_sample(clip, li, OTPV_END_CH_POSY, t);
+    float py = otpv_ending_sample(clip, li, OTPV_END_CH_POSY, t);
+    if (ending_waits(g, seat->ending_crown)) {
+      float tall;
+      py += ending_hop(sprite, fminf(g->ending_t, g->ending_duration), &tall);  // on the floor under the cover
+      h *= tall;
+    }
     const float pvx = otpv_ending_sample(clip, li, OTPV_END_CH_PIVX, t);
     const float pvy = otpv_ending_sample(clip, li, OTPV_END_CH_PIVY, t);
     const float th = otpv_ending_sample(clip, li, OTPV_END_CH_ROT, t) * 0.0174532924f;
@@ -7243,6 +7273,23 @@ static StageHeader stage_header(const OtpvGame* g, const OtpvSeat* seat) {
   return (StageHeader){.is_clear = seat->gauge >= (double)clear_cells(g, seat) * 200.0, .clear_alpha = seat->stage_clear_alpha, .shade = seat->stage_shade};
 }
 
+// TouchDrum; one that is disabled stays in sight, at rest. Unlike upstream, as the user asked, it goes as an ending
+// begins, before the words come at 0.43 s.
+#define DRUM_FADE_SEC 0.25f
+static float drum_pad_alpha(const OtpvGame* g) {
+  return g->ending_active ? fmaxf(0.0f, 1.0f - g->ending_t / DRUM_FADE_SEC) : 1.0f;
+}
+static void draw_drum_pad(const OtpvGame* g) {
+  const float alpha = drum_pad_alpha(g);
+  if (!drum_pad_shown(g) || alpha <= 0.0f) return;
+  float scale[2];
+  for (int i = 0; i < 2; ++i) {  // DrumSqueeze.anim
+    const float t = drum_pad_enabled(g) ? (float)((g->real_ms - g->pad_at_ms[i]) / 70.0) : 2;
+    scale[i] = t < 0 || t >= 2 ? 1.0f : 0.95f + 0.05f * fabsf(1.0f - t);
+  }
+  settings_draw_drum_pad(g->settings.drum_pad_sides, g->settings.drum_pad_size, scale[0], scale[1], alpha);
+}
+
 void render_play(const OtpvGame* g) {
   // Behind the shut curtain only once, for the pictures it has yet to load.
   if (g->intro_curtain && g->intro_curtain_t > -COVER_WAIT_SEC && curtain_covers(g->intro_curtain_t, 1)) {
@@ -7268,6 +7315,8 @@ void render_play(const OtpvGame* g) {
     stage_draw(&view);
   }
 
+  // Unlike upstream, as the user asked: it would veil the lower lane and what is under it.
+  if (count == 2) draw_drum_pad(g);
   draw_play_title(g, lanes, count);
   // What lies in one layer of the scene is drawn for both before the next.
 #define EACH_LANE for (const LaneShown* l = lanes; l < lanes + count; ++l)
@@ -7294,14 +7343,7 @@ void render_play(const OtpvGame* g) {
   // PlayScene.HeardTime: from the audio's start.
   lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->seats[0].chart.offset_ms) / 1000.0);
 
-  if (drum_pad_shown(g)) {  // TouchDrum, the last of the HUD; one that is disabled stays in sight, at rest
-    float scale[2];
-    for (int i = 0; i < 2; ++i) {  // DrumSqueeze.anim
-      const float t = drum_pad_enabled(g) ? (float)((g->real_ms - g->pad_at_ms[i]) / 70.0) : 2;
-      scale[i] = t < 0 || t >= 2 ? 1.0f : 0.95f + 0.05f * fabsf(1.0f - t);
-    }
-    settings_draw_drum_pad(g->settings.drum_pad_sides, g->settings.drum_pad_size, scale[0], scale[1]);
-  }
+  if (count == 1) draw_drum_pad(g);  // the last of the HUD
 
   // Over the HUD's canvas (100), each on its own: DrumrollCounter 105, ScoreAddition and TimingFeedback 110,
   // PlayScoreRank 120, Kusudama 130.

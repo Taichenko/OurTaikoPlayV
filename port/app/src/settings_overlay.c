@@ -1531,7 +1531,7 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
     const SettingRow* r = &o->rows[o->row];
     if (r->id != ID_DRUM_PAD_SIDES && r->id != ID_DRUM_PAD_SIZE) return;
     if (o->zone == ZONE_ADJUST) set(&now, r, o->adjust);
-    settings_draw_drum_pad(now.drum_pad_sides, now.drum_pad_size, 1, 1);
+    settings_draw_drum_pad(now.drum_pad_sides, now.drum_pad_size, 1, 1, 1);
   }
 }
 
@@ -1543,10 +1543,10 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
 #define DRUM_W 1128.0f
 #define DRUM_H 466.0f
 
-void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale) {
+void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale, float alpha) {
   for (int i = 0; i <= sides; ++i) {
     const float centre = sides ? (i ? 1920.0f : 0.0f) : 960.0f, k = (float)percent / 100.0f * (i ? right_scale : left_scale);
-    sel_tex("global/overlay/touch_drum.png", centre + (DRUM_X - 960) * k, 1080 + (DRUM_Y - 1080) * k, DRUM_W * k, DRUM_H * k, white_a(0.5f));
+    sel_tex("global/overlay/touch_drum.png", centre + (DRUM_X - 960) * k, 1080 + (DRUM_Y - 1080) * k, DRUM_W * k, DRUM_H * k, white_a(0.5f * alpha));
   }
 }
 
