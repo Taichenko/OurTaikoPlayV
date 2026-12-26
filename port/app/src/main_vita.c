@@ -222,6 +222,31 @@ static int drum_struck(int x, int y) {
   return sound && audio_play_hit_now(sound == 2) ? sound : 0;
 }
 
+// What people saw a frame without, as it was not read yet: each picture once, and of the characters each screen's frames.
+static void tell_late(void) {
+  static unsigned told[256];
+  static int count, texts, first_ms, screen = -1;
+  const int unseen = game_still(&g_game) || g_game.screen == OTPV_SCREEN_TITLE;
+  const int ms = (int)(g_game.screen == OTPV_SCREEN_RESULT ? g_game.res_ms : g_game.song_ms);
+  skin_drawn(unseen, (int)g_game.screen, ms);
+  for (const SkinLate* late; (late = skin_late());) {
+    unsigned mark = 2166136261u;
+    for (const char* c = late->rel; *c; ++c) mark = (mark ^ (unsigned char)*c) * 16777619u;
+    int i = 0;
+    while (i < count && told[i] != mark) ++i;
+    if (i < count || count == (int)(sizeof told / sizeof *told)) continue;
+    told[count++] = mark;
+    log_line("a picture came late: %s, %d frames without it, screen %d at %d ms", late->rel, late->frames, late->screen, late->ms);
+  }
+  if (screen != (int)g_game.screen) {
+    if (texts) log_line("characters came late on screen %d: %d frames without some, the first at %d ms", screen, texts, first_ms);
+    texts = 0;
+    screen = (int)g_game.screen;
+  }
+  if (game_unseen(&g_game)) return;  // the cover waits for them (scene_whole)
+  if (text_missing() && !unseen && !texts++) first_ms = ms;
+}
+
 int main(void) {
   // The console's usual clocks, also where something had set others.
   scePowerSetArmClockFrequency(333);
@@ -422,6 +447,7 @@ int main(void) {
 #endif
     gfx_vita_end();
     bench_frame_done();
+    tell_late();
     const int swap_us = gfx_vita_swap_us(), top_us = (int)(input_us - handed_us);
     handed_us = sceKernelGetProcessTimeWide();
     frames_done((int)g_game.screen, game_unseen(&g_game),

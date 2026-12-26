@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __vita__
+#include <unistd.h>
+#endif
 
 #include "asset_io.h"
 #include "bench_vita.h"
@@ -36,8 +39,10 @@ static unsigned int g_clock = 0;
 static unsigned int g_bytes = 0;
 
 // Keep the decoded-texture cache inside a fixed budget instead of letting it grow with every
-// genre backdrop visited. The active set of a screen is far below this (play ~30 MB).
+// genre backdrop visited. The largest set of a screen is a play's with a kusudama, some 60 MB with the curtain before it.
 #define SKIN_BUDGET_BYTES (64u * 1024u * 1024u)
+// What the screen at hand has read ahead goes beyond it: put out again, it is missing just when it is first shown.
+#define SKIN_MOST_BYTES (76u * 1024u * 1024u)
 
 static unsigned int hash_of(const char* s) {
   unsigned int h = 2166136261u;
@@ -52,15 +57,21 @@ static void entry_remove(int idx) {
   --g_count;
 }
 
-static void evict_oldest(void) {
-  if (g_count <= 0) return;
+static unsigned g_screen = 1;  // counts skin_expect
+static unsigned g_shown = ~0u, g_shown_next;  // the stamps after these are of this frame and the one before
+
+// One that the screen at hand has not read ahead and does not show, or with `any` whichever is the oldest; 0 when there is none.
+static int evict_oldest(int any) {
   // A small one is as long in coming back from the memory card, and makes no room.
-  int oldest = 0, oldest_large = -1;
+  int oldest = -1, oldest_large = -1;
   for (int i = 0; i < g_count; ++i) {
-    if (g_entries[i].used < g_entries[oldest].used) oldest = i;
+    if (!any && (g_entries[i].screen == g_screen || g_entries[i].used > g_shown)) continue;
+    if (oldest < 0 || g_entries[i].used < g_entries[oldest].used) oldest = i;
     if (g_entries[i].bytes >= 64 * 1024 && (oldest_large < 0 || g_entries[i].used < g_entries[oldest_large].used)) oldest_large = i;
   }
+  if (oldest < 0) return 0;
   entry_remove(g_count < SKIN_MAX_ENTRIES && oldest_large >= 0 ? oldest_large : oldest);
+  return 1;
 }
 
 void skin_set_root(const char* root) {
@@ -72,8 +83,6 @@ void skin_set_root(const char* root) {
 }
 
 const char* skin_root(void) { return g_root; }
-
-static unsigned g_screen = 1;  // counts skin_expect
 
 // What the screen that comes begins with stays, or it would be read again at once.
 void skin_evict(const char* prefix) {
@@ -102,6 +111,11 @@ int skin_cached(const char* prefix) {
 }
 #endif
 
+#ifndef __vita__
+static int g_slow;
+void skin_slow(int us_per_kb) { __atomic_store_n(&g_slow, us_per_kb, __ATOMIC_RELAXED); }
+#endif
+
 static void ahead_stop(void);
 
 void skin_shutdown(void) {
@@ -115,6 +129,8 @@ void skin_shutdown(void) {
   g_count = 0;
   g_bytes = 0;
   g_clock = 0;
+  g_shown = ~0u;
+  g_shown_next = 0;
 }
 
 static SkinEntry* entry_of(const char* rel) {
@@ -136,7 +152,7 @@ static SkinEntry* entry_of(const char* rel) {
 static void entry_add(const char* rel, GfxTexture* t) {
   const unsigned int bytes = t ? (unsigned int)gfx_texture_width(t) * (unsigned int)gfx_texture_height(t) * 4u : 0;
   while (g_count > 0 && (g_bytes + bytes > SKIN_BUDGET_BYTES || g_count >= SKIN_MAX_ENTRIES))
-    evict_oldest();
+    if (!evict_oldest(g_bytes + bytes > SKIN_MOST_BYTES || g_count >= SKIN_MAX_ENTRIES)) break;
   SkinEntry* e = &g_entries[g_count++];
   snprintf(e->rel, sizeof e->rel, "%s", rel);
   e->hash = hash_of(rel);
@@ -148,7 +164,42 @@ static void entry_add(const char* rel, GfxTexture* t) {
 }
 
 // ---------------------------------------------------------------- reading
-static uint32_t* decode(const char* rel, int* w, int* h) {
+// Of these most is empty around the pictures: 16 MB of the 44 that they are, which a play had no room for.
+static const struct { const char* path; SkinTrim trim; } TRIMS[] = {
+    {"game/gogo_time/fire.png", {440, 440, 138, 29, 236, 267}},
+    {"game/hit_effect/outer_good.png", {336, 336, 36, 37, 263, 263}},
+    {"game/hit_effect/outer_ok.png", {336, 336, 37, 37, 262, 263}},
+    {"game/hit_effect/outer_good_big.png", {336, 336, 16, 16, 304, 305}},
+    {"game/hit_effect/outer_ok_big.png", {336, 336, 14, 14, 308, 308}},
+    {"game/gogo_time/explosion/", {196, 381, 21, 0, 154, 381}},  // turned about its middle
+    {"game/gauge/tamashii_fire/", {320, 320, 32, 28, 236, 268}},
+    {"game/kusudama/kusudama/0.png", {1020, 936, 313, 0, 394, 648}},
+    {"game/kusudama/kusudama/1.png", {1020, 936, 158, 0, 704, 688}},
+    {"game/kusudama/kusudama/2.png", {1020, 936, 16, 0, 988, 936}},
+    {"game/kusudama/kusudama/3.png", {1020, 936, 155, 0, 710, 936}},
+    {"game/kusudama/kusudama/4.png", {1020, 936, 156, 0, 708, 936}}};
+
+const SkinTrim* skin_trim(const char* rel) {
+  for (size_t i = 0; i < sizeof TRIMS / sizeof *TRIMS; ++i)
+    if (!strncmp(rel, TRIMS[i].path, strlen(TRIMS[i].path))) return &TRIMS[i].trim;
+  return NULL;
+}
+
+static uint32_t* trimmed(const char* rel, uint32_t* px, int* w, int* h) {
+  const SkinTrim* t = px ? skin_trim(rel) : NULL;
+  if (!t) return px;
+  const int across = *w / t->cell_w, down = *h / t->cell_h;
+  uint32_t* to = px;  // never past what is still to be read
+  for (int y = 0; y < down * t->h; ++y)
+    for (int cell = 0; cell < across; ++cell, to += t->w)
+      memmove(to, px + (size_t)(y / t->h * t->cell_h + t->y + y % t->h) * (size_t)*w + cell * t->cell_w + t->x, (size_t)t->w * 4);
+  *w = across * t->w;
+  *h = down * t->h;
+  uint32_t* const less = (uint32_t*)realloc(px, (size_t)*w * (size_t)*h * 4);
+  return less ? less : px;
+}
+
+static uint32_t* decode_whole(const char* rel, int* w, int* h) {
   if (pack_is_open()) return pack_picture(rel, w, h);
   char path[420];
   snprintf(path, sizeof path, "%s/%s", g_root, rel);
@@ -164,6 +215,8 @@ static uint32_t* decode(const char* rel, int* w, int* h) {
   fclose(f);
   return px;
 }
+
+static uint32_t* decode(const char* rel, int* w, int* h) { return trimmed(rel, decode_whole(rel, w, h), w, h); }
 
 uint32_t* skin_read(const char* rel, int* w, int* h) { return decode(rel, w, h); }
 
@@ -235,6 +288,10 @@ static void* ahead_main(void* arg) {
     pthread_mutex_unlock(&g_lock);
     a->px = decode(a->rel, &a->w, &a->h);
     a->cover = gfx_cover_of(a->px, a->w, a->h, 0);
+#ifndef __vita__
+    const int slow = __atomic_load_n(&g_slow, __ATOMIC_RELAXED);
+    if (slow && a->px) usleep((useconds_t)((size_t)a->w * (size_t)a->h * 4 / 1024 * (size_t)slow));
+#endif
     // Straight to where the GPU reads it: a copy the game's thread does not have to make, and that much less memory.
     a->tex = a->px ? gfx_texture_ahead(a->px, a->w, a->h) : NULL;
     if (a->tex) {
@@ -369,6 +426,40 @@ int skin_unexpected(const char** last) {
   return n;
 }
 
+// What frames were drawn without, by name: counted while one is drawn, told between two.
+#define LATE 48
+static struct { SkinLate of; unsigned at; } g_late[LATE];  // at: the last frame without it
+static int g_late_count;
+static unsigned g_drawn;
+static void drawn_without(const char* rel) {
+  int i = 0;
+  while (i < g_late_count && strcmp(g_late[i].of.rel, rel)) ++i;
+  if (i == LATE) return;
+  if (i == g_late_count) {
+    snprintf(g_late[i].of.rel, sizeof g_late[i].of.rel, "%s", rel);
+    g_late[i].of.frames = 0;
+    ++g_late_count;
+  }
+  g_late[i].at = g_drawn;
+}
+
+void skin_drawn(int unseen, int screen, int ms) {
+  for (int i = 0; i < g_late_count && !unseen; ++i)
+    if (g_late[i].at == g_drawn && !g_late[i].of.frames++) g_late[i].of.screen = screen, g_late[i].of.ms = ms;
+  ++g_drawn;
+}
+
+const SkinLate* skin_late(void) {
+  static SkinLate told;
+  for (int i = g_late_count - 1; i >= 0; --i) {
+    if (g_late[i].at == g_drawn - 1) continue;
+    told = g_late[i].of;
+    g_late[i] = g_late[--g_late_count];
+    if (told.frames) return &told;
+  }
+  return NULL;
+}
+
 static int g_patient, g_missing;
 #define COPY_BYTES (2u << 20)  // some 10 ms of the console
 static size_t g_copied;  // in this frame, of those there was no room for when they were decoded
@@ -384,6 +475,8 @@ int skin_missing(void) {
 }
 
 void skin_frame(void) {
+  g_shown = g_shown_next;
+  g_shown_next = g_clock;
   g_large = 0;
   g_copied = 0;
 #ifndef __vita__
@@ -533,6 +626,7 @@ GfxTexture* skin_get(const char* rel) {
     if (there) return keep(rel, got);
     if (asked) {
       if (i < 0) told_unexpected(rel);
+      drawn_without(rel);
       ++g_missing;
       return NULL;
     }

@@ -56,6 +56,7 @@ arguments() {
     branch_test) echo "$dir $assets/skin $assets/stage $assets/fonts $dir" ;;
     dan_play_test | friends_test | ghost_flow_test | ghost_select_test | remote_scene_test | remote_screen_test | room_parts_test | room_round_test | room_screen_test | room_select_test) echo "$dir $assets/skin $assets/fonts $assets/stage" ;;
     don_scene_test) echo "$assets/skin $assets/fonts $assets/stage" ;;
+    ghost_pictures_test) echo "$dir $assets/skin $assets/stage $assets/fonts $root/port/app/assets/screens.txt" ;;
     ending_test | result_background_gxm_test | result_background_test | seats_test | second_seat_test) echo "$dir $assets/skin $assets/stage $assets/fonts" ;;
     don_ahead_test | don_two_test) echo "$assets/skin" ;;
     don_reactions_test) echo "$dir $assets/skin" ;;

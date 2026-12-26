@@ -87,6 +87,9 @@ static inline void blend(int x, int y, const float rgb[3], float a) {
   for (int c = 0; c < 3; ++c) d[c] = fminf(1.0f, rgb[c] * a + d[c] * keep);
 }
 
+static int g_idle;
+void gfx_soft_idle(int on) { g_idle = on; }  // draws nothing, for a test of what is asked for
+
 static void blend_px(int x, int y, uint32_t src) {
   if (x < 0 || y < 0 || x >= OTPV_SCREEN_W || y >= OTPV_SCREEN_H) return;
   const float rgb[3] = {light_of(src), light_of(src >> 8), light_of(src >> 16)};
@@ -101,6 +104,7 @@ void gfx_rect(float x, float y, float w, float h, uint32_t color) {
   if (x1 > OTPV_SCREEN_W) x1 = OTPV_SCREEN_W;
   if (y1 > OTPV_SCREEN_H) y1 = OTPV_SCREEN_H;
   count_draw(4);
+  if (g_idle) return;
   if (x1 > x0 && y1 > y0) g_stats.pixels += (long)(x1 - x0) * (y1 - y0);
   g_solid = g_blend == GFX_BLEND_ALPHA && color >> 24 == 255;
   for (int py = y0; py < y1; ++py)
@@ -486,6 +490,7 @@ static void draw_piece(const GfxTexture* tex, const GfxPiece* p, const float k[4
 void gfx_texture_draw_pieces(const GfxTexture* tex, const GfxPiece* p, int n, uint32_t tint) {
   if (!tex || !(tint >> 24)) return;
   count_draw(6 * n);
+  if (g_idle) return;
   const float k[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
   for (; n > 0; --n, ++p) {
     GfxCoverPlan plan;
@@ -530,6 +535,7 @@ static int in_triangle(const float t[6], float fx, float fy, double w[3]) {
 }
 
 static void draw_tri(const GfxTexture* tex, const float t[6], const float uv[6], uint32_t tint) {
+  if (g_idle) return;
   const float k[4] = {light_of(tint), light_of(tint >> 8), light_of(tint >> 16), (float)(tint >> 24) / 255.0f};
   const int x0 = (int)fmaxf(0, floorf(fminf(t[0], fminf(t[2], t[4])))), y0 = (int)fmaxf(0, floorf(fminf(t[1], fminf(t[3], t[5]))));
   const int x1 = (int)fminf(OTPV_SCREEN_W, ceilf(fmaxf(t[0], fmaxf(t[2], t[4])))), y1 = (int)fminf(OTPV_SCREEN_H, ceilf(fmaxf(t[1], fmaxf(t[3], t[5]))));
