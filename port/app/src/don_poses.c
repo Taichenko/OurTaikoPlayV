@@ -70,11 +70,23 @@ static void* ahead(void* arg) {
   thread_be(PRIORITY_DON, CORE_HELPERS);
   pthread_mutex_lock(&g_lock);
   int i = 0;  // those before it are there: the game waits for the lock, so they are not all looked for every time
+  int whose = 0;  // the Don that asked last
   unsigned asked = g_asked, now = g_now;
   while (!g_stop) {
     int place = -1;
     DonPose pose;
-    if (asked != g_asked || now != g_now) i = g_from;
+    if (asked != g_asked || now != g_now) {
+      i = g_from;
+      // Two Dons ask by turns, and this thread may not come to the end of one's list before the other asks: what is there
+      // of the rest stays all the same, or the other's poses would take the places of a miss's that is yet to come.
+      if (g_nexts && g_next[0].who != whose) {
+        whose = g_next[0].who;
+        for (int k = i; k < g_nexts; ++k) {
+          const int at = find(&g_next[k]);
+          if (at >= 0) g_places[at].wanted = g_now;
+        }
+      }
+    }
     asked = g_asked;
     now = g_now;
     for (; i < g_nexts && place < 0; ++i) {

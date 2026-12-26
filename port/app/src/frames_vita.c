@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "don3d.h"
 #include "don_poses.h"
 #include "gfx.h"
 #include "log_vita.h"
@@ -71,6 +72,7 @@ int __wrap_sceDisplaySetFrameBuf(const SceDisplayFrameBuf* fb, SceDisplaySetBufS
     // Nothing a helper does may keep a finished picture from the display.
     if (me.currentPriority > PRIORITY_MUSIC) sceKernelChangeThreadPriority(sceKernelGetThreadId(), PRIORITY_MUSIC);
   }
+  gfx_vita_shown(fb->base);
   const uint64_t since = sceKernelGetProcessTimeWide();
   const int result = __real_sceDisplaySetFrameBuf(fb, sync);
   PaceDisplay d = g_display;
@@ -134,6 +136,7 @@ static void tell(const char* what) {
   const int way10 = g_here.way * 10 / n;
   log_line("screen %d: %d of the Don's poses made in their own frame, %d before", g_screen, poses_made(0) - g_here.poses[0],
            poses_made(1) - g_here.poses[1]);
+  don3d_tell();
   log_line("screen %d on the display: %d refreshes repeated a picture, %d in a row at most, and %d behind the cover; %d steps told "
            "unlike shown | %d.%d refreshes from the buttons to the picture, %d at most | us beside the CPU's three parts, %d at most",
            g_screen, g_here.repeats, g_here.repeats_most, g_here.repeats_unseen, g_here.uneven, way10 / 10, way10 % 10, g_here.way_most,

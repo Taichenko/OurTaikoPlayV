@@ -452,7 +452,7 @@ static void preload_scene(const OtpvGame* g) {
       {"game/gauge/bar_clear_top.png", 0}, {"game/gauge/bar_clear_bottom.png", 0}, {"game/gauge/tamashii.png", 0},
       {"game/gauge/tamashii_dark.png", 0}, {"game/gauge/tamashii_overlay.png", 0}, {"result/gauge/clear_ja.png", 0},
       {"result/gauge/clear_dark_ja.png", 0}, {"game/rank_result_anim/s36.png", 0}, {"game/rank_result_anim/s46.png", 0},
-      {"result/crown/message/%d.png", 4}};
+      {"result/crown/message/%d.png", 4}, {"result/analysis_rounded.png", 0}};
   static const Pictures ALONE[] = {{"result/background/footer_1p.png", 0}};
   static const Pictures DAN_SELECT[] = {
       {"song_select/dan_transition/background.png", 0}, {"dan_select/global/bg.png", 0}, {"dan_select/box/folder/%d.png", 7},
@@ -861,7 +861,7 @@ static void read_song_ahead(const OtpvGame* g) {
   charts_played(g, asks);
   song_ahead_begin(s, asks, g->settings.lyrics, s->server ? g->online_lyrics : NULL, s->server ? g->online_background : NULL);
   emit((OtpvGame*)g, OTPV_ACT_SONG_AHEAD, s->ogg_path[0] ? s->ogg_path : NULL, 0, NULL, 0, 0, 0, 0);
-  song_measure_ask(&(MeasureAsk){.path = s->ogg_path, .song = g->settings.auto_offset ? s : NULL}, 1);
+  song_measure_ask(&(MeasureAsk){.path = s->ogg_path, .song = s}, g->settings.auto_offset);
 }
 
 int wait_for_measure(OtpvGame* g, const char* path, uint32_t pressed) {
@@ -1542,6 +1542,7 @@ static void judge_press(OtpvGame* g, OtpvSeat* seat, int is_ka) {
   for (int i = 0; i < seat->chart.note_count && seat->chart.notes[i].time_ms <= now; ++i) {
     OtpvNote* n = &seat->chart.notes[i];
     if (!note_is_long(n) || now > n->end_ms || !note_pending(seat, n)) continue;
+    if (g->practice_mode && now < g->practice.start_ms) continue;  // PlaySession.CanHitLong
     if (is_ka && (n->kind == OTPV_NOTE_BALLOON || n->kind == OTPV_NOTE_KUSUDAMA)) continue;
     hit_long(g, seat, n, is_ka);
     return;
@@ -3366,6 +3367,7 @@ static void apply_calibration(OtpvGame* g, OtpvSeat* seat, int which) {
   if (g->cover || seat->res_page != 1 || seat->res_page_t < 1.0f || !calibration_can_apply(&seat->calibration, &g->settings, which))
     return;
   sfx(g, OTPV_ACT_SFX_OK);
+  seat->calibration_failed[!which] = 0;
   seat->calibration_failed[which] =
       !calibration_apply(&seat->calibration, &g->settings, which, g->settings_path[0] ? g->settings_path : NULL);
 }
@@ -4680,10 +4682,14 @@ static void tap(OtpvGame* g, int x, int y) {
     return;
   }
   if (g->screen == OTPV_SCREEN_RESULT) {
-    const int own = x - (on_right(g, seat) ? BOARD_APART : 0);
-    if (seat->res_page && abs(y - 904) < 34 && abs(own - 272) < 192) { apply_calibration(g, seat, CALIBRATE_AUDIO); return; }
-    if (seat->res_page && abs(y - 904) < 34 && abs(own - 692) < 192) { apply_calibration(g, seat, CALIBRATE_JUDGE); return; }
-    if (seat->res_page && abs(y - 904) < 50 && abs(own - 482) < 418) return;  // just beside these two
+    for (int b = 0; b < board_count(g); ++b) {
+      OtpvSeat* const of = &g->seats[board_seat(g, b)];
+      const int own = x - (on_right(g, of) ? BOARD_APART : 0);
+      if (!of->res_page || abs(y - 904) >= 50 || abs(own - 482) >= 418) continue;
+      if (abs(y - 904) < 34 && abs(own - 272) < 192) apply_calibration(g, of, CALIBRATE_AUDIO);
+      else if (abs(y - 904) < 34 && abs(own - 692) < 192) apply_calibration(g, of, CALIBRATE_JUDGE);
+      return;  // just beside these two
+    }
     // ResultPointerControl: the page switch's four parts, with room around them for a finger. For upstream's button
     // there is the rest of the screen.
     for (int b = 0; b < board_count(g); ++b) {
@@ -6132,7 +6138,7 @@ static void note_caption(const OtpvNote* n, int moji, uint32_t tint, float x, fl
     if (x >= 370 && x <= 2048) draw_moji(moji, x, y, 0, tint);
     return;
   }
-  if (fmaxf(x, tail_x) < 370 || fminf(x, tail_x) > 2048) return;
+  if (fmaxf(x, tail_x) < -128 || fminf(x, tail_x) > 2048) return;  // LaneCull.MojiReach, from the screen's left edge
   float direction, span;
   const float turn = roll_turn(tail_x - x, tail_y - y, &direction, &span);
   const float width = span + direction * 8.0f;  // the strip's own width points rightward either way
@@ -6841,8 +6847,10 @@ static void draw_lane_notes(const OtpvGame* g, const LaneShown* l) {
       // NoteLaneRenderer: the strip is span + size.y/128 wide (drumroll_width_offset overlap).
       float direction, span;
       const float turn = roll_turn(tail_x - x, tail_y - ny, &direction, &span);
+      // Upstream reads the atlas by the point (its .meta: filterMode 0). Taken from the middle of its first column to
+      // the middle of its last, the stretched strip has nothing of what lies beside it there.
       if (rb)
-        turned_uv(NOTES_ATLAS, rb->x, rb->y, rb->w, rb->h, x, ny, direction * (span + NOTE / 128.0f), NOTE, 0, turn, WHITE);
+        turned_uv(NOTES_ATLAS, rb->x + 0.5f, rb->y, rb->w - 1.0f, rb->h, x, ny, direction * (span + NOTE / 128.0f), NOTE, 0, turn, WHITE);
       if (rt)
         turned_uv(NOTES_ATLAS, rt->x, rt->y, rt->w, rt->h, tail_x, tail_y, direction * rt->w, NOTE, 0, turn, WHITE);
     }
@@ -7269,29 +7277,23 @@ void render_play(const OtpvGame* g) {
   EACH_LANE if (l->moves) draw_lane_notes(g, l);
   EACH_LANE if (l->moves) draw_lane_moji(g, l);
   EACH_LANE draw_lane_front(g, l);
+  EACH_LANE {  // the last of the lane's foreground, under the HUD
+    ending_ahead(g, l->seat);
+    if (g->ending_active && !l->seat->no_ending) draw_ending(g, l->seat, l->at);
+  }
+  if (g->dan_mode) dan_draw_ending_text(g);
   // Don holding a balloon (DonLaneDriver.Stand): at the balloon spot, over the lane's foreground and under
   // the HUD, whose canvases follow in their order.
   draw_dons(g, lanes, count, 1);
   EACH_LANE draw_lane_hud(g, l);
-  EACH_LANE draw_roll_counter(l);
-  EACH_LANE draw_score_adds(g, l);
-  EACH_LANE draw_play_rank(g, l);
   EACH_LANE {
     if (is_second(g, l->seat)) plate_draw_other(g->second->name, -44, l->at->plate, 1);
     else player_tag(g, -44, l->at->plate, 1);
   }
-#undef EACH_LANE
   // PlayScene.HeardTime: from the audio's start.
   lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->seats[0].chart.offset_ms) / 1000.0);
-  draw_kusudama(g);
 
-  for (int i = 0; i < count; ++i) {
-    ending_ahead(g, lanes[i].seat);
-    if (g->ending_active && !lanes[i].seat->no_ending) draw_ending(g, lanes[i].seat, lanes[i].at);  // in the lane, under the HUD
-  }
-  if (g->dan_mode) dan_draw_ending_text(g);
-
-  if (drum_pad_shown(g)) {  // TouchDrum, over the HUD; one that is disabled stays in sight, at rest
+  if (drum_pad_shown(g)) {  // TouchDrum, the last of the HUD; one that is disabled stays in sight, at rest
     float scale[2];
     for (int i = 0; i < 2; ++i) {  // DrumSqueeze.anim
       const float t = drum_pad_enabled(g) ? (float)((g->real_ms - g->pad_at_ms[i]) / 70.0) : 2;
@@ -7299,6 +7301,14 @@ void render_play(const OtpvGame* g) {
     }
     settings_draw_drum_pad(g->settings.drum_pad_sides, g->settings.drum_pad_size, scale[0], scale[1]);
   }
+
+  // Over the HUD's canvas (100), each on its own: DrumrollCounter 105, ScoreAddition and TimingFeedback 110,
+  // PlayScoreRank 120, Kusudama 130.
+  EACH_LANE draw_roll_counter(l);
+  EACH_LANE draw_score_adds(g, l);
+  EACH_LANE draw_play_rank(g, l);
+#undef EACH_LANE
+  draw_kusudama(g);
 
   // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
 #ifdef OTPV_ROOMS
@@ -7701,8 +7711,10 @@ static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, floa
   don_done();
 }
 
+// Image, sliced: the shape with corners of 30, drawn at the radius asked for.
 static void result_box(float cx, float cy, float w, float h, float radius, uint32_t color) {
-  gfx_round_rect(DSX(cx - w * 0.5f), DSY(cy - h * 0.5f), DSW(w), DSH(h), DSW(radius), color);
+  const float size = 64 * radius / 30;
+  sel_nineslice("result/analysis_rounded.png", cx - w * 0.5f, cy - h * 0.5f, w, h, radius, size, size, color);
 }
 
 // TimingHistogramGraphic: the judgment windows, a column per 5 ms, the zero line and the mean.
@@ -7755,12 +7767,12 @@ static void draw_calibration(const OtpvGame* g, const OtpvSeat* seat, float ox, 
   char text[160], ms[24];
   for (int i = 0; i < 2; ++i) {
     const float cx = (i ? 692 : 272) + ox;
-    const int can = calibration_can_apply(c, &g->settings, i);
+    const int can = calibration_can_apply(c, &g->settings, i), named = can && !is_second(g, seat);
     const float a = alpha * (can ? 1 : 0.45f);
     sel_vslice("song_select/box/bar_genre_back.png", cx - 192, 870, 384, 68, 22.4f, 140.8f, white_a(a));
-    // The button is named only while it does something.
-    if (can) hint_icon(i ? HINT_SQUARE : HINT_TRIANGLE, cx - 158, 904, alpha);
-    const float middle = can ? cx + 18 : cx, room = can ? 300 : 372;
+    // The button is named only while it does something, and on the player's own board.
+    if (named) hint_icon(i ? HINT_SQUARE : HINT_TRIANGLE, cx - 158, 904, alpha);
+    const float middle = named ? cx + 18 : cx, room = named ? 300 : 372;
     sel_text_fit(middle, 891, 24, room, white_a(a), 1, tr(TITLES[i]));
     const int from = i ? c->played.judge_offset_ms : c->played.audio_offset_ms, to = calibration_recommended(c, i);
     snprintf(ms, sizeof ms, to ? "%+d ms" : "%d ms", to);
@@ -7855,7 +7867,7 @@ static void draw_result_timing_page(const OtpvGame* g, const OtpvSeat* seat, flo
   sel_text_fit(482 + ox, 850, 28, 824, ink, 0, text);
   if (!n)
     sel_text_c(507 + ox, 584, 32, ink, 0, seat->auto_used ? tr("自动演奏不统计手动偏差") : tr("暂无有效击打"));
-  if (!seat->recorded) draw_calibration(g, seat, ox, alpha);  // what is recommended to somebody else is no use here
+  draw_calibration(g, seat, ox, alpha);
 }
 
 // ResultNavigation: a board's page switch.

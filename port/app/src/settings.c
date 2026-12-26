@@ -39,7 +39,6 @@ static const struct {
     NAMED("volume_drum", volume[VOLUME_DRUM], 0, 200, 100),
     NAMED("volume_effects", volume[VOLUME_EFFECTS], 0, 200, 100),
     NAMED("volume_voice", volume[VOLUME_VOICE], 0, 200, 100),
-    FIELD(balance_loudness, 0, 1, 1),
     FIELD(server_line, ONLINE_LINE_AUTOMATIC, ONLINE_LINE_MAINLAND, ONLINE_LINE_AUTOMATIC),
     FIELD(speed, 1, 40, 10),
     FIELD(vanish, 0, 1, 0),

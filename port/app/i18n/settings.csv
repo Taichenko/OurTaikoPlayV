@@ -137,8 +137,6 @@ volume,太鼓,Drum,太鼓,Settings/sound.drum,
 ,演奏中的咚和咔。调整时会播放一声咚。0% 为静音。,Don and ka during gameplay. Changing it plays a don. 0% mutes this group.,演奏中のドンとカッ。変えるとドンが鳴ります。0% で消音します。,,Settings/sound.volumeDesc with sound.drumDesc
 ,菜单操作音、气球破裂和成绩画面的音效。0% 为静音。,"Menu feedback, balloon pops and result effects. 0% mutes this group.",メニューの操作音、風船の破裂、成績発表の効果音。0% で消音します。,,Settings/sound.volumeDesc with sound.effectsDesc
 ,开始画面、选曲、连击和成绩画面的语音。0% 为静音。,"Entry, song selection, combo and result voices. 0% mutes this group.",エントリー・曲えらび・コンボ・成績発表のボイス。0% で消音します。,,Settings/sound.volumeDesc with sound.voiceDesc
-,统一歌曲音量,Even Out Song Volume,曲の音量をそろえる,Settings/sound.balance,
-,让每首歌以相近的响度播放。关闭时，每首歌按文件允许的最大音量播放。,Plays every song at a similar loudness. Off: each song plays as loud as its file allows.,どの曲も同じくらいの大きさで再生します。オフ：曲ごとにファイルの最大音量で再生します。,Settings/sound.balanceDesc,
 ,1P 太鼓,1P Drum,1P 太鼓,Settings/controls.group.p1Drum,
 ,菜单,Menus,メニュー,Settings/controls.group.menus,
 ,已绑定到其他操作的按键会移到这里。,A key moves here from any other action it was bound to.,ほかの操作に割り当て済みのキーは、ここに移ります。,Settings/keys.desc,

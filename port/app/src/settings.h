@@ -37,7 +37,6 @@ typedef struct {
   int lyrics;           // display.lyrics
   int language;         // general.language: a Lang, or LANG_SYSTEM
   int volume[VOLUMES];  // percent
-  int balance_loudness; // every song about as loud as the others
   int server_line;      // ONLINE_LINE_*
   int speed, vanish, inverse, random, neiro;  // the options every song starts with
   int table_courses, table_scope;
