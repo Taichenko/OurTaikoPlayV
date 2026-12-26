@@ -4120,6 +4120,7 @@ Vita3K，测试包，没有账号的存储卡，本机假服务器，一首 30 �
 - `remote_scene_test`（新）：整个游戏加真的会话，服务器由测试扮演。分 12 部分：按键走四首、触摸走一首、选曲回绝、设置、载入失败、每个阶段对方离开、每个阶段断线、结果的每种情形、三语文字宽度、没有账号。共 502 项，0 失败。
 - `remote_screen_test`（新）1,158 项，`remote_flow_test`（新，照 `RemoteFlowTests`）226 项。
 - ASan、TSan：合并后各跑 13 项：`remote_scene`、`remote_screen`、`remote_flow`、`remote_session`、`remote_play_server`、`remote_server`、`room_parts`、`room_select`、`room_screen`、`room_round`、`second_seat`、`ghost_flow`、`ghost_battle`，最后都通过。第一次在电脑负载 30 以上时，两种都有 `remote_play_server`、`remote_scene` 两项失败：测试赶不上时间，其中一处是测试自己有先后竞争，已改；ThreadSanitizer 还报过一次程序退出时 `stage.c` 的读图线程没有 `join`，重跑没有再出现。没有数据竞争的报告。
+- 验收时又跑了 `room_round_test`（第六十轮的）：ThreadSanitizer 报了测试自己的竞争，假的上传函数先加计数、后写成绩，主线程可能读到一半。游戏的代码没有问题。改成最后加计数以后，ASan、TSan 各跑两次都通过。
 - 单人和联机不变：主机预览图与合并进来的 `feat/remote-play`（07bd858，之后那边只改了测试包和文档）逐字节比较，136 张和 134 张，都没有差别。合并之前与起点 b3230a4 比，135 张和 133 张，也没有差别；合并后与 b3230a4 的差别来自第五十七轮。`score=1005500 good=131 rolls=99 max_combo=131`；`score=1000230 good=77 max_combo=77`。
 - Vita3K 走过：开房等待、取消、没有这个号码、加入、设置、载入、演奏、两行结果、详情、再来一首、选曲、第二首、中途离开、演奏中断线约 5 秒后自己回来（「已重新连上」）、回主菜单。
 
@@ -4155,10 +4156,11 @@ Vita3K，测试包，没有账号的存储卡，本机假服务器，一首 30 �
 
 ### 安装包
 
-由 1e0d0a6 的源码在 macOS 上产出（Linux 构建机不在线），之后只改了文档。重新打包时 VPK 的 SHA 会变，`eboot.bin` 的不变。
+由 1e0d0a6 的源码在 macOS 上产出（Linux 构建机不在线），之后只改了文档和一个测试。重新打包时 VPK 的 SHA 会变，`eboot.bin` 的不变。
 
-正式版 76,957,321 字节，SHA-256 `9dcc75fdfc160a8227d444be4f4bbc8a2963fb1c218bbb0f9bf3bc1771a9653f`；`eboot.bin` 3,759,136 字节，SHA-256 `5a558300a763db2df3fe327d3d2023600759584fda1bcb8ae327839d01b43c93`。
+正式版 76,868,667 字节，SHA-256 `c463617e56ef2b13bfb6944d92b828b0cdb3fff1101d3b9731f7d0d5b3b4729c`（先前写的 76,957,321 字节是用旧的素材缓存打的包，三张结算图没有缩到一半，已用 `build.sh --assets` 重做）；`eboot.bin` 3,759,136 字节，SHA-256 `5a558300a763db2df3fe327d3d2023600759584fda1bcb8ae327839d01b43c93`。
 正式版的符号表里没有 `remote_screen`、`remote_scene`、`remote_result`、`remote_load`、`remote_flow`、`remote_play`、`remote_outcome`，包里没有 `remote_bg.png` 等四张图。
+<<<<<<< HEAD
 测试包 77,957,417 字节，SHA-256 `96d04df7b764e9fee9825b1fa6e8d83781c883d89b1d652f2c1c7f1f872aeb5a`；`eboot.bin` 3,984,961 字节，SHA-256 `6dedd390762be2a4f91a501b974b802d00f1e7429a61ff3e0c5801bc078b1e85`。上面的贴图峰值就是这个 `eboot.bin` 走出来的，Vita3K 的截图来自合并之前的测试包。
 
 ## 第六十三轮：同时打开文件不再崩溃（2026-12-25，macOS）
@@ -4191,3 +4193,14 @@ Vita3K，测试包，没有账号的存储卡，本机假服务器，一首 30 �
 
 macOS 产出，以 `test/first-batch`（315dbb0）为基础：76,201,300 字节，SHA-256 `b07543e6d6f2e038fa36c907c7de19f7008ff9e47e954cec4537c200eef89ba7`。
 `eboot.bin` 3,674,716 字节，SHA-256 `c657008f0c162fc99ba92c8c507934b1aba6e0b94cca048ff7287097b0234022`。
+=======
+测试包 77,957,417 字节，SHA-256 `96d04df7b764e9fee9825b1fa6e8d83781c883d89b1d652f2c1c7f1f872aeb5a`；`eboot.bin` 3,984,961 字节，SHA-256 `6dedd390762be2a4f91a501b974b802d00f1e7429a61ff3e0c5801bc078b1e85`。测试包也是用旧的素材缓存打的，结算的贴图因此只会比表里的低。上面的贴图峰值就是这个 `eboot.bin` 走出来的，Vita3K 的截图来自合并之前的测试包。
+>>>>>>> feat/remote-screens
+
+### 第二批总安装包（第二版）
+
+`test/fourth-batch`：第一批，加 PR #14 到 #29。macOS 产出，76,868,841 字节，SHA-256 `9a25f364c72c1cdf3e1577820d290a6a9feee1d8484a29cf0bacc317de34fcf1`；`eboot.bin` 3,759,257 字节，SHA-256 `914f4647575b17f64c9abc37b83f4f9aa476d8575e150970a6f6ffba829823fa`。打包以后只改了文档和一个测试。
+
+- 整套测试没有失败，5 项照旧跳过；两条计分基线不变。
+- Vita3K 走通幽灵对战和单人各一首，贴图最高 112,100 KB（上限 113,664 KB，单人结算；结尾的预读本来就会用到接近上限），`refused` 0。
+- **Vita3K 里文字偶尔花掉，是模拟器的贴图缓存**：第一次走的截图里有两处。临时加了核对，逐个比较字的贴图在内存里和写进去时是否相同，再走 10 次；其中一次又花了，当时 1,614 个字全部相同。与第四十三轮「文字偶尔缺几个字」是同一回事。真机没有验证。
