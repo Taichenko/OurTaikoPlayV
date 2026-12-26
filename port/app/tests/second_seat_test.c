@@ -460,6 +460,17 @@ static void drawn(char** argv) {
 }
 
 // The details of two plays that were struck alike (Result.Enso.unity's TimingPage and TimingPage2P, 956 apart).
+static int unlike(const uint32_t* now, int y0, int y1) {
+  int n = 0;
+  for (int y = y0; y < y1; ++y)
+    for (int x = 24; x < 458; ++x) {
+      float l[3], r[3];
+      memcpy(l, now + ((size_t)y * OTPV_SCREEN_W + (size_t)x) * 3, sizeof l);
+      memcpy(r, now + ((size_t)y * OTPV_SCREEN_W + (size_t)x + 478) * 3, sizeof r);
+      n += fabsf(l[0] - r[0]) > 0.002f || fabsf(l[1] - r[1]) > 0.002f || fabsf(l[2] - r[2]) > 0.002f;
+    }
+  return n;
+}
 static void details(void) {
   printf("two boards of details\n");
   skin_evict("result/");  // around() has looked for some before there was a skin
@@ -496,6 +507,37 @@ static void details(void) {
   want("both panels have the picture's corners", soft[0] > 4 && soft[1] > 4, 1);
   free(paper);
 
+  // ResultAnalysisView.DrawCalibration. Only the player's board names the keys, where a button does something.
+  static const char* const STATES[] = {"the hint", "one is saved", "both are", "it could not be", "the offsets were changed", "under 1 ms", "no hits", "auto"};
+  const OtpvSettings before = g.settings;
+  const TimingCalibration played = p1->calibration;
+  uint32_t* last = NULL;
+  for (int state = 0; state < 8; ++state) {
+    g.settings = before;
+    for (int i = 0; i < 2; ++i) {
+      OtpvSeat* const seat = &g.seats[i];
+      TimingCalibration* const c = &seat->calibration;
+      *c = played;
+      c->audio_applied = state == 1 || state == 2;
+      c->judge_applied = state == 2;
+      seat->calibration_failed[0] = state == 3;
+      if (state == 5) c->correction_ms = 0;
+      if (state == 6) c->known = c->correction_ms = 0;
+      if (state == 7) seat->auto_used = 1, c->known = c->correction_ms = 0;
+    }
+    if (state == 1 || state == 2) g.settings.audio_offset_ms += played.correction_ms;
+    if (state == 2) g.settings.judge_offset_ms += played.correction_ms;
+    if (state == 4) g.settings.audio_offset_ms += 1;
+    const int lit = state == 0 || state == 1 || state == 3;
+    uint32_t* const now = draw();
+    want(STATES[state], lit ? unlike(now, 110, 437) + unlike(now, 472, 482) : unlike(now, 110, 482), 0);
+    if (last) want("... is said", other(last, now, 520, 472, 920, 486, 0) > 50, 1);
+    free(last);
+    last = now;
+  }
+  free(last);
+  p1->auto_used = p2->auto_used = 0;
+  g.settings = before;
   s_hands.both = 0;
   play_with(&g, NULL);
 }
