@@ -7269,29 +7269,23 @@ void render_play(const OtpvGame* g) {
   EACH_LANE if (l->moves) draw_lane_notes(g, l);
   EACH_LANE if (l->moves) draw_lane_moji(g, l);
   EACH_LANE draw_lane_front(g, l);
+  EACH_LANE {  // the last of the lane's foreground, under the HUD
+    ending_ahead(g, l->seat);
+    if (g->ending_active && !l->seat->no_ending) draw_ending(g, l->seat, l->at);
+  }
+  if (g->dan_mode) dan_draw_ending_text(g);
   // Don holding a balloon (DonLaneDriver.Stand): at the balloon spot, over the lane's foreground and under
   // the HUD, whose canvases follow in their order.
   draw_dons(g, lanes, count, 1);
   EACH_LANE draw_lane_hud(g, l);
-  EACH_LANE draw_roll_counter(l);
-  EACH_LANE draw_score_adds(g, l);
-  EACH_LANE draw_play_rank(g, l);
   EACH_LANE {
     if (is_second(g, l->seat)) plate_draw_other(g->second->name, -44, l->at->plate, 1);
     else player_tag(g, -44, l->at->plate, 1);
   }
-#undef EACH_LANE
   // PlayScene.HeardTime: from the audio's start.
   lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->seats[0].chart.offset_ms) / 1000.0);
-  draw_kusudama(g);
 
-  for (int i = 0; i < count; ++i) {
-    ending_ahead(g, lanes[i].seat);
-    if (g->ending_active && !lanes[i].seat->no_ending) draw_ending(g, lanes[i].seat, lanes[i].at);  // in the lane, under the HUD
-  }
-  if (g->dan_mode) dan_draw_ending_text(g);
-
-  if (drum_pad_shown(g)) {  // TouchDrum, over the HUD; one that is disabled stays in sight, at rest
+  if (drum_pad_shown(g)) {  // TouchDrum, the last of the HUD; one that is disabled stays in sight, at rest
     float scale[2];
     for (int i = 0; i < 2; ++i) {  // DrumSqueeze.anim
       const float t = drum_pad_enabled(g) ? (float)((g->real_ms - g->pad_at_ms[i]) / 70.0) : 2;
@@ -7299,6 +7293,14 @@ void render_play(const OtpvGame* g) {
     }
     settings_draw_drum_pad(g->settings.drum_pad_sides, g->settings.drum_pad_size, scale[0], scale[1]);
   }
+
+  // Over the HUD's canvas (100), each on its own: DrumrollCounter 105, ScoreAddition and TimingFeedback 110,
+  // PlayScoreRank 120, Kusudama 130.
+  EACH_LANE draw_roll_counter(l);
+  EACH_LANE draw_score_adds(g, l);
+  EACH_LANE draw_play_rank(g, l);
+#undef EACH_LANE
+  draw_kusudama(g);
 
   // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
 #ifdef OTPV_ROOMS
