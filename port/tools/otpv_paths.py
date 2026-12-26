@@ -14,3 +14,4 @@ GAME = os.path.join(UPSTREAM, "Assets", "OurTaiko")
 SKIN = os.path.join(GAME, "DefaultSkin")
 APP_SRC = os.path.join(ROOT, "port", "app", "src")
 TOOLS = os.path.join(ROOT, "port", "tools")
+CONTRIBUTORS = os.path.join(ROOT, "port", "app", "assets", "title", "Contributors.json")  # contributors_fetch.py's
