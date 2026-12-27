@@ -41,10 +41,15 @@ extern int gfx_soft_save_png(const char* path);
 
 static int checks, failures;
 static void where();
+[[noreturn]] static void give_up() {  // each step stands on the one before
+  printf("%s", site_logged.c_str());
+  fflush(stdout);
+  _exit(1);
+}
 #define CHECK(c)                                                              \
   do {                                                                        \
     ++checks;                                                                 \
-    if (!(c)) { ++failures; printf("line %d: %s\n", __LINE__, #c), where(); } \
+    if (!(c)) printf("line %d: %s\n", __LINE__, #c), where(), give_up();     \
   } while (0)
 
 #if defined(__has_feature)
@@ -73,8 +78,8 @@ static const RemoteState& now() { return *game.remote.screen.now; }
 static const RemoteRound* round_now() { return remote_play_now() ? &remote_play_now()->play : nullptr; }
 static void where() {
   const RemoteState* const s = game.remote.on && r().now ? r().now : nullptr;
-  printf("     screen %d, cover %d; session %d, phase %d, round %d; view %d; failure \"%s\"; song at %.0f\n", game.screen, game.cover, s ? s->status : -1, s ? s->room.phase : -1, s ? s->room.round : -1, r().view,
-         r().failure, game.song_ms);
+  printf("     screen %d, cover %d; session %d, phase %d, round %d; view %d; failure \"%s\"; song at %.0f; joined %d, login %d (%d, \"%s\"), card %d, settings %d\n", game.screen, game.cover, s ? s->status : -1, s ? s->room.phase : -1, s ? s->room.round : -1, r().view,
+         r().failure, game.song_ms, game.entry_joined, game.login.open, game.login.stage, game.login.message, game.page_card.open, game.overlay.open);
 }
 static double wall() {
   timeval t;
@@ -95,8 +100,10 @@ static void shot(const char* name) {
   gfx_soft_save_png((s_shots + "/" + s_plan + "." + std::to_string(own_seat + 1) + "." + name + ".png").c_str());
 }
 
+// One frame in many is drawn, or fewer where that is so slow that the drum would miss its notes.
 static double s_before;
 static void frame(uint32_t pressed = 0) {
+  static double draw_from;
   const double at = grpc_now();
   const float dt = (float)fmin(at - s_before, 0.05);
   s_before = at;
@@ -105,6 +112,7 @@ static void frame(uint32_t pressed = 0) {
   game.voice_playing = 0;
   const double clock = remote_play_clock_ms(&game);
   game_update(&game, dt, std::isnan(clock) ? 0 : clock, !std::isnan(clock), pressed);
+  if (at >= draw_from) draw(), draw_from = grpc_now() + 0.15 + 8 * (grpc_now() - at);
   usleep(3000);
 }
 static bool until(const std::function<bool()>& done, double sec = 30, const std::function<uint32_t()>& presses = nullptr) {
@@ -115,6 +123,25 @@ static bool until(const std::function<bool()>& done, double sec = 30, const std:
   return false;
 }
 static void wait(double sec) { until([] { return false; }, sec / OTPV_SLOWER); }
+
+// What anybody can read of the two accounts: a title each, and the colours of their Dons.
+static const char* const TITLES[2] = {"太鼓一番", "Katsu fan"};
+static void site_knows_them() {
+  for (int seat = 0; seat < 2; ++seat) {
+    const std::string of = SITE + "/api/v2/users/" + std::string(32, seat ? 'c' : 'd');
+    pages[of + "/nameplate"] = std::string("{\"title\":{\"name\":\"") + TITLES[seat] + "\",\"nameTranslations\":{},\"style\":\"gold\"}}";
+    pages[of + "/don"] = std::string("{\"look\":{\"costume\":true,\"cos\":0,\"head\":0,\"body\":0,\"puchi\":0,\"colors\":[\"") + (seat ? "#7a3fd0" : "#2f9e44") + "\",\"#ffd43b\",\"#f8f9fa\"]},\"files\":[]}";
+  }
+}
+// The partner as this game shows them; its own player is not touched by it.
+static void looks_like_themselves() {
+  CHECK(until([] { return game.remote.look_has == (ONLINE_PARTNER_PLATE | ONLINE_PARTNER_DON); }, 10));
+  CHECK(!strcmp(game.remote.look_plate.title, TITLES[1 - own_seat]) && game.remote.look_plate.side == 1 - own_seat);
+  CHECK(game.remote.look_don.look.color[0][0] == (own_seat ? 0x2f : 0x7a));
+  int version = -1;
+  OnlinePlate own;
+  CHECK(online_plate(own_seat, &own, &version) && !strcmp(own.title, TITLES[own_seat]));
+}
 
 // ---------------------------------------------------------------- what the two tell each other outside the game, and the line
 
@@ -259,7 +286,7 @@ static void pick() {
     CHECK(until(selecting));
     wait(0.6);
     shot("select");
-    for (int i = 0; i < 2 && focus()->kind != WHEEL_SONG; ++i) CHECK(to(WHEEL_FOLDER)), frame(OTPV_BTN_CIRCLE), wait(0.7);
+    for (int i = 0; i < 2 && focus()->kind != WHEEL_SONG; ++i) to(WHEEL_FOLDER), frame(OTPV_BTN_CIRCLE), wait(0.7);
     CHECK(to(WHEEL_SONG) && game.songs[focus()->song].online_id == ID);
     frame(OTPV_BTN_CIRCLE);
   } else {
@@ -279,6 +306,8 @@ static void set_up(const Way& way) {
   for (int i = 0; i < 3 && r().options.display != way.display; ++i) CHECK(press("display"));
   for (int i = 0; i < 3 && r().options.random != way.random; ++i) CHECK(press("random"));
   CHECK(r().course == way.course && r().options.inverse == way.inverse && r().options.display == way.display && r().options.random == way.random);
+  looks_like_themselves();
+  wait(0.3);
   shot("setup");
 }
 static bool is_ready() { const RemoteMember* me = remote_me(&now()); return me && me->ready; }
@@ -297,6 +326,7 @@ static void starts() {
   const OtpvSeat &own = game.seats[0], &theirs = game.seats[1];
   const RemoteSetup &mine = round_now()->seats[own_seat].setup, &other = round_now()->seats[1 - own_seat].setup;
   CHECK(own.chart.course_id == s_way.course && own.opt_inverse == s_way.inverse && own.opt_display == s_way.display && own.opt_random == s_way.random && own.opt_speed == mine.speed && !own.auto_play);
+  CHECK(game.second->plate && !strcmp(game.second->plate->title, TITLES[1 - own_seat]) && game.second->dress);
   CHECK(theirs.chart.course_id == other.course && theirs.opt_speed == other.speed && theirs.opt_inverse == other.inverse && theirs.opt_display == other.display);
   CHECK(game.second && game.second->own_below == own_seat && s_zero == round_now()->zero_at);
   printf("zero %d %.6f\n", round_now()->round, wall() - grpc_now() + s_zero);
@@ -350,6 +380,7 @@ static void leave() {
 }
 // The room is over for this player; out by whatever the screen has.
 static void go_home() {
+  CHECK(until([] { return on(OTPV_SCREEN_ENTRY) || rows() || in_view(REMOTE_VIEW_ENDED) || in_view(REMOTE_VIEW_MENU); }, 40));
   if (game.screen == OTPV_SCREEN_ENTRY) return to_entry();
   if (rows()) {
     CHECK(until([] { return works("exit") || !rows(); }, 40));
@@ -553,6 +584,7 @@ static void lacks() {
   CHECK(until([] { return in_view(REMOTE_VIEW_SETUP) && r().failure[0]; }, 60) && !is_ready() && !remote_outcome() && back());
   printf("told: %s\n", r().failure);
   shot("lacks");
+  wait(3);  // for the other to have read it too
   if (own_seat == 0) CHECK(press("change"));  // another song, or as here the same once more
   else CHECK(until([] { return in_view(REMOTE_VIEW_CHOOSING); }));
   if (own_seat == 1) site_has(SONG, AUDIO);
@@ -560,7 +592,7 @@ static void lacks() {
   // the partner goes from the setup of the next one
   again();
   pick();
-  if (own_seat == 0) wait(0.5), leave();
+  if (own_seat == 0) wait(5), leave();  // the other is to have got there from their result
   go_home();
 }
 
@@ -592,11 +624,12 @@ int main(int argc, char** argv) {
       song.insert(at, more);
     }
   site_opens(true);
+  site_knows_them();
   site_has(song, AUDIO);
   mkdir((dir + "/online").c_str(), 0755);
-  if (!online_start((dir + "/online").c_str(), "", "", "device secret")) return 2;
+  if (!online_start((dir + "/online").c_str(), (assets + "/plate").c_str(), "", "device secret")) return 2;
   trades_answer(200, "1");
-  CHECK(sign_in(own_seat ? "katsu" : "don"));
+  CHECK(sign_in(own_seat ? "katsu" : "don", 1));
   site_answers(200, "{\"url\":\"" + server + "\",\"protocol\":1}");
   CHECK(wait_until([] { return online_connected() != 0; }));
   mkdir((dir + "/songs").c_str(), 0755);

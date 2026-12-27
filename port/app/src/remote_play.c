@@ -425,7 +425,7 @@ int remote_play_launch(OtpvGame* g, const RemoteState* now, OtpvScreen back) {
     s.song.courses[slot].level = own->level;
     s.kept.speed = seat->opt_speed, s.kept.inverse = seat->opt_inverse, s.kept.display = seat->opt_display, s.kept.random = seat->opt_random;
     s.kept.course = seat->sel_course;
-    s.seat = (SecondSeat){.name = s.seats[1 - s.own].name[0] ? s.seats[1 - s.own].name : tr("同伴"), .own_below = s.own == 1,
+    s.seat = (SecondSeat){.name = s.seats[1 - s.own].name[0] ? s.seats[1 - s.own].name : tr("同伴"), .plate = remote_partner_plate(g), .dress = remote_partner_don(g), .own_below = s.own == 1,
                           .song = &s.song, .course = second, .side = theirs->side, .own_side = own->side,
                           .activity = "remote", .muted = 1, .behind = 1, .fade = PARTNER_FADE, .stays = 1, .leaves = 1, .stage_seed = r->stage_seed,
                           .match_seat = s.own + 1, .back = back, .of = g, .prepare = prepare, .begin = begin, .play = play, .ends = ends,

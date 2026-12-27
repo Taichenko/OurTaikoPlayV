@@ -14,6 +14,7 @@
 #define OTPV_REMOTE_SCENE_H
 
 #include "don_look.h"
+#include "online.h"
 #include "remote_result.h"
 #include "remote_screen.h"
 
@@ -36,6 +37,12 @@ typedef struct {
   int dons_at;          // where the two Dons were placed last
   DonDress own_don;     // online_don's, once don_version says so
   int don_side;         // whose colours it has where the account has none
+
+  // RemotePartner: whose look was asked for and in which phase of the room, and what of it has come (ONLINE_PARTNER_*).
+  char look_of[REMOTE_ID];
+  int look_phase, look_has, look_version;
+  OnlinePlate look_plate;
+  DonDress look_don;
 } RemoteScene;
 
 #endif  // OTPV_ROOMS

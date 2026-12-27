@@ -32,10 +32,33 @@ int remote_side(const OtpvGame* g) {
 
 // ---------------------------------------------------------------- the two players
 
-// Who they are is the play's from its launch until another screen than its own is there (play_with). Of the partner no
-// more is known than the name: they look as whoever has not chosen a look.
+static const DonDress PLAIN[2] = {{.look = DON_LOOK_DEFAULT}, {.look = DON_LOOK_SECOND}};
+
+// RemoteDirector.FollowPartner: the site is asked for the partner's look once in each phase of the room, but not while a
+// song loads or is played. 1 when more of it is known, or of somebody else. Who has left is still on the two rows.
+static int follow_look(OtpvGame* g) {
+  RemoteScene* const r = &g->remote;
+  const RemoteState* const s = now_of(g);
+  const RemoteMember* const partner = s ? remote_partner(s) : NULL;
+  if (partner && (g->screen == OTPV_SCREEN_REMOTE || g->screen == OTPV_SCREEN_SELECT || g->screen == OTPV_SCREEN_RESULT) && !remote_play_on() &&
+      s->room.phase != REMOTE_LOADING && (strcmp(r->look_of, partner->id) || r->look_phase != s->room.phase)) {
+    snprintf(r->look_of, sizeof r->look_of, "%s", partner->id);
+    r->look_phase = s->room.phase;
+    online_partner(partner->id, 1 - s->seat);
+  }
+  const int before = r->look_version;
+  r->look_has = online_partner_look(&r->look_plate, &r->look_don, &r->look_version);
+  // DonLooks.For(seat, side): what the account has not chosen is the side's.
+  if (r->look_has & ONLINE_PARTNER_DON && don_look_same(&r->look_don.look, &PLAIN[0].look)) r->look_don = PLAIN[1 - remote_side(g)];
+  return r->look_version != before;
+}
+
+const OnlinePlate* remote_partner_plate(const OtpvGame* g) { return g->remote.look_has & ONLINE_PARTNER_PLATE ? &g->remote.look_plate : NULL; }
+const DonDress* remote_partner_don(const OtpvGame* g) { return g->remote.look_has & ONLINE_PARTNER_DON ? &g->remote.look_don : NULL; }
+
+// Who they are is the play's from its launch until another screen than its own is there (play_with). Until the partner's
+// look is known, and where it cannot be had, they look as whoever has not chosen one.
 static void dress(OtpvGame* g) {
-  static const DonDress PLAIN[2] = {{.look = DON_LOOK_DEFAULT}, {.look = DON_LOOK_SECOND}};
   RemoteScene* const r = &g->remote;
   if (g->second) {
     r->side = r->partner = -1;
@@ -46,10 +69,12 @@ static void dress(OtpvGame* g) {
     plate_side(side);
     r->partner = -1;
   }
-  if (r->partner != partner) {
-    OnlinePlate plate;
-    don3d_second(partner ? &PLAIN[1 - side] : NULL);
-    plate_wear_other(partner && online_plain_plate(1 - side, &plate) ? &plate : NULL);
+  if (follow_look(g) || r->partner != partner) {
+    OnlinePlate plain;
+    const DonDress* const don = remote_partner_don(g);
+    const OnlinePlate* const plate = remote_partner_plate(g);
+    don3d_second(!partner ? NULL : don ? don : &PLAIN[1 - side]);
+    plate_wear_other(!partner ? NULL : plate ? plate : online_plain_plate(1 - side, &plain) ? &plain : NULL);
     r->dons_at = 0;
   }
   r->side = side;
@@ -186,8 +211,11 @@ void remote_scene_enter(OtpvGame* g) {
     skin_evict("entry/");
     skin_evict("about/");
     skin_evict("pad/");
+    skin_evict("ghost/ghost_board");
+    skin_evict("multi/entry_board");
     r->on = 1;
-    r->opened = r->picked[0] = 0;
+    r->opened = r->picked[0] = r->look_of[0] = 0;
+    r->look_has = 0;
     r->side = r->partner = -1;
   } else {
     if (g->screen == OTPV_SCREEN_SELECT) leave_select(g);
@@ -210,7 +238,8 @@ void remote_scene_leave(OtpvGame* g) {
   remote_screen_close(&r->screen);
   remote_forget();  // one that is still being left is forgotten by the next visit
   curtain_hintless(0);
-  r->on = r->pick = r->details = 0;
+  online_partner("", 0);
+  r->on = r->pick = r->details = r->look_has = 0;
   if (g->second) return;  // play_with(NULL) follows
   plate_side(0);
   plate_wear_other(NULL);

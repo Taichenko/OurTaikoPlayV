@@ -104,6 +104,8 @@ void remote_scene_signed_in(OtpvGame* g, int joined);
 void remote_scene_draw(const OtpvGame* g);
 void remote_scene_lines(const OtpvGame* g);  // over any screen
 int remote_side(const OtpvGame* g);      // the player's place in the room: 0 1P, 1 2P
+const OnlinePlate* remote_partner_plate(const OtpvGame* g);  // the other player's, NULL while no more than their name is known
+const DonDress* remote_partner_don(const OtpvGame* g);       // likewise
 int remote_dons(const OtpvGame* g);      // both Dons are remote_scene.c's
 void remote_dons_update(OtpvGame* g, int anew);
 void remote_select_enter(OtpvGame* g);   // song select, for a pick
