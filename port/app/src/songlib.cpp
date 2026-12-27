@@ -30,6 +30,9 @@
 namespace {
 
 // ---------------------------------------------------------------- built-in fallback charts
+// Host-only: these made-up test/preview songs are used by the host tests and preview scripts, but must never ship in
+// the Vita release. A Vita starts with the player's own Songs folder (and the online library), not demo charts.
+#ifndef __vita__
 const char* BUILTIN_1 =
     "TITLE:TEST PULSE\n"
     "SUBTITLE:--OurTaikoPlayV Built-in\n"
@@ -132,6 +135,7 @@ const char* BUILTIN_5 =
 
 const char* BUILTINS[] = {BUILTIN_1, BUILTIN_2, BUILTIN_3, BUILTIN_4, BUILTIN_5};
 constexpr int NUM_BUILTINS = (int)(sizeof(BUILTINS) / sizeof(BUILTINS[0]));
+#endif
 
 // ---------------------------------------------------------------- helpers
 void copy_str(char* dst, size_t cap, const std::string& src) {
@@ -824,9 +828,11 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
       ++lib.count;
   }
 #endif
-  // Always add built-in charts so the app is immediately playable out of the box.
+#ifndef __vita__
+  // Host tests and previews only; the Vita release does not carry these test songs.
   for (int i = 0; i < NUM_BUILTINS && lib.count < max_songs; ++i)
     if (fill_entry_from_text(BUILTINS[i], "", i, &out[lib.count])) ++lib.count;
+#endif
   drop_empty_folders(&lib);
   // A song wears its folder's genre when the folder has one, else its own.
   for (int i = 0; i < lib.count; ++i)
@@ -839,7 +845,9 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
 }
 
 static std::string chart_text(const OtpvSongEntry* entry) {
+#ifndef __vita__
   if (entry->builtin_idx >= 0 && entry->builtin_idx < NUM_BUILTINS) return BUILTINS[entry->builtin_idx];
+#endif
   return entry->tja_path[0] ? read_text(entry->tja_path) : std::string();
 }
 
