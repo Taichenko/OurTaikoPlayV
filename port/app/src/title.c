@@ -214,6 +214,7 @@ static void draw_page(int page, float alpha) {
                                           N_("一起建造 OurTaiko Community！"), "", "github.com/OurTaiko"};
     line(960, 290.8f, 44, 0.12f, caption, tr("开源协议"));
     for (int i = 0; i < 5; ++i) line(960, 408.96f + 65.92f * (float)i, 40, 0, white, tr(LICENSE[i]));
+    line(960, 810, 28, 0, caption, tr("联机使用 nghttp2（MIT 许可），全文见安装包内的 data/licenses/nghttp2.txt"));  // the port's own
   }
 }
 

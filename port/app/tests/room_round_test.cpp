@@ -514,7 +514,8 @@ static void through_select(bool listed) {
   CHECK(until([] { return game.room.view == ROOM_VIEW_MENU; }));
   turn(OTPV_BTN_CROSS);
   CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }) && game.sel_song < game.song_count);
-  for (const char* of : {"multi/", "song_select/", "result/", "game/", "global/rainbow_transition/"}) CHECK(!skin_cached(of));
+  for (const char* of : {"song_select/", "result/", "game/", "global/rainbow_transition/"}) CHECK(!skin_cached(of));
+  CHECK(skin_cached("multi/") == skin_cached("multi/entry_board"));
   switch_scene(&game, OTPV_SCREEN_SELECT);
   CHECK(until([] { return on(OTPV_SCREEN_SELECT); }) && !select.on && !in_round(&game) && game.wheel.count > 0 && game.sel_song < game.song_count);
 }
@@ -951,7 +952,7 @@ static void costs() {
   turn(OTPV_BTN_CROSS), turn(OTPV_BTN_CROSS);
   CHECK(until([] { return game.room.view == ROOM_VIEW_MENU; }));
   turn(OTPV_BTN_CROSS);
-  CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }) && !skin_cached("multi/") && !skin_cached("result/") && !skin_cached("song_select/") && !skin_cached("game/"));
+  CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }) && skin_cached("multi/") == skin_cached("multi/entry_board") && !skin_cached("result/") && !skin_cached("song_select/") && !skin_cached("game/"));
 }
 
 int main(int argc, char** argv) {

@@ -694,7 +694,11 @@ void ghost_select_enter(OtpvGame* g) {
                                          "multi/inset.png", "multi/focus.png", "ghost/ghost_face.png", "game/lane/lane_difficulty.png",
                                          "result/score/max_combo_ja.png", "hints/buttons.png"};
   static const char* const RESULT[] = {"ghost/vs.png", "multi/disc.png", "multi/ribbon.png"};
-  static const char* const BEFORE[] = {"entry/", "ghost/ghost_board", "about/", "pad/", "result/", "rating/", "game/"};
+  static const char* const BEFORE[] = {"entry/", "ghost/ghost_board",
+#ifdef OTPV_ROOMS
+                                       "multi/entry_board",
+#endif
+                                       "about/", "pad/", "result/", "rating/", "game/"};
   for (size_t i = 0; i < sizeof BEFORE / sizeof *BEFORE; ++i) skin_evict(BEFORE[i]);
   if (g->screen != OTPV_SCREEN_ENTRY) {
     stage_shutdown();

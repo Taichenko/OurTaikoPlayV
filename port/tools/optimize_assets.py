@@ -49,6 +49,9 @@ ROUND_FILES = ["multi/bar.png"]
 MULTI_FILES += ROUND_FILES
 # remote_screen.c's; Entry's two boards of the folder are staged with its others (stage_mode_boards).
 REMOTE_FILES = ["remote/remote_bg.png", "remote/remote_mark.png", "remote/remote_ring.png", "remote/remote_seat.png"]
+# Entry's board of the rooms.
+ROOM_BOARDS = ["multi/entry_board_closed.png", "multi/entry_board_open.png"]
+MULTI_FILES += ROOM_BOARDS
 REMOTE_BOARDS = ["remote/remote_board_closed.png", "remote/remote_board_open.png"]
 
 # Flip-book sheets that select_bake.py packs instead.
@@ -94,7 +97,7 @@ HALF_PNG_PREFIXES = [
     "song_select/dan_transition/",
     "multi/stamps/", "ghost/",
 ]
-HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES + ROUND_FILES + REMOTE_FILES
+HALF_PNG_SUFFIXES += MULTI_FILES[3:15] + GHOST_MULTI_FILES + ROUND_FILES + ROOM_BOARDS + REMOTE_FILES
 
 # ChartRatingPrompt's faces, 512 x 512 in the skin and drawn 204 design px wide: two texels to a pixel of the
 # console, as they stand half a pixel off its rows.

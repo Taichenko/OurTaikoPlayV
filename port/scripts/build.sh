@@ -11,7 +11,9 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 build=$root/build
-out=$build/${OTPV_BENCH:+bench-}vita   # OTPV_BENCH=1 builds the one that follows a script (bench_vita.h)
+# OTPV_BENCH=1 builds the one that follows a script (bench_vita.h), OTPV_ONLINE=1 the one with the rooms online
+# (room_screen.h): each in a folder of its own.
+out=$build/${OTPV_BENCH:+bench-}${OTPV_ONLINE:+online-}vita
 export VITASDK=${VITASDK:-$HOME/vitasdk}
 export OTPV_UPSTREAM=${OTPV_UPSTREAM:-$root/ref/OurTaikoPlay}
 export OTPV_ASSETS=$build/assets
@@ -74,6 +76,7 @@ if [[ $root == *' '* ]]; then
 fi
 
 cmake -S "$tree/port/app" -B "$tree/build/${out##*/}" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS=-fno-inline-functions ${OTPV_BENCH:+-DOTPV_BENCH=ON} -DPython3_EXECUTABLE="$python" -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
+  -DCMAKE_C_FLAGS=-fno-inline-functions ${OTPV_BENCH:+-DOTPV_BENCH=ON} \
+  -UOTPV_ONLINE ${OTPV_ONLINE:+-DOTPV_ONLINE=ON} -DPython3_EXECUTABLE="$python" -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
 cmake --build "$tree/build/${out##*/}"
 printf 'built %s\n' "$out/OurTaikoPlayV.vpk"
