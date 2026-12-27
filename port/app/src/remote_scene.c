@@ -426,6 +426,12 @@ static void act_on(OtpvGame* g, PlateAct what) {
     if (!strcmp(key, "details")) {
       r->details = 1;
       skin_expect("result");
+      const OtpvSeat* const seat = &g->seats[0];
+      char rank[48];
+      snprintf(rank, sizeof rank, "game/rank_result_anim/s%d.png", 72 + 2 * seat->res_rank);
+      if (seat->res_rank > 0) skin_expect_too(rank);
+      skin_expect_too("result/score/high_score.png");
+      skin_expect_too("result/score/high_score_num.png");
     } else if (!strcmp(key, "again")) {
       if (me && me->again) remote_again(0);
       else go_next(g, NEXT_AGAIN);
