@@ -7546,10 +7546,10 @@ static StageHeader stage_header(const OtpvGame* g, const OtpvSeat* seat) {
 static float drum_pad_alpha(const OtpvGame* g) {
   return g->ending_active ? fmaxf(0.0f, 1.0f - g->ending_t / DRUM_FADE_SEC) : 1.0f;
 }
-// Of its own size it is 466 high, and under the lower lane's gauge there are 196: there, unlike upstream, it is no more
-// than fits, whole and over nothing that is to be read. What a finger strikes is as large as ever (DrumPad.Zone).
-#define DRUM_UNDER_TWO 42
-static void draw_drum_pad(const OtpvGame* g, int lanes) {
+// With a second lane (GhostMode or a remote partner) the user asked, unlike upstream, for the drum to keep its full
+// configured size and to be drawn last, over every layer of the play and its HUD. A play alone keeps it as the last of
+// its HUD. What a finger strikes is the same size as before (DrumPad.Zone).
+static void draw_drum_pad(const OtpvGame* g) {
   const float alpha = drum_pad_alpha(g);
   if (!drum_pad_shown(g) || alpha <= 0.0f) return;
   float scale[2];
@@ -7558,8 +7558,7 @@ static void draw_drum_pad(const OtpvGame* g, int lanes) {
     scale[i] = t < 0 || t >= 2 ? 1.0f : 0.95f + 0.05f * fabsf(1.0f - t);
   }
   const int size = g->settings.drum_pad_size;
-  settings_draw_drum_pad(g->settings.drum_pad_sides, lanes == 2 ? DRUM_UNDER_TWO * (size < 100 ? size : 100) / 100 : size,
-                         scale[0], scale[1], alpha);
+  settings_draw_drum_pad(g->settings.drum_pad_sides, size, scale[0], scale[1], alpha);
 }
 
 void render_play(const OtpvGame* g) {
@@ -7571,6 +7570,7 @@ void render_play(const OtpvGame* g) {
   // The upper lane first, as each layer of the scene has them.
   LaneShown lanes[OTPV_SEATS];
   const int count = seat_count(g), first = g->second && g->second->own_below;
+  const int two_lanes = g->second != NULL;
   for (int i = 0; i < count; ++i) show_lane(g, &g->seats[i ^ first], &lanes[i]);
   // Stage: OurTaikoPlay's own .otanim backdrop (header band crossfades to the clear clip).
   gfx_rect(0, 0, 960, 544, OTPV_RGB(165, 44, 36));  // Play's Backdrop: practice has it in sight under the lane
@@ -7613,7 +7613,7 @@ void render_play(const OtpvGame* g) {
   // PlayScene.HeardTime: from the audio's start.
   lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->seats[0].chart.offset_ms) / 1000.0);
 
-  draw_drum_pad(g, count);  // the last of the HUD
+  if (!two_lanes) draw_drum_pad(g);  // the last of the HUD, for a play alone
 
   // Over the HUD's canvas (100), each on its own: DrumrollCounter 105, ScoreAddition and TimingFeedback 110,
   // PlayScoreRank 120, Kusudama 130.
@@ -7622,6 +7622,9 @@ void render_play(const OtpvGame* g) {
   EACH_LANE draw_play_rank(g, l);
 #undef EACH_LANE
   draw_kusudama(g);
+  // GhostMode and a remote partner, as the user asked: the full-size drum is topmost over the play, its HUD and the
+  // overlays above the HUD. The opening curtain, the pause menu and the FPS readout still come over it below.
+  if (two_lanes) draw_drum_pad(g);
 
   // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
 #ifdef OTPV_ROOMS
