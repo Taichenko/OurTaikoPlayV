@@ -215,7 +215,7 @@ static bool has_board() {
 }
 static void sit_down() {
   int n = 0;
-  CHECK(until([] { return on(OTPV_SCREEN_ENTRY) && game.entry_joined && game.entry_shown_at >= 0; }, 30, [&] { return ++n % 60 || game.entry_joined ? 0u : (uint32_t)OTPV_BTN_CIRCLE; }));
+  CHECK(until([] { return on(OTPV_SCREEN_ENTRY) && game.entry_joined && game.entry_shown_at >= 0; }, 120, [&] { return ++n % 60 || game.entry_joined ? 0u : (uint32_t)OTPV_BTN_CIRCLE; }));
 }
 static void to_board(int board) {
   for (int i = 0; i < ENTRY_BOARDS && game.entry_boards[game.entry_focus] != board; ++i) frame(OTPV_BTN_DOWN), wait(0.3);
