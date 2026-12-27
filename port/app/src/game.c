@@ -2434,7 +2434,6 @@ static void arrive_at(OtpvGame* g) {
     return;
   }
   if (g->cover_to == OTPV_SCREEN_REMOTE) {
-    if (g->screen == OTPV_SCREEN_ENTRY) skin_evict("multi/entry_board");
     remote_scene_enter(g);
     return;
   }
