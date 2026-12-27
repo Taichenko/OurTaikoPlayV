@@ -44,6 +44,7 @@ static struct {
   // The play
   int waiting, loaded;     // for the start; and the room knows
   int running, off;        // left before its end, or never begun
+  int slept;               // the console did, since the play screen came
   double zero_at;
   float leave_left;        // of the time in which a second press leaves
   RemotePlayout playout;
@@ -202,6 +203,7 @@ static int starts(void* of, OtpvGame* g, int leave) {
   if (s.off) return 0;
   if (!r || r->abandoned) return go_back(g), 0;
   const double lead_sec = lead_in_ms(g) / 1000, now = frame_at(g);
+  if (s.slept || g->suspended) return remote_leave_play(), go_back(g), 0;
   if (!s.loaded) s.loaded = remote_loaded(s.digests[0], s.digests[1], lead_sec);
   if (!r->has_start) {
     if (leaves(leave)) remote_leave_play(), go_back(g);
@@ -227,7 +229,7 @@ static int goes_on(void* of, OtpvGame* g, int leave) {
   // player who was cut off meanwhile.
   if (r && r->abandoned && (frame_at(g) < s.zero_at || r->voided)) return go_back(g), 0;
   // Nobody can say what the presses would have been while the console slept.
-  if (leaves(leave) || g->suspended) return remote_leave_play(), go_back(g), 0;
+  if (leaves(leave) || s.slept || g->suspended) return remote_leave_play(), go_back(g), 0;
   return 1;
 }
 
@@ -367,6 +369,7 @@ static void draw_ahead(void* of) {
 static void frame(void* of, OtpvGame* g, float dt_sec) {
   (void)of;
   s.now = remote_look();
+  if (g->suspended && g->screen == OTPV_SCREEN_PLAY) s.slept = 1;
   s.leave_left = fmaxf(0, s.leave_left - dt_sec);
   if (s.to_finish) s.to_finish = !remote_finish(&s.stats, s.progress_ms);
   if (s.counted) follow_outcome(g);

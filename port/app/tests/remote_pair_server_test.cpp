@@ -535,6 +535,14 @@ static void lost() {
 // The song is left: by the console going to sleep, and by START twice. Whoever stays plays on, and the room goes on.
 static void leaves() {
   meet();
+  // Asleep while it waits for the start: there is no song, for neither.
+  pick(), set_up(PLAIN), ready();
+  CHECK(until([] { return game.screen == OTPV_SCREEN_PLAY; }, 60) && !game.song_running);
+  if (own_seat == 1) game.suspended = 1, frame(), game.suspended = 0;
+  CHECK(until([] { return on(OTPV_SCREEN_REMOTE); }) && back() && !remote_outcome() && !s_starts);
+  shot("slept");
+  CHECK(until([] { return in_view(REMOTE_VIEW_OVER) || r().view == REMOTE_VIEW_CHOOSING || selecting(); }, 40));
+  if (in_view(REMOTE_VIEW_OVER)) CHECK(press("again"));
   pick(), set_up(PLAIN), ready(), starts();
   if (own_seat == 1) {
     CHECK(song_at(3000));

@@ -28,8 +28,8 @@
 //   <frames> remote <port> <number> <course> <song>   on song select: the game plays in such a room by itself, on that
 //                                   course (0 to 4) and, where it chooses, that chart of Fanmade's, against
 //                                   remote_play_server_test partner; what the clocks say goes to the log
-//   <frames> duo <port>             from Entry into the screens of such a room, where the script does what a player would and
-//                                   only the drum is struck by itself
+//   <frames> duo <port> [board]     from Entry into the screens of such a room, where the script does what a player would and
+//                                   only the drum is struck by itself; <port> board: the script goes in by Entry's board
 //   <frames> plate <key>            presses that plate of theirs: "join", "key:4", "ready", "again"
 //   <frames> rooms [<port>]         the rooms' screen (room_screen.h) from Entry, signed in as far as it is concerned, with
 //                                   grpc_server.py's rooms on that port; without one with the site's, which take an account

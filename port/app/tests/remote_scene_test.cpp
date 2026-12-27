@@ -351,8 +351,9 @@ static void home() {
   CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }));
   CHECK(!game.remote.on && !game.remote.pick && !game.second && remote_look()->status != REMOTE_CONNECTED);
   for (const char* of : {"remote/", "multi/", "song_select/", "result/", "game/", "global/rainbow_transition/"}) {
-    CHECK(!skin_cached(of));
-    if (skin_cached(of)) printf("     %s\n", of);
+    const int entrys = strcmp(of, "multi/") ? 0 : skin_cached("multi/entry_board");  // the board of the rooms next door
+    CHECK(skin_cached(of) == entrys);
+    if (skin_cached(of) != entrys) printf("     %s\n", of);
   }
 }
 

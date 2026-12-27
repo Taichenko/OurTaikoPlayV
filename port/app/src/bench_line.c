@@ -408,12 +408,13 @@ static void remote_clocks(const OtpvGame* g) {
 
 void bench_duo(OtpvGame* g, const char* args) {
   int port = 0;
-  if (sscanf(args, "%d", &port) != 1) return;
+  char way[8] = "";
+  if (sscanf(args, "%d %7s", &port, way) < 1) return;
   static const RoomServices SITE = {.find = duel_find, .session = room_session, .stays = duel_stays, .signed_in = room_signed_in};
   snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);
   remote_use(&SITE);
   s_remote.by_script = 1;
-  game_open_remote(g);
+  if (strcmp(way, "board")) game_open_remote(g);
 }
 
 void bench_plate(OtpvGame* g, const char* key) {
@@ -424,8 +425,25 @@ void bench_plate(OtpvGame* g, const char* key) {
   game_pointer(g, OTPV_POINTER_UP, (int)ui->plates[i].x, (int)ui->plates[i].y);
 }
 
+static void remote_ended(void) {
+  const RemoteOutcome* const o = remote_outcome();
+  if (!o) s_remote.told = 0;
+  if (!o || s_remote.told || !o->has_partner || !o->has_recounted) return;
+  char differs[256];
+  const int n = remote_differences(&o->partner, &o->recounted, differs, sizeof differs);
+  s_remote.told = 1;
+  sceClibPrintf("OTPV_BENCH remote round %d: own %d (%d/%d/%d, %d rolls), partner %d (%d/%d/%d, %d rolls), %d differences %s\n", o->round, o->own.score, o->own.good, o->own.ok, o->own.bad,
+                o->own.rolls, o->partner.score, o->partner.good, o->partner.ok, o->partner.bad, o->partner.rolls, n, differs);
+}
+
 uint32_t bench_remote_frame(OtpvGame* g) {
-  if (s_remote.by_script) return g->screen == OTPV_SCREEN_PLAY ? duel_strikes(g, 1) : 0;
+  if (s_remote.by_script) {
+    remote_ended();
+    if (g->screen != OTPV_SCREEN_PLAY) return 0;
+    remote_clocks(g);
+    s_remote.drawn_at = g->told_sec;
+    return duel_strikes(g, 1);
+  }
   if (!s_remote.on) return 0;
   const int free = g->screen == OTPV_SCREEN_SELECT && !g->cover;
   if (!remote_play_on()) {
@@ -437,15 +455,7 @@ uint32_t bench_remote_frame(OtpvGame* g) {
   } else if (free) {
     remote_play_launch(g, NULL, OTPV_SCREEN_SELECT);
   }
-  const RemoteOutcome* const o = remote_outcome();
-  if (!o) s_remote.told = 0;
-  else if (!s_remote.told && o->has_partner && o->has_recounted) {
-    char differs[256];
-    const int n = remote_differences(&o->partner, &o->recounted, differs, sizeof differs);
-    s_remote.told = 1;
-    sceClibPrintf("OTPV_BENCH remote round %d: own %d (%d/%d/%d, %d rolls), partner %d (%d/%d/%d, %d rolls), %d differences %s\n", o->round, o->own.score, o->own.good, o->own.ok, o->own.bad,
-                  o->own.rolls, o->partner.score, o->partner.good, o->partner.ok, o->partner.bad, o->partner.rolls, n, differs);
-  }
+  remote_ended();
   if (g->screen != OTPV_SCREEN_PLAY) return 0;
   remote_clocks(g);
   s_remote.drawn_at = g->told_sec;
