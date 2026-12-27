@@ -88,6 +88,12 @@ void plate_icon(const char* rel, float x, float y, float w, float h);
 // `align`: -1 from x on, 0 about x, 1 up to x.
 void plate_label(const char* text, float size, float x, float y, float max_w, int dark, int align);
 void plate_label_in(const char* text, float size, float x, float y, float max_w, uint32_t color, int outline, int align);
+// Whether such a text can be shown whole; until then its characters are being made. For one that nobody could know of
+// before, so that its plate comes with it.
+int plate_label_ready(const char* text, float size, float max_w, int outline);
+int plates_ready(const Plates* ui);  // of all their own texts
+int plate_avatar_ready(const char* name, float size);  // the letter's
+int plate_level_ready(int level, float height);        // plate_course's
 // The account picture in the file `picture` as a disc; before it is there, and without one, the colour of the player's
 // place in the room and the first letter of the name.
 void plate_avatar(int slot, const char* name, const char* picture, float size, float x, float y);
@@ -98,6 +104,7 @@ void plate_course(int course, int level, float height, float x, float y);
 
 // One of a menu's boards, 520 x 340 (PlateUi.Board): placed, and drawn with an icon, a title and two lines.
 int plates_board(Plates* ui, const char* key, float x, float y, uint32_t color, int enabled);
+int plates_board_ready(const char* title, const char* info0, const char* info1);
 void plates_draw_board(const Plates* ui, const char* key, const char* icon, const char* title, const char* info0, const char* info1);
 
 #ifdef __cplusplus

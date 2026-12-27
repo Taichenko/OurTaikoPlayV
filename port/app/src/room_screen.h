@@ -76,6 +76,7 @@ typedef struct {
   float returned_in;     // until the room is told again that the player is back
   int shown_round;       // the last one whose ranking was seen (MultiSession.ShownResultRound)
   int reviewing;         // the last ranking is looked at once more
+  float result_in;       // so long it waits at most for its characters
   int launched_round;    // the last one whose play was begun, or could not be (MultiSession.LaunchedRound)
   int tells_stamps;      // on another screen that shows nobody: what comes is said in a toast (MultiDirector.OnStamp)
   unsigned notices;      // how many came
@@ -95,8 +96,9 @@ RoomWish room_screen_tap(RoomScreen* r, int x, int y);
 void room_screen_signed_in(RoomScreen* r, int joined);  // the panel has closed
 unsigned room_screen_sounds(RoomScreen* r);
 void room_screen_draw(const RoomScreen* r);
-void room_screen_draw_ahead(int part);  // text.h's text_only_asked: what comes up at a press
-#define ROOM_AHEAD_PARTS 2
+// Under a shut cover, what comes up at a press or at the room's word: text.h's text_only_asked.
+void room_screen_draw_ahead(const RoomScreen* r, int part);
+#define ROOM_AHEAD_PARTS 3
 
 // The room's own news, on whatever screen: room_screen_update has it done already.
 void room_follow(RoomScreen* r, float dt_sec);

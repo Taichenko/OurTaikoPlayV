@@ -72,6 +72,7 @@ void room_stamps_place(Plates* ui, StampsAt at);  // settle on "stamp:0"
 void room_stamps_draw(const Plates* ui, StampsAt at);
 #define STAMP_NOT_ITS_KEY -1
 #define STAMP_CLOSE -2
+void room_stamps_ahead(void);  // plate_label_ready of their words, there and over a card
 int room_stamp_pressed(const char* key);  // which it is
 const char* room_stamp_text(int stamp);
 #define ROOM_STAMP_SEC 3.0f  // so long one is seen (MultiRoomScene.StampSeconds)
@@ -87,6 +88,7 @@ typedef enum {
   LINE_STYLES
 } LineStyle;
 void room_line_draw(LineStyle style, const char* text);  // nothing for an empty one
+int room_line_ready(LineStyle style, const char* text);  // plate_label_ready of it: has its characters made
 void room_banner_draw(const char* text, int urgent);     // LINE_BANNER, in red in a choice's last seconds
 void room_line_draw_at(LineStyle style, float x, float y, const char* text);
 // RemoteDirector's lines beside the wheel, 440 wide and as high as the text needs: the next one's `top` is returned.

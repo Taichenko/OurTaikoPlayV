@@ -22,6 +22,7 @@ const char* room_play_picture(int i) { return i >= 0 && i < (int)(sizeof PICTURE
 
 int room_play_due(const RoomScreen* r) { return room_call(r->now) == ROOM_CALL_LOAD && r->launched_round != r->now->room.round; }
 
+static void show_players(RoomPlay* p, const RoomScreen* r);
 int room_play_begin(RoomPlay* p, RoomScreen* r, const OtpvSongEntry* song, const char* code) {
   const MultiState* s = r->now;
   r->launched_round = s->room.round;
@@ -43,6 +44,7 @@ int room_play_begin(RoomPlay* p, RoomScreen* r, const OtpvSongEntry* song, const
   p->slot = slot;
   p->over_room = r->up;
   r->up = 0;
+  show_players(p, r);  // their names are made while the song loads
   return 1;
 }
 
@@ -212,6 +214,8 @@ static void bar(float left, float y, float w, float h, uint32_t color) {
   sel_sliced("multi/bar.png", left, y - h / 2, w, h, ENDS, 32, 24, color);
 }
 
+#define CARD_NAME 22.0f
+#define CARD_NAME_W (CARD_W - 44)
 // Layer by layer and not card by card, which would change the picture with every part.
 static void draw_cards(const RoomPlay* p, const MultiState* s, float from) {
   Standing all[MULTI_MEMBERS];
@@ -236,7 +240,7 @@ static void draw_cards(const RoomPlay* p, const MultiState* s, float from) {
   for (int i = 0; i < n; ++i) sel_tex("multi/disc.png", all[i].left + 2, CARDS_TOP + 9, 50, 50, room_rank_color(all[i].rank));
   for (int i = 0; i < n; ++i) {
     const float x = all[i].left + mid;
-    plate_label_in(plate_name(p->cards[i].name), 22, x + 14, CARDS_TOP + 34, CARD_W - 44, WHITE, 1, 0);
+    plate_label_in(plate_name(p->cards[i].name), CARD_NAME, x + 14, CARDS_TOP + 34, CARD_NAME_W, WHITE, 1, 0);
     snprintf(text, sizeof text, "%d", all[i].rank);
     plate_label_in(text, 28, all[i].left + 27, CARDS_TOP + 33, 0, OTPV_RGB(0, 0, 0), 0, 0);
     // No digit is made anew for each place it comes to, nor for each width a score is squeezed to.
@@ -279,17 +283,21 @@ void room_play_draw(const RoomPlay* p, const RoomScreen* r, float from) {
   draw_waiting(left < 0 ? -1 : (int)((left + 999) / 1000));
 }
 
-void room_play_draw_ahead(void) {
+void room_play_draw_ahead(const RoomPlay* p) {
   char text[64];
+  for (int i = 0; i < p->card_count; ++i) plate_label_ready(plate_name(p->cards[i].name), CARD_NAME, CARD_NAME_W, 1);
   draw_waiting(1234567890);
-  for (int how = 2; how; --how) {
-    text_moving(how);
-    plate_label_in("0123456789,", 36, 960, 540, 0, WHITE, 1, 0);
-  }
+  text_moving(1);
+  plate_label_in("0123456789,", 36, 960, 540, 0, WHITE, 1, 0);
+  text_moving(2);  // in the sizes that a longer score is squeezed to
+  for (float size = 36; size > 20; size *= 0.84f) plate_label_in("0123456789,", size, 960, 540, 0, WHITE, 1, 0);
+  text_moving(1);
   snprintf(text, sizeof text, tr("%d 连击"), 1234567890);
   plate_label_in(text, 22, 960, 540, 0, WHITE, 1, 0);
   text_moving(0);
-  plate_label_in(TRC("play", "再按一次退出房间。"), 38, 960, ROUND_TOAST_Y, 1040, WHITE, 1, 0);
+  room_line_ready(LINE_TOAST, TRC("play", "再按一次退出房间。"));
+  room_line_ready(LINE_TOAST, tr("连接中断，正在重连…"));
+  room_line_ready(LINE_TOAST, tr("已重新连上房间。"));
 }
 
 #endif  // OTPV_ROOMS

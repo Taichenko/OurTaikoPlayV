@@ -920,6 +920,85 @@ static void around() {
   game_fini(&s_game);
 }
 
+// ---------------------------------------------------------------- no text comes late
+
+static std::string late;
+// As on the console, with the thread that makes the characters, and frames that have no time to make one themselves.
+static void drawn(int frames = 1) {
+  static unsigned other = 0x4E00;
+  for (int i = 0; i < frames; ++i, ++other) {
+    const char spent[] = {(char)(0xE0 | other >> 12), (char)(0x80 | (other >> 6 & 63)), (char)(0x80 | (other & 63)), 0};
+    gfx_soft_clear(OTPV_RGB(0, 0, 0));
+    skin_frame();
+    text_frame();
+    text_draw(0, 900, 8, 0xFFFFFFFFu, 0, spent);
+    text_missing();
+    room_screen_draw(&r);
+    if (text_missed()[0]) late += std::string(text_missed()) + "\n";
+    text_missing();
+    frame();
+    usleep(2000);
+  }
+}
+static void covered() {
+  text_only_asked(1);
+  for (int part = 0; part < ROOM_AHEAD_PARTS; ++part) room_screen_draw_ahead(&r, part);
+  text_only_asked(0);
+  drawn(100);
+  late.clear();
+}
+static bool in_time(const char* what) {
+  drawn(30);
+  if (!late.empty()) printf("     %s (%s): %s", what, lang_code(), late.c_str());
+  const bool all = late.empty();
+  late.clear();
+  return all;
+}
+static void nothing_late() {
+  for (Lang lang : {LANG_ZH, LANG_EN, LANG_JA}) {
+    lang_set(lang);
+    open_menu();
+    covered();
+    CHECK(press("join") && in_time("the keypad"));
+    type("48213");
+    CHECK(in_time("the number"));
+    r.entering = 0;
+    FakeRoom room = of(5);
+    room.members[1].name = "\u9ebb\u96c0\u9b3c", room.members[2].name = "Quixotic J\u00fcrgen", room.members[3].name = "\u9f8d";
+    greet({welcome(), room.bytes()});
+    frame();
+    CHECK(press("create"));
+    frame();
+    for (const double by = grpc_now() + 5; !in_room() && grpc_now() < by;) drawn();
+    CHECK(in_room() && in_time("the lobby"));
+    CHECK(press("stamps") && in_time("the stamps") && press("closeStamps"));
+    push(stamp(RIVAL, 12));
+    CHECK(in_time("a stamp"));
+    push(notice("NOT_HOST"));
+    CHECK(in_time("a notice"));
+    CHECK(press("leave") && in_time("the question"));
+    room.round = 1;
+    room.left_ms = 30000;
+    for (int phase : {MULTI_SONG_SELECT, MULTI_SONG_DRAW, MULTI_COURSE, MULTI_LOADING, MULTI_PLAYING}) {
+      room.phase = phase;
+      if (phase == MULTI_LOADING) room.more = song("fanmade", CHART, "");
+      CHECK(shows(room) && in_time(room_phase_text(phase)));
+    }
+    // back from the play, under the cover
+    room_screen_open(&r, 0);
+    covered();
+    room.phase = MULTI_RESULT;
+    room.more += result(1);
+    CHECK(shows(room));
+    CHECK(in_time("the ranking") && r.view == ROOM_VIEW_RESULT);
+    CHECK(press("ok") && in_time("after it"));
+    room.phase = MULTI_LOBBY;
+    CHECK(shows(room) && in_time("the lobby again"));
+    CHECK(press("leave") && press("leave") && until([] { return r.view == ROOM_VIEW_MENU; }) && in_time("the menu again"));
+  }
+  lang_set(LANG_ZH);
+}
+
 int main(int argc, char** argv) {
   if (argc < 5) return 2;
   s_dir = argv[1];
@@ -952,6 +1031,10 @@ int main(int argc, char** argv) {
   looks();
   pictures();
   around();
+  text_start_thread();
+  text_hurry(1);
+  nothing_late();
+  text_free();
   multi_stop();
   printf("%d checks, %d failed\n", checks, failures);
   return failures != 0;
