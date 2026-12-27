@@ -722,7 +722,7 @@ static void leaving(bool fingers) {
   }
   acts.clear();
   ask();
-  CHECK(game.cover && did(OTPV_ACT_STOP_SONG) == 1 && until([] { return on(OTPV_SCREEN_ROOM); }) && told(MULTI_SAY_LEAVE) == 1 && !told(MULTI_SAY_FINISH));
+  CHECK(game.cover && did(OTPV_ACT_STOP_SONG) == 1 && until([] { return on(OTPV_SCREEN_ROOM); }) && told(MULTI_SAY_LEAVE) == 1 && !told(MULTI_SAY_FINISH) && !*toast());
   CHECK(game.room.view == ROOM_VIEW_MENU && !game.paused && !in_round(&game) && !web.submitted && desk.open == 0);
 
   // not once it is over

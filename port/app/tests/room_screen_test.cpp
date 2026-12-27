@@ -343,7 +343,7 @@ static void lobby() {
   // and leaving, whichever way it is asked for
   frame(OTPV_BTN_CROSS);
   CHECK(toast() == TRC("room", "再按一次退出房间。") && says_nothing() && in_room());
-  CHECK(press("leave") && until([] { return r.view == ROOM_VIEW_MENU; }) && !r.message[0] && !wished && keys() == "quick create join back" && on("quick"));
+  CHECK(press("leave") && toast().empty() && until([] { return r.view == ROOM_VIEW_MENU; }) && !r.message[0] && !wished && keys() == "quick create join back" && on("quick"));
   CHECK(desk.open == 0);
 
   // a guest
