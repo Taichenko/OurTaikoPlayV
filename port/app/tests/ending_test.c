@@ -282,8 +282,9 @@ static void drum_goes(const char* who) {
   want("  frames with it from 0.25 s on", still, 0);
 }
 
-// During the play it is the last of the HUD, as upstream has it; with two lanes it is whole in what is free under them.
-static int over(const Drawn* a, const Drawn* b) { return a->x0 < b->x1 && b->x0 < a->x1 && a->y0 < b->y1 && b->y0 < a->y1; }
+// During a play alone it is the last of the HUD, as upstream has it.
+// As the user asked, with two lanes (GhostMode or a remote partner) the touch drum keeps its full configured size and
+// is drawn after everything else in the play, including the roll's number, the rank and the kusudama.
 static void where_the_drum_is(int two) {
   g.settings.drum_pad = 1;
   for (int i = 0; i < seat_count(&g); ++i) {
@@ -291,8 +292,18 @@ static void where_the_drum_is(int two) {
     g.seats[i].roll_counter_timer = 2.0f;
     g.seats[i].roll_counter = 12;
   }
+  if (two) {
+    for (int i = 0; i < seat_count(&g); ++i) {
+      g.seats[i].play_rank = 3;
+      g.seats[i].play_rank_changed_ms = g.real_ms - 500;
+    }
+    g.kusudama_active = 1;
+    g.kusudama_popped = 0;
+    g.kusudama_first_s = g.kusudama_last_s = g.song_ms / 1000 - 1;
+  }
   g.own.judge_counter = 1;
   static const char* const PARTS[] = {"lane/lane_hit_circle", "game/notes/", "game/gauge/", "combo/counter", "lane_cover", "lane/lane_score_cover", "judge_counter"};
+  float heights[2][3] = {{0}};
   for (int way = 0; way < 6; ++way) {
     g.settings.drum_pad_sides = way / 3;
     g.settings.drum_pad_size = 50 + way % 3 * 50;
@@ -301,20 +312,25 @@ static void where_the_drum_is(int two) {
     const int drum = first_of("overlay/touch_drum"), last = last_of("overlay/touch_drum");
     want("  the drum is there", drum_alpha(), 128);
     want("  once, or in both corners", last - drum, way / 3);
-    int before = 0, veiled = 0;
+    int before = 0;
     for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; ++i) before += first_of(PARTS[i]) >= 0 && last_of(PARTS[i]) < drum;
     want("  over the whole HUD", before, (int)(sizeof PARTS / sizeof *PARTS));
-    want("  under the roll's number", first_of("drumroll_counter/bubble") > last, 1);
-    if (!two) continue;
-    for (int k = drum; k <= last; ++k)
-      for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; ++i)
-        for (int n = 0; n < s_count; ++n)
-          if (strstr(s_drawn[n].name, PARTS[i]) && over(&s_drawn[k], &s_drawn[n]) &&
-              !(i == 1 && s_drawn[n].y0 + s_drawn[n].y1 > 2 * 804)) {  // a note that flies to the soul is off its lane
-            if (!veiled++) printf("  %s %g %g %g %g\n", s_drawn[n].name, s_drawn[n].x0, s_drawn[n].y0, s_drawn[n].x1, s_drawn[n].y1);
-          }
-    want("  nothing to be read is under it", veiled, 0);
-    want("  no higher than the free part", s_drawn[drum].y0 >= 880, 1);
+    if (!two) {
+      want("  under the roll's number", first_of("drumroll_counter/bubble") > last, 1);
+      continue;
+    }
+    want("  over the roll's number", drum > last_of("drumroll_counter/bubble"), 1);
+    want("  over the rank", drum > last_of("rank_result_anim/"), 1);
+    want("  over the kusudama", drum > last_of("kusudama/kusudama"), 1);
+    want("  everything else of the play was drawn before it", last >= s_count - 1, 1);
+    heights[way / 3][way % 3] = s_drawn[drum].y1 - s_drawn[drum].y0;
+  }
+  if (two) {
+    for (int side = 0; side < 2; ++side) {
+      want("  the drum is full size: 50% < 100% < 150%", heights[side][0] > 0 && heights[side][0] < heights[side][1] && heights[side][1] < heights[side][2], 1);
+      want("  and follows the percentage", fabsf(heights[side][1] / heights[side][0] - 2.0f) < 0.01f && fabsf(heights[side][2] / heights[side][1] - 1.5f) < 0.01f, 1);
+    }
+    g.kusudama_active = 0;
   }
   g.settings.drum_pad_sides = 0;
   g.settings.drum_pad_size = 100;
