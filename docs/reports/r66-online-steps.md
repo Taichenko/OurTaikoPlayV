@@ -4,9 +4,9 @@
 
 | | |
 | --- | --- |
-| 安装包 | `build/online-vita/OurTaikoPlayV.vpk`（`OTPV_ONLINE=1 port/scripts/build.sh`），77,878,347 字节 |
-| SHA-256 | `25e343d822730d2a47d51df3facbad59c72af61d67814451226f055e039eaa44` |
-| `eboot.bin` | 3,966,510 字节，SHA-256 `1a55ca732e202a57a6ef949326597fc4d538df40a9898222d7a87b3f3ad8fc38` |
+| 安装包 | `build/online-vita/OurTaikoPlayV.vpk`（`OTPV_ONLINE=1 port/scripts/build.sh`），77,884,265 字节 |
+| SHA-256 | `1145527b241373ab1670bf2fe8f48adf3a19da95e45ecb33a84054b07825783c` |
+| `eboot.bin` | 3,973,265 字节，SHA-256 `230bd332af8c69ef9ce66587a1441a107e0e74f6eb7f090d6477c5bcd661d5a8` |
 
 平时的包里没有「联机演奏」这块板子，请确认装的是上面这个。
 
