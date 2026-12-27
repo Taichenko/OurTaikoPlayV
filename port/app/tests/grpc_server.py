@@ -617,17 +617,19 @@ async def duel(s, join):
 ME, OTHERS = "a" * 32, [c * 32 for c in "bcde"]
 JOINS = {}  # by a room's number: how many came to it
 LISTENER = {}
+KEPT = {}  # of rounds(), by the number: since when its first play goes on, and what the player said last
 SONG = {}  # of rounds() and duel(): the source, and a chart as its API describes it
 
-async def restart():
+async def restart(away=1):
     LISTENER["server"].close()
-    await asyncio.sleep(1)
+    await asyncio.sleep(away)
     LISTENER["server"] = await LISTENER["start"]()
 
 async def rounds(s, number):
     """Rounds of five on the chart of --song, for a script: the room goes through its phases by itself as soon as it
     knows what it waits for of the player, and the four others play. In 10032 the song and the courses are chosen first,
-    and whatever the player picks the draw is the chart's."""
+    and whatever the player picks the draw is the chart's. In 10033 nobody can be reached for five seconds in the middle
+    of the first play, and whoever joins again is in it still."""
     chart = json.loads(SONG["chart"])
     now, names = lambda: int(time.time() * 1000), ["P0", "Katsu", "\u4e09\u90ce", "Shiro", "Goro"]
     chooses, picked, ready = number == "10032", set(), set()
@@ -657,11 +659,12 @@ async def rounds(s, number):
                                   (9, courses[i] if phase > 3 else ""), (10, int(i in ready)), (11, int(i in loaded)), (12, int(phase in (5, 6))), (14, int(phase == 7 and who == ME)))))
         return msg((2, msg(*fields, (8, 5), (9, round), *more, *([(11, OTHERS[0])] if picked and phase > 2 else []), (13, 2))))
     song = (10, msg((1, SONG["source"]), (2, chart["id"]), (3, chart["title"]), *((5, msg((1, d["course"]), (2, d["level"]))) for d in chart["difficulties"]), (6, SONG["chart"])))
+    kept = KEPT.pop(number, None)  # the play that the player was in
     try:
         await s.send(msg((1, msg((1, ME), (2, "P0"), (3, 2)))))
-        await s.send(room(1, 0))
+        if not kept: await s.send(room(1, 0))
         for round in 1, 2, 3:
-            await asyncio.sleep(3)
+            if not kept: await asyncio.sleep(3)
             if chooses:
                 picked, ready = {1, 3}, set()
                 await s.send(room(2, round, 90000))
@@ -680,13 +683,14 @@ async def rounds(s, number):
                 ready = set(range(5))
                 await s.send(room(4, round, 60000, (), [song]))
                 await asyncio.sleep(1)
-            await s.send(room(5, round, 60000, (1, 3), [song]))
-            if await until(8, 60) is None: return s.end(4, "never loaded")
-            await s.send(room(5, round, 40000, (0, 1, 3), [song]))
-            await asyncio.sleep(3)
-            await s.send(msg((3, msg((1, round)))))
+            if not kept:
+                await s.send(room(5, round, 60000, (1, 3), [song]))
+                if await until(8, 60) is None: return s.end(4, "never loaded")
+                await s.send(room(5, round, 40000, (0, 1, 3), [song]))
+                await asyncio.sleep(3)
+                await s.send(msg((3, msg((1, round)))))
             await s.send(room(6, round, 0, range(5), [song]))
-            began, mine, end = time.time(), {}, None
+            (began, mine), end, again, kept = kept or (time.time(), {}), None, kept, None
             while end is None and time.time() - began < chart["duration"] + 30:
                 at = min((time.time() - began) / chart["duration"], 1)
                 while not heard.empty():
@@ -694,6 +698,10 @@ async def rounds(s, number):
                     if kind == 2: raise Gone()
                     if kind == 9: mine = m
                     if kind == 10: end = m
+                if number == "10033" and round == 1 and not again and time.time() - began > 6:
+                    KEPT[number] = began, mine
+                    LISTENER["again"] = asyncio.ensure_future(restart(5))
+                    return s.line.writer.transport.abort()
                 plays = [msg(*((k, v[0]) for k, v in sorted(mine.items())))] + [msg((1, int(at * (900000 - 1000 * i) * (1 + 0.1 * ((i + int(at * 12)) % 3)))), (2, int(at * 200) % (40 + 30 * i)), (8, int(at * 10000 / i ** 0.3))) for i in (1, 2, 3, 4)]
                 await s.send(msg((4, b"".join(msg((1, msg((1, who), (2, plays[i]), (3, int(not (i == 3 and 0.3 < at < 0.6))), (4, int(at == 1 and i > 0))))) for i, who in enumerate(everyone)))))
                 await asyncio.sleep(0.25)
@@ -795,7 +803,7 @@ async def rooms(s):
     assert len(join) == 2 and len([k for k in join if k in (1, 2, 3)]) == 1 and 4 in join, join
     number = join[3][0].decode() if 3 in join else "48213"
     count = JOINS[number] = JOINS.get(number, 0) + 1
-    if number in ("10031", "10032"): return await rounds(s, number)
+    if number in ("10031", "10032", "10033"): return await rounds(s, number)
     now = lambda: int(time.time() * 1000)
 
     def room(phase=1, round=0, members=1, clock=0, song=b"", left=0):
@@ -819,9 +827,9 @@ async def rooms(s):
     if number in ("10005", "10011") and count == 1 or number == "10014":
         await asyncio.sleep(0.05)
         return s.line.writer.transport.abort()
-    if number == "10006" and count == 1:  # the server starts anew: away for a second, on the same port
+    if number in ("10006", "10016") and count == 1:  # the server starts anew: away for a second, or five, on the same port
         await asyncio.sleep(0.05)
-        LISTENER["again"] = asyncio.ensure_future(restart())  # the line's own tasks end with it
+        LISTENER["again"] = asyncio.ensure_future(restart(5 if number == "10016" else 1))  # the line's own tasks end with it
         return s.line.writer.transport.abort()
     if number == "10007":  # out of their order, and twice
         late = now()

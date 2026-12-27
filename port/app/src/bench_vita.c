@@ -257,7 +257,7 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     bench_remote(g_args);
   } else if (!strcmp(g_act, "rooms")) {
     bench_rooms(g_args);
-    game_open_room(g);
+    if (!strstr(g_args, "board")) game_open_room(g);
   } else if (!strcmp(g_act, "quit")) {
     sceKernelExitProcess(0);
   }

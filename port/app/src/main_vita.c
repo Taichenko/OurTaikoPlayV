@@ -58,6 +58,17 @@ static int was_away(void) {
   g_resumed = 0;
   return resumed;
 }
+// Whoever waits in a room for the others presses nothing, and a console that falls asleep over that has left it.
+static void stay_awake(uint64_t now_us) {
+  static uint64_t next_us;
+  const RoomScreen* const room = &g_game.room;
+  const RemoteScreen* const remote = &g_game.remote.screen;
+  const int joined = (room->now && room->now->status != MULTI_OUT) || (g_game.remote.on && remote->now && remote->now->status != REMOTE_OUT);
+  if (!joined || now_us < next_us) return;
+  next_us = now_us + 1000000;
+  sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+  sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_OFF);
+}
 #endif
 
 static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, double offset_ms,
@@ -323,6 +334,7 @@ int main(void) {
     g_game.told_sec = (double)told_us / 1e6;
 #ifdef OTPV_ROOMS
     g_game.suspended = was_away();
+    stay_awake(now_us);
 #endif
 
     // Frame budget probe, into log.txt (and an emulator's own) every 2 s. The heap is a block of 128 MB from the
