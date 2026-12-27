@@ -445,11 +445,11 @@ static void expect_badges(const OtpvSeat* seat) {
 
 static const char* option_badge_path(const OtpvSeat* seat, int row);
 static void expect_boards(const OtpvGame* g) {
+  skin_expect_too("result/score/high_score.png");
+  skin_expect_too("result/score/high_score_num.png");
   if (board_count(g) < 2) return;
   each_picture(BOTH, (int)(sizeof BOTH / sizeof *BOTH), skin_expect_too);
   skin_expect_too("result/score/mod_sanbai.png");
-  skin_expect_too("result/score/high_score.png");
-  skin_expect_too("result/score/high_score_num.png");
   for (int b = 0; b < 2; ++b) {
     const OtpvSeat* const seat = &g->seats[b];
     const int crown = crown_of(g, seat);
