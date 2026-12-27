@@ -307,6 +307,7 @@ int room_sure(RoomSure* s, RoomToast* toast, const char* key, const char* questi
   snprintf(s->key, sizeof s->key, "%s", again ? "" : key);
   s->left = again ? 0 : 3;  // ConfirmSeconds
   if (!again) room_toast_say(toast, question);
+  else if (!strcmp(toast->text, question)) toast->left = 0;  // it has its answer
   return again;
 }
 

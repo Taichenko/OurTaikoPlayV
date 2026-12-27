@@ -211,13 +211,42 @@ static void sessions() {
   again.join(MULTI_JOIN_QUICK);
   while (again.session->step()) {}
   CHECK(again.asked == (std::vector<int>{0, 1}) && again.links.size() == 2 && !strcmp(again.state().code, "AUTH_REQUIRED") && !again.state().had_room);
-  // on the way back nothing is traded for
+  // nor on the way back: another for each time that the room was lost
   World back;
   back.enter();
   back.on_open = [](Link& l) { l.ends = "AUTH_REQUIRED"; };
   back.link().ends = "CONNECTION_LOST";
   while (back.wait(1)) {}
-  CHECK(back.asked == (std::vector<int>{0, 0, 0, 0}) && back.links.size() == 4 && !strcmp(back.state().code, "CONNECTION_LOST"));
+  CHECK(back.asked == (std::vector<int>{0, 0, 1, 0, 0, 0, 0, 0}) && !strcmp(back.state().code, "CONNECTION_LOST"));
+  // One that ran out while the player was in the room, twice.
+  World old;
+  old.enter();
+  for (int i = 0; i < 2; ++i) {
+    old.on_open = [](Link& l) {
+      if (l.session == "old") l.ends = "AUTH_REQUIRED";
+      else l.inbox = {welcome(), FakeRoom().bytes()};
+    };
+    old.link().ends = "CONNECTION_LOST";
+    CHECK(old.session->step() && old.state().status == MULTI_RECONNECTING);
+    old.wait(0.51);
+    CHECK(old.session->step() && old.state().status == MULTI_IN_ROOM);
+  }
+  CHECK(old.asked == (std::vector<int>{0, 0, 1, 0, 1}) && old.events == (std::vector<std::string>{"RECONNECTED", "RECONNECTED"}));
+  // The site is not to be had just then: the next attempt asks it again.
+  World late;
+  late.enter();
+  late.on_open = [&late](Link& l) { l.ends = "AUTH_REQUIRED", late.session_code = "AUTH_REQUIRED"; };
+  late.link().ends = "CONNECTION_LOST";
+  late.session->step();
+  late.wait(0.51);
+  CHECK(late.session->step() && late.asked == (std::vector<int>{0, 0, 1}) && late.state().status == MULTI_RECONNECTING);
+  late.session_code = "";
+  late.on_open = [](Link& l) {
+    if (l.session == "old") l.ends = "AUTH_REQUIRED";
+    else l.inbox = {welcome(), FakeRoom().bytes()};
+  };
+  late.wait(2);
+  CHECK(late.session->step() && late.asked == (std::vector<int>{0, 0, 1, 0, 1}) && late.state().status == MULTI_IN_ROOM);
 }
 
 // ADroppedStreamJoinsTheRoomAgain, and the times of RejoinAsync
@@ -233,7 +262,7 @@ static void coming_back() {
   CHECK(w.wait(0.11) && w.links.size() == 2);
   CHECK(w.state().status == MULTI_IN_ROOM && w.events == std::vector<std::string>{"RECONNECTED"} && w.finds == 1);
   CHECK(w.kinds() == std::vector<int>{MULTI_SAY_JOIN} && part_of(w.link().got[0], 3) == "48213");
-  // three attempts, half a second and then two apart; each of the first two gets nowhere in its own way
+  // half a second and then two apart; each of the first two gets nowhere in its own way
   w.on_open = [](Link& l) { l.ends = "CONNECTION_LOST"; };
   w.link().ends = "CONNECTION_LOST";
   w.session->step();
@@ -249,15 +278,15 @@ static void coming_back() {
   CHECK(w.link().shut && w.state().has_room);
   w.wait(2);
   CHECK(w.links.size() == 5 && w.state().status == MULTI_IN_ROOM && w.events.size() == 2);
-  // and none of them does
+  // and none of them does, for as long as the server keeps the place
   w.on_open = [](Link& l) { l.ends = "AUTH_UNAVAILABLE"; };
   w.link().ends = "BANNED";
   CHECK(w.session->step());
   double waited = 0;
   while (w.wait(0.1)) waited += 0.1;
-  CHECK(w.links.size() == 8 && waited > 4.3 && waited < 4.7);
+  CHECK(w.links.size() == 11 && waited > 10.3 && waited < 11.2);
   CHECK(w.state().status == MULTI_OUT && w.state().had_room && !w.state().has_room && !strcmp(w.state().code, "CONNECTION_LOST"));
-  CHECK(w.log.find("multi: attempt 3: AUTH_UNAVAILABLE\nmulti: out of the room: CONNECTION_LOST\n") != std::string::npos);
+  CHECK(w.log.find("multi: attempt 6: AUTH_UNAVAILABLE\nmulti: out of the room: CONNECTION_LOST\n") != std::string::npos);
   CHECK(w.log.find("48213") == std::string::npos && w.log.find("Don") == std::string::npos);
 
   for (const char* code : {"ROOM_NOT_FOUND", "ROOM_BUSY", "ROOM_CLOSED", "ROOM_FULL"}) {  // no use in another
@@ -274,7 +303,15 @@ static void coming_back() {
     other.refuse("SERVER_ERROR");
     other.link().ends = "CONNECTION_LOST";
     while (other.wait(1)) {}
-    CHECK(other.links.size() == 4);
+    CHECK(other.links.size() == 7);
+  }
+  {  // each attempt takes its time: three of them, however late that is
+    World slow;
+    slow.enter();
+    slow.on_open = [](Link&) {};
+    slow.link().ends = "CONNECTION_LOST";
+    while (slow.wait(20)) {}
+    CHECK(slow.links.size() == 4 && !strcmp(slow.state().code, "CONNECTION_LOST"));
   }
   {  // a message that is none breaks the stream, not the room
     World broken;

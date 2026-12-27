@@ -2604,6 +2604,8 @@ std::string online_room_session(NetClient& net, const std::string& player, bool 
     g.expired = g.plate_wanted = true;
     g.wake.notify_all();
   }
+  // Nothing is wrong with the sign-in then. Upstream asks for it anew all the same.
+  if (answer.outcome == OFFLINE || answer.status >= 500) return "AUTH_UNAVAILABLE";
   if (answer.outcome != OK) return "AUTH_REQUIRED";
   g.session = *session;
   return "";

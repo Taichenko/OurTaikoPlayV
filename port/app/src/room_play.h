@@ -66,7 +66,9 @@ void room_play_finish(RoomPlay* p);
 
 // The scoreboard, the plate that leaves and what is said while the others load.
 #define ROUND_TOAST_Y 640.0f  // MultiDirector: clear of the lane and the scoreboard
-void room_play_draw(const RoomPlay* p, const RoomScreen* r);
+// No card is left of `from`, where something else of the play ends.
+void room_play_draw(const RoomPlay* p, const RoomScreen* r, float from);
+float room_play_cards_end(const RoomPlay* p, float from);
 void room_play_draw_ahead(void);  // text.h's text_only_asked: what its numbers are made of
 int room_play_on_leave(int x, int y);  // a finger, in design pixels
 const char* room_play_picture(int i);  // by number, NULL after the last

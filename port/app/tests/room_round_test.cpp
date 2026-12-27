@@ -314,8 +314,12 @@ static void whole() {
   enter(r);
   game.entry_auto_mode = 1, game.settings.judge_custom = 1;
   web.files.state = 0;
+  // what a play from a folder, and practice, asked for is not the round's
+  game.stage_ask.count = 2, game.stage_ask.seed = 7, game.keeps_picture = 1;
+  snprintf(game.stage_ask.presets[1], sizeof game.stage_ask.presets[1], "MIKU");
   r = loading(r);
   CHECK(until([] { return game.screen == OTPV_SCREEN_LOADING; }) && in_round(&game) && !game.room.up);
+  CHECK(!game.stage_ask.seed && !game.keeps_picture && !game.stage_asked && !game.stage_chosen);
   CHECK(web.asked == CHART && web.times == 1 && !strcmp(song_played(&game)->title, "房间歌") && game.stage_ask.count == 1);
   // while it is fetched nothing is said, however long that is; the others get ready
   for (int i = 0; i < 300; ++i) turn();
@@ -323,6 +327,7 @@ static void whole() {
   web.files.state = 1;
   CHECK(until([] { return game.screen == OTPV_SCREEN_PLAY; }) && game.intro_curtain && !told(MULTI_SAY_LOADED));
   Bytes m;
+  CHECK(game.stage_ask.mode == STAGE_SINGLE && game.stage_ask.count == 1 && !game.stage_ask.presets[0][0]);  // the chart names none
   CHECK(until(waits) && !game.intro_curtain && until([&] { return told(MULTI_SAY_LOADED, &m) == 1; }) && part_of(m, 1) == "1" && part_of(m, 2) == "-");
   CHECK(game.seats[0].chart.course_id == ONI && !game.seats[0].auto_play && !game.seats[0].played.judge_custom);
   // and there it stays: no clock, no music, nothing more said
@@ -447,13 +452,16 @@ static void through_select(bool listed) {
     r.phase = MULTI_COURSE, r.left_ms = 60000;
     CHECK(shows(r) && until([&] { return select.courses && game.select_phase == 2 && game.sel_ms - game.wheel.chosen_at > 1000; }));
     CHECK(game.sel_song == game.song_count && !strcmp(game.songs[game.sel_song].title, "房间歌") && game.songs[game.sel_song].courses[1].best_score == (!listed ? 0 : number == 1 ? 1000 : game.songs[1].courses[1].best_score));
-    // AUTO and practice on, and another speed: of these the round has the speed
+    // AUTO cannot be had here. That and practice on all the same, and another speed: of these the round has the speed
     OtpvSeat* const seat = &game.seats[0];
     seat->diff_focus = -1;
     turn(OTPV_BTN_CIRCLE);
-    CHECK(seat->option_open && seat->option_row == 0);
-    turn(OTPV_BTN_RIGHT);
-    CHECK(seat->auto_play);
+    CHECK(seat->option_open && seat->option_row == 1);
+    turn(OTPV_BTN_UP), turn(OTPV_BTN_RIGHT);
+    CHECK(seat->option_row == 0 && !seat->auto_play);
+    tap(350, 640);
+    CHECK(seat->option_row == 0 && !seat->auto_play);
+    seat->auto_play = 1;
     turn(OTPV_BTN_DOWN), turn(OTPV_BTN_RIGHT);
     const int speed = seat->opt_speed;
     CHECK(speed != 10);
@@ -716,10 +724,23 @@ static void leaving(bool fingers) {
   if (fingers) {
     const int now = game_drum_now(&game);
     CHECK(now && !game_drum_sound(now, 54, 26) && !game_drum_sound(now, 2, 2) && game_drum_sound(now, 960, 900) == 1);
+    // the lane goes with no finger here, whatever practice left behind
+    const double before = game.song_ms;
+    game.practice_mode = 1;
+    game_touch_drum(&game, 1500, 370);
+    for (int x = 1500; x > 700; x -= 40) {
+      CHECK(!game_lane_slid(&game, 1500, 370, x, 370));
+      turn();
+    }
+    game_pointer(&game, OTPV_POINTER_DOWN, 1500, 370);
+    for (int x = 1500; x > 700; x -= 40) game_pointer(&game, OTPV_POINTER_MOVE, x, 370), turn();
+    game_pointer(&game, OTPV_POINTER_UP, 700, 370);
+    game.practice_mode = 0;
+    CHECK(!game.practice.dragging && !game.paused && plays() && game.song_ms > before);
   }
   acts.clear();
   ask();
-  CHECK(game.cover && did(OTPV_ACT_STOP_SONG) == 1 && until([] { return on(OTPV_SCREEN_ROOM); }) && told(MULTI_SAY_LEAVE) == 1 && !told(MULTI_SAY_FINISH));
+  CHECK(game.cover && did(OTPV_ACT_STOP_SONG) == 1 && until([] { return on(OTPV_SCREEN_ROOM); }) && told(MULTI_SAY_LEAVE) == 1 && !told(MULTI_SAY_FINISH) && !*toast());
   CHECK(game.room.view == ROOM_VIEW_MENU && !game.paused && !in_round(&game) && !web.submitted && desk.open == 0);
 
   // not once it is over
@@ -843,6 +864,15 @@ static void looks() {
     CHECK(statuses(all));
     for (int i = 0; i < 60; ++i) turn();
     shot("playing");
+    // five begin past the judge counter, and a long title past the five; fewer stay in the middle
+    snprintf(game.round.song.title, sizeof game.round.song.title, "%s", std::string(60, 'M').c_str());
+    CHECK(room_play_cards_end(&game.round, 0) == 1430 && room_play_cards_end(&game.round, 592) == 1492);
+    RoomPlay fewer = game.round;
+    fewer.card_count = 4;
+    CHECK(room_play_cards_end(&fewer, 592) == room_play_cards_end(&fewer, 0));
+    game.own.judge_counter = 1, game.seats[0].good = 1234, game.seats[0].rolls = 1234;
+    draw();
+    shot("counter");
     turn(OTPV_BTN_START);
     shot("leave");
     // each part by itself: it keeps to its place
@@ -852,7 +882,7 @@ static void looks() {
       one = game.round;
       one.card_count = 1, one.cards[0] = game.round.cards[i], one.cards[0].mine = 0, one.waiting = 0;
       clean();
-      room_play_draw(&one, &game.room);
+      room_play_draw(&one, &game.room, 0);
       // the plate that leaves is at its own
       const float(*now)[3] = (const float(*)[3])gfx_soft_pixels();
       for (int y = 0; y < 40; ++y) memcpy(before[y * 960], now[y * 960], sizeof(float) * 3 * 54);
@@ -861,7 +891,7 @@ static void looks() {
     one = game.round;
     one.card_count = 0, one.waiting = 1;
     clean();
-    room_play_draw(&one, &game.room);
+    room_play_draw(&one, &game.room, 0);
     const float(*now)[3] = (const float(*)[3])gfx_soft_pixels();
     for (int y = 0; y < 40; ++y) memcpy(before[y * 960], now[y * 960], sizeof(float) * 3 * 54);
     inside("what is waited for", 960 - 491, 604, 960 + 491, 716);

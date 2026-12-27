@@ -26,10 +26,10 @@ static const MultiRoom* room_of(const OtpvGame* g) { return &g->room.now->room; 
 static int choosing(int phase) { return phase == MULTI_SONG_SELECT || phase == MULTI_SONG_DRAW || phase == MULTI_COURSE; }
 static int settled(const RoomSelect* s) { return s->drawing && s->roll_done >= s->roll_steps; }
 
-// While the members are beside the wheel; the draw has it to itself.
+// While the members are beside the wheel; the draw has it to itself, and the search reaches under them.
 static int roster_up(const OtpvGame* g) {
   const RoomSelect* s = &g->room_select;
-  return s->on && g->cover != 1 && g->room.now->has_room && !s->drawing &&
+  return s->on && g->cover != 1 && g->room.now->has_room && !s->drawing && !g->search.open &&
          (room_of(g)->phase == MULTI_SONG_SELECT || room_of(g)->phase == MULTI_COURSE);
 }
 
@@ -349,6 +349,7 @@ static void place(OtpvGame* g) {
   Plates* ui = &g->room_select.ui;
   const int stamps = g->room_select.stamps_open;
   plates_begin(ui);
+  ui->by_place = 1;
   if (stamps) {
     room_stamps_place(ui, STAMPS_OVER_SCREEN);
   } else {
@@ -417,7 +418,7 @@ uint32_t room_select_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
   if (g->cover || in_round(g)) return 0;
   pressed &= ~(uint32_t)OTPV_BTN_SELECT;  // AUTO
   if (s->stamps_open) {
-    act_on(g, plates_input(&s->ui, pressed));
+    act_on(g, plates_input(&s->ui, plates_hold(&s->ui, pressed, g->menu_held, dt_sec) & ~(uint32_t)(OTPV_BTN_L | OTPV_BTN_R)));
     return 0;
   }
   if (g->search.open) return pressed;
