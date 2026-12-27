@@ -29,7 +29,7 @@
 #define PRIORITY_PICTURES 162   // a screen waits for them
 #define PRIORITY_GLYPHS 164
 #define PRIORITY_COVERS 175     // songs' covers and what is not waited for
-#define PRIORITY_MEASURE 185    // a song's loudness: seconds of work, for when nothing else has any
+#define PRIORITY_MEASURE 185    // a chart's offset: seconds of work, for when nothing else has any
 #define PRIORITY_IDLE 190
 
 static inline void thread_be(int priority, int cores) {

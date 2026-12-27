@@ -109,12 +109,17 @@ static void lost() {
   CHECK(next_event(&e) && !strcmp(e.code, "RECONNECTED"));
   multi_leave();
   CHECK(ends(""));
+  // nobody there for five seconds, as when the console loses its Wi-Fi: upstream's three attempts are over by then
+  CHECK(multi_join("10016") && status_is(MULTI_RECONNECTING) && status_is(MULTI_IN_ROOM) && !strcmp(multi_look()->room.code, "10016"));
+  CHECK(next_event(&e) && !strcmp(e.code, "RECONNECTED") && logged("multi: attempt 3: CONNECTION_LOST") == 1);
+  multi_leave();
+  CHECK(ends(""));
   // the room did not outlive it
   CHECK(multi_join("10011") && status_is(MULTI_RECONNECTING) && ends("CONNECTION_LOST") && multi_look()->had_room);
   CHECK(logged("multi: attempt 1: ROOM_NOT_FOUND") == 1);
-  // three attempts in vain; and left between two of them
-  CHECK(multi_join("10014") && status_is(MULTI_RECONNECTING) && ends("CONNECTION_LOST") && multi_look()->had_room);
-  CHECK(logged("multi: attempt 3: CONNECTION_LOST") == 1);
+  // every attempt in vain, for as long as the server keeps the place; and left between two of them
+  CHECK(multi_join("10014") && status_is(MULTI_RECONNECTING) && status_is(MULTI_OUT, 20000) && ends("CONNECTION_LOST") && multi_look()->had_room);
+  CHECK(logged("multi: attempt 6: CONNECTION_LOST") == 1);
   CHECK(multi_join("10014") && status_is(MULTI_RECONNECTING));
   usleep(700000);
   multi_leave();

@@ -31,6 +31,7 @@
 #include "touch_panel.h"
 #include "touch_vita.h"
 #include "locks_vita.h"
+#include "mixer.h"
 #include "work.h"
 #include "ui_font.h"
 #include "don3d.h"
@@ -39,10 +40,9 @@
 #define SONGS_DIR   "ux0:data/ourtaiko/songs"
 #define SCORES_PATH "ux0:data/ourtaiko/scores.bin"
 #define SETTINGS_PATH "ux0:data/ourtaiko/settings.txt"
-#define LEVELS_PATH "ux0:data/ourtaiko/audio_levels.bin"
+#define OFFSETS_PATH "ux0:data/ourtaiko/chart_offsets.bin"
 
 static OtpvGame g_game;
-static char g_song_path[256];  // what is played
 
 #ifdef OTPV_ROOMS
 static volatile int g_resumed;
@@ -57,6 +57,17 @@ static int was_away(void) {
   const int resumed = g_resumed;
   g_resumed = 0;
   return resumed;
+}
+// Whoever waits in a room for the others presses nothing, and a console that falls asleep over that has left it.
+static void stay_awake(uint64_t now_us) {
+  static uint64_t next_us;
+  const RoomScreen* const room = &g_game.room;
+  const RemoteScreen* const remote = &g_game.remote.screen;
+  const int joined = (room->now && room->now->status != MULTI_OUT) || (g_game.remote.on && remote->now && remote->now->status != REMOTE_OUT);
+  if (!joined || now_us < next_us) return;
+  next_us = now_us + 1000000;
+  sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+  sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_OFF);
 }
 #endif
 
@@ -103,7 +114,6 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_song_ahead(ogg_path);
       break;
     case OTPV_ACT_START_SONG:
-      strncpy(g_song_path, ogg_path ? ogg_path : "", sizeof g_song_path - 1);
       g_game.music_missing = !audio_song_load(ogg_path, offset_ms, score) && ogg_path && ogg_path[0];
       g_game.music_sec = audio_song_length();
       break;
@@ -120,6 +130,8 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_song_start_at(offset_ms);
       break;
     case OTPV_ACT_SEEK_SONG:
+      log_line("practice starts at %d us of the chart, in measure %d%s, the music from %d us at %d tenths", (int)(g_game.practice.start_ms * 1000),
+               g_game.practice.at.measure + 1, g_game.practice.has_start ? ", where a finger let go" : "", (int)(offset_ms * 1000), score);
       audio_song_seek(offset_ms, score / 10.0);
       break;
     case OTPV_ACT_SAVE_SCORE:
@@ -184,24 +196,14 @@ static void play_menu_music(void) {
     else {
       const OtpvSongEntry* s = &g_game.songs[preview];
       audio_preview_play(g_game.preview_path, g_game.preview_start);
-      // A server's excerpt is written over by the next song's; a song of the device is most likely the one played next.
-      const int excerpt = s->server && strstr(g_game.preview_path, "/preview");
-      song_measure_ask(&(MeasureAsk){.path = g_game.preview_path, .song = !s->server && g_game.settings.auto_offset ? s : NULL, .passing = excerpt}, 1);
+      // A song of the device is most likely the one played next; a server's may be here in part only.
+      song_measure_ask(&(MeasureAsk){.path = g_game.preview_path, .song = s}, !s->server && g_game.settings.auto_offset);
     }
   }
   if (g_game.music != music) {
     music = g_game.music;
     audio_music_play(MUSIC[music]);
   }
-}
-
-// NativeAudioSample.Balance: as loud as the settings have it, from when that is known.
-static void set_levels(void) {
-  AudioLevel song = audio_level_unmeasured(), preview = song;
-  song_measure_frame();
-  song_measure_level(g_song_path, &song);
-  if (g_game.preview_song >= 0) song_measure_level(g_game.preview_path, &preview);
-  audio_set_levels(audio_level_gain(song, g_game.settings.balance_loudness), audio_level_gain(preview, g_game.settings.balance_loudness));
 }
 
 // The accounts kept on the memory card are sealed for this console.
@@ -233,6 +235,34 @@ static int drum_struck(int x, int y) {
   return sound && audio_play_hit_now(sound == 2) ? sound : 0;
 }
 
+// What people saw a frame without, as it was not read yet: each picture once, and of the characters each screen's frames.
+static void tell_late(void) {
+  static unsigned told[256];
+  static int count, texts, first_ms, screen = -1;
+  const int unseen = game_still(&g_game) || g_game.screen == OTPV_SCREEN_TITLE;
+  const int ms = (int)(g_game.screen == OTPV_SCREEN_RESULT ? g_game.res_ms : g_game.song_ms);
+  skin_drawn(unseen, (int)g_game.screen, ms);
+  for (const SkinLate* late; (late = skin_late());) {
+    unsigned mark = 2166136261u;
+    for (const char* c = late->rel; *c; ++c) mark = (mark ^ (unsigned char)*c) * 16777619u;
+    int i = 0;
+    while (i < count && told[i] != mark) ++i;
+    if (i < count || count == (int)(sizeof told / sizeof *told)) continue;
+    told[count++] = mark;
+    log_line("a picture came late: %s, %d frames without it, screen %d at %d ms", late->rel, late->frames, late->screen, late->ms);
+  }
+  if (screen != (int)g_game.screen) {
+    if (texts) log_line("characters came late on screen %d: %d frames without some, the first at %d ms", screen, texts, first_ms);
+    texts = 0;
+    screen = (int)g_game.screen;
+  }
+  if (game_unseen(&g_game)) return;  // the cover waits for them (scene_whole)
+#ifdef OTPV_BENCH
+  if (!unseen && text_missed()[0]) sceClibPrintf("OTPV_BENCH late on screen %d:%s\n", screen, text_missed());
+#endif
+  if (text_missing() && !unseen && !texts++) first_ms = ms;
+}
+
 int main(void) {
   // The console's usual clocks, also where something had set others.
   scePowerSetArmClockFrequency(333);
@@ -257,8 +287,9 @@ int main(void) {
   log_line("graphics are up");
   audio_init();
   audio_load_skin_sounds("app0:/data/sound");
-  song_measure_start(LEVELS_PATH, audio_measure_source());
-  log_line("sound is up");
+  song_measure_start(OFFSETS_PATH, audio_measure_source());
+  log_line("sound is up: every song and preview at %.3f of its file, menu music at %.3f, sounds at %.3f, whatever the song",
+           (double)(MIX_MUSIC * MIX_SONG), (double)MIX_MUSIC, (double)MIX_EFFECTS);
   gfx_font_load(GFX_FONT_UI, "app0:/data/fonts/ui.ttf");
   gfx_font_load(GFX_FONT_TITLE, "app0:/data/fonts/title.ttf");
   gfx_font_load(GFX_FONT_ZH, "app0:/data/fonts/zh.ttf");
@@ -308,6 +339,7 @@ int main(void) {
     g_game.told_sec = (double)told_us / 1e6;
 #ifdef OTPV_ROOMS
     g_game.suspended = was_away();
+    stay_awake(now_us);
 #endif
 
     // Frame budget probe, into log.txt (and an emulator's own) every 2 s. The heap is a block of 128 MB from the
@@ -329,10 +361,10 @@ int main(void) {
       const struct mallinfo heap = mallinfo();  // its `arena` is what the C library holds of its 128 MB
       // Plain integers: some printf implementations (and log viewers) handle %f poorly.
       log_line("fps %d.%d screen %d | us: update %d don %d render %d longest %d, for the GPU %d | draws %d of %d, corners %d, KB %d | "
-               "textures %d of %d KB in %d, refused %d, lost %d | free KB %d, heap %d of %d | sound: starved %d late %d clipped %d | %s",
+               "textures %d of %d KB in %d, refused %d, lost %d | edges %d us, %d off | free KB %d, heap %d of %d | sound: starved %d late %d clipped %d | %s",
                fps10 / 10, fps10 % 10, (int)g_game.screen, (int)(update_us / n), (int)(don_us / n), (int)(render_us / n), (int)worst_us,
                (int)(gfx.gpu_wait_us / n), (int)(gfx.draws / n), (int)(gfx.calls / n), (int)(gfx.corners / n), gfx.ring_kb, gfx.texture_kb,
-               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, mem.size_user / 1024, (int)(heap.uordblks / 1024),
+               gfx.texture_kb_of, gfx.texture_blocks, gfx.refused, gfx.lost, gfx.edge_us, gfx.edge_off, mem.size_user / 1024, (int)(heap.uordblks / 1024),
                (int)(heap.arena / 1024), starved, late, clipped, clocks);
       update_us = don_us = render_us = worst_us = 0;
       perf_t0 = now_us;
@@ -388,7 +420,7 @@ int main(void) {
       clock_runs = 1;
     }
     play_menu_music();
-    set_levels();
+    song_measure_frame();
 
     // SongEnd.Fade: the play screen's ending plays over the music, which fades linearly to 0
     // over the clip's duration (PlayScene.UpdateEnding).
@@ -432,6 +464,7 @@ int main(void) {
 #endif
     gfx_vita_end();
     bench_frame_done();
+    tell_late();
     const int swap_us = gfx_vita_swap_us(), top_us = (int)(input_us - handed_us);
     handed_us = sceKernelGetProcessTimeWide();
     frames_done((int)g_game.screen, game_unseen(&g_game),

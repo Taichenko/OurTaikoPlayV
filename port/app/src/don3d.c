@@ -128,6 +128,14 @@ typedef struct {
   int changing, patience;  // for so many more frames the old picture may stay until the thread has the pose
 } Dressing;
 
+// How the winces went (DON_ANIM_MISS), for the log.
+typedef struct {
+  int on, unseen;                    // whether one is under way, and for how many refreshes the picture has not had it (-1: it has)
+  double since;
+  int count, whole, late;            // since don3d_tell: begun, run to their end, and the most of `unseen`
+  int ms[2], beat[2];                // how long those that ran to their end took, the least and the most; in 1/100 of a beat
+} Winces;
+
 // A Don that moves. There is the player's, and during a play of two that of the other seat (don3d_second).
 typedef struct {
   DonState state;
@@ -154,6 +162,7 @@ typedef struct {
   float shown_fx, shown_fy, last_scale;
   unsigned drawn;
   Dressing dress;
+  Winces winces;
   // What a look has beside the Don: the background it stands in, drawn once and kept, and the puchichara.
   struct {
     int place, ready;   // where its model is posed, and whether the picture is of
@@ -371,6 +380,36 @@ static void update(DonState* s, double now_ms) {
   }
 }
 
+static void range(int of[2], int first, double value) {
+  const int v = (int)(value + 0.5);
+  if (first || v < of[0]) of[0] = v;
+  if (first || v > of[1]) of[1] = v;
+}
+// `was`: the motion before this refresh's update; `began`: with it that one began.
+static void follow_wince(Winces* w, const DonState* s, int was, int began, double now_ms) {
+  if (was == DON_ANIM_MISS && began) {
+    w->on = 1;
+    w->since = now_ms;
+    w->unseen = 0;
+    ++w->count;
+  }
+  if (!w->on || s->cur == DON_ANIM_MISS) return;
+  w->on = 0;
+  if (was != DON_ANIM_MISS) return;  // another motion took its place
+  const double ms = now_ms - w->since;
+  range(w->ms, !w->whole, ms);
+  range(w->beat, !w->whole, ms * s->bpm / 600.0);
+  ++w->whole;
+}
+
+void don3d_tell(void) {
+  Winces* const w = &s_dons[0].winces;
+  if (w->count)
+    log_line("the Don winced %d times, %d of them to the end: %d to %d ms, %d to %d hundredths of a beat; on the picture after %d refreshes at most",
+             w->count, w->whole, w->ms[0], w->ms[1], w->beat[0], w->beat[1], w->late);
+  w->count = w->whole = w->late = w->ms[0] = w->ms[1] = w->beat[0] = w->beat[1] = 0;
+}
+
 void don3d_update(double now_ms) {
   if (__atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE) != 1) return;
   const double step = now_ms - don->now_ms;
@@ -378,7 +417,9 @@ void don3d_update(double now_ms) {
   if (now_ms > don->puchi.at) don->puchi.ms += (now_ms - don->puchi.at) * fmax(0.0, don->state.bpm) / 100.0;  // Chara3D.PuchiAnimBpm
   don->puchi.at = now_ms;
   don->now_ms = now_ms;
+  const int was = don->state.cur, began = don->state.last_ms == JUST_STARTED;
   update(&don->state, now_ms);
+  if (don->driven) follow_wince(&don->winces, &don->state, was, began, now_ms);
 }
 
 void don3d_drive(double now_ms, double bpm, double beat, int gogo, int gauge_full,
@@ -625,7 +666,7 @@ static int make_one(DonWork* w, const DonModel* m) {
 static void free_work(void) {
   for (int by = 0; by < 2; ++by) free_one(&don->work[by]);
 }
-static int make_work(const DonModel* m) { return make_one(&don->work[0], m) && make_one(&don->work[1], m); }
+static int make_work(Don* of, const DonModel* m) { return make_one(&of->work[0], m) && make_one(&of->work[1], m); }
 
 static int read_files(void) {
   char path[512];
@@ -681,7 +722,7 @@ static int read_files(void) {
     p->idx = (const uint16_t*)(g_bin + rd32(g_bin + off + 16));
     off += 20;
   }
-  if (!don_model_finish(m) || !make_work(m)) return 0;
+  if (!don_model_finish(m) || !make_work(&s_dons[0], m)) return 0;  // on the pictures' thread, which `don` says nothing
   static const char* const tex_names[3] = {"body", "facehip", "face"};
   static const char* const tint_names[3] = {"", "_streak", "_full"};
   for (int t = 0; t < 3; ++t) {
@@ -752,9 +793,11 @@ int don3d_ready(void) {
   }
   if (g_loaded == 2) {
     make_textures();
-    const int anim = don->awaits;
-    don->awaits = -1;
-    if (g_loaded == 1 && anim >= 0) don3d_set_anim(anim);
+    for (int i = 0; i < 2; ++i) {
+      const int anim = s_dons[i].awaits;
+      s_dons[i].awaits = -1;
+      if (g_loaded == 1 && anim >= 0) set_anim(&s_dons[i].state, anim);
+    }
   }
   return g_loaded > 0;
 }
@@ -807,6 +850,13 @@ int don3d_dressed(void) {
   for (int i = 0; i < (s_second == SECOND_HERE ? 2 : 1); ++i)
     if (s_dons[i].dress.met != s_dons[i].dress.asked || s_dons[i].dress.changing) return 0;
   return 1;
+}
+
+int don3d_there(int who) {
+  const Don* const d = &s_dons[who];
+  const int loaded = __atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE);
+  if (!s_shown || loaded < 0 || !gfx_model_ready()) return 1;
+  return loaded == 1 && (!who || s_second == SECOND_HERE) && d->dress.met == d->dress.asked && !d->dress.changing && d->shown_ready && d->shown_pose.anim >= 0;
 }
 
 unsigned don3d_look_bytes(void) {
@@ -1653,11 +1703,11 @@ static int dress(void) {
   }
   if (!poses_free()) return 0;  // the GPU may read the old one yet
   DonModel* model = don->dress.next ? &don->dress.next->model : &g_plain;
-  if (!make_work(model)) {
+  if (!make_work(don, model)) {
     don_outfit_free(don->dress.next);
     don->dress.next = NULL;
     model = &g_plain;
-    if (!make_work(model)) {
+    if (!make_work(don, model)) {
       g_loaded = -1;
       return 0;
     }
@@ -1709,7 +1759,7 @@ static void second_goes(void) {
 // 1: this frame's drawing went to it.
 static int draw_one(void) {
   if (slot_of(don->state.cur) < 0) return 0;
-  if (!don->work[0].vert && !make_work(don->model)) return 0;
+  if (!don->work[0].vert && !make_work(don, don->model)) return 0;
   float x, y;
   area_origin(&x, &y);
   const float fx = x - floorf(x), fy = y - floorf(y);
@@ -1722,7 +1772,13 @@ static int draw_one(void) {
   const int there = don->shown_ready && don->shown_fx == fx && don->shown_fy == fy;
   if (there && same_pose(&don->shown_pose, &pose)) return 0;
   DonPose next[POSES_WANTED];
-  const int nexts = steady ? coming(next) : 0;
+  int nexts = steady ? coming(next) : 0;
+  if (s_second == SECOND_HERE) {
+    // Two of them foresee more than a costume leaves places for, and each would put out what the other has ready. What
+    // comes soon, and what may at any time, stands first.
+    const int most = gfx_model_poses() / 2 - POSES_KEEP - 2;
+    nexts = most <= 0 ? 0 : nexts < most ? nexts : most;
+  }
   // A costume's pose that is not there yet is the thread's to make, and the last picture stands meanwhile: made here it
   // would take the frame. Not for long, or where the picture is of another place.
   if (!don->shown_ready || (don->model == &g_plain && don->shown_pose.anim >= 0)) don->dress.patience = 0;
@@ -1765,11 +1821,18 @@ void don3d_prepare(void) {
   if (draw_still()) return;
   // A frame has room for one drawing (gfx_vita2d.c). Two Dons take turns at it, and one that has nothing new to show
   // leaves its own to the other: next to a play alone neither the CPU nor the GPU has more to do in a frame.
+  // One that has nothing to show yet goes first.
+  const unsigned first = dons < 2 ? 0 : s_dons[0].shown_ready != s_dons[1].shown_ready ? (unsigned)s_dons[0].shown_ready : s_frame & 1;
   for (int i = 0; i < dons; ++i) {
-    don = &s_dons[dons > 1 ? (s_frame + (unsigned)i) & 1 : 0];
+    don = &s_dons[dons > 1 ? (first + (unsigned)i) & 1 : 0];
     if (draw_one()) break;
   }
   don = was;
+  Winces* const w = &s_dons[0].winces;
+  if (w->on && w->unseen >= 0) {
+    if (s_dons[0].shown_pose.anim == DON_ANIM_MISS) w->unseen = -1;
+    else if (++w->unseen > w->late) w->late = w->unseen;
+  }
 }
 
 void don3d_pose(int anim_id, int frame) {
@@ -1875,7 +1938,7 @@ void don3d_draw_at(float dx, float alpha) {
     }
     return;
   }
-  if (!don->work[0].vert && !make_work(don->model)) return;
+  if (!don->work[0].vert && !make_work(don, don->model)) return;
   draw_painter(dx, alpha);
   draw_puchi(dx, alpha);
 }

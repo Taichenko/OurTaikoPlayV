@@ -14,9 +14,11 @@
 #include <string.h>
 
 #include "audio.h"
+#include "don3d.h"
 #include "game_parts.h"
 #include "grpc_line.h"
 #include "multi.h"
+#include "plate.h"
 #include "remote.h"
 #include "remote_outcome.h"
 #include "remote_play.h"
@@ -408,12 +410,13 @@ static void remote_clocks(const OtpvGame* g) {
 
 void bench_duo(OtpvGame* g, const char* args) {
   int port = 0;
-  if (sscanf(args, "%d", &port) != 1) return;
+  char way[8] = "";
+  if (sscanf(args, "%d %7s", &port, way) < 1) return;
   static const RoomServices SITE = {.find = duel_find, .session = room_session, .stays = duel_stays, .signed_in = room_signed_in};
   snprintf(g_rooms, sizeof g_rooms, "http://127.0.0.1:%d", port);
   remote_use(&SITE);
   s_remote.by_script = 1;
-  game_open_remote(g);
+  if (strcmp(way, "board")) game_open_remote(g);
 }
 
 void bench_plate(OtpvGame* g, const char* key) {
@@ -424,8 +427,47 @@ void bench_plate(OtpvGame* g, const char* key) {
   game_pointer(g, OTPV_POINTER_UP, (int)ui->plates[i].x, (int)ui->plates[i].y);
 }
 
+int bench_partner(void) {
+  const RemoteState* const s = remote_play_on() ? remote_play_now() : remote_look();
+  return s && remote_partner(s) != NULL;
+}
+
+// What of the two is to be seen how long after the partner has come, line by line as it changes.
+static void remote_arrives(const OtpvGame* g) {
+  static double since;
+  static int frames, was;
+  const RemoteState* const s = remote_play_on() ? NULL : remote_look();
+  const RemoteMember* const partner = s && g->screen == OTPV_SCREEN_REMOTE ? remote_partner(s) : NULL;
+  if (!partner) { since = 0; return; }
+  if (!since) since = grpc_now(), frames = 0, was = -1;
+  if (++frames > 300) return;
+  const int is = don3d_there(0) | don3d_there(1) << 1 | plate_there(1, plate_name(partner->name)) << 2 | (g->remote.there & 3) << 3 | g->cover << 5;
+  if (is == was) return;
+  was = is;
+  sceClibPrintf("OTPV_BENCH arrival, frame %d after %d ms%s: own Don %s, partner's %s, plate %s, drawn %s\n", frames, (int)((grpc_now() - since) * 1000), g->cover ? " under the cover" : "",
+                is & 1 ? "there" : "MISSING", is & 2 ? "there" : "not itself", is & 4 ? "there" : "not there", (const char* const[]){"nobody", "own", "partner", "both"}[is >> 3 & 3]);
+}
+
+static void remote_ended(void) {
+  const RemoteOutcome* const o = remote_outcome();
+  if (!o) s_remote.told = 0;
+  if (!o || s_remote.told || !o->has_partner || !o->has_recounted) return;
+  char differs[256];
+  const int n = remote_differences(&o->partner, &o->recounted, differs, sizeof differs);
+  s_remote.told = 1;
+  sceClibPrintf("OTPV_BENCH remote round %d: own %d (%d/%d/%d, %d rolls), partner %d (%d/%d/%d, %d rolls), %d differences %s\n", o->round, o->own.score, o->own.good, o->own.ok, o->own.bad,
+                o->own.rolls, o->partner.score, o->partner.good, o->partner.ok, o->partner.bad, o->partner.rolls, n, differs);
+}
+
 uint32_t bench_remote_frame(OtpvGame* g) {
-  if (s_remote.by_script) return g->screen == OTPV_SCREEN_PLAY ? duel_strikes(g, 1) : 0;
+  if (s_remote.by_script) {
+    remote_ended();
+    remote_arrives(g);
+    if (g->screen != OTPV_SCREEN_PLAY) return 0;
+    remote_clocks(g);
+    s_remote.drawn_at = g->told_sec;
+    return duel_strikes(g, 1);
+  }
   if (!s_remote.on) return 0;
   const int free = g->screen == OTPV_SCREEN_SELECT && !g->cover;
   if (!remote_play_on()) {
@@ -437,15 +479,7 @@ uint32_t bench_remote_frame(OtpvGame* g) {
   } else if (free) {
     remote_play_launch(g, NULL, OTPV_SCREEN_SELECT);
   }
-  const RemoteOutcome* const o = remote_outcome();
-  if (!o) s_remote.told = 0;
-  else if (!s_remote.told && o->has_partner && o->has_recounted) {
-    char differs[256];
-    const int n = remote_differences(&o->partner, &o->recounted, differs, sizeof differs);
-    s_remote.told = 1;
-    sceClibPrintf("OTPV_BENCH remote round %d: own %d (%d/%d/%d, %d rolls), partner %d (%d/%d/%d, %d rolls), %d differences %s\n", o->round, o->own.score, o->own.good, o->own.ok, o->own.bad,
-                  o->own.rolls, o->partner.score, o->partner.good, o->partner.ok, o->partner.bad, o->partner.rolls, n, differs);
-  }
+  remote_ended();
   if (g->screen != OTPV_SCREEN_PLAY) return 0;
   remote_clocks(g);
   s_remote.drawn_at = g->told_sec;

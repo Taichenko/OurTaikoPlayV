@@ -1,13 +1,12 @@
-// What is measured of a song's own music, on a thread that nothing waits for: how loud it is (loudness.h) and how far
-// its chart is off it (chart_offset.h). Upstream decodes a song whole before it plays and measures it on the way
-// (NativeAudioSample, SongLoadingScene.DecodeAudio); here it is decoded as it plays, so this is a second pass over the
-// file, and what it finds is kept on the memory card (AudioLevelStore).
+// How far a song's chart is off its music (chart_offset.h), measured on a thread that nothing waits for, and only where
+// the settings ask for it. Upstream decodes a song whole before it plays and measures it on the way (NativeAudioSample,
+// SongLoadingScene.DecodeAudio); here it is decoded as it plays, so this is a second pass over the file, and what it
+// finds is kept on the memory card. How loud a song is is not measured: MIX_SONG in mixer.h.
 #ifndef OTPV_SONG_MEASURE_H
 #define OTPV_SONG_MEASURE_H
 
 #include <stdint.h>
 
-#include "loudness.h"
 #include "songlib.h"
 
 #ifdef __cplusplus
@@ -24,19 +23,18 @@ typedef struct MeasureSource {
 
 typedef struct {
   const char* path;           // of the music
-  const OtpvSongEntry* song;  // whose chart is measured too; NULL: only the loudness is
-  int passing;                // the file is another song's soon: nothing of it is kept
+  const OtpvSongEntry* song;  // whose chart it is
 } MeasureAsk;
 
 #define MEASURE_ASKS 8  // the most at once
 
-// All of these are the game's thread's, and none of them waits; without a start nothing is ever measured.
+// All of these are the game's thread's, and none of them waits; without a start nothing is ever measured. The card is
+// not read before something is asked for.
 void song_measure_start(const char* store_path, const MeasureSource* source);
 void song_measure_stop(void);
 // In this order from now on. What was asked for before and is not asked for again is left.
 void song_measure_ask(const MeasureAsk* asks, int count);
 void song_measure_frame(void);  // once a frame: takes what has been found
-int song_measure_level(const char* path, AudioLevel* out);  // 0: not known yet
 // 0 while it is still to be found; `ms` is what the chart moves by, 0 where the measurement is not sure.
 int song_measure_offset(const char* path, float* ms);
 

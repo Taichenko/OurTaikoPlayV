@@ -14,6 +14,7 @@
 #include <time.h>
 #include <vita2d.h>
 
+#include "audio.h"
 #include "game_parts.h"
 #include "ghost_select.h"
 #include "gpu_heap.h"
@@ -100,9 +101,18 @@ static uint32_t buttons(const char* names) {
 
 // Asked from the panel's thread: on a beat of its own, down for half of it.
 static struct { int x, y, times, every_us; uint64_t from; } g_finger;
+static struct { int x, y, dx, dy, us, stays_us, id; uint64_t from; } g_slide;
 static volatile int g_fingers;  // the script's lines so far
 int bench_finger(int* x, int* y) {
   if (!g_fingers) return 0;
+  if (g_slide.us) {
+    const uint64_t gone = sceKernelGetProcessTimeWide() - g_slide.from, us = (uint64_t)g_slide.us;
+    if (gone >= us + (uint64_t)g_slide.stays_us) return 0;
+    const float part = gone < us ? (float)gone / (float)us : 1;
+    *x = g_slide.x + (int)((float)g_slide.dx * part);
+    *y = g_slide.y + (int)((float)g_slide.dy * part);
+    return 200 + g_slide.id;
+  }
   const uint64_t us = sceKernelGetProcessTimeWide() - g_finger.from;
   const int turn = (int)(us / (uint64_t)g_finger.every_us);
   if (turn >= g_finger.times || us % (uint64_t)g_finger.every_us > (uint64_t)g_finger.every_us / 2) return 0;
@@ -185,6 +195,11 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     next_line();
     return 0;
   }
+  if (!strcmp(g_act, "partner")) {  // until there is one in the remote room, or with "none" no more
+    if (bench_partner() == !strcmp(g_args, "none")) return 0;
+    next_line();
+    return 0;
+  }
   if ((g_wait -= g_in_ms ? passed : 1) > 0) return 0;
   uint32_t down = 0;
   if (!strcmp(g_act, "press")) {
@@ -212,13 +227,32 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     g_drag.dx = (x2 - x) / (float)frames;
     g_drag.dy = (y2 - y) / (float)frames;
   } else if (!strcmp(g_act, "finger")) {
-    g_fingers = 0;
+    g_fingers = g_slide.us = 0;
     if (sscanf(g_args, "%d %d %d %d", &g_finger.x, &g_finger.y, &g_finger.times, &g_finger.every_us) == 4) {
       g_finger.every_us *= 1000;
       g_finger.from = now;
       __sync_synchronize();
       g_fingers = 1;
     }
+  } else if (!strcmp(g_act, "slide")) {
+    int x2, y2;
+    g_fingers = 0;
+    if (sscanf(g_args, "%d %d %d %d %d %d", &g_slide.x, &g_slide.y, &x2, &y2, &g_slide.us, &g_slide.stays_us) == 6) {
+      g_slide.dx = x2 - g_slide.x;
+      g_slide.dy = y2 - g_slide.y;
+      g_slide.us *= 1000;
+      g_slide.stays_us *= 1000;
+      g_slide.id = !g_slide.id;
+      g_slide.from = now;
+      __sync_synchronize();
+      g_fingers = 1;
+    }
+  } else if (!strcmp(g_act, "where")) {
+    const OtpvSeat* const seat = &g->seats[0];
+    sceClibPrintf("OTPV_BENCH practice %d: start %d us, begun at %d us, lane %d us, music %d us, speed %d, measure %d, %s%s, counted %d/%d/%d\n", g->practice_mode,
+                  (int)(g->practice.at.target * 1000), (int)(g->practice.start_ms * 1000), (int)(g->song_ms * 1000),
+                  (int)((audio_song_time_ms() - game_audio_offset_ms(g) * g->song_rate) * 1000), g->practice.at.speed, g->practice.at.measure + 1,
+                  g->paused ? "paused" : "playing", g->practice.dragging ? ", dragged" : "", seat->good, seat->ok, seat->bad);
   } else if (!strcmp(g_act, "shot")) {
     snprintf(g_shot, sizeof g_shot, "%.60s", g_args);
     sceClibPrintf("OTPV_BENCH at sel_ms=%d closing_us=%d opening_us=%d %s\n", (int)g->sel_ms, (int)(g->loading_timer * 1e6f),
@@ -257,7 +291,7 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     bench_remote(g_args);
   } else if (!strcmp(g_act, "rooms")) {
     bench_rooms(g_args);
-    game_open_room(g);
+    if (!strstr(g_args, "board")) game_open_room(g);
   } else if (!strcmp(g_act, "quit")) {
     sceKernelExitProcess(0);
   }

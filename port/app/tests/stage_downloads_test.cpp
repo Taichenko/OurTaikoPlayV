@@ -135,7 +135,7 @@ static void downloads() {
   CHECK(!catalog()->pack("FAR"));
   refresh_now();
   CHECK(has_index() && file_size(fetched + "/catalog.json") > 0);
-  CHECK(catalog()->packs.size() == 2 && catalog()->packs[0].preset == "FAR" && catalog()->packs[1].preset == "GONE");
+  CHECK(catalog()->packs.size() == 3 && catalog()->packs[0].preset == "FAR" && catalog()->packs[1].preset == "GONE");
   relaunch();
   down = true;
   refresh_now();
@@ -224,6 +224,30 @@ static void on_a_thread() {
     usleep(500);
   }
   CHECK(!strcmp(plan.sets[STAGE_HEADER], "far") && most == (long long)newer.size() && !stage_choosing());
+  // The log says by which rule it is this one.
+  const auto told = [&](int mode, const char* own, const char* folder) {
+    StageAsk ask = {};
+    snprintf(ask.presets[0], sizeof ask.presets[0], "%s", own);
+    snprintf(ask.presets[1], sizeof ask.presets[1], "%s", folder);
+    ask.count = *folder ? 2 : 1;
+    ask.mode = mode;
+    { std::lock_guard<std::mutex> lock(site); said.clear(); }
+    stage_choose_begin(&ask);
+    while (!stage_choose_done(&plan)) usleep(500);
+    std::lock_guard<std::mutex> lock(site);
+    return said;
+  };
+  CHECK(told(STAGE_SINGLE, "far", "GONE").find("stage: backdrop FAR (single, the chart's; asked far GONE): far far") == 0);
+  CHECK(told(STAGE_SINGLE, "", "FAR").find("stage: backdrop FAR (single, its folder's; asked - FAR): far far") == 0);
+  CHECK(told(STAGE_SINGLE, "nothing", "").find("stage: backdrop (single, drawn; asked nothing): common_0 common_0") == 0);
+  CHECK(told(STAGE_SINGLE, "GONE", "FAR").find("stage: backdrop FAR (single, its folder's; asked GONE FAR): far far") != std::string::npos);
+  CHECK(told(STAGE_PRACTICE, "FAR", "").find("stage: backdrop PRACTICE (practice, the mode's): common_0") == 0);
+  // Chosen out of what is here, without the network: a preset that is not here gives way too (StageLibrary.ChooseHere).
+  const char* const asked[] = {"GONE", "FAR"};
+  stage_choose_here(asked, 2, STAGE_SINGLE, 0, &plan);
+  CHECK(!strcmp(plan.sets[STAGE_HEADER], "far") && !strcmp(plan.sets[STAGE_SCENE], "far"));
+  stage_choose_here(asked, 1, STAGE_SINGLE, 0, &plan);
+  CHECK(!strcmp(plan.sets[STAGE_HEADER], "common_0") && !strcmp(plan.sets[STAGE_SCENE], "common_0"));
   // Given up, it is made out of what is here, at once.
   remove((fetched + "/header/far.otanim").c_str());
   hold_ms = 10000;
@@ -305,7 +329,8 @@ int main(int argc, char** argv) {
   catalog_text =
       "{\"version\": 1, \"presets\": {"
       "\"FAR\": {\"header\": \"far\", \"scene\": \"far\", \"clear\": \"-\", \"dancers\": \"-\", \"footer\": \"-\", \"crowd\": \"-\", \"renda\": \"-\"},"
-      "\"GONE\": {\"header\": \"gone\", \"scene\": \"far\", \"clear\": \"-\", \"dancers\": \"-\", \"footer\": \"-\", \"crowd\": \"-\", \"renda\": \"-\"}},"
+      "\"GONE\": {\"header\": \"gone\", \"scene\": \"far\", \"clear\": \"-\", \"dancers\": \"-\", \"footer\": \"-\", \"crowd\": \"-\", \"renda\": \"-\"},"
+      "\"PRACTICE\": {\"header\": \"common_0\", \"scene\": \"common_0\"}},"
       "\"sets\": {\"header\": {\"common_0\": {}, \"far\": {\"random\": false}, \"gone\": {\"random\": false}}, \"scene\": {\"common_0\": {}, \"far\": {\"random\": false}}}}";
   stage_set_root(argv[2]);
   stage_library_start(argv[1]);

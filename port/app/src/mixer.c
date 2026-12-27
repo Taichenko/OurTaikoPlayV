@@ -9,7 +9,7 @@ void mixer_init(Mixer* m) {
 }
 
 static float gain_of(const Mixer* m, int kind) {
-  return (kind == SFX_TICK || kind == SFX_TICK_BAR ? 0.65f : MIX_EFFECTS) * m->volume[m->sounds[kind].group];
+  return (kind == SFX_TICK || kind == SFX_TICK_BAR ? MIX_TICKS : MIX_EFFECTS) * m->volume[m->sounds[kind].group];
 }
 
 static void end(Mixer* m, int kind, int early) {
@@ -100,8 +100,4 @@ void mixer_out(Mixer* m, const int32_t left[MIX_FRAMES], const int32_t right[MIX
   if (clipped) m->clipped += clipped;
 }
 
-float mixer_glide(float from, float to) {
-  const float step = 1.003691f;  // 10 ^ (6 / 20 * MIX_FRAMES / MIX_RATE)
-  if (from <= 0 || to <= 0) return to;
-  return to > from * step ? from * step : to < from / step ? from / step : to;
-}
+float mixer_song_volume(const Mixer* m, float fade) { return MIX_SONG * fade * m->volume[VOLUME_TRACK]; }

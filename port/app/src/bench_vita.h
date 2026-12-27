@@ -8,6 +8,8 @@
 //                                   ls-left ls-right ls-up ls-down, rs-... for the sticks
 //   <frames> touch <x> <y> [<x2> <y2> <frames>]   a tap, or a drag, in design px
 //   <frames> finger <x> <y> <n> <ms>   a finger on the panel itself, n times, one every ms
+//   <frames> slide <x> <y> <x2> <y2> <ms> <stays>   likewise one that goes from here to there in ms, and is lifted `stays` ms later
+//   <frames> where                  practice's start, the lane, the music and what was counted, to the log
 //   <frames> shot <name>            writes bench/<name>.bmp
 //   <frames> still <n>              the game's time stands still for n frames
 //   <frames> stall <ms>             the frame is held up for so long
@@ -28,11 +30,12 @@
 //   <frames> remote <port> <number> <course> <song>   on song select: the game plays in such a room by itself, on that
 //                                   course (0 to 4) and, where it chooses, that chart of Fanmade's, against
 //                                   remote_play_server_test partner; what the clocks say goes to the log
-//   <frames> duo <port>             from Entry into the screens of such a room, where the script does what a player would and
-//                                   only the drum is struck by itself
+//   <frames> duo <port> [board]     from Entry into the screens of such a room, where the script does what a player would and
+//                                   only the drum is struck by itself; <port> board: the script goes in by Entry's board
 //   <frames> plate <key>            presses that plate of theirs: "join", "key:4", "ready", "again"
-//   <frames> rooms [<port>]         the rooms' screen (room_screen.h) from Entry, signed in as far as it is concerned, with
-//                                   grpc_server.py's rooms on that port; without one with the site's, which take an account
+//   <frames> rooms [<port> [board]]   the rooms' screen (room_screen.h) from Entry, signed in as far as it is concerned, with
+//                                   grpc_server.py's rooms on that port; without one with the site's, which take an account.
+//                                   board: it is left to the script to open them from Entry's board
 //   <frames> files <n>             four threads open, read and close n files each at once, and what went wrong
 //   <frames> quit
 #ifndef OTPV_BENCH_VITA_H
@@ -49,6 +52,7 @@ void bench_room(const char* args);  // likewise
 void bench_duel(const char* args);
 void bench_remote(const char* args);
 void bench_duo(OtpvGame* g, const char* args);
+int bench_partner(void);  // whether there is one in the remote room
 void bench_plate(OtpvGame* g, const char* key);
 uint32_t bench_remote_frame(OtpvGame* g);  // what the player of that strikes in this frame
 void bench_rooms(const char* args);  // likewise

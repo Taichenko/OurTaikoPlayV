@@ -21,3 +21,4 @@ context,zh,en,ja,upstream,comment
 ,选择服务器,Choose a server,サーバーをえらぶ,Play/ghostSelect.pickServer,
 ,选择分类,Choose a category,カテゴリをえらぶ,Play/ghostSelect.pickCategory,
 plate,确定,OK,OK,Common/ok,
+,翻页,Page,ページ,,Hint of L and R on a list of plays

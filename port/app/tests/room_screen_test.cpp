@@ -38,6 +38,7 @@ extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
 extern const uint32_t* gfx_soft_pixels(void);  // three floats each
 }
+#include "plates_walk.h"
 #include "room_desk.h"
 
 static int checks, failures;
@@ -86,6 +87,10 @@ static std::string words(const char* code) {
   return text;
 }
 static std::string toast() { return room_toast_text(&r.toast); }
+static void walk(const char* key) {
+  for (int i = 0; i <= PLATES_MAX && !on(key); ++i) frame(plates_walk(&r.ui, key));
+  CHECK(on(key));
+}
 // Presses a plate the way a player does; false when it cannot be got to.
 static bool press(const char* key) {
   if (!works(key)) return false;
@@ -94,7 +99,7 @@ static bool press(const char* key) {
     tap(p.x, p.y);
     return true;
   }
-  for (int i = 0; i <= PLATES_MAX && !on(key); ++i) frame(OTPV_BTN_RIGHT);
+  for (int i = 0; i <= PLATES_MAX && !on(key); ++i) frame(plates_walk(&r.ui, key));
   if (!on(key)) return false;
   frame(OTPV_BTN_CIRCLE);
   return true;
@@ -165,7 +170,9 @@ static void menu() {
   open_menu();
   CHECK(r.view == ROOM_VIEW_MENU && keys() == "quick create join back" && on("quick") && !r.message[0] && !heard);
   if (!touch) {
-    frame(OTPV_BTN_LEFT);
+    frame(OTPV_BTN_LEFT), frame(OTPV_BTN_L), frame(OTPV_BTN_R);
+    CHECK(on("quick") && !heard);  // the edge, and one page alone
+    frame(OTPV_BTN_DOWN);
     CHECK(on("back") && heard == ROOM_SOUND_KA);
     frame(OTPV_BTN_UP);
     CHECK(on("quick"));
@@ -336,7 +343,7 @@ static void lobby() {
   // and leaving, whichever way it is asked for
   frame(OTPV_BTN_CROSS);
   CHECK(toast() == TRC("room", "再按一次退出房间。") && says_nothing() && in_room());
-  CHECK(press("leave") && until([] { return r.view == ROOM_VIEW_MENU; }) && !r.message[0] && !wished && keys() == "quick create join back" && on("quick"));
+  CHECK(press("leave") && toast().empty() && until([] { return r.view == ROOM_VIEW_MENU; }) && !r.message[0] && !wished && keys() == "quick create join back" && on("quick"));
   CHECK(desk.open == 0);
 
   // a guest
@@ -369,20 +376,20 @@ static void focus() {
   // Within a state the focus stays where the player has put it, whoever comes or goes.
   enter(of(2));
   CHECK(on("start"));
-  while (!on("leave")) frame(OTPV_BTN_RIGHT);
+  walk("leave");
   CHECK(shows(of(4)) && on("leave") && shows(of(1)) && on("leave") && shows(of(2)) && on("leave"));
   // What it was on is gone: the nearest thing that is wanted.
-  while (strcmp(plates_focused(&r.ui), ("kick:" + RIVAL).c_str())) frame(OTPV_BTN_RIGHT);
+  walk(("kick:" + RIVAL).c_str());
   CHECK(shows(of(1)) && on("stamps"));
   CHECK(shows(of(2)) && on("stamps"));  // and there it stays now
   // On start until somebody goes: not to be pressed any more.
-  frame(OTPV_BTN_LEFT);
+  walk("start");
   CHECK(on("start") && shows(of(1)) && !on("start") && !on("") && press("stamps"));
   frame(OTPV_BTN_CROSS);
   // One comes while the button is held to kick another: the question is asked of a name, not of a place.
   FakeRoom three = of(3);
   CHECK(shows(three));
-  while (strcmp(plates_focused(&r.ui), ("kick:" + std::string(32, 'c')).c_str())) frame(OTPV_BTN_RIGHT);
+  walk(("kick:" + std::string(32, 'c')).c_str());
   frame(OTPV_BTN_CIRCLE);
   three.members.erase(three.members.begin() + 1);
   CHECK(shows(three) && on(("kick:" + std::string(32, 'c')).c_str()));
@@ -390,6 +397,42 @@ static void focus() {
   std::string who;
   frame(OTPV_BTN_CIRCLE);
   CHECK(said_to_room(MULTI_SAY_KICK, &who) && who == std::string(32, 'c'));
+}
+
+// By key: where each of the four leads from it, "" where it stays.
+struct Ways { std::string from, left, right, up, down; };
+static void leads(const std::vector<Ways>& all) {
+  static const uint32_t KEYS[4] = {OTPV_BTN_LEFT, OTPV_BTN_RIGHT, OTPV_BTN_UP, OTPV_BTN_DOWN};
+  for (const Ways& w : all) {
+    const std::string to[4] = {w.left, w.right, w.up, w.down};
+    for (int k = 0; k < 4; ++k) {
+      r.ui.keeps_column = 0;
+      CHECK(plates_focus(&r.ui, w.from.c_str()));
+      frame(KEYS[k]);
+      const std::string want = to[k].empty() ? w.from : to[k];
+      if (!on(want.c_str())) printf("from %s by key %d: %s, not %s\n", w.from.c_str(), k, plates_focused(&r.ui), want.c_str());
+      CHECK(on(want.c_str()));
+    }
+  }
+}
+// The keys go to what stands there, stop at the edge, and keep the column on the way up and down.
+static void by_place() {
+  if (touch) return;
+  const std::string b = "kick:" + RIVAL, c = "kick:" + std::string(32, 'c');
+  open_menu();
+  leads({{"quick", "", "create", "", "back"}, {"create", "quick", "join", "", "back"}, {"join", "create", "", "", "back"}, {"back", "", "", "quick", ""}});
+  CHECK(plates_focus(&r.ui, "join"));
+  r.ui.keeps_column = 0;
+  frame(OTPV_BTN_DOWN), frame(OTPV_BTN_UP);
+  CHECK(on("join"));
+  CHECK(press("join") && r.view == ROOM_VIEW_CODE);
+  leads({{"key:1", "", "key:2", "", "key:4"}, {"key:3", "key:2", "", "", "key:6"}, {"key:5", "key:4", "key:6", "key:2", "key:8"}, {"key:9", "key:8", "", "key:6", "key:ok"},
+         {"key:0", "key:delete", "key:ok", "key:8", "back"}, {"back", "", "", "key:delete", ""}});
+  enter(of(3));
+  leads({{b, "", c, "", "start"}, {c, b, "", "", "start"}, {"open", "", "start", b, "stamps"}, {"start", "open", "", c, "stamps"}, {"stamps", "", "leave", "open", ""}, {"leave", "stamps", "", "start", ""}});
+  CHECK(press("stamps") && r.stamps_open && on("stamp:0"));
+  leads({{"stamp:0", "", "stamp:1", "", "stamp:8"}, {"stamp:7", "stamp:6", "", "", "stamp:15"}, {"stamp:15", "stamp:14", "", "stamp:7", "closeStamps"}, {"closeStamps", "", "", "stamp:11", ""}});
+  frame(OTPV_BTN_CROSS);
 }
 
 static void stamps() {
@@ -873,8 +916,87 @@ static void around() {
   CHECK(!s_game.login.open && s_game.screen == OTPV_SCREEN_ROOM && !s_game.cover && s_game.room.message == words("SIGN_IN_REQUIRED"));
   turn(OTPV_BTN_CROSS);
   CHECK(turn_until([] { return s_game.screen == OTPV_SCREEN_ENTRY && !s_game.cover; }));
-  CHECK(!skin_cached("multi/") && !skin_cached("game/lane/lane_difficulty.png"));
+  CHECK(skin_cached("multi/") == skin_cached("multi/entry_board") && !skin_cached("game/lane/lane_difficulty.png"));
   game_fini(&s_game);
+}
+
+// ---------------------------------------------------------------- no text comes late
+
+static std::string late;
+// As on the console, with the thread that makes the characters, and frames that have no time to make one themselves.
+static void drawn(int frames = 1) {
+  static unsigned other = 0x4E00;
+  for (int i = 0; i < frames; ++i, ++other) {
+    const char spent[] = {(char)(0xE0 | other >> 12), (char)(0x80 | (other >> 6 & 63)), (char)(0x80 | (other & 63)), 0};
+    gfx_soft_clear(OTPV_RGB(0, 0, 0));
+    skin_frame();
+    text_frame();
+    text_draw(0, 900, 8, 0xFFFFFFFFu, 0, spent);
+    text_missing();
+    room_screen_draw(&r);
+    if (text_missed()[0]) late += std::string(text_missed()) + "\n";
+    text_missing();
+    frame();
+    usleep(2000);
+  }
+}
+static void covered() {
+  text_only_asked(1);
+  for (int part = 0; part < ROOM_AHEAD_PARTS; ++part) room_screen_draw_ahead(&r, part);
+  text_only_asked(0);
+  drawn(100);
+  late.clear();
+}
+static bool in_time(const char* what) {
+  drawn(30);
+  if (!late.empty()) printf("     %s (%s): %s", what, lang_code(), late.c_str());
+  const bool all = late.empty();
+  late.clear();
+  return all;
+}
+static void nothing_late() {
+  for (Lang lang : {LANG_ZH, LANG_EN, LANG_JA}) {
+    lang_set(lang);
+    open_menu();
+    covered();
+    CHECK(press("join") && in_time("the keypad"));
+    type("48213");
+    CHECK(in_time("the number"));
+    r.entering = 0;
+    FakeRoom room = of(5);
+    room.members[1].name = "\u9ebb\u96c0\u9b3c", room.members[2].name = "Quixotic J\u00fcrgen", room.members[3].name = "\u9f8d";
+    greet({welcome(), room.bytes()});
+    frame();
+    CHECK(press("create"));
+    frame();
+    for (const double by = grpc_now() + 5; !in_room() && grpc_now() < by;) drawn();
+    CHECK(in_room() && in_time("the lobby"));
+    CHECK(press("stamps") && in_time("the stamps") && press("closeStamps"));
+    push(stamp(RIVAL, 12));
+    CHECK(in_time("a stamp"));
+    push(notice("NOT_HOST"));
+    CHECK(in_time("a notice"));
+    CHECK(press("leave") && in_time("the question"));
+    room.round = 1;
+    room.left_ms = 30000;
+    for (int phase : {MULTI_SONG_SELECT, MULTI_SONG_DRAW, MULTI_COURSE, MULTI_LOADING, MULTI_PLAYING}) {
+      room.phase = phase;
+      if (phase == MULTI_LOADING) room.more = song("fanmade", CHART, "");
+      CHECK(shows(room) && in_time(room_phase_text(phase)));
+    }
+    // back from the play, under the cover
+    room_screen_open(&r, 0);
+    covered();
+    room.phase = MULTI_RESULT;
+    room.more += result(1);
+    CHECK(shows(room));
+    CHECK(in_time("the ranking") && r.view == ROOM_VIEW_RESULT);
+    CHECK(press("ok") && in_time("after it"));
+    room.phase = MULTI_LOBBY;
+    CHECK(shows(room) && in_time("the lobby again"));
+    CHECK(press("leave") && press("leave") && until([] { return r.view == ROOM_VIEW_MENU; }) && in_time("the menu again"));
+  }
+  lang_set(LANG_ZH);
 }
 
 int main(int argc, char** argv) {
@@ -895,6 +1017,7 @@ int main(int argc, char** argv) {
     signing_in();
     lobby();
     focus();
+    by_place();
     stamps();
     ends();
     leaving_early();
@@ -908,6 +1031,10 @@ int main(int argc, char** argv) {
   looks();
   pictures();
   around();
+  text_start_thread();
+  text_hurry(1);
+  nothing_late();
+  text_free();
   multi_stop();
   printf("%d checks, %d failed\n", checks, failures);
   return failures != 0;

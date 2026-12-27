@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 731
-static const char* const otpv_texts[731][3] = {
+#define OTPV_TEXTS 736
+static const char* const otpv_texts[736][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -150,6 +150,7 @@ static const char* const otpv_texts[731][3] = {
     {"人数不足，回到大厅。", "Not enough players. Back to the lobby.", "人数が足りません。ロビーにもどります。"},
     {"仅本次", "This sitting only", "今回のみ"},
     {"仅本次使用", "Not this time", "今回のみ"},
+    {"从 %s · %d.%d× · 2 秒准备", "From %s · %d.%d× · 2 s lead-in", "%s から · %d.%d× · 準備 2 秒"},
     {"从第 %d 小节 · %d.%d× · 2 秒准备", "From measure %d · %d.%d× · 2 s lead-in", "%d 小節から · %d.%d× · 準備 2 秒"},
     {"从这 %d 首里随机一首", "One of these %d songs", "この %d 曲から 1 曲"},
     {"任何按键都会被添加，包括 START、SELECT 和摇杆的四个方向。点击卡片外部可取消。", "Any button is added, including START, SELECT and the sticks' four directions. Tap outside this card to cancel.", "START・SELECT・スティックの4方向も含め、押したボタンが追加されます。取り消すにはカードの外をタップします。"},
@@ -255,6 +256,7 @@ static const char* const otpv_texts[731][3] = {
     {"告诉朋友来加入", "give it to a friend.", "教えて待とう"},
     {"和其他玩家的演奏记录", "Take on another player's", "ほかの人の演奏の記録と"},
     {"和大家一起打太鼓！", "and drum with everyone!", "みんなで太鼓をたたこう！"},
+    {"和大家一起演奏吧！", "online with everyone!", "みんなといっしょに演奏しよう！"},
     {"和正在等待的玩家", "Play with someone", "いま待っている"},
     {"和田咚", "Wada Don", "和田どん"},
     {"和远方的朋友", "Play one song together", "はなれた場所の友だちと"},
@@ -273,8 +275,10 @@ static const char* const otpv_texts[731][3] = {
     {"在单人模式中显示触屏鼓，可以用触摸和点击敲击。", "Show the touch drum in single player mode and let touches and clicks hit it.", "ひとりプレイでタッチ太鼓を表示し、タッチやクリックで叩けるようにします。"},
     {"在同一谱面上对决吧！", "recording on the same chart!", "同じ譜面で対決しよう！"},
     {"在画面角落显示帧率。", "Show the frame rate in the corner of the screen.", "画面の隅にフレームレートを表示します。"},
+    {"在线上房间里", "Play the same song", "オンラインのルームで"},
     {"在轨道旁、选曲、入场和结算画面显示 3D 咚酱。换装请到 net.ourtaiko.org。", "Show the 3D Don beside the lane, in song select, Entry and the results. Dress it up on net.ourtaiko.org.", "レーンの横・選曲・エントリー・リザルトに3Dのどんちゃんを表示します。きせかえは net.ourtaiko.org で。"},
     {"在这里可以更改", "Here you can change", "ゲームのせっていを"},
+    {"在音符轨道上左右拖动，松手处就是练习的起点", "Drag the notes left or right: practice starts where you let go", "レーンを左右にドラッグすると、指をはなした位置から練習できます"},
     {"声音", "Sound", "サウンド"},
     {"处理中…", "Working…", "処理中…"},
     {"外传", "Gaiden", "外伝"},
@@ -571,11 +575,12 @@ static const char* const otpv_texts[731][3] = {
     {"练习设定", "Practice Setup", "練習設定"},
     {"细贝先生", "Mr. Hosogai", "細貝さん"},
     {"结果发表", "Results", "結果発表"},
-    {"统一歌曲音量", "Even Out Song Volume", "曲の音量をそろえる"},
     {"统计范围", "Counted Songs", "集計する範囲"},
     {"统计难度", "Counted Difficulty", "集計するむずかしさ"},
     {"继续", "Resume", "つづける"},
     {"网络错误", "network error", "ネットワークエラー"},
+    {"翻页", "Page", "ページ"},
+    {"联机使用 nghttp2（MIT 许可），全文见安装包内的 data/licenses/nghttp2.txt", "Online play uses nghttp2 (MIT License); full text in the package, data/licenses/nghttp2.txt", "オンラインプレイに nghttp2（MIT ライセンス）を使用。全文：data/licenses/nghttp2.txt"},
     {"联机房间暂不可用。", "Online rooms are not available right now.", "現在ルームは利用できません。"},
     {"联机房间需要 OurTaiko 账号。再选一次房间即可登录。", "Online rooms need an OurTaiko account. Pick a room again to sign in.", "ルームには OurTaiko アカウントが必要です。もう一度ルームを選ぶとログインできます。"},
     {"联机演奏", "Multiplayer", "マルチ演奏"},
@@ -614,7 +619,6 @@ static const char* const otpv_texts[731][3] = {
     {"触屏鼓大小", "Drumpad Size", "タッチ太鼓の大きさ"},
     {"触屏鼓布局", "Drumpad Layout", "タッチ太鼓の配置"},
     {"触屏鼓的大小。100% 是原始大小，以鼓心为中心放大或缩小。", "How large the touch drum is. 100% is the original size; the drum grows and shrinks from its centre.", "タッチ太鼓の大きさです。100% が元の大きさで、太鼓の中心から拡大・縮小します。"},
-    {"让每首歌以相近的响度播放。关闭时，每首歌按文件允许的最大音量播放。", "Plays every song at a similar loudness. Off: each song plays as loud as its file allows.", "どの曲も同じくらいの大きさで再生します。オフ：曲ごとにファイルの最大音量で再生します。"},
     {"设置", "Settings", "設定"},
     {"设置没有保存，请检查存储卡。", "The settings were not saved. Check the memory card.", "設定を保存できませんでした。メモリーカードを確認してください。"},
     {"该分类还没有游玩记录。", "No recorded plays in this category yet.", "このカテゴリにはまだプレイの記録がありません。"},
@@ -650,6 +654,7 @@ static const char* const otpv_texts[731][3] = {
     {"贴图", "Stamps", "スタンプ"},
     {"贴图（△）", "Stamps (△)", "スタンプ（△）"},
     {"走进街机厅", "Walk into the arcade", "ゲームセンターにあつまって"},
+    {"起点 %s · 第 %d / %d 小节", "Start %s · Measure %d / %d", "開始 %s · %d / %d 小節"},
     {"超人", "超人", "超人"},
     {"超出此范围的击打不计。调到小于可时，可也会一起调小。", "Beyond it a hit counts for nothing. Lowering it below OK lowers OK too.", "これより外れた打撃は無効です。可より小さくすると可も下がります。"},
     {"距离音符前后不超过这么多毫秒的击打判为%s。%s", "A hit this many ms or less from the note, early or late, is %s. %s", "音符から前後この ms 以内の打撃は%sになります。%s"},

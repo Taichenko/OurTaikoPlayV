@@ -55,6 +55,9 @@ int don3d_ready(void);
 // pictures' thread, and until all is there it stays as it is. NULL: the plain one.
 void don3d_wear(const DonDress* dress);
 int don3d_dressed(void);  // whether it wears what it was told to
+// Whether the player's (0) or the other (1) is drawn in the look it was told to wear, where it stands now; 1 too where
+// none is drawn at all.
+int don3d_there(int who);
 void don3d_show(int on);  // display.chara3D: off, nothing of it is drawn
 
 // What the looks take of the video memory beside the plain Don's textures, which stay.
@@ -100,6 +103,7 @@ int don3d_holding_balloon(void);
 // Draws the Don into the model target when its picture changed. Call once a frame before
 // gfx_vita_begin (the target is a GPU scene of its own), after the game's update.
 void don3d_prepare(void);
+void don3d_tell(void);  // to the log: how the player's Don took the misses since it was last asked
 
 #if !defined __vita__ || defined OTPV_BENCH
 // For tests: what a guest wears instead of the plain look, by a text file. Its lines are "cos 80 <file>" and so on by

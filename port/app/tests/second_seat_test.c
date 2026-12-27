@@ -384,7 +384,8 @@ static uint32_t* draw(void) {
     gfx_soft_clear(OTPV_RGB(0, 0, 0));
     skin_frame();
     text_frame();
-    render_play(&g);
+    if (g.screen == OTPV_SCREEN_RESULT) render_result(&g);
+    else render_play(&g);
   }
   memcpy(out, gfx_soft_pixels(), PIXELS * 4);
   return out;
@@ -458,6 +459,89 @@ static void drawn(char** argv) {
   play_with(&g, NULL);
 }
 
+// The details of two plays that were struck alike (Result.Enso.unity's TimingPage and TimingPage2P, 956 apart).
+static int unlike(const uint32_t* now, int y0, int y1) {
+  int n = 0;
+  for (int y = y0; y < y1; ++y)
+    for (int x = 24; x < 458; ++x) {
+      float l[3], r[3];
+      memcpy(l, now + ((size_t)y * OTPV_SCREEN_W + (size_t)x) * 3, sizeof l);
+      memcpy(r, now + ((size_t)y * OTPV_SCREEN_W + (size_t)x + 478) * 3, sizeof r);
+      n += fabsf(l[0] - r[0]) > 0.002f || fabsf(l[1] - r[1]) > 0.002f || fabsf(l[2] - r[2]) > 0.002f;
+    }
+  return n;
+}
+static void details(void) {
+  printf("two boards of details\n");
+  skin_evict("result/");  // around() has looked for some before there was a skin
+  write_song(ONI EASY);
+  hands(0, 0);
+  s_hands.course = p1->sel_course;
+  s_hands.both = 1;
+  open_play();
+  run_to(500);
+  g.cover = 0;
+  for (int i = 0; i < 2; ++i) {
+    OtpvSeat* const seat = &g.seats[i];
+    seat->hit_offset_count = 0;
+    for (int k = 0; k < 40; ++k) seat->hit_offsets[seat->hit_offset_count++] = (float)(k % 9);
+    for (int k = 0; k < seat->chart.note_count; ++k) seat->chart.notes[k].missed = 0;
+  }
+  finish_song(&g);
+  preload_scene(&g);
+  while (g.res_ms < 8000) game_update(&g, FRAME, 0, 0, 0);
+  turn_pages(&g, 1);
+  for (int i = 0; i < 30; ++i) game_update(&g, FRAME, 0, 0, 0);
+  want("both are turned", g.screen == OTPV_SCREEN_RESULT && p1->res_page && p2->res_page && p1->calibration.known && p2->calibration.known, 1);
+
+  for (int i = 0; i < 400 && !skin_ready("result/analysis_rounded.png"); ++i) free(draw()), usleep(5000);
+  uint32_t* const paper = draw();
+  int soft[2] = {0};  // the paper's corner in its rim: dark or light and no more, where it is not the picture's
+  for (int y = 108; y < 120; ++y)
+    for (int x = 25; x < 38; ++x)
+      for (int b = 0; b < 2; ++b) {
+        float p[3];
+        memcpy(p, paper + ((size_t)y * OTPV_SCREEN_W + (size_t)(x + 478 * b)) * 3, sizeof p);
+        soft[b] += p[1] > 0.1f && p[1] < 0.9f;
+      }
+  want("both panels have the picture's corners", soft[0] > 4 && soft[1] > 4, 1);
+  free(paper);
+
+  // ResultAnalysisView.DrawCalibration. Only the player's board names the keys, where a button does something.
+  static const char* const STATES[] = {"the hint", "one is saved", "both are", "it could not be", "the offsets were changed", "under 1 ms", "no hits", "auto"};
+  const OtpvSettings before = g.settings;
+  const TimingCalibration played = p1->calibration;
+  uint32_t* last = NULL;
+  for (int state = 0; state < 8; ++state) {
+    g.settings = before;
+    for (int i = 0; i < 2; ++i) {
+      OtpvSeat* const seat = &g.seats[i];
+      TimingCalibration* const c = &seat->calibration;
+      *c = played;
+      c->audio_applied = state == 1 || state == 2;
+      c->judge_applied = state == 2;
+      seat->calibration_failed[0] = state == 3;
+      if (state == 5) c->correction_ms = 0;
+      if (state == 6) c->known = c->correction_ms = 0;
+      if (state == 7) seat->auto_used = 1, c->known = c->correction_ms = 0;
+    }
+    if (state == 1 || state == 2) g.settings.audio_offset_ms += played.correction_ms;
+    if (state == 2) g.settings.judge_offset_ms += played.correction_ms;
+    if (state == 4) g.settings.audio_offset_ms += 1;
+    const int lit = state == 0 || state == 1 || state == 3;
+    uint32_t* const now = draw();
+    want(STATES[state], lit ? unlike(now, 110, 437) + unlike(now, 472, 482) : unlike(now, 110, 482), 0);
+    if (last) want("... is said", other(last, now, 520, 472, 920, 486, 0) > 50, 1);
+    free(last);
+    last = now;
+  }
+  free(last);
+  p1->auto_used = p2->auto_used = 0;
+  g.settings = before;
+  s_hands.both = 0;
+  play_with(&g, NULL);
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
   s_dir = argv[1];
@@ -469,7 +553,7 @@ int main(int argc, char** argv) {
   counts_as_ball();
   late();
   around();
-  if (argc > 4) drawn(argv);
+  if (argc > 4) drawn(argv), details();
   game_fini(&g);
   printf(s_fail ? "FAILED\n" : "all ok\n");
   return s_fail;

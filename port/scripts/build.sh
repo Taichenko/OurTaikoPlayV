@@ -11,7 +11,9 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 build=$root/build
-out=$build/${OTPV_BENCH:+bench-}vita   # OTPV_BENCH=1 builds the one that follows a script (bench_vita.h)
+# OTPV_BENCH=1 builds the one that follows a script (bench_vita.h), OTPV_ONLINE=1 the one with the rooms online
+# (room_screen.h): each in a folder of its own.
+out=$build/${OTPV_BENCH:+bench-}${OTPV_ONLINE:+online-}vita
 export VITASDK=${VITASDK:-$HOME/vitasdk}
 export OTPV_UPSTREAM=${OTPV_UPSTREAM:-$root/ref/OurTaikoPlay}
 export OTPV_ASSETS=$build/assets
@@ -50,9 +52,8 @@ fi
   "$python" "$root/port/tools/select_bake.py" --skin "$skin/Graphics" --out "$OTPV_ASSETS"
 [[ $OTPV_ASSETS/skin/hints/buttons.png -nt $root/port/tools/hint_icons.py ]] ||
   "$python" "$root/port/tools/hint_icons.py" --out "$OTPV_ASSETS"
-poster=$OTPV_ASSETS/skin/title/poster.png people=$game/Branding/Contributors.json
-[[ -f ${poster%/*}/people.png && $poster -nt $root/port/tools/title_bake.py && $poster -nt $root/port/vita/sce_sys/pic0.png && $poster -nt $people ]] ||
-  "$python" "$root/port/tools/title_bake.py" --people "$people" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
+# Every time, of the port's own list (contributors_fetch.py): it compares what is there, which no time stamp can tell.
+"$python" "$root/port/tools/title_bake.py" --font "$OTPV_ASSETS/fonts/ui.ttf" --out "$OTPV_ASSETS"
 # Upstream has drawn these anew under the names they had, so that a file being there says nothing: staged every time.
 "$python" "$root/port/tools/optimize_assets.py" --skin "$skin/Graphics" --only rating multi remote ghost --out "$OTPV_ASSETS"
 mkdir -p "$OTPV_ASSETS/skin/pad" && cp "$root/port/app/assets/pad/pad.png" "$OTPV_ASSETS/skin/pad/"
@@ -75,6 +76,7 @@ if [[ $root == *' '* ]]; then
 fi
 
 cmake -S "$tree/port/app" -B "$tree/build/${out##*/}" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_C_FLAGS=-fno-inline-functions ${OTPV_BENCH:+-DOTPV_BENCH=ON} -DPython3_EXECUTABLE="$python" -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
+  -DCMAKE_C_FLAGS=-fno-inline-functions ${OTPV_BENCH:+-DOTPV_BENCH=ON} \
+  -UOTPV_ONLINE ${OTPV_ONLINE:+-DOTPV_ONLINE=ON} -DPython3_EXECUTABLE="$python" -DOTPV_SOUND_DIR="${skin/#"$root"/$tree}/Sounds"
 cmake --build "$tree/build/${out##*/}"
 printf 'built %s\n' "$out/OurTaikoPlayV.vpk"

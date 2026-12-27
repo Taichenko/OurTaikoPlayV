@@ -1,0 +1,13 @@
+Contributors.json: written by port/tools/contributors_fetch.py, which is also how to make it anew.
+Fetched 2026-12-26 10:48 UTC from api.github.com by the rules of
+OurTaiko/OurTaikoPlay 502a34d55d5075c534fb2e3740350a1e892c100e,
+Tools/fetch_contributors.py and Tools/contributors.config.json: commits across the repositories, most first.
+
+place  commits  login (type): OurTaiko/OurTaikoPlay, OurTaiko/OurTaikoNET, OurTaiko/OTView
+    1     1463  sparkbarry (User): 931, 426, 106
+    2       22  sigaer (User): 9, 13, 0
+    -       14  claude (User): 14, 0, 0   left out: exclude
+    3       14  hxndxn (User): 14, 0, 0
+    4        3  Taichenko (User): 1, 0, 2
+    5        1  Dyrox (User): 1, 0, 0
+    6        1  HenXingXingBuKanChongJi31 (User): 1, 0, 0

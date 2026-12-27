@@ -12,6 +12,7 @@ extern "C" {
 // The song it shows. Loads its pictures, one a call, or without `wait` as they come from another thread; 0
 // once all is there.
 int curtain_load(const char* title, const char* subtitle, int wait);
+int curtain_ahead(const char* title, const char* subtitle);  // text.h's text_ahead: 1 once both can be drawn
 // The line under the title: how an online song's files come along, or in red why they do not.
 void curtain_status(const char* text, int error);
 const char* curtain_status_text(void);
@@ -19,6 +20,7 @@ const char* curtain_status_text(void);
 void curtain_draw(float t, int opening);
 float curtain_info(float t, int opening);  // how much of the song's title there is by then
 void curtain_hintless(int on);  // the players stand where the hint is (RemoteLoadView)
+int curtain_status_ahead(const char* text);
 // Whether that hides all of the screen behind it.
 int curtain_covers(float t, int opening);
 void curtain_free(void);

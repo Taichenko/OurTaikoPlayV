@@ -55,7 +55,8 @@ void dan_begin(OtpvGame* g, int over_play) {
   d->load_picture = 0;
   d->open_sec = -1;
   g->loading_step = g->settling = 0;
-  g->stage_chosen = g->stage_ask.count = 0;
+  g->stage_ask.count = 0;
+  stage_ask_anew(g);
   g->screen = OTPV_SCREEN_DAN_LOADING;
   expect_screen(OTPV_SCREEN_DAN_LOADING);
 }
@@ -218,9 +219,9 @@ void dan_update_loading(OtpvGame* g, float dt_sec, uint32_t pressed) {
       MeasureAsk asks[DAN_SONGS];
       for (int k = 0; k < d->load_song; ++k) {
         const OtpvSongEntry* s = &d->course->songs[k].song;
-        asks[k] = (MeasureAsk){.path = s->ogg_path, .song = g->settings.auto_offset ? s : NULL};
+        asks[k] = (MeasureAsk){.path = s->ogg_path, .song = s};
       }
-      song_measure_ask(asks, d->load_song);
+      song_measure_ask(asks, g->settings.auto_offset ? d->load_song : 0);
     }
     return;
   }

@@ -12,7 +12,7 @@
 // It alone takes the session's events (remote_take), and looks at it (remote_look) but while a play does (remote_play.h):
 // `now` is good until the next frame.
 //
-// No player comes here yet: only the host's build and a bench build have any of it (OTPV_ROOMS).
+// Only a build with the rooms has any of it (OTPV_ROOMS).
 #ifndef OTPV_REMOTE_SCREEN_H
 #define OTPV_REMOTE_SCREEN_H
 
@@ -51,6 +51,9 @@ typedef struct {
   RemoteWish wish;
   int has_left;            // on the way to Entry: nothing is taken any more
   float clock;             // of the waiting's rings
+  int unseen;              // a partner who has come is not to be seen yet, and their seat still looks empty: the game says so
+  int ahead;               // remote_screen_ahead: what it is at
+  float title_sec;         // for so long the song just picked has waited for its characters
 
   int entering;            // the number
   char message[256];       // under the menu's boards, or the keypad
@@ -102,7 +105,11 @@ typedef enum { REMOTE_NOBODY, REMOTE_OWN, REMOTE_OTHER } RemoteSitter;
 RemoteSitter remote_screen_sitter(const RemoteScreen* r, int seat);
 void remote_screen_draw_back(const RemoteScreen* r);
 void remote_screen_draw(const RemoteScreen* r);
+void remote_screen_draw_seat(const RemoteScreen* r, int seat);  // one that waits for somebody
 void remote_screen_draw_ahead(int part);  // text.h's text_only_asked: what comes up at a press
+// Once a frame while the room is up: has the characters made of all that it may say without the player's doing.
+void remote_screen_ahead(RemoteScreen* r);
+void remote_screen_select_ahead(RemoteScreen* r);  // the same over song select
 #define REMOTE_AHEAD_PARTS 2
 #define REMOTE_SEAT_X(seat) ((seat) ? 1620.0f : 300.0f)
 #define REMOTE_DON_Y 640.0f

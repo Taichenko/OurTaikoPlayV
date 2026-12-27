@@ -21,6 +21,9 @@ void plate_side(int side);
 // Until it is there only the name is.
 void plate_wear_other(const OnlinePlate* plate);
 void plate_draw_other(const char* name, float x, float y, float alpha);
+// Whether the player's plate (0) or the other seat's (1) is there as it was last asked for, its texts too, which this
+// has made.
+int plate_there(int who, const char* name);
 // PlateComposition.PlayRank: the rank-up effect from its start, its clip "<rank>/rankup_start" (it stays on its
 // last picture) or "<rank>/rankup_end", <rank> as "5kyuu" .. "14dan". 0 when the plate has no place for it or
 // there is no such clip. Only 段位道場's result plays it upstream.

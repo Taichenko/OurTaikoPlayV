@@ -79,7 +79,6 @@ add_executable(${PROJECT_NAME}
   src/locks_vita.c
   src/song_ahead.c
   src/song_measure.c
-  src/loudness.c
   src/chart_offset.c
   src/mixer.c
   src/don_poses.c
@@ -93,6 +92,7 @@ add_executable(${PROJECT_NAME}
   src/song_clock.c
   src/audio_pace.c
   src/practice.c
+  src/scrub.c
   src/pause_menu.c
   src/about.c
   src/modes.c
@@ -205,6 +205,16 @@ option(OTPV_BENCH "Follow ux0:data/ourtaiko/bench.txt" OFF)
 if(OTPV_BENCH)
   target_compile_definitions(${PROJECT_NAME} PRIVATE OTPV_BENCH)
 endif()
+# The rooms online (room_screen.h: OTPV_ROOMS), and Entry's way into them. To open them to everybody: ON here.
+option(OTPV_ONLINE "Play together online" OFF)
+if(OTPV_ONLINE)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE OTPV_ONLINE)
+endif()
+if(OTPV_BENCH OR OTPV_ONLINE)
+  set(OTPV_ROOMS ON)
+else()
+  set(OTPV_ROOMS OFF)
+endif()
 
 # libstdc++ takes a program for single-threaded, and lets std::mutex lock nothing, unless
 # pthread_cancel is linked in; it only refers to it weakly, which takes nothing out of libpthread.a.
@@ -269,9 +279,10 @@ target_link_libraries(${PROJECT_NAME}
 set(STAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/stage")
 file(REMOVE_RECURSE "${STAGE_DIR}/data/skin" "${STAGE_DIR}/data/stage" "${STAGE_DIR}/data/fonts" "${STAGE_DIR}/data/sound" "${STAGE_DIR}/data/plate")
 file(COPY "${OTPV_SKIN_DIR}" DESTINATION "${STAGE_DIR}/data" PATTERN "tj_select" EXCLUDE PATTERN "select_nijiiro" EXCLUDE)
-if(NOT OTPV_BENCH)  # the screens of the rooms (room_screen.h, remote_screen.h) are in no other build yet
+if(NOT OTPV_ROOMS)  # the screens of the rooms (room_screen.h, remote_screen.h) are not in this build
   file(REMOVE_RECURSE "${STAGE_DIR}/data/skin/remote")
-  file(REMOVE "${STAGE_DIR}/data/skin/multi/room_bg.png" "${STAGE_DIR}/data/skin/multi/clock.png" "${STAGE_DIR}/data/skin/multi/bar.png")
+  file(REMOVE "${STAGE_DIR}/data/skin/multi/room_bg.png" "${STAGE_DIR}/data/skin/multi/clock.png" "${STAGE_DIR}/data/skin/multi/bar.png"
+    "${STAGE_DIR}/data/skin/multi/entry_board_closed.png" "${STAGE_DIR}/data/skin/multi/entry_board_open.png")
 endif()
 file(COPY "${OTPV_STAGE_DIR}/" DESTINATION "${STAGE_DIR}/data/stage" FILES_MATCHING PATTERN "*.otanim" PATTERN "catalog.json")
 file(COPY "${OTPV_FONT_DIR}" DESTINATION "${STAGE_DIR}/data")
@@ -300,7 +311,7 @@ file(REMOVE ${OTPV_PICTURES})
 file(COPY "${OTPV_PACK}" DESTINATION "${STAGE_DIR}/data/skin")
 set(SOUND_ARGS)
 set(ROOM_SOUNDS)
-if(OTPV_BENCH)
+if(OTPV_ROOMS)
   set(ROOM_SOUNDS song_select/entry_2p_add.ogg)
 endif()
 # What audio_vita.c's SKIN_SOUNDS and main_vita.c's MUSIC name.
@@ -356,6 +367,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE ${STAGE_DIR}/data/stage data/stage
   FILE ${STAGE_DIR}/data/fonts data/fonts
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/assets/cacert.pem data/cacert.pem
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/assets/licenses/nghttp2.txt data/licenses/nghttp2.txt
   ${PLATE_ARGS}
   ${SOUND_ARGS}
 )

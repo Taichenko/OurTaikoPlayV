@@ -168,6 +168,62 @@ static void to_list(void) {
   into(OTPV_SCREEN_GHOST_SELECT);
 }
 
+static void finger(int x, int y, int to_x, int to_y) {
+  game_pointer(&g, OTPV_POINTER_DOWN, x, y);
+  for (int i = 1; i <= 4; ++i) {
+    frames(1, 0);
+    game_pointer(&g, OTPV_POINTER_MOVE, x + (to_x - x) * i / 4, y + (to_y - y) * i / 4);
+  }
+  game_pointer(&g, OTPV_POINTER_UP, to_x, to_y);
+  frames(30, 0);
+}
+// ResultScene.BindAnalysis: the recording's board has both buttons too, with what its own mean asks for. Both boards
+// show the details here, and do so again at the end.
+static void recommended(void) {
+  const OtpvSettings before = g.settings;
+  g.settings.judge_offset_ms = 0;  // PlayScene.AddLane: a recording is judged without one
+  const OtpvSettings plain = g.settings;
+  want("it takes the offsets that were played with", p2->calibration.known && p2->calibration.played.audio_offset_ms == plain.audio_offset_ms && !p2->calibration.played.judge_offset_ms, 1);
+  double sum = 0;
+  for (int i = 0; i < p2->hit_offset_count; ++i) sum += p2->hit_offsets[i];
+  want("and half of the recording's mean", p2->calibration.correction_ms, (int)round(sum / p2->hit_offset_count / 2));
+  want("which is something", p2->calibration.correction_ms != 0, 1);
+  const TimingCalibration theirs = p2->calibration, own = p1->calibration;
+
+#define UNTOUCHED (!memcmp(&plain, &g.settings, sizeof plain) && !memcmp(&theirs, &p2->calibration, sizeof theirs) && !g.cover)
+  frames(30, OTPV_BTN_TRI);
+  frames(30, OTPV_BTN_SQUARE);
+  want("the keys are the player's board's", UNTOUCHED, 1);
+  finger(272 + 956, 904, 272 + 956 + 200, 904);
+  want("a swipe from the button turns the page", !p2->res_page && UNTOUCHED, 1);
+  finger(1400 + 73, 1039, 1400 + 73, 1039);
+  want("and the switch turns it back", p2->res_page && UNTOUCHED, 1);
+  frames(30, OTPV_BTN_R);
+  want("a key turns both", !p1->res_page && !p2->res_page && UNTOUCHED, 1);
+  frames(2, OTPV_BTN_R);
+  tap(&g, 272 + 956, 904);
+  want("nothing is applied while they turn", p2->res_page && p2->res_page_t < 1 && UNTOUCHED, 1);
+  frames(30, 0);
+  finger(482 + 956, 948, 482 + 956, 948);
+  want("beside the buttons nothing", UNTOUCHED, 1);
+
+  finger(272 + 956, 904, 272 + 956, 904);
+  want("the left one is their audio offset", g.settings.audio_offset_ms, plain.audio_offset_ms + theirs.correction_ms);
+  want("and no other", g.settings.judge_offset_ms == 0 && p2->calibration.audio_applied && !p2->calibration.judge_applied, 1);
+  finger(272 + 956, 904, 272 + 956, 904);
+  want("once", g.settings.audio_offset_ms, plain.audio_offset_ms + theirs.correction_ms);
+  finger(692 + 956, 904, 692 + 956, 904);
+  want("the right one their judge offset", g.settings.judge_offset_ms == theirs.correction_ms && g.settings.audio_offset_ms == plain.audio_offset_ms + theirs.correction_ms, 1);
+  want("the player's own suggestion is as it was", !memcmp(&own, &p1->calibration, sizeof own), 1);
+  g.settings = plain;
+  p2->calibration = theirs;
+  p2->calibration.known = p2->calibration.correction_ms = 0;
+  finger(272 + 956, 904, 272 + 956, 904);
+  want("without a hit there is nothing to apply", !memcmp(&plain, &g.settings, sizeof plain), 1);
+  p2->calibration = theirs;
+  g.settings = before;
+}
+
 static void through(int side) {
   printf("a battle on side %d of a song that no list has\n", side);
   write_song(SONG);
@@ -244,12 +300,16 @@ static void through(int side) {
   want("a finger the one under it", p1->res_page && !p2->res_page, 1);
   tap(&g, 562 - 73, 1027);
   want("or the other", !p1->res_page && !p2->res_page, 1);
+  frames(30, 0);
   frames(30, OTPV_BTN_L);
+  want("both show the details", p1->res_page && p2->res_page, 1);
   const OtpvSettings before = g.settings;
   tap(&g, 272 + 956, 904);
   tap(&g, 692 + 956, 904);
-  want("what is recommended to them is not applied", !memcmp(&before, &g.settings, sizeof before) || g.cover, 1);
-  want("a press leads to the list", (g.cover || (frames(1, OTPV_BTN_CIRCLE), g.cover)) && g.cover_to == OTPV_SCREEN_GHOST_SELECT, 1);
+  want("with an offset of the player's own, nothing is applied from their board", !memcmp(&before, &g.settings, sizeof before) && !g.cover, 1);
+  recommended();
+  frames(1, OTPV_BTN_CIRCLE);
+  want("a press leads to the list, and applies nothing", g.cover && g.cover_to == OTPV_SCREEN_GHOST_SELECT && !memcmp(&before, &g.settings, sizeof before), 1);
   into(OTPV_SCREEN_GHOST_SELECT);
   want("the battle is over", g.screen == OTPV_SCREEN_GHOST_SELECT && !g.second && !p2->has_chart && s_submitted == 1, 1);
   want("the player's options are their own again", p1->opt_speed == 31 && !p1->opt_inverse && !p1->opt_display && p1->opt_random == 2 && p1->opt_neiro == 4 && p1->sel_course == 0, 1);

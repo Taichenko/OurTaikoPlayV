@@ -24,7 +24,7 @@ enum {
   ID_SCHEME = 30,  // and the SCHEME_*
   ID_VOLUME = 40,  // and the VOLUME_* on top
   ID_KEY = 50,     // and the KEY_*
-  ID_AUTO_OFFSET = 56, ID_BALANCE,
+  ID_AUTO_OFFSET = 56,
   ID_SHOW = 60     // and the PAGE_*
 };
 
@@ -63,7 +63,6 @@ static int* place_of(OtpvSettings* s, int id) {
     case ID_AUDIO_OFFSET: return &s->audio_offset_ms;
     case ID_JUDGE_OFFSET: return &s->judge_offset_ms;
     case ID_AUTO_OFFSET: return &s->auto_offset;
-    case ID_BALANCE: return &s->balance_loudness;
     case ID_JUDGE_CUSTOM: return &s->judge_custom;
     case ID_JUDGE_GOOD: case ID_JUDGE_OK: case ID_JUDGE_BAD: return &s->judge_ms[id - ID_JUDGE_GOOD];
     case ID_INPUT_DELAY: return &s->input_delay_ms;
@@ -209,8 +208,6 @@ static void build_sound(SettingsOverlay* o) {
       N_("开始画面、选曲、连击和成绩画面的语音。0% 为静音。")};
   for (int i = 0; i < VOLUMES; ++i)
     add_number(o, SETTING_SLIDER, ID_VOLUME + i, i ? NULL : tr("音量"), trc(LABELS[i]), tr(TEXTS[i]), 0, 200, 5, 100);
-  add(o, SETTING_TOGGLE, ID_BALANCE, NULL, tr("统一歌曲音量"),
-      tr("让每首歌以相近的响度播放。关闭时，每首歌按文件允许的最大音量播放。"));
 }
 
 static int page_of(const SettingsOverlay* o) { return o->page < o->page_count ? o->pages[o->page] : -1; }
@@ -1534,7 +1531,7 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
     const SettingRow* r = &o->rows[o->row];
     if (r->id != ID_DRUM_PAD_SIDES && r->id != ID_DRUM_PAD_SIZE) return;
     if (o->zone == ZONE_ADJUST) set(&now, r, o->adjust);
-    settings_draw_drum_pad(now.drum_pad_sides, now.drum_pad_size, 1, 1);
+    settings_draw_drum_pad(now.drum_pad_sides, now.drum_pad_size, 1, 1, 1);
   }
 }
 
@@ -1546,10 +1543,10 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
 #define DRUM_W 1128.0f
 #define DRUM_H 466.0f
 
-void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale) {
+void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale, float alpha) {
   for (int i = 0; i <= sides; ++i) {
     const float centre = sides ? (i ? 1920.0f : 0.0f) : 960.0f, k = (float)percent / 100.0f * (i ? right_scale : left_scale);
-    sel_tex("global/overlay/touch_drum.png", centre + (DRUM_X - 960) * k, 1080 + (DRUM_Y - 1080) * k, DRUM_W * k, DRUM_H * k, white_a(0.5f));
+    sel_tex("global/overlay/touch_drum.png", centre + (DRUM_X - 960) * k, 1080 + (DRUM_Y - 1080) * k, DRUM_W * k, DRUM_H * k, white_a(0.5f * alpha));
   }
 }
 

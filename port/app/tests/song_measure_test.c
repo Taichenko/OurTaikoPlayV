@@ -110,14 +110,6 @@ static void click_song(const char* tja, const char* music, double chart_offset, 
   fclose(f);
 }
 
-static int level_within(const char* path, AudioLevel* out, int frames) {
-  for (int i = 0; i < frames; ++i) {
-    song_measure_frame();
-    if (song_measure_level(path, out)) return 1;
-    usleep(5000);
-  }
-  return 0;
-}
 static int offset_within(const char* path, float* ms, int frames) {
   for (int i = 0; i < frames; ++i) {
     song_measure_frame();
@@ -126,35 +118,42 @@ static int offset_within(const char* path, float* ms, int frames) {
   }
   return 0;
 }
-static void ask(const char* path, const OtpvSongEntry* song, int passing) {
-  song_measure_ask(&(MeasureAsk){.path = path, .song = song, .passing = passing}, 1);
+static void ask(const char* path, const OtpvSongEntry* song) { song_measure_ask(&(MeasureAsk){.path = path, .song = song}, 1); }
+static long size_of(const char* path) {
+  FILE* f = fopen(path, "rb");
+  if (!f) return -1;
+  fseek(f, 0, SEEK_END);
+  const long size = ftell(f);
+  fclose(f);
+  return size;
 }
 
 int main(int argc, char** argv) {
   const char* const dir = argc > 1 ? argv[1] : ".";
-  char store[600], music[600], loud[600], tja[600], hashed[600];
-  AudioLevel l;
+  char store[600], levels[600], music[600], tja[600], other[600], hashed[600];
   float ms = 1;
-  snprintf(store, sizeof store, "%s/levels.bin", dir);
+  snprintf(store, sizeof store, "%s/chart_offsets.bin", dir);
+  snprintf(levels, sizeof levels, "%s/audio_levels.bin", dir);
   snprintf(music, sizeof music, "%s/click.raw", dir);
   snprintf(tja, sizeof tja, "%s/click.tja", dir);
-  snprintf(loud, sizeof loud, "%s/loud.raw", dir);
+  snprintf(other, sizeof other, "%s/other.raw", dir);
   snprintf(hashed, sizeof hashed, "%s/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.ogg", dir);
   if (strlen(music) > 255 || strlen(hashed) > 255) return 2;
   click_song(tja, music, -1.215, -1.2);
-  sine_file(loud, 0.5, 20);
+  sine_file(other, 0.25, 60);
   sine_file(hashed, 0.1, 5);
+  FILE* f = fopen(levels, "wb");  // what the game kept when songs were evened out: two records of 48 bytes
+  for (int i = 0; i < 96; ++i) fputc(i * 37 & 255, f);
+  fclose(f);
 
-  want("without a thread there is no level", song_measure_level(loud, &l), 0, 0);
-  want("and nothing to wait for", song_measure_offset(loud, &ms) && ms == 0, 1, 0);
+  want("without a thread there is nothing to wait for", song_measure_offset(music, &ms) && ms == 0, 1, 0);
 
+  // With the setting off nothing is asked for, and neither the card nor a core has work.
   song_measure_start(store, &SOURCE);
-  ask(loud, NULL, 0);
-  want("a level", level_within(loud, &l, 2000), 1, 0);
-  want("its loudness", l.loudness, -6.02, 0.1);
-  want("its peak", l.peak, 0.5, 1e-3);
-  want("evened out", audio_level_gain(l, 1), pow(10, (-10 + 6.02) / 20), 0.01);
-  want("or not", audio_level_gain(l, 0), 2, 0.01);
+  song_measure_ask(&(MeasureAsk){.path = music}, 0);
+  for (int i = 0; i < 20; ++i) usleep(5000), song_measure_frame();
+  want("nothing asked for, no music is decoded", s_opened, 0, 0);
+  want("and nothing is kept", size_of(store), -1, 0);
 
   // The chart
   static OtpvSongEntry song;
@@ -169,13 +168,12 @@ int main(int argc, char** argv) {
   for (int i = 0; i < notes; ++i) first = fmin(first, times[i]);
   want("from the music's start", first, 1.215, 1e-9);
   free(times);
-  ask(music, NULL, 0);
-  want("a level alone", level_within(music, &l, 2000), 1, 0);
-  want("the offset is not asked for yet", song_measure_offset(music, &ms), 0, 0);
-  ask(music, &song, 0);
+  want("it is not known yet", song_measure_offset(music, &ms), 0, 0);
+  ask(music, &song);
   want("then it is", offset_within(music, &ms, 2000), 1, 0);
   want("the chart is moved earlier", ms, -15, 2);
   const float found = ms;
+  want("the levels of before are left as they are", size_of(levels), 96, 0);
 
   // What the game makes of it
   static OtpvGame g;
@@ -185,11 +183,11 @@ int main(int argc, char** argv) {
   g.settings.auto_offset = 1;
   g.measure_wait = 0;
   want("the loading does not wait for what is known", wait_for_measure(&g, music, 0), 0, 0);
-  want("but for what is not", wait_for_measure(&g, loud, 0), 1, 0);
-  want("until it is given up", wait_for_measure(&g, loud, OTPV_BTN_CROSS) + wait_for_measure(&g, loud, 0), 0, 0);
+  want("but for what is not", wait_for_measure(&g, other, 0), 1, 0);
+  want("until it is given up", wait_for_measure(&g, other, OTPV_BTN_CROSS) + wait_for_measure(&g, other, 0), 0, 0);
   g.settings.auto_offset = 0;
   g.measure_wait = 0;
-  want("nor with the setting off", wait_for_measure(&g, loud, 0), 0, 0);
+  want("nor with the setting off", wait_for_measure(&g, other, 0), 0, 0);
   g.seats[0].played = g.settings;
   g.measured_offset_ms = found;
   want("offset A is on top", game_audio_offset_ms(&g), 5 + found, 1e-4);
@@ -203,63 +201,52 @@ int main(int argc, char** argv) {
 
   // The last request counts
   __atomic_store_n(&s_slow, 2000, __ATOMIC_SEQ_CST);
-  char other[600];
-  snprintf(other, sizeof other, "%s/other.raw", dir);
-  sine_file(other, 0.25, 60);
   const int opened = __atomic_load_n(&s_opened, __ATOMIC_SEQ_CST);
-  ask(other, NULL, 0);
+  ask(other, &song);
   while (__atomic_load_n(&s_opened, __ATOMIC_SEQ_CST) == opened) usleep(1000), song_measure_frame();
-  ask(hashed, NULL, 0);
-  want("the next is not behind the one left", level_within(hashed, &l, 200), 1, 0);
-  want("which is not measured", song_measure_level(other, &l), 0, 0);
-  ask(other, NULL, 0);
+  ask(hashed, &song);
+  want("the next is not behind the one left", offset_within(hashed, &ms, 200), 1, 0);
+  want("which is not measured", song_measure_offset(other, &ms), 0, 0);
+  ask(other, &song);
   while (__atomic_load_n(&s_opened, __ATOMIC_SEQ_CST) == opened + 2) usleep(1000), song_measure_frame();
-  ask(other, NULL, 0);  // the song chosen is the one that was heard
-  ask(other, NULL, 0);
+  ask(other, &song);  // the song chosen is the one that was heard
+  ask(other, &song);
   usleep(50000);
   want("one asked for again goes on", __atomic_load_n(&s_opened, __ATOMIC_SEQ_CST), opened + 3, 0);
+  song_measure_ask(NULL, 0);
+  for (int i = 0; i < 400 && __atomic_load_n(&s_closed, __ATOMIC_SEQ_CST) < opened + 3; ++i) usleep(5000), song_measure_frame();
+  want("nothing asked for any more, it is left", __atomic_load_n(&s_closed, __ATOMIC_SEQ_CST), opened + 3, 0);
+  ask(other, &song);
+  while (__atomic_load_n(&s_opened, __ATOMIC_SEQ_CST) == opened + 3) usleep(1000), song_measure_frame();
   song_measure_stop();
   want("a stop does not wait for it", __atomic_load_n(&s_opened, __ATOMIC_SEQ_CST), __atomic_load_n(&s_closed, __ATOMIC_SEQ_CST), 0);
   __atomic_store_n(&s_slow, 0, __ATOMIC_SEQ_CST);
 
   // The next run
-  FILE* f = fopen(store, "ab");
+  f = fopen(store, "ab");
   fwrite("torn", 1, 4, f);  // it ended as one was written
   fclose(f);
   const int reads = s_reads;
   song_measure_start(store, &SOURCE);
-  const MeasureAsk three[] = {{loud, NULL, 0}, {music, &song, 0}, {hashed, NULL, 0}};
-  song_measure_ask(three, 3);
-  want("all three are known", level_within(loud, &l, 400) && offset_within(music, &ms, 400) && level_within(hashed, &l, 400), 1, 0);
-  want("without a look at the music", s_reads, reads, 0);
+  const MeasureAsk both[] = {{music, &song}, {hashed, &song}};
+  song_measure_ask(both, 2);
+  want("both are known", offset_within(music, &ms, 400), 1, 0);
   want("the same offset", ms, found, 0);
-  want("the same loudness", l.loudness, -20, 0.1);
+  want("the other's too", offset_within(hashed, &ms, 400) && ms == 0, 1, 0);
+  want("without a look at the music", s_reads, reads, 0);
 
   // Files that change
-  sine_file(loud, 0.25, 10);
-  ask(loud, NULL, 0);
-  for (int i = 0; i < 400 && (!song_measure_level(loud, &l) || l.peak > 0.3); ++i) usleep(5000), song_measure_frame();
-  want("another file of that name is another", l.peak, 0.25, 1e-3);
   click_song(tja, music, -1.19, -1.2);
-  sine_file(other, 0.1, 5);
-  ask(other, NULL, 1);
-  want("an excerpt", level_within(other, &l, 400) && fabs(l.peak - 0.1) < 1e-3, 1, 0);
-  sine_file(other, 0.2, 5);
-  ask(other, NULL, 1);
-  want("is forgotten with the next", level_within(other, &l, 400) && fabs(l.peak - 0.2) < 1e-3, 1, 0);
-  ask(music, &song, 0);
+  ask(music, &song);
   for (int i = 0; i < 400 && (!song_measure_offset(music, &ms) || ms == found); ++i) usleep(5000), song_measure_frame();
   want("a chart with another OFFSET is measured again", ms, 10, 2);
   char none[600];
   snprintf(none, sizeof none, "%s/none.raw", dir);
-  ask(none, &song, 0);
-  want("a file that is not there holds nothing up", offset_within(none, &ms, 400) && ms == 0 && level_within(none, &l, 1), 1, 0);
-  want("and is played as it is", audio_level_gain(l, 1), 1, 0);
+  ask(none, &song);
+  want("a file that is not there holds nothing up", offset_within(none, &ms, 400) && ms == 0, 1, 0);
   song_measure_stop();
-  f = fopen(store, "rb");
-  fseek(f, 0, SEEK_END);
-  want("whole records are kept, and no excerpts", ftell(f), 6 * 48, 0);
-  fclose(f);
+  want("whole records are kept", size_of(store), 3 * 32, 0);
+  want("and the levels of before still are what they were", size_of(levels), 96, 0);
   puts(g_failed ? "FAILED" : "passed");
   return g_failed;
 }

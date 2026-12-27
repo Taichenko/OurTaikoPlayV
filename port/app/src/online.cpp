@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -271,6 +272,14 @@ struct State {
 
   DonDress don;                        // what the player's Don wears (DonDownloads.For)
   int don_version = 0;
+
+  struct {                             // RemotePartner: who else sits in a remote room
+    std::string id;
+    int side = 0, version = 0;
+    bool wanted = false, asking = false, has_plate = false, has_don = false;
+    OnlinePlate plate;
+    DonDress don;
+  } partner;
 
   std::vector<Account> accounts;       // those kept
   std::string accounts_text;           // as they go into their file, while accounts_unsaved
@@ -1427,27 +1436,29 @@ struct {
   std::map<std::string, std::string> whole;  // files found whole, and where
 } plates;
 
-// Puts a plate on: with `fetch`, what of it is not here is downloaded first; else it is left out.
+// What a plate is made of on a side: with `fetch`, what of it is not here is downloaded first; else it is left out.
+void compose(NetClient& net, const PlateSet& set, const Json& of, int side, bool fetch, OnlinePlate* plate) {
+  plate_compose(set, of, side, plate);
+  for (auto& file : plate->files) {
+    if (!file[0]) continue;
+    Resource r;
+    r.hash = file;
+    r.path = "nameplate/items/" + r.hash + ".otanim";
+    const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
+    std::string& here = plates.whole[r.hash];
+    if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
+    if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const Line&) {}) == 0 : file_is(kept, r))) here = kept;
+    if (!here.empty()) put(file, here);
+    else file[0] = 0;
+  }
+}
+
+// Puts a plate on.
 void wear(NetClient& net, const PlateSet& set, const Json& profile, const std::string& player, bool fetch) {
   OnlinePlate own[2], plain[2];
-  const auto compose = [&](const Json& of, int side, OnlinePlate* plate) {
-    plate_compose(set, of, side, plate);
-    for (auto& file : plate->files) {
-      if (!file[0]) continue;
-      Resource r;
-      r.hash = file;
-      r.path = "nameplate/items/" + r.hash + ".otanim";
-      const std::string kept = object_path(r, ".otanim"), seed = g.seed + "/" + r.hash + ".otanim";
-      std::string& here = plates.whole[r.hash];
-      if (here.empty() && !g.seed.empty() && file_is(seed, r)) here = seed;
-      if (here.empty() && (fetch ? fetch_file(net, r, kept, g.plate_cancel, [](const Line&) {}) == 0 : file_is(kept, r))) here = kept;
-      if (!here.empty()) put(file, here);
-      else file[0] = 0;
-    }
-  };
   for (int side = 0; side < 2; ++side) {
-    compose(profile, side, &own[side]);
-    compose(Json(), side, &plain[side]);
+    compose(net, set, profile, side, fetch, &own[side]);
+    compose(net, set, Json(), side, fetch, &plain[side]);
   }
   Lock lock(g.mutex);
   if (g.current.id != player || g.plate_cancel || (g.plate_version && !memcmp(own, g.plates, sizeof own))) return;
@@ -1715,6 +1726,47 @@ DonDress fetch_don(NetClient& net, const std::string& player, const std::atomic<
   if (!cancel) note("the Don of the player: " + (answer.outcome == OK ? std::string("a file could not be had") : answer.error));
   const Json last = don_looks_recall(looks_path(), player);
   return last.type == Json::OBJECT && don_look_dress(last, don_file, &dress) ? dress : PLAIN;
+}
+
+// RemotePartner.FetchAsync: what anybody may read of an account. None of it goes to this game's own players or into their
+// files; only the pictures and models themselves are kept, by their hash. What cannot be had stays as it was.
+void partner_look(NetClient& net) {
+  std::string id;
+  int side;
+  bool plate_here, don_here;
+  {
+    Lock lock(g.mutex);
+    id = g.partner.id, side = g.partner.side, plate_here = g.partner.has_plate, don_here = g.partner.has_don;
+  }
+  const auto take = [&](const std::function<void()>& put_on) {
+    Lock lock(g.mutex);
+    if (g.plate_cancel || g.partner.id != id || g.partner.side != side) return;
+    put_on();
+    ++g.partner.version;
+  };
+  const auto ask = [&](const char* what) {
+    NetRequest request;
+    request.url = site() + "/api/v2/users/" + id + what;
+    request.timeout_sec = 30;
+    request.limit = 64 * 1024;
+    const Answer answer = call(net, request, g.plate_cancel);
+    if (answer.outcome != OK && !g.plate_cancel) note(std::string("the partner's") + what + " cannot be shown: " + answer.error);
+    return answer;
+  };
+  if (!plate_here && !plates.set.titles.empty()) {
+    const Answer answer = ask("/nameplate");
+    OnlinePlate plate;
+    if (answer.outcome == OK) {
+      compose(net, plates.set, answer.json, side, true, &plate);
+      take([&] { g.partner.plate = plate, g.partner.has_plate = true; });
+    }
+  }
+  if (!don_here && !g.plate_cancel) {
+    const Answer answer = ask("/don");
+    DonDress dress;
+    if (answer.outcome == OK && don_download(net, answer.json, g.plate_cancel, [](const Line&) {}) && don_look_dress(answer.json, don_file, &dress))
+      take([&] { g.partner.don = dress, g.partner.has_don = true; });
+  }
 }
 
 // With the mutex held.
@@ -2253,7 +2305,7 @@ bool presence_wanted() { return !g.presence && g.connected && !g.current.token.e
 
 // With the mutex held.
 bool wants_worker() {
-  return g.accounts_unsaved || g.stop || presence_wanted() || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.accounts_unsaved || g.stop || presence_wanted() || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.partner.wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
@@ -2349,6 +2401,12 @@ void* work_main(void*) {
       lock.lock();
       g.plate_busy = false;
       if (g.plate_cancel) g.plate_wanted = true;  // something more pressing came: again after it
+    } else if (g.partner.wanted) {
+      g.partner.wanted = false;
+      g.plate_cancel = false;
+      lock.unlock();
+      partner_look(net);
+      { Lock done(g.mutex); g.partner.asking = g.partner.wanted; }
     } else if (g.stages_wanted) {  // StageDownloads.RefreshAsync
       g.stages_wanted = false;
       g.plate_cancel = false;
@@ -2547,6 +2605,8 @@ std::string online_room_session(NetClient& net, const std::string& player, bool 
     g.expired = g.plate_wanted = true;
     g.wake.notify_all();
   }
+  // Nothing is wrong with the sign-in then. Upstream asks for it anew all the same.
+  if (answer.outcome == OFFLINE || answer.status >= 500) return "AUTH_UNAVAILABLE";
   if (answer.outcome != OK) return "AUTH_REQUIRED";
   g.session = *session;
   return "";
@@ -3196,6 +3256,29 @@ int online_plain_plate(int side, OnlinePlate* out) {
   if (!g.plate_version) return 0;
   *out = g.plain_plates[side];
   return 1;
+}
+
+void online_partner(const char* id, int side) {
+  if (!g.started) return;
+  Lock lock(g.mutex);
+  if (g.partner.id != id || g.partner.side != side) {
+    if (g.partner.has_plate || g.partner.has_don) ++g.partner.version;
+    g.partner.id = is_id(id) ? id : "";
+    g.partner.side = side;
+    g.partner.has_plate = g.partner.has_don = false;
+  }
+  g.partner.wanted = !g.partner.id.empty() && (!g.partner.has_plate || !g.partner.has_don);
+  g.partner.asking = g.partner.wanted;
+  if (g.partner.wanted) g.wake.notify_all();
+}
+
+int online_partner_look(OnlinePlate* plate, DonDress* dress, int* version) {
+  if (!g.started) return 0;
+  Lock lock(g.mutex);
+  if (*version != g.partner.version && g.partner.has_plate) *plate = g.partner.plate;
+  if (*version != g.partner.version && g.partner.has_don) *dress = g.partner.don;
+  *version = g.partner.version;
+  return (g.partner.has_plate ? ONLINE_PARTNER_PLATE : 0) | (g.partner.has_don ? ONLINE_PARTNER_DON : 0) | (g.partner.asking ? ONLINE_PARTNER_ASKED : 0);
 }
 
 }  // extern "C"
