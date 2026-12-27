@@ -158,6 +158,9 @@ static void finger(float x, float y) {
 }
 static const RemoteScreen& r() { return game.remote.screen; }
 static const RemoteState& now() { return *game.remote.screen.now; }
+// The line is held down until the break has been seen: here it would be back within one slow frame.
+static void cut() { duo.answers(false), duo.cut(); }
+static bool away() { return until([] { return now().status == REMOTE_RECONNECTING; }, 5) && (duo.answers(true), true); }
 static bool on(int screen) { return game.screen == screen && !game.cover; }
 static bool in_view(RemoteView view) { return on(OTPV_SCREEN_REMOTE) && r().view == view; }
 static bool plays() { return game.screen == OTPV_SCREEN_PLAY && game.song_running; }
@@ -448,8 +451,8 @@ static void choosing() {
   CHECK(until([] { return !now().picking && toast().size() && toast() != tr("只能选双方都能下载的在线歌曲。"); }, 5) && on_select() && focus()->song == 3);
   duo.unavailable = false;
   // the line breaks, and is there again
-  duo.cut();
-  CHECK(until([] { return now().status == REMOTE_RECONNECTING; }, 5) && on_select());
+  cut();
+  CHECK(away() && on_select());
   shot("away");
   CHECK(until([] { return now().status == REMOTE_CONNECTED; }, 10) && on_select());
   // with the search open the room may still end
@@ -471,8 +474,8 @@ static void setting_up() {
   CHECK(works("change") && press("change") && said(REMOTE_SAY_UNPICK_SONG) && until(on_select));
   pick(0, false);
   duo.partner_connected(0), wait(0.3), duo.partner_connected(1);
-  duo.cut();
-  CHECK(until([] { return now().status == REMOTE_RECONNECTING; }, 5) && until([] { return now().status == REMOTE_CONNECTED; }, 10));
+  cut();
+  CHECK(away() && until([] { return now().status == REMOTE_CONNECTED; }, 10));
   CHECK(in_view(REMOTE_VIEW_SETUP));
   duo.close("PARTNER_LEFT");
   gone("PARTNER_LEFT");
@@ -497,8 +500,8 @@ static void loading() {
   CHECK(until([] { return game.screen == OTPV_SCREEN_LOADING && game.loading_timer > 1.6f; }));
   CHECK(remote_load_at(&now(), 0) == REMOTE_LOAD_DOWNLOADING);
   shot("waits");
-  duo.cut();
-  CHECK(until([] { return now().status == REMOTE_RECONNECTING; }, 5) && remote_load_at(&now(), 0) == REMOTE_LOAD_RECONNECTING);
+  cut();
+  CHECK(away() && remote_load_at(&now(), 0) == REMOTE_LOAD_RECONNECTING);
   shot("cut");
   CHECK(until([] { return now().status == REMOTE_CONNECTED; }, 10) && game.screen == OTPV_SCREEN_LOADING);
   duo.falls("LOAD_FAILED", 1);
@@ -566,8 +569,8 @@ static void left() {
 // At the result: a break, the partner who goes, the question how the chart was before any way on.
 static void ended() {
   to_result(0);
-  duo.cut();
-  CHECK(until([] { return now().status == REMOTE_RECONNECTING; }, 5) && until([] { return now().status == REMOTE_CONNECTED; }, 10) && rows());
+  cut();
+  CHECK(away() && until([] { return now().status == REMOTE_CONNECTED; }, 10) && rows());
   duo.partner_finishes(stats_bytes(1000));
   CHECK(until([] { return works("again"); }, 5));
   game.rating_due = 1, web.vote = 0;
