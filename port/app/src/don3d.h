@@ -55,6 +55,9 @@ int don3d_ready(void);
 // pictures' thread, and until all is there it stays as it is. NULL: the plain one.
 void don3d_wear(const DonDress* dress);
 int don3d_dressed(void);  // whether it wears what it was told to
+// Whether the player's (0) or the other (1) is drawn in the look it was told to wear, where it stands now; 1 too where
+// none is drawn at all.
+int don3d_there(int who);
 void don3d_show(int on);  // display.chara3D: off, nothing of it is drawn
 
 // What the looks take of the video memory beside the plain Don's textures, which stay.

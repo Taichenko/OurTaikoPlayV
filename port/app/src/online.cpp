@@ -276,7 +276,7 @@ struct State {
   struct {                             // RemotePartner: who else sits in a remote room
     std::string id;
     int side = 0, version = 0;
-    bool wanted = false, has_plate = false, has_don = false;
+    bool wanted = false, asking = false, has_plate = false, has_don = false;
     OnlinePlate plate;
     DonDress don;
   } partner;
@@ -2406,6 +2406,7 @@ void* work_main(void*) {
       g.plate_cancel = false;
       lock.unlock();
       partner_look(net);
+      { Lock done(g.mutex); g.partner.asking = g.partner.wanted; }
     } else if (g.stages_wanted) {  // StageDownloads.RefreshAsync
       g.stages_wanted = false;
       g.plate_cancel = false;
@@ -3267,6 +3268,7 @@ void online_partner(const char* id, int side) {
     g.partner.has_plate = g.partner.has_don = false;
   }
   g.partner.wanted = !g.partner.id.empty() && (!g.partner.has_plate || !g.partner.has_don);
+  g.partner.asking = g.partner.wanted;
   if (g.partner.wanted) g.wake.notify_all();
 }
 
@@ -3276,7 +3278,7 @@ int online_partner_look(OnlinePlate* plate, DonDress* dress, int* version) {
   if (*version != g.partner.version && g.partner.has_plate) *plate = g.partner.plate;
   if (*version != g.partner.version && g.partner.has_don) *dress = g.partner.don;
   *version = g.partner.version;
-  return (g.partner.has_plate ? ONLINE_PARTNER_PLATE : 0) | (g.partner.has_don ? ONLINE_PARTNER_DON : 0);
+  return (g.partner.has_plate ? ONLINE_PARTNER_PLATE : 0) | (g.partner.has_don ? ONLINE_PARTNER_DON : 0) | (g.partner.asking ? ONLINE_PARTNER_ASKED : 0);
 }
 
 }  // extern "C"

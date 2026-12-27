@@ -56,12 +56,16 @@ static int follow_look(OtpvGame* g) {
 const OnlinePlate* remote_partner_plate(const OtpvGame* g) { return g->remote.look_has & ONLINE_PARTNER_PLATE ? &g->remote.look_plate : NULL; }
 const DonDress* remote_partner_don(const OtpvGame* g) { return g->remote.look_has & ONLINE_PARTNER_DON ? &g->remote.look_don : NULL; }
 
-// Who they are is the play's from its launch until another screen than its own is there (play_with). Until the partner's
-// look is known, and where it cannot be had, they look as whoever has not chosen one.
-static void dress(OtpvGame* g) {
+// Who they are is the play's from its launch until another screen than its own is there (play_with). Unlike upstream,
+// as the user wants nothing to be seen that changes at once into something else, whoever sits down is not there before
+// their look is; where that cannot be had, or takes too long, they look as whoever has not chosen one.
+#define LOOK_WAIT_SEC 1.5f
+#define READ_WAIT_SEC 2.5f  // and then for its files
+static void dress(OtpvGame* g, float dt_sec) {
   RemoteScene* const r = &g->remote;
   if (g->second) {
     r->side = r->partner = -1;
+    if (g->screen == OTPV_SCREEN_PLAY) r->dons_at[0] = r->dons_at[1] = 0;  // it places them itself
     return;
   }
   const int side = remote_side(g), partner = g->screen == OTPV_SCREEN_REMOTE && remote_screen_sitter(&r->screen, 1 - side) == REMOTE_OTHER;
@@ -69,13 +73,22 @@ static void dress(OtpvGame* g) {
     plate_side(side);
     r->partner = -1;
   }
-  if (follow_look(g) || r->partner != partner) {
+  const int changed = follow_look(g);
+  if (r->partner != partner) {
+    r->dressed = 0;
+    r->look_waits = LOOK_WAIT_SEC;
+    r->hidden_sec[1] = 0;
+    r->there &= ~REMOTE_OTHER;
+    if (!partner) don3d_second(NULL), plate_wear_other(NULL);
+  }
+  r->look_waits -= dt_sec;
+  if (partner && (r->dressed ? changed : !(r->look_has & ONLINE_PARTNER_ASKED) || r->look_waits <= 0)) {
     OnlinePlate plain;
     const DonDress* const don = remote_partner_don(g);
     const OnlinePlate* const plate = remote_partner_plate(g);
-    don3d_second(!partner ? NULL : don ? don : &PLAIN[1 - side]);
-    plate_wear_other(!partner ? NULL : plate ? plate : online_plain_plate(1 - side, &plain) ? &plain : NULL);
-    r->dons_at = 0;
+    don3d_second(don ? don : &PLAIN[1 - side]);
+    plate_wear_other(plate ? plate : online_plain_plate(1 - side, &plain) ? &plain : NULL);
+    r->dressed = 1;
   }
   r->side = side;
   r->partner = partner;
@@ -97,24 +110,52 @@ static void place_don(int place, int seat) {
 }
 
 int remote_dons(const OtpvGame* g) { return dons_place(g) != NOWHERE; }
-static int two_dons(const OtpvGame* g) { return g->second || g->remote.partner > 0; }
+static int two_dons(const OtpvGame* g) { return g->second || (g->remote.partner > 0 && g->remote.dressed); }
 
-void remote_dons_update(OtpvGame* g, int anew) {
-  const int side = remote_side(g), place = dons_place(g), at = place * 4 + side * 2 + two_dons(g);
-  if (anew || g->remote.dons_at != at) {
-    place_don(place, side);
-    if (two_dons(g)) don3d_as(1), place_don(place, 1 - side), don3d_as(0);
-    g->remote.dons_at = at;
+void remote_dons_update(OtpvGame* g, int anew, float dt_sec) {
+  RemoteScene* const r = &g->remote;
+  const RemoteMember* const partner = now_of(g) ? remote_partner(now_of(g)) : NULL;
+  const int side = remote_side(g), place = dons_place(g), at = place * 2 + side + 1, dons = 1 + two_dons(g);
+  if (dons < 2) r->dons_at[1] = 0;
+  for (int who = 0; who < dons; ++who) {
+    const int bit = who ? REMOTE_OTHER : REMOTE_OWN;
+    don3d_as(who);
+    // One who stays where they are goes on, whoever else comes. Under the own result's page the other keeps their row.
+    if (r->dons_at[who] != at || (anew && !(who && place == ON_RESULT))) {
+      place_don(place, who ? 1 - side : side);
+      r->dons_at[who] = at;
+      r->hidden_sec[who] = 0;
+      r->there &= ~bit;
+    }
+    don3d_update(g->don_ms);
+    r->hidden_sec[who] += dt_sec;
+    if ((don3d_there(who) & plate_there(who, !who ? player_tag_name(g) : partner ? plate_name(partner->name) : "")) || r->hidden_sec[who] > READ_WAIT_SEC) r->there |= bit;
   }
-  don3d_update(g->don_ms);
-  if (two_dons(g)) don3d_as(1), don3d_update(g->don_ms), don3d_as(0);
+  don3d_as(0);
+  r->screen.unseen = !g->second && !(r->there & REMOTE_OTHER);
+}
+
+int remote_scene_whole(const OtpvGame* g) {
+  const RemoteScene* const r = &g->remote;
+  if (!r->on || g->login.open) return 1;
+  if (remote_result_up(g)) return r->there & REMOTE_OWN && (!two_dons(g) || r->there & REMOTE_OTHER);
+  int whole = 1;
+  for (int seat = 0; seat < 2 && g->screen == OTPV_SCREEN_REMOTE; ++seat) {
+    const RemoteSitter sits = remote_screen_sitter(&r->screen, seat);
+    whole &= sits == REMOTE_NOBODY || (r->there & sits);
+  }
+  return whole;
+}
+
+void remote_scene_hidden(OtpvGame* g, float dt_sec) {
+  if (g->remote.on && g->screen == OTPV_SCREEN_REMOTE) dress(g, dt_sec);
 }
 
 // RemotePlayers.Don, Plate: a seat's, `x` the middle of both.
 static void draw_player(const OtpvGame* g, int seat, const char* partner, float x, float top, float don_alpha, float alpha) {
   const int own = seat == remote_side(g);
   if (!own) don3d_as(1);
-  don3d_draw_at(0, don_alpha);
+  if (g->remote.there & (own ? REMOTE_OWN : REMOTE_OTHER)) don3d_draw_at(0, don_alpha);
   don3d_as(0);
   if (own) player_tag(g, x - 204, top, alpha);
   else plate_draw_other(plate_name(partner), x - 204, top, alpha);
@@ -176,8 +217,9 @@ void remote_scene_follow(OtpvGame* g, float dt_sec) {
   if (!g->remote.on || g->screen == OTPV_SCREEN_REMOTE) return;  // whose own update does
   tell_screen(g);
   remote_screen_follow(&g->remote.screen, dt_sec);
+  if (g->screen == OTPV_SCREEN_SELECT) remote_screen_select_ahead(&g->remote.screen);
   sound(g);
-  dress(g);
+  dress(g, dt_sec);
   go(g);
 }
 
@@ -222,7 +264,7 @@ void remote_scene_enter(OtpvGame* g) {
     else let_go(g);
     remote_screen_ready();  // among what went were some of its own
   }
-  r->pick = r->details = r->leaving = r->next = r->dons_at = 0;
+  r->pick = r->details = r->leaving = r->next = r->dons_at[0] = r->dons_at[1] = r->there = 0;
   curtain_hintless(0);
   g->screen = OTPV_SCREEN_REMOTE;
   g->pointer.down = 0;
@@ -258,7 +300,8 @@ void remote_scene_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
   tell_screen(g);
   pressed = plates_hold(&g->remote.screen.ui, listens ? pressed : 0, listens ? g->menu_held : 0, dt_sec);
   act(g, remote_screen_update(&g->remote.screen, dt_sec, pressed));
-  dress(g);
+  remote_screen_ahead(&g->remote.screen);
+  dress(g, dt_sec);
   go(g);
 }
 
@@ -276,7 +319,18 @@ void remote_scene_draw(const OtpvGame* g) {
   const RemoteMember* const partner = remote_partner(r->now);
   remote_screen_draw_back(r);
   for (int seat = 0; seat < 2 && !g->login.open; ++seat)
-    if (remote_screen_sitter(r, seat) != REMOTE_NOBODY) draw_player(g, seat, partner ? partner->name : "", REMOTE_SEAT_X(seat), REMOTE_PLATE_Y, 1, 1);
+    switch (remote_screen_sitter(r, seat)) {
+      case REMOTE_NOBODY: break;
+      case REMOTE_OTHER:
+        if (r->view == REMOTE_VIEW_WAITING) break;  // the empty seat, until the next frame has them with all that greets them
+        if (r->unseen) {
+          remote_screen_draw_seat(r, seat);
+          break;
+        }
+        // fall through
+      case REMOTE_OWN:
+        if (g->remote.there & (seat == remote_side(g) ? REMOTE_OWN : REMOTE_OTHER)) draw_player(g, seat, partner ? partner->name : "", REMOTE_SEAT_X(seat), REMOTE_PLATE_Y, 1, 1);
+    }
   remote_screen_draw(r);
 }
 
@@ -425,6 +479,7 @@ static void act_on(OtpvGame* g, PlateAct what) {
   } else if (what == PLATE_PRESSED) {
     if (!strcmp(key, "details")) {
       r->details = 1;
+      r->details_sec = 0;
       skin_expect("result");
       const OtpvSeat* const seat = &g->seats[0];
       char rank[48];
@@ -445,10 +500,12 @@ static void act_on(OtpvGame* g, PlateAct what) {
 
 static int listens(const OtpvGame* g) { return !g->cover && !g->remote.leaving && !g->remote.details && !g->rating.open; }
 
-void remote_result_update(OtpvGame* g, uint32_t pressed) {
+void remote_result_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
   RemoteScene* const r = &g->remote;
+  r->details_sec += dt_sec;
   remote_result_place(&r->result, remote_outcome(), now_of(g), r->screen.draining);
-  if (r->details == 1 && !skin_settle()) {
+  // Characters may find no room, pictures come or are given up.
+  if (r->details == 1 && !skin_settle() && (own_result_ahead(g) || r->details_sec > 1)) {
     r->details = 2;
     skin_expect(NULL);  // or remote_result_back could not let them go
   }

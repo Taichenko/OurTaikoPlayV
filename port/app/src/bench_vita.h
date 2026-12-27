@@ -52,6 +52,7 @@ void bench_room(const char* args);  // likewise
 void bench_duel(const char* args);
 void bench_remote(const char* args);
 void bench_duo(OtpvGame* g, const char* args);
+int bench_partner(void);  // whether there is one in the remote room
 void bench_plate(OtpvGame* g, const char* key);
 uint32_t bench_remote_frame(OtpvGame* g);  // what the player of that strikes in this frame
 void bench_rooms(const char* args);  // likewise

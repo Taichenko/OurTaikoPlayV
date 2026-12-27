@@ -9,6 +9,7 @@
 #include "game.h"
 #include "lang.h"
 #include "pictures.h"
+#include "text.h"
 
 // ---------------------------------------------------------------- the focus
 
@@ -198,6 +199,11 @@ void plate_label(const char* text, float size, float x, float y, float max_w, in
   plate_label_in(text, size, x, y, max_w, dark ? PLATE_INK : WHITE, !dark, align);
 }
 
+int plate_label_ahead(const char* text, float size, float max_w, int outline) {
+  const float w = sel_text_width(size, text);
+  return text_ahead((max_w > 0 && w > max_w ? size * max_w / w : size) * 0.5f, outline, text);
+}
+
 void plates_draw_one(const Plates* ui, int plate) {
   if (plate < 0 || plate >= ui->count) return;
   const Plate* p = &ui->plates[plate];
@@ -267,3 +273,5 @@ void plate_course(int course, int level, float height, float x, float y) {
   snprintf(text, sizeof text, "★%d", level);
   plate_label(text, height * 0.44f, x + w / 2 - 26, y - 2, 0, 0, -1);
 }
+
+int plate_course_ahead(float height) { return plate_label_ahead("★0123456789", height * 0.44f, 0, 1); }

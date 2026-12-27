@@ -850,6 +850,13 @@ int don3d_dressed(void) {
   return 1;
 }
 
+int don3d_there(int who) {
+  const Don* const d = &s_dons[who];
+  const int loaded = __atomic_load_n(&g_loaded, __ATOMIC_ACQUIRE);
+  if (!s_shown || loaded < 0 || !gfx_model_ready()) return 1;
+  return loaded == 1 && (!who || s_second == SECOND_HERE) && d->dress.met == d->dress.asked && !d->dress.changing && d->shown_ready && d->shown_pose.anim >= 0;
+}
+
 unsigned don3d_look_bytes(void) {
   unsigned bytes = s_second ? GFX_MODEL_PICTURE_BYTES : 0;
   for (int i = 0; i < (s_second ? 2 : 1); ++i) {
@@ -1812,8 +1819,10 @@ void don3d_prepare(void) {
   if (draw_still()) return;
   // A frame has room for one drawing (gfx_vita2d.c). Two Dons take turns at it, and one that has nothing new to show
   // leaves its own to the other: next to a play alone neither the CPU nor the GPU has more to do in a frame.
+  // One that has nothing to show yet goes first.
+  const unsigned first = dons < 2 ? 0 : s_dons[0].shown_ready != s_dons[1].shown_ready ? (unsigned)s_dons[0].shown_ready : s_frame & 1;
   for (int i = 0; i < dons; ++i) {
-    don = &s_dons[dons > 1 ? (s_frame + (unsigned)i) & 1 : 0];
+    don = &s_dons[dons > 1 ? (first + (unsigned)i) & 1 : 0];
     if (draw_one()) break;
   }
   don = was;

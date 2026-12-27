@@ -88,6 +88,9 @@ void plate_icon(const char* rel, float x, float y, float w, float h);
 // `align`: -1 from x on, 0 about x, 1 up to x.
 void plate_label(const char* text, float size, float x, float y, float max_w, int dark, int align);
 void plate_label_in(const char* text, float size, float x, float y, float max_w, uint32_t color, int outline, int align);
+// text.h's text_ahead of what these two draw, and of plate_course's stars: 1 once it is there.
+int plate_label_ahead(const char* text, float size, float max_w, int outline);
+int plate_course_ahead(float height);
 // The account picture in the file `picture` as a disc; before it is there, and without one, the colour of the player's
 // place in the room and the first letter of the name.
 void plate_avatar(int slot, const char* name, const char* picture, float size, float x, float y);
