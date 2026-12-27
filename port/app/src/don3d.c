@@ -666,7 +666,7 @@ static int make_one(DonWork* w, const DonModel* m) {
 static void free_work(void) {
   for (int by = 0; by < 2; ++by) free_one(&don->work[by]);
 }
-static int make_work(const DonModel* m) { return make_one(&don->work[0], m) && make_one(&don->work[1], m); }
+static int make_work(Don* of, const DonModel* m) { return make_one(&of->work[0], m) && make_one(&of->work[1], m); }
 
 static int read_files(void) {
   char path[512];
@@ -722,7 +722,7 @@ static int read_files(void) {
     p->idx = (const uint16_t*)(g_bin + rd32(g_bin + off + 16));
     off += 20;
   }
-  if (!don_model_finish(m) || !make_work(m)) return 0;
+  if (!don_model_finish(m) || !make_work(&s_dons[0], m)) return 0;  // on the pictures' thread, which `don` says nothing
   static const char* const tex_names[3] = {"body", "facehip", "face"};
   static const char* const tint_names[3] = {"", "_streak", "_full"};
   for (int t = 0; t < 3; ++t) {
@@ -793,9 +793,11 @@ int don3d_ready(void) {
   }
   if (g_loaded == 2) {
     make_textures();
-    const int anim = don->awaits;
-    don->awaits = -1;
-    if (g_loaded == 1 && anim >= 0) don3d_set_anim(anim);
+    for (int i = 0; i < 2; ++i) {
+      const int anim = s_dons[i].awaits;
+      s_dons[i].awaits = -1;
+      if (g_loaded == 1 && anim >= 0) set_anim(&s_dons[i].state, anim);
+    }
   }
   return g_loaded > 0;
 }
@@ -1701,11 +1703,11 @@ static int dress(void) {
   }
   if (!poses_free()) return 0;  // the GPU may read the old one yet
   DonModel* model = don->dress.next ? &don->dress.next->model : &g_plain;
-  if (!make_work(model)) {
+  if (!make_work(don, model)) {
     don_outfit_free(don->dress.next);
     don->dress.next = NULL;
     model = &g_plain;
-    if (!make_work(model)) {
+    if (!make_work(don, model)) {
       g_loaded = -1;
       return 0;
     }
@@ -1757,7 +1759,7 @@ static void second_goes(void) {
 // 1: this frame's drawing went to it.
 static int draw_one(void) {
   if (slot_of(don->state.cur) < 0) return 0;
-  if (!don->work[0].vert && !make_work(don->model)) return 0;
+  if (!don->work[0].vert && !make_work(don, don->model)) return 0;
   float x, y;
   area_origin(&x, &y);
   const float fx = x - floorf(x), fy = y - floorf(y);
@@ -1936,7 +1938,7 @@ void don3d_draw_at(float dx, float alpha) {
     }
     return;
   }
-  if (!don->work[0].vert && !make_work(don->model)) return;
+  if (!don->work[0].vert && !make_work(don, don->model)) return;
   draw_painter(dx, alpha);
   draw_puchi(dx, alpha);
 }

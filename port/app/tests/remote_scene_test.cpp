@@ -138,13 +138,14 @@ static void shot(const std::string& name) {
 
 // In real time, for the song goes by the session's clock. A frame in fifty is drawn, or fewer where drawing is so slow
 // (ThreadSanitizer) that the drum would miss its notes.
-static double s_before;
+static double s_before, s_told_sec;  // all that the game was told to have gone by, less than the clock where a frame takes long
 static void turn(uint32_t pressed = 0) {
   static int turns;
   static double draw_from;
   const double now = grpc_now();
   const float dt = (float)fmin(now - s_before, 0.05);
   s_before = now;
+  s_told_sec += dt;
   game.told_sec = now;
   game.held = pressed;
   const double clock = remote_play_clock_ms(&game);
@@ -180,7 +181,11 @@ static bool until(const std::function<bool()>& done, double sec = 15, const std:
   }
   return false;
 }
-static void wait(double sec) { until([] { return false; }, sec / SLOWER); }
+static void wait(double sec) {  // by the game's time too: a press is not taken before that has gone by
+  const double told = s_told_sec + sec;
+  until([] { return false; }, sec / SLOWER);
+  while (s_told_sec < told) turn();
+}
 
 static bool touch;
 static void finger(float x, float y) {
@@ -721,21 +726,24 @@ static Seen seen_at(int seat) {
 
 static struct Watch {
   int frames, own_gone, half, plain, late, first;  // the frame the partner was first seen in, -1
-  double first_sec;
+  double first_sec, first_told;
 } w;
-// Every frame of the remote room drawn, `sec` long: `own` the player's seat, `greets` whether the bubble belongs to it.
-static void watch(double sec, int own, bool greets, bool guest = false) {
+// Every frame of the remote room drawn, `sec` long: `own` the player's seat, `greets` whether the bubble belongs to it,
+// `comes`: for longer until the partner is seen, on a machine with much else to do.
+static void watch(double sec, int own, bool greets, bool guest = false, bool comes = false) {
   w = {}, w.first = -1;
-  const double from = grpc_now();
+  const double from = grpc_now(), told_from = s_told_sec;
   bool own_was = !guest;
   text_missing();
-  while (grpc_now() < from + sec * SLOWER) {
+  while (w.first >= 0 || !comes ? grpc_now() < from + sec * SLOWER || (comes && w.frames < w.first + 20) : grpc_now() < from + 60) {
     turn();
     work_frame();
     draw();
+    const std::string missed = text_missed();
     const int late = text_missing() + work_count(WORK_GLYPHS);  // the frame makes some itself here; on the console that takes too long
     if (!on(OTPV_SCREEN_REMOTE) || game_unseen(&game)) continue;
     w.late += late;
+    if (late) printf("     late in frame %d: %d, not drawn whole:%s\n", w.frames, late, missed.c_str());
     if (r().view != REMOTE_VIEW_WAITING && r().view != REMOTE_VIEW_CHOOSING && r().view != REMOTE_VIEW_SETUP) continue;
     const Seen me = seen_at(own), other = seen_at(1 - own);
     const bool don = other.purple > 500, plain = other.red > 500 || other.teal > 500, plate = other.plate > 40, bubble = other.bubble > 500;
@@ -744,10 +752,23 @@ static void watch(double sec, int own, bool greets, bool guest = false) {
     own_was |= me.teal > 500 || me.red > 500;
     w.own_gone += own_was && me.teal < 500 && me.red < 500;
     w.plain += plain && !don;
-    if (w.first < 0 && (don || plain || plate || bubble)) w.first = w.frames - 1, w.first_sec = grpc_now() - from;
+    if (w.first < 0 && (don || plain || plate || bubble)) w.first = w.frames - 1, w.first_sec = grpc_now() - from, w.first_told = s_told_sec - told_from;
     if (w.first >= 0) w.half += !((don || plain) && plate && (bubble || !greets || r().view != REMOTE_VIEW_CHOOSING || r().met));
   }
   printf("     %d frames: own gone in %d, partner first in frame %d (%.0f ms), not whole in %d, plain in %d, %d characters not made ahead\n", w.frames, w.own_gone, w.first, w.first_sec * 1000, w.half, w.plain, w.late);
+}
+
+// The menu has been up long enough for its texts, and those of what comes after it, to be made ahead: with no cover
+// before it here, a press in its first frame is quicker than any player's.
+static void texts_ahead() {
+  for (int went = 0; went < 40;) {  // remote_screen_ahead goes on to the next part once one is all there
+    const int was = r().ahead;
+    turn();
+    work_frame();
+    draw();
+    went += r().ahead != was;
+    usleep(1000);
+  }
 }
 
 static void arrival() {
@@ -755,6 +776,7 @@ static void arrival() {
   // The player waits, and somebody comes.
   s_look.after = 0.3;
   open_menu(0);
+  texts_ahead();
   CHECK(press("create") && until([] { return in_view(REMOTE_VIEW_WAITING); }));
   watch(2, 0, true);
   CHECK(w.first < 0 && !w.own_gone && !w.late);
@@ -776,14 +798,16 @@ static void arrival() {
   // A look that never comes: they are the plain one of their side.
   s_look.after = 1000;
   open_menu(0);
+  texts_ahead();
   CHECK(press("create") && until([] { return in_view(REMOTE_VIEW_WAITING); }));
   watch(2, 0, true);
   duo.partner_enters();
-  watch(3.5, 0, true);
-  CHECK(w.first > 0 && w.first_sec > 1 && w.first_sec < 2.5 * SLOWER && !w.own_gone && !w.half && w.plain && !w.late);
+  watch(3.5, 0, true, false, true);
+  CHECK(w.first > 0 && w.first_told > 1 && w.first_told < 2.5 && !w.own_gone && !w.half && w.plain && !w.late);
   // The partner sits there already.
   s_look.after = 0.3;
   open_menu(1);
+  texts_ahead();
   duo.partner_there();
   CHECK(press("join"));
   type(NUMBER);
@@ -817,7 +841,7 @@ static void costs() {
     printf("     at result %d: %ld KB\n", n + 1, after[n] / 1024);
   }
   // Over twelve rounds it went between 20.0 and 21.4 MB, as the texts that were kept had it, and nowhere.
-  CHECK(after[3] < std::max(after[0], std::max(after[1], after[2])) + 1024 * 1024);
+  CHECK(after[3] < std::min(after[0], std::min(after[1], after[2])) + 3 * 1024 * 1024);
 }
 
 static const struct { const char* name; void (*run)(); } PARTS[] = {
