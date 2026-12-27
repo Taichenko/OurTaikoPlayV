@@ -206,6 +206,12 @@ static int kind_of(const OtpvGame* g, const OtpvNote* n) {
   return n->kind == OTPV_NOTE_KUSUDAMA && g->second && !g->second->shares ? OTPV_NOTE_BALLOON : n->kind;
 }
 
+// A new play is loaded, whose backdrop is its own. One may still be on its way for a loading that was left.
+void stage_ask_anew(OtpvGame* g) {
+  g->stage_chosen = g->stage_asked = 0;
+  stage_choose_give_up();
+}
+
 // PlayRequest.ScenePresets: the chart's SCENEPRESET, then those of the folders it was opened from.
 static void ask_stage(OtpvGame* g, const char* own) {
   g->stage_ask.mode = g->dan_mode ? STAGE_DAN : g->practice_mode ? STAGE_PRACTICE : g->second ? STAGE_DOUBLE : STAGE_SINGLE;
@@ -218,7 +224,9 @@ static void ask_stage(OtpvGame* g, const char* own) {
 static int stage_comes(OtpvGame* g) {
   if (g->stage_chosen) return 0;
   if (pictures_are_at_once()) return -1;
-  if (!stage_choosing()) {
+  StagePlan plan;
+  if (!g->stage_asked) {
+    if (stage_choosing() && !stage_choose_done(&plan)) return 1;  // what the loading that was left asked for is nobody's
     const char* own = "";  // the dojo's and practice's own do not ask
     if (!g->dan_mode && !g->practice_mode) {
       if (g->loading_files || !song_ahead_ready()) return 1;
@@ -228,8 +236,8 @@ static int stage_comes(OtpvGame* g) {
     ask_stage(g, own);
     g->stage_sec = 0;
     stage_choose_begin(&g->stage_ask);
+    g->stage_asked = 1;
   }
-  StagePlan plan;
   if (!stage_choose_done(&plan)) return 1;
   stage_leave(don3d_look_bytes());
   stage_use(&plan);
@@ -918,14 +926,19 @@ static void open_loading(OtpvGame* g, int files) {
   g->loading_error = -1;
   g->measure_wait = 0;
   g->loading_files = files;
-  g->stage_chosen = g->stage_said = 0;
-  // SongSelectManager.ScenePresetsOf: the folders the board is in, the nearest first; a search lists songs out of
-  // theirs, and a change of the mode (SwitchPlayMode) and a song that is none of the wheel's (PlayRequest.GhostBattle,
-  // MultiRound) ask for none.
-  g->stage_ask.seed = g->second ? g->second->stage_seed : 0;
-  g->stage_ask.count = 1;
-  for (int f = g->loading_over_play || g->searching || song_brought(g) ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
-    if (g->folders[f].preset[0]) memcpy(g->stage_ask.presets[g->stage_ask.count++], g->folders[f].preset, sizeof g->stage_ask.presets[0]);
+  g->stage_said = 0;
+  stage_ask_anew(g);
+  // A change of the mode goes on with what the pause menu made of the picture (PlayRequest.ForModeSwitch), and with the
+  // folders the play was opened from. Upstream forgets these, and practice's song then has any backdrop but its own.
+  g->keeps_picture = g->loading_over_play;
+  if (!g->loading_over_play) {
+    // SongSelectManager.ScenePresetsOf: the folders the board is in, the nearest first; a search lists songs out of
+    // theirs, and a song that is none of the wheel's (PlayRequest.GhostBattle, MultiRound) asks for none.
+    g->stage_ask.seed = g->second ? g->second->stage_seed : 0;
+    g->stage_ask.count = 1;
+    for (int f = g->searching || song_brought(g) ? -1 : wheel_focus(&g->wheel)->folder; f >= 0 && g->stage_ask.count < STAGE_ASKED; f = g->folders[f].parent)
+      if (g->folders[f].preset[0]) memcpy(g->stage_ask.presets[g->stage_ask.count++], g->folders[f].preset, sizeof g->stage_ask.presets[0]);
+  }
   expect_screen(OTPV_SCREEN_LOADING);
   if (files) online_prepare(song_played(g));
 }
@@ -4370,6 +4383,7 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     int loading = shut && g->loading_error < 0 && preload_play(g);
     if (shut && !g->loading_files) wait_for_stage(g, dt_sec, pressed);
     if (g->loading_error >= 0) {  // SongLoadingScene.errorSeconds, then back to the songs
+      stage_choose_give_up();
       g->loading_error += dt_sec;
       if (g->loading_error >= 3.0f && g->loading_timer >= CURTAIN_SEC) switch_scene(g, way_back(g));
       return;
