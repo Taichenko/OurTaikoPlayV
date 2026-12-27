@@ -8357,6 +8357,12 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     rating_open(&rating, song_played(g)->title);
     rating_draw(&rating);
   } else if (screen == OTPV_SCREEN_SELECT && g->song_count) {
+    text_moving(1);  // these move as soon as the cover is open
+    for (int i = 0; i < g->wheel.count && i < 24; ++i) {
+      const WheelBoard* b = &g->wheel.boards[i];
+      if (b->kind == WHEEL_FOLDER) sel_text_fit(960, 540, 42, 860, WHITE, 1, g->wheel.folders[b->folder].title);
+    }
+    text_moving(0);
     static SearchPanel search;
     search_panel_open(&search, &g->query);
     search.shown_sec = 1;
@@ -8373,12 +8379,6 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     skin_get("game/judge_counter/panel.png");
     skin_get("game/judge_counter/bar.png");
     skin_get("game/lane/score_number.png");
-    text_moving(1);
-    for (int i = 0; i < g->wheel.count && i < 24; ++i) {
-      const WheelBoard* b = &g->wheel.boards[i];
-      if (b->kind == WHEEL_FOLDER) sel_text_fit(960, 540, 42, 860, WHITE, 1, g->wheel.folders[b->folder].title);
-    }
-    text_moving(0);
 #ifdef OTPV_ROOMS
   } else if (screen == OTPV_SCREEN_LOADING && in_round(g)) {
     room_play_draw_ahead(&g->round);
