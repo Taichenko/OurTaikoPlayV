@@ -55,8 +55,10 @@ class MultiSession {
   std::unique_ptr<MultiTold> told_;
   Step step_ = FIND;
   void* link_ = nullptr;
-  bool renew_ = false, leaving_ = false;
+  bool renew_ = false, renewed_ = false;  // another session is wanted; and has been had since this began
+  bool leaving_ = false;
   int attempt_ = 0;  // to come back; 0: this is the first join
+  double lost_at_ = 0;
   double at_ = 0;    // JOIN: it is answered by then; WAIT: the next attempt
   double ping_at_ = 0, leave_by_ = 0;
   RoomSong song_;

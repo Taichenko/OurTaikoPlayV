@@ -100,7 +100,7 @@ static void whose() {
   // the site does not answer, or not well: it stays signed in
   for (const int status : {0, 500, 403}) {
     trades_answer(status, "2");
-    CHECK(rooms_session(DON, true, cancel, &session) == "AUTH_REQUIRED" && rooms_player() == DON && site_heard().size() == 1);
+    CHECK(rooms_session(DON, true, cancel, &session) == (status == 403 ? "AUTH_REQUIRED" : "AUTH_UNAVAILABLE") && rooms_player() == DON && site_heard().size() == 1);
   }
   trades_answer(200, "?");  // no session, by its look
   CHECK(rooms_session(DON, true, cancel, &session) == "AUTH_REQUIRED" && rooms_player() == DON);

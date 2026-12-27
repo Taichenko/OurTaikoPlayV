@@ -379,6 +379,7 @@ static void place(RoomScreen* r) {
   const MultiState* s = r->now;
   r->view = room_result_waits(r, s) ? ROOM_VIEW_RESULT : s->has_room ? ROOM_VIEW_ROOM : r->entering ? ROOM_VIEW_CODE : ROOM_VIEW_MENU;
   plates_begin(&r->ui);
+  r->ui.by_place = 1;  // upstream's keys go round everything in one line
   if (r->view == ROOM_VIEW_MENU) {
     plates_board(&r->ui, "quick", 380, 500, PLATE_ORANGE, !r->busy);
     plates_board(&r->ui, "create", 960, 500, PLATE_TEAL, !r->busy);
@@ -481,6 +482,7 @@ RoomWish room_screen_update(RoomScreen* r, float dt_sec, uint32_t pressed) {
   hear(r);
   tell_returned(r, dt_sec);
   place(r);
+  pressed &= ~(uint32_t)(OTPV_BTN_L | OTPV_BTN_R);  // they turn pages, and nothing here has a second one
   return act(r, listens(r) ? plates_input(&r->ui, pressed) : PLATE_NOTHING);
 }
 

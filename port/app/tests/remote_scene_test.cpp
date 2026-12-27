@@ -349,10 +349,11 @@ static void to_result(int seat) { to_song(seat), through_song(); }
 static void home() {
   CHECK(until([] { return on(OTPV_SCREEN_ENTRY); }));
   CHECK(!game.remote.on && !game.remote.pick && !game.second && remote_look()->status != REMOTE_CONNECTED);
-  for (const char* of : {"remote/", "multi/", "song_select/", "result/", "game/", "global/rainbow_transition/"}) {
+  for (const char* of : {"remote/", "song_select/", "result/", "game/", "global/rainbow_transition/"}) {
     CHECK(!skin_cached(of));
     if (skin_cached(of)) printf("     %s\n", of);
   }
+  CHECK(skin_cached("multi/") == skin_cached("multi/entry_board"));  // Entry's own
 }
 
 // ---------------------------------------------------------------- the parts

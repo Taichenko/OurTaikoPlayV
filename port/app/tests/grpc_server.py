@@ -812,7 +812,7 @@ async def rooms(s):
         if number == refused: return await closed(code)
     if number == "10010": await s.take(); return await closed("LEFT")          # says nothing until it is left
     if number == "10005" and count in (2, 3): return s.line.writer.transport.abort()  # lost, and twice more on the way back
-    if number == "10014" and count % 4 != 1: return s.line.writer.transport.abort()   # lost for good
+    if number == "10014" and count % 7 != 1: return s.line.writer.transport.abort()   # lost for good
     if number == "10011" and count > 1: return await closed("ROOM_NOT_FOUND")
     await s.send(msg((1, msg((1, ME), (2, "P0"), (3, 2)))))
     await s.send(room())

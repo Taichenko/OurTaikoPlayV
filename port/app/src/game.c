@@ -2367,7 +2367,8 @@ static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed) {
 }
 
 static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
-  room_act(g, room_screen_update(&g->room, dt_sec, g->cover || g->login.open || in_round(g) ? 0 : pressed));
+  const int listens = !g->cover && !g->login.open && !in_round(g);
+  room_act(g, room_screen_update(&g->room, dt_sec, plates_hold(&g->room.ui, listens ? pressed : 0, listens ? g->menu_held : 0, dt_sec)));
   if (!g->login.open && launch_round(g)) return;
   if (!g->cover && !g->login.open && room_call(g->room.now) == ROOM_CALL_CHOOSE) switch_scene(g, OTPV_SCREEN_SELECT);
   run_login(g, dt_sec, pressed);
@@ -2413,6 +2414,7 @@ static void arrive_at(OtpvGame* g) {
     return;
   }
   if (g->cover_to == OTPV_SCREEN_REMOTE) {
+    if (g->screen == OTPV_SCREEN_ENTRY) skin_evict("multi/entry_board");
     remote_scene_enter(g);
     return;
   }

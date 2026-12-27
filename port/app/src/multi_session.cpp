@@ -10,6 +10,9 @@ namespace {
 // MultiSession.cs:33-34, 280, 389
 const int RECONNECT_ATTEMPTS = 3;
 const double JOIN_SEC = 20, PING_SEC = 15, FIRST_RETRY_SEC = 0.5, RETRY_SEC = 2, LEAVE_SEC = 2;
+// Upstream stops after three attempts, 4.5 s when each fails at once, as they do while the console has no Wi-Fi. The
+// server keeps the player's place for 10 s (MultiSession.cs:264), so here there are more until that is over.
+const double PLACE_KEPT_SEC = 12;
 const int AT_ONCE = 64;  // messages in a step: whoever wants to leave is heard in between
 
 template <size_t N>
@@ -84,7 +87,8 @@ void MultiSession::stop() {
 void MultiSession::try_again(const std::string& code) {
   if (attempt_) log("attempt " + std::to_string(attempt_) + ": " + code);
   const bool gone = attempt_ && (code == "ROOM_NOT_FOUND" || code == "ROOM_BUSY" || code == "ROOM_CLOSED" || code == "ROOM_FULL");
-  if (gone || attempt_ == RECONNECT_ATTEMPTS || !state_.room.code[0]) return end("CONNECTION_LOST");
+  const bool late = attempt_ >= RECONNECT_ATTEMPTS && now() + RETRY_SEC > lost_at_ + PLACE_KEPT_SEC;
+  if (gone || late || !state_.room.code[0]) return end("CONNECTION_LOST");
   ++attempt_;
   step_ = WAIT;
   at_ = now() + (attempt_ == 1 ? FIRST_RETRY_SEC : RETRY_SEC);
@@ -95,14 +99,21 @@ void MultiSession::try_again(const std::string& code) {
 void MultiSession::lost(const std::string& code) {
   close();
   if (leaving_) return end("LEFT");
-  if (state_.has_room) {
-    if (step_ == ONLINE) log("the connection was lost: " + code), attempt_ = 0;
+  if (step_ == ONLINE) {
+    log("the connection was lost: " + code);
+    attempt_ = 0;
+    lost_at_ = now();
+    renewed_ = false;
     return try_again(code);
   }
-  // The session may have been revoked: another one, once.
-  if (code != "AUTH_REQUIRED" || renew_) return end(code);
-  renew_ = true;
-  step_ = SIGN_IN;
+  // The session may have been revoked: another one, once. Also on the way back, unlike upstream: a room outlasts one.
+  if (code == "AUTH_REQUIRED" && !renewed_) {
+    renew_ = renewed_ = true;
+    step_ = SIGN_IN;
+    return;
+  }
+  if (state_.has_room) try_again(code);
+  else end(code);
 }
 
 void MultiSession::open(const char* session) {
@@ -131,9 +142,11 @@ bool MultiSession::connect() {
     if (url[0]) server_->url = url;
   }
   char session[128] = "";
-  const std::string code = s_.session(s_.user, renew_ && !state_.has_room, session, sizeof session);
+  const std::string code = s_.session(s_.user, renew_, session, sizeof session);
+  renew_ = false;
   if (!s_.stays(s_.user)) return false;
   if (!code.empty()) {
+    renewed_ = false;  // the site was not to be had: the next attempt asks again
     if (state_.has_room) try_again(code);
     else end(code);
   } else {
