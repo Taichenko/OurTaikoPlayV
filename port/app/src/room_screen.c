@@ -14,7 +14,9 @@
 #include "pictures.h"
 #include "room_result.h"
 #include "skin.h"
+#include "text.h"
 
+#define RESULT_WAIT_SEC 0.5f
 #define FACE_AGAIN_SEC 0.25f  // a lock of the network's side is taken for each
 
 // ---------------------------------------------------------------- pictures
@@ -373,12 +375,22 @@ static const char* place_room(RoomScreen* r) {
   return wanted;
 }
 
+// The ranking takes the room's place in one piece.
+static int result_up(RoomScreen* r) {
+  if (!room_result_waits(r, r->now)) {
+    r->result_in = RESULT_WAIT_SEC;
+    return 0;
+  }
+  return r->view == ROOM_VIEW_RESULT || room_result_ready(&r->now->result) || r->result_in <= 0;
+}
+
 static void place(RoomScreen* r) {
   char context[32];
   const char* wanted = "";
   const MultiState* s = r->now;
-  r->view = room_result_waits(r, s) ? ROOM_VIEW_RESULT : s->has_room ? ROOM_VIEW_ROOM : r->entering ? ROOM_VIEW_CODE : ROOM_VIEW_MENU;
+  r->view = result_up(r) ? ROOM_VIEW_RESULT : s->has_room ? ROOM_VIEW_ROOM : r->entering ? ROOM_VIEW_CODE : ROOM_VIEW_MENU;
   plates_begin(&r->ui);
+  r->ui.by_place = 1;  // upstream's keys go round everything in one line
   if (r->view == ROOM_VIEW_MENU) {
     plates_board(&r->ui, "quick", 380, 500, PLATE_ORANGE, !r->busy);
     plates_board(&r->ui, "create", 960, 500, PLATE_TEAL, !r->busy);
@@ -480,7 +492,9 @@ RoomWish room_screen_update(RoomScreen* r, float dt_sec, uint32_t pressed) {
   room_follow(r, dt_sec);
   hear(r);
   tell_returned(r, dt_sec);
+  r->result_in -= dt_sec;
   place(r);
+  pressed &= ~(uint32_t)(OTPV_BTN_L | OTPV_BTN_R);  // they turn pages, and nothing here has a second one
   return act(r, listens(r) ? plates_input(&r->ui, pressed) : PLATE_NOTHING);
 }
 
@@ -502,6 +516,8 @@ void room_screen_open(RoomScreen* r, int visit) {
   memset(&r->sure, 0, sizeof r->sure);
   r->now = multi_look();
   if (visit) r->in_session = r->now->has_room;
+  r->view = ROOM_VIEW_MENU;
+  r->result_in = 0;  // the cover waits for it
   place(r);
 }
 
@@ -583,7 +599,65 @@ static void draw_room(const RoomScreen* r) {
   }
 }
 
+static const struct { const char *key, *icon, *title, *info0, *info1; } BOARD[] = {
+    {"quick", "multi/open.png", N_("自由房间"), N_("加入正在等人的房间，"), N_("或者开一个谁都能进的房间")},
+    {"create", "multi/lock.png", N_("私人房间"), N_("创建房间，把房间号"), N_("告诉朋友")},
+    {"join", "multi/mark.png", NC_("room menu", "输入房间号"), N_("用 5 位房间号"), N_("加入朋友的房间")}};
+#define BOARDS ((int)(sizeof BOARD / sizeof *BOARD))
+// Of the menu and of the room's own view, whatever it is at by then. The names in it are not known yet: their cards wait.
+static void room_ahead(void) {
+  static const char DIGITS[] = "0123456789,★";
+  static const char* const LINES[] = {N_("等待房主开始…"), N_("本局正在进行，请等待结束。"), N_("即将回到大厅…")};
+  static const char* const NOTES[] = {N_("还差 %d 人"), N_("还没回来的 %d 人会被移出房间"), N_("%d 人")};
+  char text[128];
+  snprintf(text, sizeof text, tr("房间 %s"), DIGITS);
+  plate_label_ahead(text, 54, 0, 1);
+  plate_label_ahead(DIGITS, 56, 0, 1);
+  plate_label_ahead(tr("公开"), 28, 190, 1);
+  plate_label_ahead(tr("私人"), 28, 190, 1);
+  for (int phase = MULTI_LOBBY; phase <= MULTI_RESULT; ++phase) {
+    plate_label_ahead(room_phase_text(phase), 44, 560, 1);
+    if (phase > MULTI_LOBBY && phase < MULTI_PLAYING) room_line_ahead(LINE_INFO, room_phase_text(phase));
+  }
+  for (size_t i = 0; i < sizeof LINES / sizeof *LINES; ++i) room_line_ahead(LINE_INFO, tr(LINES[i]));
+  plate_label_ahead(tr("公开房间"), 36, 380, 0);
+  plate_label_ahead(tr("之后任何人都能加入，不能改回"), 22, 380, 0);
+  plate_label_ahead(tr("开始"), 48, 420, 0);
+  for (size_t i = 0; i < sizeof NOTES / sizeof *NOTES; ++i) {
+    snprintf(text, sizeof text, tr(NOTES[i]), 5);
+    plate_label_ahead(text, 24, 420, 0);
+  }
+  plate_label_ahead(DIGITS, 24, 0, 0);
+  plate_label_ahead(tr("贴图"), 36, 264, 0);
+  plate_label_ahead(tr("上一局结果"), 34, 304, 0);
+  plate_label_ahead(tr("退出房间"), 36, 264, 0);
+  plate_label_ahead(tr("空位"), 30, room_card_width(MULTI_MEMBERS) - 40, 1);
+  for (int i = 0; i < BOARDS; ++i) plates_board_ahead(trc(BOARD[i].title), tr(BOARD[i].info0), tr(BOARD[i].info1));
+  plate_label_ahead(TRC("board", "返回"), 38, 264, 0);
+  plate_label_ahead("X", 38, 0, 0);
+  plate_label_ahead(tr("贴图（△）"), 30, ROOM_ROSTER_WIDTH - 36, 0);  // beside song select, which comes next
+  const float card = room_card_width(5);  // the site's rooms are of five
+  plate_label_ahead(TRC("room", "掉线"), 26, card - 130, 0);
+  plate_label_ahead(TRC("room", "结算中"), 26, card - 100, 0);
+  plate_label_ahead(tr("本局不参加"), 26, card - 40, 0);
+  plate_label_ahead(DIGITS, 32, 0, 0);
+  plate_course_ahead(58);
+  room_line_ahead(LINE_TOAST, TRC("room", "再按一次退出房间。"));
+  room_line_ahead(LINE_TOAST, tr("再按一次公开房间，之后不能改回。"));
+  room_line_ahead(LINE_TOAST, tr("连接中断，正在重连…"));
+  room_line_ahead(LINE_TOAST, tr("已重新连上房间。"));
+  room_line_ahead(LINE_MESSAGE, tr("连接中…"));
+  plate_label_ahead(tr("连接中…"), 34, 1100, 1);
+  room_line_ahead(LINE_TOAST, tr("房间号是 5 位数字。"));
+}
+
 void room_screen_draw(const RoomScreen* r) {
+  static unsigned frames;
+  // Again now and then: at the first time not all may have been taken, and what stays unused goes with its sheet.
+  text_only_asked(1);
+  if (++frames % 16 == 0) room_ahead();
+  if (frames % 16 == 8) room_stamps_ahead();
+  text_only_asked(0);
   Hint hints[HINTS_MAX] = {{HINT_DPAD, HINT_STICK, tr("选择"), 0}, {HINT_CIRCLE, HINT_NONE, tr("确定"), 0}, {HINT_CROSS, HINT_NONE, tr("返回"), 0}};
   gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, PLATE_INK);
   sel_tex("multi/room_bg.png", 0, 0, 1920, 1080, WHITE);
@@ -591,9 +665,7 @@ void room_screen_draw(const RoomScreen* r) {
   plate_label(tr("联机演奏"), 58, 160, 74, 0, 0, -1);
   hints_line(hints, 3, 960, 1048, WHITE, 1);
   if (r->view == ROOM_VIEW_MENU) {
-    plates_draw_board(&r->ui, "quick", "multi/open.png", tr("自由房间"), tr("加入正在等人的房间，"), tr("或者开一个谁都能进的房间"));
-    plates_draw_board(&r->ui, "create", "multi/lock.png", tr("私人房间"), tr("创建房间，把房间号"), tr("告诉朋友"));
-    plates_draw_board(&r->ui, "join", "multi/mark.png", TRC("room menu", "输入房间号"), tr("用 5 位房间号"), tr("加入朋友的房间"));
+    for (int i = 0; i < BOARDS; ++i) plates_draw_board(&r->ui, BOARD[i].key, BOARD[i].icon, trc(BOARD[i].title), tr(BOARD[i].info0), tr(BOARD[i].info1));
     room_line_draw(LINE_MESSAGE, r->message);
   } else if (r->view == ROOM_VIEW_CODE) {
     code_pad_draw(&r->pad, &r->ui, TRC("room", "输入房间号"));
@@ -607,16 +679,20 @@ void room_screen_draw(const RoomScreen* r) {
   room_line_draw(LINE_TOAST, room_toast_text(&r->toast));
 }
 
-void room_screen_draw_ahead(int part) {
+void room_screen_draw_ahead(const RoomScreen* r, int part) {
   static Plates ui;
-  static const CodePad NONE = {{0}};
-  plates_begin(&ui);
-  if (part == 0) {
+  if (part == 0 && r->view == ROOM_VIEW_MENU) {
+    plates_begin(&ui);
     code_pad_place(&ui, 1);
-    code_pad_draw(&NONE, &ui, TRC("room", "输入房间号"));
+    plates_ahead(&ui);
+    plate_label_ahead(TRC("room", "输入房间号"), 44, 700, 1);
+    plate_label_ahead("0123456789", 72, 0, 0);
+  } else if (part == 0) {
+    room_result_ahead(r->now);
+  } else if (part == 1) {
+    room_ahead();
   } else {
-    room_stamps_place(&ui, STAMPS_IN_ROOM);
-    room_stamps_draw(&ui, STAMPS_IN_ROOM);
+    room_stamps_ahead();
   }
 }
 

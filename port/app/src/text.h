@@ -26,12 +26,14 @@ void text_moving(int how);
 void text_start_thread(void);
 // Whether widths can be told without waiting for the memory card, which the thread reads them from first of all.
 int text_ready(int face);
-// Texts drawn meanwhile are not: their characters are asked of the thread. Without it they are drawn.
+// Texts drawn meanwhile are not: their characters are asked of the thread, as are text_ahead's, after all that the
+// screen itself waits for. Without the thread they are drawn.
 void text_only_asked(int on);
 // With the thread: once a frame has spent `most` microseconds on making characters itself, further texts wait
 // until the thread has made theirs, numbers after as much again.
 void text_hurry(int most);
 int text_missing(void);  // how many texts were drawn less than whole since this was last asked
+const char* text_missed(void);  // which, with their sizes, before that is asked; on the console for OTPV_BENCH alone
 // Has the characters of a text made that will be shown at this size: 1 once they are there. Without the
 // thread it does nothing.
 int text_ahead(float px, int outline, const char* utf8);

@@ -39,6 +39,8 @@ panel,连打,連打,連打,,"lang: keep, the panel is Japanese art"
 ,可以反复练习！,and practice again and again!,くりかえし練習できるよ！,Menu/entry.practice.info1,
 ,和其他玩家的演奏记录,Take on another player's,ほかの人の演奏の記録と,Menu/entry.ghost.info0,
 ,在同一谱面上对决吧！,recording on the same chart!,同じ譜面で対決しよう！,Menu/entry.ghost.info1,
+,在线上房间里,Play the same song,オンラインのルームで,Menu/entry.multi.info0,
+,和大家一起演奏吧！,online with everyone!,みんなといっしょに演奏しよう！,Menu/entry.multi.info1,
 ,远程双人,Remote Duo,遠隔ふたり演奏,Menu/entry.remote.title,
 ,和远方的朋友,Play one song together,はなれた場所の友だちと,Menu/entry.remote.info0,
 ,一起演奏同一首歌吧！,with a friend far away!,ふたりで同じ曲を演奏しよう！,Menu/entry.remote.info1,
@@ -92,3 +94,4 @@ panel,连打,連打,連打,,"lang: keep, the panel is Japanese art"
 ,欢迎任何有想法的同好参与开发、贡献力量，,Anyone with an idea is welcome to join in and contribute.,アイデアのある方なら、どなたでも開発への参加・貢献を歓迎します。,,"Menu/presented.license.body, line 2"
 ,一起建造 OurTaiko Community！,Let's build the OurTaiko Community together!,いっしょに OurTaiko Community をつくりましょう！,,"Menu/presented.license.body, line 3"
 ,开源协议,Open Source,オープンソース,Menu/presented.license.title,
+,联机使用 nghttp2（MIT 许可），全文见安装包内的 data/licenses/nghttp2.txt,"Online play uses nghttp2 (MIT License); full text in the package, data/licenses/nghttp2.txt",オンラインプレイに nghttp2（MIT ライセンス）を使用。全文：data/licenses/nghttp2.txt,,the port's own

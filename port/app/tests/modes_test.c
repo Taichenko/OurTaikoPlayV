@@ -1,6 +1,7 @@
 // The modes that are not announced (modes.h): what the star button and the codes do for every set of modes that can
 // be entered, that it is there after a restart, and which boards Entry has. Arguments: a folder to write to, the
 // staged skin, the fonts.
+#include "../src/game.h"
 #include "../src/modes.h"
 static const int COMPILED[2] = {REMOTE_TWO_PLAYER_SCREEN, WORLD_MODE_SCREEN};
 static int s_remote_screen = -1, s_world_screen = -1;
@@ -60,7 +61,7 @@ static int on_card(void) {
 }
 static int boards_are(int modes) {
   int n = 0;
-  const int want_boards[ENTRY_BOARDS] = {1, 1, 1, 1, 1, modes & 1, modes >> 1, 1};
+  const int want_boards[ENTRY_BOARDS] = {1, 1, 1, 1, 1, 1, modes & 1, modes >> 1, 1};
   for (int board = 0; board < ENTRY_BOARDS; ++board)
     if (want_boards[board] && (n >= g.entry_board_count || g.entry_boards[n++] != board)) return 0;
   return n == g.entry_board_count;
@@ -70,8 +71,13 @@ static void join(void) {
   frames(120);
 }
 
-static void none_yet(void) {
-  want("neither mode can be entered in this build", COMPILED[0] < 0 && COMPILED[1] < 0, 1);
+static void compiled(void) {
+#ifdef OTPV_ROOMS
+  want("remote two-player play has its screen", COMPILED[0], OTPV_SCREEN_REMOTE);
+#else
+  want("remote two-player play cannot be entered in this build", COMPILED[0], -1);
+#endif
+  want("world mode has none in any", COMPILED[1], -1);
 }
 
 static int s_star_x, s_star_y;
@@ -225,14 +231,14 @@ static void boards(void) {
   can_enter(3);
   start_with(3);
   join();
-  want("eight boards, the settings last", g.entry_board_count == 8 && g.entry_boards[7] == ENTRY_SETTINGS, 1);
+  want("nine boards, the settings last", g.entry_board_count == 9 && g.entry_boards[8] == ENTRY_SETTINGS, 1);
   for (int i = 0; i < 10; ++i) { press(DOWN); frames(20); }
   want("the list ends at the settings", entry_focused(&g), ENTRY_SETTINGS);
   for (int i = 0; i < 2; ++i) { press(UP); frames(30); }
   want("remote two-player play before world mode", entry_focused(&g), ENTRY_REMOTE);
   picture("remote.png");
   float at[2];
-  entry_board_at(&g, 6, at);
+  entry_board_at(&g, 7, at);
   tap_at(960 + (int)at[0], 535 + (int)at[1]);
   frames(30);
   want("a tap moves to world mode", entry_focused(&g), ENTRY_WORLD);
@@ -250,11 +256,37 @@ static void boards(void) {
   game_fini(&g);
   start();
   join();
-  for (int i = 0; i < 5; ++i) { press(DOWN); frames(20); }
+  for (int i = 0; i < 6; ++i) { press(DOWN); frames(20); }
   press(A);
   frames(60);
   want("and the other its own", g.cover_to, s_remote_screen);
   want("neither practises nor lets AUTO play", g.practice_mode || p1->auto_play, 0);
+  game_fini(&g);
+}
+
+// Play together online: a board like the others, between the recordings' and remote two-player play's (Entry.unity).
+static void rooms(void) {
+  static const char* const BOARD[] = {"multi/entry_board_closed.png", "multi/entry_board_open.png"};
+  can_enter(1);
+  start_with(1);
+  join();
+  for (int i = 0; i < 5; ++i) { press(DOWN); frames(20); }
+  frames(30);
+  want("after the recordings'", entry_focused(&g) == ENTRY_MULTI && g.entry_boards[4] == ENTRY_GHOST && g.entry_boards[6] == ENTRY_REMOTE, 1);
+  for (int i = 0; i < 2; ++i) want(BOARD[i], skin_get(BOARD[i]) ? gfx_texture_width(skin_get(BOARD[i])) : 0, 580);
+  picture("multi.png");
+  press(A);
+  frames(240);
+  want("its board opens the rooms", !g.cover && g.screen == OTPV_SCREEN_ROOM && g.room.up && g.room.view == ROOM_VIEW_MENU, 1);
+  want("neither practises nor lets AUTO play", g.practice_mode || p1->auto_play, 0);
+  want("Entry's pictures are gone", skin_cached("multi/entry_board"), 0);
+  press(A);  // nobody is signed in here
+  want("a guest is asked to sign in", g.login.open, 1);
+  while (g.login.open) { press(B); frames(30); }
+  want("and stays at the menu without", g.screen == OTPV_SCREEN_ROOM && g.room.view == ROOM_VIEW_MENU && g.room.message[0], 1);
+  press(B);
+  frames(240);
+  want("back to Entry", !g.cover && g.screen == OTPV_SCREEN_ENTRY && !g.entry_joined, 1);
   game_fini(&g);
 }
 
@@ -273,10 +305,11 @@ int main(int argc, char** argv) {
   ui_font_load_table(path);
   pictures_at_once();
   find_star();
-  none_yet();
+  compiled();
   star();
   codes();
   boards();
+  rooms();
   text_free();
   skin_shutdown();
   printf(s_fail ? "modes: FAILED\n" : "modes: ok\n");

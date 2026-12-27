@@ -22,6 +22,7 @@
 #include "plate.h"
 #include "remote_play.h"
 #include "second_seat.h"
+#include "room_result.h"
 #include "skin.h"
 #include "song_ahead.h"
 #include "song_measure.h"
@@ -445,11 +446,11 @@ static void expect_badges(const OtpvSeat* seat) {
 
 static const char* option_badge_path(const OtpvSeat* seat, int row);
 static void expect_boards(const OtpvGame* g) {
+  skin_expect_too("result/score/high_score.png");
+  skin_expect_too("result/score/high_score_num.png");
   if (board_count(g) < 2) return;
   each_picture(BOTH, (int)(sizeof BOTH / sizeof *BOTH), skin_expect_too);
   skin_expect_too("result/score/mod_sanbai.png");
-  skin_expect_too("result/score/high_score.png");
-  skin_expect_too("result/score/high_score_num.png");
   for (int b = 0; b < 2; ++b) {
     const OtpvSeat* const seat = &g->seats[b];
     const int crown = crown_of(g, seat);
@@ -469,6 +470,9 @@ static void preload_scene(const OtpvGame* g) {
       {"entry/mode_select/box/6.png", 0}, {"entry/mode_select/box/7.png", 0},
       {"entry/mode_select/box/8.png", 0}, {"entry/mode_select/box/9.png", 0},
       {"entry/mode_select/box/10.png", 0}, {"entry/mode_select/box_highlight_center.png", 0},
+#ifdef OTPV_ROOMS
+      {"multi/entry_board_closed.png", 0}, {"multi/entry_board_open.png", 0},
+#endif
       {"ghost/ghost_board_closed.png", 0}, {"ghost/ghost_board_open.png", 0}};
   static const Pictures REMOTE[] = {{"entry/mode_select/remote_board_closed.png", 0}, {"entry/mode_select/remote_board_open.png", 0}};
   static const Pictures WORLD[] = {{"entry/mode_select/world_board_closed.png", 0}, {"entry/mode_select/world_board_open.png", 0}};
@@ -1761,10 +1765,18 @@ static void hide_scene(OtpvGame* g) {
   skin_missing();
   text_missing();
 }
+#ifdef OTPV_ROOMS
+#define HIDES !remote_scene_whole(g)
+#else
+#define HIDES 0
+#endif
 static int scene_whole(OtpvGame* g, float dt_sec) {
   ++g->hidden_frames;
-  if (g->hidden_sec < 0) return 1;
-  const int copies = skin_settle() > 1, pictures = skin_missing(), texts = text_missing(), more = copies || pictures || texts;
+  if (g->hidden_sec < 0) {
+    text_missing();  // nobody has seen that frame either
+    return 1;
+  }
+  const int copies = skin_settle() > 1, pictures = skin_missing(), texts = text_missing(), more = copies || pictures || texts || HIDES;
   g->hidden_sec += dt_sec;
   if (more && g->hidden_sec < WHOLE_WAIT_SEC) return 0;
   if (more) log_line("screen %d opens after %d ms with %d pictures and %d texts missing", (int)g->screen, (int)(g->hidden_sec * 1000), pictures, texts);
@@ -2084,15 +2096,19 @@ static int neiro_step(int neiro, int direction) {
   return (neiro + 1 + direction + NEIRO_SETS + 1) % (NEIRO_SETS + 1) - 1;
 }
 
+// OptionMenu.IsGreyed: 演奏スキップ in single play. Here also 自動 in a room, where a round is played by hand whatever it
+// says (MultiMode.StandardRules).
+static int in_room(const OtpvGame* g);
+static int option_greyed(const OtpvGame* g, int row) { return row == 5 || (row == 0 && in_room(g)); }
+
 static void change_option_value(OtpvGame* g, OtpvSeat* seat, int direction) {
-  if (seat->option_closing) return;
+  if (seat->option_closing || option_greyed(g, seat->option_row)) return;
   switch (seat->option_row) {
     case 0: seat->auto_play = !seat->auto_play; break;
     case 1: seat->opt_speed = option_step_speed(seat->opt_speed, direction); break;
     case 2: seat->opt_display = !seat->opt_display; break;
     case 3: seat->opt_inverse = !seat->opt_inverse; break;
     case 4: seat->opt_random = (seat->opt_random + direction + 3) % 3; break;
-    case 5: return;  // 演奏スキップ is greyed in single play (OptionMenu.IsGreyed)
     case 6:
       seat->opt_neiro = neiro_step(seat->opt_neiro, direction);
       if (seat->opt_neiro >= 0) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);  // OnOptionChanged: a taste of it
@@ -2285,6 +2301,7 @@ static void enter_room(OtpvGame* g) {
   if (visit) {
     skin_evict("entry/");
     skin_evict("ghost/ghost_board");
+    skin_evict("multi/entry_board");
     skin_evict("about/");
     skin_evict("pad/");
     g->room_select.opened = 0;  // MultiDirector.BeginVisit
@@ -2372,6 +2389,17 @@ static void draw_over_round(const OtpvGame* g) {
   room_line_draw_at(LINE_TOAST, 960, g->screen == OTPV_SCREEN_PLAY ? ROUND_TOAST_Y : 160, room_toast_text(&g->room.toast));
 }
 
+// The line over the round's result, and the ranking that comes after it.
+static void round_result_ahead(const OtpvGame* g) {
+  char text[96];
+  for (int phase = MULTI_LOBBY; phase <= MULTI_RESULT; ++phase) room_line_ahead(LINE_BANNER, room_phase_text(phase));
+  snprintf(text, sizeof text, tr("房间 %s"), g->room.now->room.code);
+  room_line_ahead(LINE_BANNER, text);
+  snprintf(text, sizeof text, tr("剩余 %d 秒"), 1234567890);
+  room_line_ahead(LINE_BANNER, text);
+  room_result_ahead(g->room.now);
+}
+
 static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed) {
   if (!g->login.open) return;
   login_act(g, login_input(&g->login, pressed));
@@ -2379,7 +2407,8 @@ static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed) {
 }
 
 static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
-  room_act(g, room_screen_update(&g->room, dt_sec, g->cover || g->login.open || in_round(g) ? 0 : pressed));
+  const int listens = !g->cover && !g->login.open && !in_round(g);
+  room_act(g, room_screen_update(&g->room, dt_sec, plates_hold(&g->room.ui, listens ? pressed : 0, listens ? g->menu_held : 0, dt_sec)));
   if (!g->login.open && launch_round(g)) return;
   if (!g->cover && !g->login.open && room_call(g->room.now) == ROOM_CALL_CHOOSE) switch_scene(g, OTPV_SCREEN_SELECT);
   run_login(g, dt_sec, pressed);
@@ -2466,6 +2495,9 @@ static void arrive_at(OtpvGame* g) {
     const int from_entry = g->screen == OTPV_SCREEN_ENTRY;
     skin_evict("entry/");
     skin_evict("ghost/ghost_board");
+#ifdef OTPV_ROOMS
+    skin_evict("multi/entry_board");
+#endif
     skin_evict("about/");
     skin_evict("pad/");
     skin_evict("dan_result/");
@@ -2482,6 +2514,9 @@ static void arrive_at(OtpvGame* g) {
   } else if (g->screen == OTPV_SCREEN_ENTRY) {
     skin_evict("entry/");
     skin_evict("ghost/ghost_board");
+#ifdef OTPV_ROOMS
+    skin_evict("multi/entry_board");
+#endif
     skin_evict("about/");
     skin_evict("pad/");
     take_online_library(g);
@@ -2650,7 +2685,7 @@ void game_typed(OtpvGame* g, const char* text) {
 void open_options(OtpvGame* g, OtpvSeat* seat) {
   seat->option_open = 1;
   seat->option_closing = 0;
-  seat->option_row = 0;
+  seat->option_row = option_greyed(g, 0);
   seat->option_timer = seat->opt_nudge_timer = 0;
   sfx(g, OTPV_ACT_SFX_VOICE_OPTIONS);
 }
@@ -3244,7 +3279,7 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
     const int anew = scene != g->don_scene;
     g->don_scene = scene;
     g->don_ms = anew ? 0.0 : g->don_ms + dt_sec * 1000.0;
-    remote_dons_update(g, anew);
+    remote_dons_update(g, anew, dt_sec);
     return;
   }
 #endif
@@ -3463,7 +3498,7 @@ static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
 #ifdef OTPV_ROOMS
   if (remote_result_up(g)) {  // the own result is counted out when it is asked for
     if (g->rating.open) run_rating(g, pressed);
-    if (remote_result_up(g)) remote_result_update(g, pressed);
+    if (remote_result_up(g)) remote_result_update(g, dt_sec, pressed);
     return;
   }
 #endif
@@ -3699,6 +3734,9 @@ static void update_entry(OtpvGame* g, float dt_sec, uint32_t pressed) {
     g->practice.has_entry = 0;
     switch_scene(g, board == ENTRY_DAN      ? OTPV_SCREEN_DAN_SELECT
                     : board == ENTRY_GHOST  ? OTPV_SCREEN_GHOST_SELECT
+#ifdef OTPV_ROOMS
+                    : board == ENTRY_MULTI  ? OTPV_SCREEN_ROOM
+#endif
                     : board == ENTRY_REMOTE ? (OtpvScreen)REMOTE_TWO_PLAYER_SCREEN
                     : board == ENTRY_WORLD  ? (OtpvScreen)WORLD_MODE_SCREEN : OTPV_SCREEN_SELECT);
   }
@@ -4393,7 +4431,12 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
                   (g->screen == OTPV_SCREEN_ENTRY && g->overlay.open && g->overlay.zone == ZONE_CAPTURE);
   g->menu_held = g->held;
   menu_buttons(&g->spent, !raw && !g->cover, &pressed, &g->menu_held);
-  if (game_unseen(g) && !scene_whole(g, dt_sec)) return;
+  if (game_unseen(g) && !scene_whole(g, dt_sec)) {
+#ifdef OTPV_ROOMS
+    remote_scene_hidden(g, dt_sec);
+#endif
+    return;
+  }
   if (g->screen == OTPV_SCREEN_PLAY && g->intro_curtain) {
     g->intro_curtain_t += dt_sec;
     if (g->intro_curtain_t >= CURTAIN_SEC) {
@@ -5175,9 +5218,8 @@ static float anim_curve(const float (*pts)[2], int count, float t);
 const char* visible_subtitle(const char* s) {
   return s && ((s[0]=='-' && s[1]=='-') || (s[0]=='+' && s[1]=='+')) ? s+2 : s;
 }
-void player_tag(const OtpvGame* g, float x, float y, float alpha) {
-  plate_draw(g->player_name[0] ? g->player_name : "Don-chan", x, y, alpha);
-}
+const char* player_tag_name(const OtpvGame* g) { return g->player_name[0] ? g->player_name : "Don-chan"; }
+void player_tag(const OtpvGame* g, float x, float y, float alpha) { plate_draw(player_tag_name(g), x, y, alpha); }
 // ---------------------------------------------------------------- Song Select
 void sel_uv(const char* rel, float u0, float v0, float u1, float v1, float x, float y,
                    float w, float h, uint32_t tint) {
@@ -5460,7 +5502,7 @@ void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat) {
   for (int row = 0; row < 7; ++row) {
     const float cy = py + row_y[row];
     sel_tex("song_select/modifier/mod_bg.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, WHITE);
-    if (row == 5) {  // OptionMenu.IsGreyed: 演奏スキップ
+    if (option_greyed(g, row)) {
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, OTPV_RGB(166, 168, 171));
     } else if (row == seat->option_row) {
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f,
@@ -5492,7 +5534,7 @@ void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat) {
       case 6: snprintf(val, sizeof val, "%s", settings_neiro_name(seat->opt_neiro)); break;
     }
     sel_text_fit(300.0f, cy, 26.0f, 170.0f, WHITE, 1, val);
-    if (row == 5)  // the greyed row's scrim, over everything on it
+    if (option_greyed(g, row))  // the greyed row's scrim, over everything on it
       gfx_rect(DSX(31.0f), DSY(cy - 28.0f), DSW(368.0f), DSH(56.0f), OTPV_RGBA(0, 0, 0, 128));
   }
 }
@@ -5670,6 +5712,14 @@ static void draw_jacket(const OtpvGame* g) {
   gfx_texture_draw(cover, DSX(1740.0f - w * 0.5f), DSY(430.0f - h * 0.5f), DSW(w), DSH(h), white_a(a));
 }
 
+static const char* const BEST_LABELS[4] = {"良", "可", "不可",  // lang: keep, as the panel beside the lane
+                                           NC_("panel", "连打")};
+#define BEST_SCALE 0.8806818f  // JudgeCounterBestScore.prefab, at (0,106) in the panel
+static void best_score_ahead(void) {
+  fit_ahead(28, 204, 1, tr("个人最佳"));
+  for (int i = 0; i < 4; ++i) text_ahead(28.0f * BEST_SCALE * 0.5f, 1, trc(BEST_LABELS[i]));
+}
+
 // SongBestScoreView: Oni and Ura in turn, a second each, else the hardest lower course with a record.
 static void draw_best_score(const OtpvGame* g) {
   if (g->best_song < 0 || g->seats[0].option_open) return;
@@ -5693,13 +5743,11 @@ static void draw_best_score(const OtpvGame* g) {
   sel_text_fit(x + 184, y + 35, 28, 204, WHITE, 1, tr("个人最佳"));
   score_digits(c->best_score, x + 288, y + 81, 42, 0, WHITE);
   if (!c->has_counts) return;  // a record from before the counts were kept
-  static const char* const labels[4] = {"良", "可", "不可",  // lang: keep, as the panel beside the lane
-                                       NC_("panel", "连打")};
-  const float k = 0.8806818f;  // JudgeCounterBestScore.prefab, at (0,106) in the panel
+  const float k = BEST_SCALE;
   for (int i = 0; i < 4; ++i) {
     const float cy = y + 106.0f + k * (35.0f + 45.0f * (float)i);
     sel_nineslice("game/judge_counter/bar.png", x + k * 26.0f, cy - k * 17.0f, k * 174.0f, k * 34.0f, k * 17.0f, k * 68.0f, k * 34.0f, WHITE);
-    sel_text_c(x + k * 113.0f, cy, 28.0f * k, WHITE, 1, labels[i]);
+    sel_text_c(x + k * 113.0f, cy, 28.0f * k, WHITE, 1, trc(BEST_LABELS[i]));
     score_digits(c->best_counts[i], x + k * 300.0f, cy, 38.0f * k, 0, WHITE);
   }
 }
@@ -5857,12 +5905,19 @@ static float entry_board_open(float frame) {
 // EntryModeList.Show, EntryModeBoard.Draw
 static void entry_board_text(int board, const float at[2], float open, float info, float title) {
   static const char* const TITLES[ENTRY_BOARDS] = {N_("演奏游戏"), N_("自动演奏"), N_("段位道场"), N_("练习模式"),
-                                                    N_("幽灵对战"), N_("远程双人"), N_("世界"), N_("游戏设置")};
+                                                    N_("幽灵对战"),
+#ifdef OTPV_ROOMS
+                                                    N_("联机演奏"),
+#endif
+                                                    N_("远程双人"), N_("世界"), N_("游戏设置")};
   static const char* const INFO[ENTRY_BOARDS][3] = {{N_("自由选择喜欢的歌曲"), N_("和难度来游玩！")},
                                                     {N_("由 AUTO 示范演奏，"), N_("成绩不会记录！")},
                                                     {N_("连续演奏三首歌曲，"), N_("努力达成所有课题！"), N_("合格即可获得段位认定！")},
                                                     {N_("选择小节和速度，"), N_("可以反复练习！")},
                                                     {N_("和其他玩家的演奏记录"), N_("在同一谱面上对决吧！")},
+#ifdef OTPV_ROOMS
+                                                    {N_("在线上房间里"), N_("和大家一起演奏吧！")},
+#endif
                                                     {N_("和远方的朋友"), N_("一起演奏同一首歌吧！")},
                                                     {N_("走进街机厅"), N_("和大家一起打太鼓！")},
                                                     {N_("在这里可以更改"), N_("游戏的设置！")}};
@@ -5881,6 +5936,9 @@ static void draw_entry_boards(const OtpvGame* g) {
       {"entry/mode_select/box/7.png", "entry/mode_select/box/6.png"},
       {"entry/mode_select/box/3.png", "entry/mode_select/box/2.png"},
       {"ghost/ghost_board_closed.png", "ghost/ghost_board_open.png"},
+#ifdef OTPV_ROOMS
+      {"multi/entry_board_closed.png", "multi/entry_board_open.png"},
+#endif
       {"entry/mode_select/remote_board_closed.png", "entry/mode_select/remote_board_open.png"},
       {"entry/mode_select/world_board_closed.png", "entry/mode_select/world_board_open.png"},
       {"entry/mode_select/box/10.png", "entry/mode_select/box/9.png"}};
@@ -6876,6 +6934,22 @@ static void draw_dons(const OtpvGame* g, const LaneShown* lanes, int count, int 
   don_done();
 }
 
+#ifdef OTPV_ROOMS
+// The scoreboard begins past the judge counter and the rim of the player's own card.
+static float cards_from(const OtpvGame* g) { return g->own.judge_counter ? 396 + 200 * 0.9f + 16 : 0; }
+#endif
+
+#define PLAY_TITLE 57.0f
+#define PLAY_SUBTITLE 36.0f
+static float play_title_room(const OtpvGame* g) {
+  float room = 1170;
+#ifdef OTPV_ROOMS
+  if (in_round(g)) room = fminf(room, 1878 - 20 - room_play_cards_end(&g->round, cards_from(g)));
+#endif
+  (void)g;
+  return room;
+}
+
 static void draw_play_title(const OtpvGame* g, const LaneShown* lanes, int count) {
   // Song title / subtitle top-right
   if (g->dan_mode) dan_draw_exams(g);
@@ -6884,10 +6958,11 @@ static void draw_play_title(const OtpvGame* g, const LaneShown* lanes, int count
     const char* lines[]={s->title,g->dan_mode ? visible_subtitle(s->subtitle) : play_subtitle(g, s)};
     for (int j = 0; j < 2 && g->dan_mode; ++j)
       dan_text(1878, 2, j ? 126 : 63, DAN_TEXT_MIDDLE, j ? 33 : 57, 1113, WHITE, lines[j]);
+    const float room = play_title_room(g);
     for(int j=0;j<2 && !g->dan_mode;++j) {
-      float size=j?36:57;
-      float w=fminf(1170,sel_text_width(size,lines[j]));
-      sel_text_fit(1878-w/2,j?125:66,size,1170,WHITE,1,lines[j]);
+      float size=j?PLAY_SUBTITLE:PLAY_TITLE;
+      float w=fminf(room,sel_text_width(size,lines[j]));
+      sel_text_fit(1878-w/2,j?125:66,size,room,WHITE,1,lines[j]);
     }
     // 3D Don (DonLaneDriver): its 640x640 area stands at lane (248,29) = design (-72,-207),
     // drawn over the header and under the lane. While it holds a balloon it moves to the
@@ -7471,10 +7546,10 @@ static StageHeader stage_header(const OtpvGame* g, const OtpvSeat* seat) {
 static float drum_pad_alpha(const OtpvGame* g) {
   return g->ending_active ? fmaxf(0.0f, 1.0f - g->ending_t / DRUM_FADE_SEC) : 1.0f;
 }
-// Of its own size it is 466 high, and under the lower lane's gauge there are 196: there, unlike upstream, it is no more
-// than fits, whole and over nothing that is to be read. What a finger strikes is as large as ever (DrumPad.Zone).
-#define DRUM_UNDER_TWO 42
-static void draw_drum_pad(const OtpvGame* g, int lanes) {
+// With a second lane (GhostMode or a remote partner) the user asked, unlike upstream, for the drum to keep its full
+// configured size and to be drawn last, over every layer of the play and its HUD. A play alone keeps it as the last of
+// its HUD. What a finger strikes is the same size as before (DrumPad.Zone).
+static void draw_drum_pad(const OtpvGame* g) {
   const float alpha = drum_pad_alpha(g);
   if (!drum_pad_shown(g) || alpha <= 0.0f) return;
   float scale[2];
@@ -7483,8 +7558,7 @@ static void draw_drum_pad(const OtpvGame* g, int lanes) {
     scale[i] = t < 0 || t >= 2 ? 1.0f : 0.95f + 0.05f * fabsf(1.0f - t);
   }
   const int size = g->settings.drum_pad_size;
-  settings_draw_drum_pad(g->settings.drum_pad_sides, lanes == 2 ? DRUM_UNDER_TWO * (size < 100 ? size : 100) / 100 : size,
-                         scale[0], scale[1], alpha);
+  settings_draw_drum_pad(g->settings.drum_pad_sides, size, scale[0], scale[1], alpha);
 }
 
 void render_play(const OtpvGame* g) {
@@ -7496,6 +7570,7 @@ void render_play(const OtpvGame* g) {
   // The upper lane first, as each layer of the scene has them.
   LaneShown lanes[OTPV_SEATS];
   const int count = seat_count(g), first = g->second && g->second->own_below;
+  const int two_lanes = g->second != NULL;
   for (int i = 0; i < count; ++i) show_lane(g, &g->seats[i ^ first], &lanes[i]);
   // Stage: OurTaikoPlay's own .otanim backdrop (header band crossfades to the clear clip).
   gfx_rect(0, 0, 960, 544, OTPV_RGB(165, 44, 36));  // Play's Backdrop: practice has it in sight under the lane
@@ -7538,7 +7613,7 @@ void render_play(const OtpvGame* g) {
   // PlayScene.HeardTime: from the audio's start.
   lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->seats[0].chart.offset_ms) / 1000.0);
 
-  draw_drum_pad(g, count);  // the last of the HUD
+  if (!two_lanes) draw_drum_pad(g);  // the last of the HUD, for a play alone
 
   // Over the HUD's canvas (100), each on its own: DrumrollCounter 105, ScoreAddition and TimingFeedback 110,
   // PlayScoreRank 120, Kusudama 130.
@@ -7547,10 +7622,13 @@ void render_play(const OtpvGame* g) {
   EACH_LANE draw_play_rank(g, l);
 #undef EACH_LANE
   draw_kusudama(g);
+  // GhostMode and a remote partner, as the user asked: the full-size drum is topmost over the play, its HUD and the
+  // overlays above the HUD. The opening curtain, the pause menu and the FPS readout still come over it below.
+  if (two_lanes) draw_drum_pad(g);
 
   // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
 #ifdef OTPV_ROOMS
-  if (in_round(g)) room_play_draw(&g->round, &g->room);
+  if (in_round(g)) room_play_draw(&g->round, &g->room, cards_from(g));
 #endif
   if (g->second && g->second->draw) g->second->draw(g->second->of, g);
   if (g->intro_curtain) curtain_draw(g->intro_curtain_t, 1);
@@ -7882,13 +7960,24 @@ static void result_digits(const char* sheet, int first, int cells, int value, fl
 }
 
 #define RESULT_LINE_EM 1.277f  // PangWa SDF.asset: m_LineHeight 81.75 at m_PointSize 64
+static const char* const RESULT_WORDS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
 static void draw_result_words(const OtpvSeat* seat, float cx, float s, float a, int moving) {
-  static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
-  const char* const* const text = TEXTS[result_message(seat)];
+  const char* const* const text = RESULT_WORDS[result_message(seat)];
   const float line = text[1] ? 52 * RESULT_LINE_EM * s : 0;
   text_moving(moving);
   for (int i = 0; i < 2 && text[i]; ++i) sel_text_c(cx, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(text[i]));
   text_moving(0);
+}
+
+// It pops up: draw_line's sizes of what grows, and its own.
+static int result_words_ahead(const OtpvSeat* seat) {
+  const char* const* const text = RESULT_WORDS[result_message(seat)];
+  int there = 1;
+  for (int i = 0; i < 2 && text[i]; ++i) {
+    there &= text_ahead(26, 1, tr(text[i]));
+    for (float px = 8; px < 40; px *= 1.189207f) there &= text_ahead(px, 1, tr(text[i]));
+  }
+  return there;
 }
 
 static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, float slide, float alpha) {
@@ -8136,10 +8225,14 @@ static void draw_result_pager(const OtpvSeat* seat, float ease, float cx, float 
 }
 
 // In words what upstream's button did, which a tap anywhere does here (tap): between the switches of two boards.
+static float result_way(const OtpvGame* g, int ended, const char** text) {
+  const float size = 30;
+  *text = !ended ? tr("/ 点击屏幕  跳过演出") : has_leave(g) ? tr("/ 点击屏幕  返回房间") : tr("/ 点击屏幕  返回选曲");
+  return board_count(g) == 2 ? fminf(size, size * (430 - hint_icon_width(HINT_CIRCLE)) / sel_text_width(size, *text)) : size;
+}
 static void draw_result_way(const OtpvGame* g) {
-  const char* const text = !reveal_ended(g) ? tr("/ 点击屏幕  跳过演出") : has_leave(g) ? tr("/ 点击屏幕  返回房间") : tr("/ 点击屏幕  返回选曲");
-  float size = 30;
-  if (board_count(g) == 2) size = fminf(size, size * (430 - hint_icon_width(HINT_CIRCLE)) / sel_text_width(size, text));
+  const char* text;
+  const float size = result_way(g, reveal_ended(g), &text);
   hint_text(HINT_CIRCLE, board_count(g) == 2 ? 981 : 984, 1028, size, WHITE, 1, text);
 }
 
@@ -8180,6 +8273,13 @@ static void render_result(const OtpvGame* g) {
   if (g->rating.open) rating_draw(&g->rating);
 }
 
+int own_result_ahead(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
+  int there = fit_ahead(56, 1730, 1, song_played(g) ? song_played(g)->title : "") & fit_ahead(24, 128, 0, tr("成绩")) & fit_ahead(24, 128, 0, tr("判定详情"));
+  there &= fit_ahead(30, 1920, 1, tr("/ 点击屏幕  跳过演出")) & fit_ahead(30, 1920, 1, tr("/ 点击屏幕  返回房间")) & fit_ahead(24, 230, 1, tr("最高分更新！"));
+  return there & result_words_ahead(seat);
+}
+
 // The characters of what comes up at the press of a button. Under the shut cover or curtain, where nobody
 // sees them made: a panel's take tens of milliseconds, which its fade would lose.
 #define AHEAD_PARTS (ENTRY_AHEAD_PARTS - 1)  // Entry's without itself; the others have one
@@ -8206,6 +8306,9 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
       card.fade_sec = 1;
       page_card_draw(&card);
     }
+    hint_ahead(tr("选择"));  // hints_entry
+    hint_ahead(tr("确定"));
+    hint_ahead(tr("返回"));
   } else if (screen == OTPV_SCREEN_ENTRY) {
     draw_entry_credit(1, 5, 0);  // it fades in
     for (int focus = 0; focus < g->entry_board_count; ++focus)
@@ -8218,13 +8321,20 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
         }
 #ifdef OTPV_ROOMS
   } else if (screen == OTPV_SCREEN_ROOM) {
-    if (part < ROOM_AHEAD_PARTS) room_screen_draw_ahead(part);
+    if (part < ROOM_AHEAD_PARTS) room_screen_draw_ahead(&g->room, part);
   } else if (screen == OTPV_SCREEN_REMOTE) {
     if (part < REMOTE_AHEAD_PARTS) remote_screen_draw_ahead(part);
   } else if (screen == OTPV_SCREEN_RESULT && part && remote_result_up(g)) {
     if (part == 1) remote_result_draw_ahead();
   } else if (screen == OTPV_SCREEN_SELECT && part && g->room_select.on) {
     room_select_draw_ahead(part);
+#endif
+  } else if (screen == OTPV_SCREEN_RESULT && part == 3) {
+    const char* text;
+    const float size = result_way(g, 1, &text);
+    text_ahead(size * 0.5f, 1, text);
+#ifdef OTPV_ROOMS
+    if (in_round(g)) round_result_ahead(g);
 #endif
   } else if (screen == OTPV_SCREEN_RESULT && part) {
     for (int b = 0; b < board_count(g); ++b) {
@@ -8250,26 +8360,31 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     rating_open(&rating, song_played(g)->title);
     rating_draw(&rating);
   } else if (screen == OTPV_SCREEN_SELECT && g->song_count) {
-    static SearchPanel search;
-    search_panel_open(&search, &g->query);
-    search.shown_sec = 1;
-    search_panel_draw(&search);
-    draw_option_panel(g, &g->seats[0]);
-    char path[64];
-    const int genre = wheel_focus(&g->wheel)->genre;
-    snprintf(path, sizeof path, "song_select/box/box_chara/%d.png", genre < 9 ? genre : 9);
-    skin_get(path);
-    skin_get("song_select/box/song_count_balloon.png");
-    skin_get("game/lane/score_number.png");
-    text_moving(1);
+    text_moving(1);  // these move as soon as the cover is open
     for (int i = 0; i < g->wheel.count && i < 24; ++i) {
       const WheelBoard* b = &g->wheel.boards[i];
       if (b->kind == WHEEL_FOLDER) sel_text_fit(960, 540, 42, 860, WHITE, 1, g->wheel.folders[b->folder].title);
     }
     text_moving(0);
+    static SearchPanel search;
+    search_panel_open(&search, &g->query);
+    search.shown_sec = 1;
+    search_panel_draw(&search);
+    draw_option_panel(g, &g->seats[0]);
+    best_score_ahead();
+    hints_ahead();
+    for (int i = 0; i < 2; ++i) fit_ahead(29, 211.6f, 1, tr(URA_NAMES[i]));
+    char path[64];
+    const int genre = wheel_focus(&g->wheel)->genre;
+    snprintf(path, sizeof path, "song_select/box/box_chara/%d.png", genre < 9 ? genre : 9);
+    skin_get(path);
+    skin_get("song_select/box/song_count_balloon.png");
+    skin_get("game/judge_counter/panel.png");
+    skin_get("game/judge_counter/bar.png");
+    skin_get("game/lane/score_number.png");
 #ifdef OTPV_ROOMS
   } else if (screen == OTPV_SCREEN_LOADING && in_round(g)) {
-    room_play_draw_ahead();
+    room_play_draw_ahead(&g->round);
 #endif
   } else if (screen == OTPV_SCREEN_LOADING && g->second && g->second->draw_ahead) {
     g->second->draw_ahead(g->second->of);
@@ -8284,6 +8399,12 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
       menu.slide = 0.5f * (float)i;
       pause_menu_draw(&menu);
     }
+  }
+  if (screen == OTPV_SCREEN_LOADING && song_played(g)) {
+    const float room = play_title_room(g);
+    fit_ahead(PLAY_TITLE, room, 1, song_played(g)->title);
+    fit_ahead(PLAY_SUBTITLE, room, 1, play_subtitle(g, song_played(g)));
+    text_ahead(38 * 0.5f, 1, "0123456789+-ms");  // TimingFeedbackView's
   }
   text_only_asked(0);
 }
@@ -8309,6 +8430,7 @@ static void draw_fps(const OtpvGame* g) {
   const int play = g->screen == OTPV_SCREEN_PLAY, strip = g->screen == OTPV_SCREEN_ENTRY || g->screen == OTPV_SCREEN_SELECT;
   const float x = play ? 100 : 1662, y = play ? 2 : strip ? 1028 : 1011;  // in the middle of hints_bar's
   char text[16];
+  text_ahead(13.5f, 1, "0123456789");
   if (g->fps < 0) snprintf(text, sizeof text, "FPS --");
   else snprintf(text, sizeof text, "FPS %d", g->fps);
   gfx_rect(DSX(x), DSY(y), DSW(222), DSH(45), OTPV_RGBA(28, 29, 32, 225));

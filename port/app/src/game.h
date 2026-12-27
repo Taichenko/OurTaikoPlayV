@@ -40,7 +40,7 @@ typedef enum {
   OTPV_SCREEN_DAN_RESULT = 7,
   OTPV_SCREEN_TITLE = 8,  // PresentedScene, the first one
   OTPV_SCREEN_GHOST_SELECT = 9,  // ghost_select.h
-  OTPV_SCREEN_REMOTE = 11,  // Remote.Room, nothing leads there yet (remote_scene.h)
+  OTPV_SCREEN_REMOTE = 11,  // Remote.Room (remote_scene.h), from its board on Entry (modes.h)
   OTPV_SCREEN_ROOM = 10,  // Multi.Room, where there is one (room_screen.h: OTPV_ROOMS)
 } OtpvScreen;
 
@@ -73,7 +73,11 @@ enum {
 };
 
 // Entry's boards in their order (Entry.unity); ENTRY_AUTO is the port's own.
-enum { ENTRY_ENSO, ENTRY_AUTO, ENTRY_DAN, ENTRY_PRACTICE, ENTRY_GHOST, ENTRY_REMOTE, ENTRY_WORLD, ENTRY_SETTINGS, ENTRY_BOARDS };
+enum { ENTRY_ENSO, ENTRY_AUTO, ENTRY_DAN, ENTRY_PRACTICE, ENTRY_GHOST,
+#ifdef OTPV_ROOMS
+  ENTRY_MULTI,
+#endif
+  ENTRY_REMOTE, ENTRY_WORLD, ENTRY_SETTINGS, ENTRY_BOARDS };
 
 typedef enum {
   OTPV_ACT_NONE = 0,

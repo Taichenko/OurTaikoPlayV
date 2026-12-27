@@ -90,11 +90,11 @@ static void trades_answer(int status, const char* end) {
   out.swap(site_asked);
   return out;
 }
-static bool sign_in(const char* name) {
+static bool sign_in(const char* name, int save = 0) {
   const auto state = [] { OnlineLogin l; online_login_state(&l); return l.state; };
   online_password(name, "p");
   if (!wait_until([&] { return state() == ONLINE_LOGIN_AUTHORIZED; })) return false;
-  online_sign_in(0);
+  online_sign_in(save);
   return wait_until([&] { return state() == ONLINE_LOGIN_DONE; });
 }
 

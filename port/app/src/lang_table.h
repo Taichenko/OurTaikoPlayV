@@ -3,8 +3,8 @@
 #define OTPV_LANG_TABLE_H
 
 // The Chinese, with its context before a \004, the English, the Japanese; in strcmp's order.
-#define OTPV_TEXTS 733
-static const char* const otpv_texts[733][3] = {
+#define OTPV_TEXTS 736
+static const char* const otpv_texts[736][3] = {
     {"%d 人", "%d players", "%d 人"},
     {"%d 以上", "%d or more", "%d 以上"},
     {"%d 位好友上线了", "%d friends are online", "フレンド %d 人がオンライン"},
@@ -256,6 +256,7 @@ static const char* const otpv_texts[733][3] = {
     {"告诉朋友来加入", "give it to a friend.", "教えて待とう"},
     {"和其他玩家的演奏记录", "Take on another player's", "ほかの人の演奏の記録と"},
     {"和大家一起打太鼓！", "and drum with everyone!", "みんなで太鼓をたたこう！"},
+    {"和大家一起演奏吧！", "online with everyone!", "みんなといっしょに演奏しよう！"},
     {"和正在等待的玩家", "Play with someone", "いま待っている"},
     {"和田咚", "Wada Don", "和田どん"},
     {"和远方的朋友", "Play one song together", "はなれた場所の友だちと"},
@@ -274,6 +275,7 @@ static const char* const otpv_texts[733][3] = {
     {"在单人模式中显示触屏鼓，可以用触摸和点击敲击。", "Show the touch drum in single player mode and let touches and clicks hit it.", "ひとりプレイでタッチ太鼓を表示し、タッチやクリックで叩けるようにします。"},
     {"在同一谱面上对决吧！", "recording on the same chart!", "同じ譜面で対決しよう！"},
     {"在画面角落显示帧率。", "Show the frame rate in the corner of the screen.", "画面の隅にフレームレートを表示します。"},
+    {"在线上房间里", "Play the same song", "オンラインのルームで"},
     {"在轨道旁、选曲、入场和结算画面显示 3D 咚酱。换装请到 net.ourtaiko.org。", "Show the 3D Don beside the lane, in song select, Entry and the results. Dress it up on net.ourtaiko.org.", "レーンの横・選曲・エントリー・リザルトに3Dのどんちゃんを表示します。きせかえは net.ourtaiko.org で。"},
     {"在这里可以更改", "Here you can change", "ゲームのせっていを"},
     {"在音符轨道上左右拖动，松手处就是练习的起点", "Drag the notes left or right: practice starts where you let go", "レーンを左右にドラッグすると、指をはなした位置から練習できます"},
@@ -578,6 +580,7 @@ static const char* const otpv_texts[733][3] = {
     {"继续", "Resume", "つづける"},
     {"网络错误", "network error", "ネットワークエラー"},
     {"翻页", "Page", "ページ"},
+    {"联机使用 nghttp2（MIT 许可），全文见安装包内的 data/licenses/nghttp2.txt", "Online play uses nghttp2 (MIT License); full text in the package, data/licenses/nghttp2.txt", "オンラインプレイに nghttp2（MIT ライセンス）を使用。全文：data/licenses/nghttp2.txt"},
     {"联机房间暂不可用。", "Online rooms are not available right now.", "現在ルームは利用できません。"},
     {"联机房间需要 OurTaiko 账号。再选一次房间即可登录。", "Online rooms need an OurTaiko account. Pick a room again to sign in.", "ルームには OurTaiko アカウントが必要です。もう一度ルームを選ぶとログインできます。"},
     {"联机演奏", "Multiplayer", "マルチ演奏"},

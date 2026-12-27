@@ -24,6 +24,7 @@ void remote_result_place(Plates* ui, const RemoteOutcome* o, const RemoteState* 
   const RemoteMember* const me = remote_me(s);
   const int closed = remote_result_closed(o, s) != NULL, over = s->has_room && s->room.phase == REMOTE_RESULT, mine = me && me->again;
   plates_begin(ui);
+  ui->by_place = 1;
   if (closed) plates_text_button(ui, "find", 440, 104, 480, 940, PLATE_ORANGE, tr("重新找人"), 40, 1);
   else plates_text_button(ui, "again", 440, 104, 480, 940, mine ? PLATE_SLATE : PLATE_ORANGE, mine ? tr("取消等待") : tr("再来一首"), 42, over && !s->leaving && (mine || !draining));
   plates_text_button(ui, "details", 440, 104, 960, 940, PLATE_TEAL, tr("我的成绩详情"), 38, 1);
@@ -116,6 +117,18 @@ void remote_result_draw_ahead(void) {
   const char* const more[] = {tr("下一首由你来选。"), tr("下一首由对方来选。"), tr("本局你的成绩已保留。")};
   for (int i = 0; i < 3; ++i) plate_label_in(more[i], 28, 960, 842, 1700, PLATE_GOLD, 1, 0);
   plate_label(tr("取消等待"), 42, 480, 940, 400, 1, 0);
+  plate_label(tr("重新找人"), 40, 480, 940, 440 - 36, 1, 0);
+  plate_label(tr("返回入口"), 38, 1440, 940, 440 - 36, 1, 0);
+  const char* const ends[] = {"PARTNER_LEFT", "CONNECTION_LOST", "RESUME_REFUSED", "IDLE"};
+  for (int i = 0; i < 4; ++i) {
+    char said[256];
+    remote_error_text(ends[i], said, sizeof said);
+    plate_label(said, 36, 960, 792, 1700, 0, 0);
+  }
+  room_line_draw_at(LINE_REMOTE_NOTICE, 960, 160, tr("连接中断，正在重连…"));
+  room_line_draw_at(LINE_REMOTE_NOTICE, 960, 160, tr("对方连接中断，正在等待对方回来…"));
+  room_line_draw(LINE_REMOTE_TOAST, tr("已重新连上。"));
+  room_line_draw(LINE_REMOTE_TOAST, tr("再按一次离开房间。"));
 }
 
 #endif  // OTPV_ROOMS

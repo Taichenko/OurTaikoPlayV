@@ -6,11 +6,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "curtain.h"
 #include "draw.h"
 #include "game_parts.h"
 #include "grpc_line.h"
 #include "hints.h"
 #include "lang.h"
+#include "remote_load.h"
 #include "remote_play.h"
 #include "settings.h"
 #include "skin.h"
@@ -337,15 +339,25 @@ static const char* place_setup(RemoteScreen* r) {
   return chart ? "ready" : chooser ? "change" : "leave";
 }
 
+// The song comes with the partner's pick: its characters are asked for, and what was up stays until they are there.
+#define TITLE_WAIT_SEC 0.5f
+static int title_there(const RemoteScreen* r) {
+  return plate_label_ahead(r->title, 50, CENTRE_W - 80, 1) & plate_label_ahead(r->subtitle, 28, CENTRE_W - 80, 1);
+}
+
 static void place(RemoteScreen* r) {
   const RemoteState* s = r->now;
   Plates* ui = &r->ui;
   char context[32];
   const char* wanted = "";
   const RemoteMember *me = remote_me(s);
+  const RemoteView was = r->view;
   r->view = remote_view(s, r->entering);
+  if (r->view == REMOTE_VIEW_SETUP && was == REMOTE_VIEW_CHOOSING && r->title_sec > 0 && r->title_sec < TITLE_WAIT_SEC) r->view = was;
+  if (r->view == REMOTE_VIEW_CHOOSING && was == REMOTE_VIEW_WAITING && r->unseen && !r->met) r->view = was;
   if (r->view == REMOTE_VIEW_SETUP) take_setup(r);
   plates_begin(ui);
+  ui->by_place = 1;  // upstream's keys go round everything in one line
   switch (r->view) {
     case REMOTE_VIEW_MENU:
       plates_board(ui, "quick", 380, 500, PLATE_ORANGE, can_join(r));
@@ -439,12 +451,13 @@ RemoteWish remote_screen_update(RemoteScreen* r, float dt_sec, uint32_t pressed)
   r->clock = fmodf(r->clock + dt_sec, 3 * 2 * (float)M_PI);  // both of the waiting's motions begin again there, or near it
   remote_screen_follow(r, dt_sec);
   if (!r->has_left) take_end(r);
+  r->title_sec = r->song_id[0] && !title_there(r) ? r->title_sec + dt_sec : 0;
   place(r);
   if (r->view == REMOTE_VIEW_CHOOSING && !r->met) {
     const int over = listens(r) && (pressed & OTPV_BTN_CIRCLE);
     if (over) r->sounds |= REMOTE_SOUND_DON;
     pressed &= ~(uint32_t)OTPV_BTN_CIRCLE;
-    r->meeting += dt_sec;
+    if (!r->unseen) r->meeting += dt_sec;
     if (over || r->meeting >= MEETING_SEC) {
       r->met = 1;
       place(r);
@@ -555,8 +568,12 @@ static void draw_waiting(const RemoteScreen* r) {
     plate_plate(x, 654, 120, 144, PLATE_PAPER);
     plate_label(digit, 84, x, 647, 0, 1, 0);
   }
-  // Animate, over the seat that is still empty
-  const float x = REMOTE_SEAT_X(s->has_room ? 1 - s->seat : 1);
+  remote_screen_draw_seat(r, s->has_room ? 1 - s->seat : 1);
+}
+
+// Animate, over the seat that is still empty
+void remote_screen_draw_seat(const RemoteScreen* r, int seat) {
+  const float x = REMOTE_SEAT_X(seat);
   for (int i = 0; i < 3; ++i) {
     const float u = fmodf(r->clock / 3 + (float)i / 3, 1), size = 250 + 270 * u;
     sel_tex("remote/remote_ring.png", x - size / 2, 480 - size / 2, size, size, white_a(0.7f * (1 - u) * fminf(1, u * 8)));
@@ -568,6 +585,10 @@ static void draw_choosing(const RemoteScreen* r) {
   if (r->met) {
     if (remote_is_chooser(r->now)) heading(tr("轮到你选歌"), tr("马上进入选歌…"));
     else heading(tr("对方正在选歌"), tr("选好以后就能选难度"));
+    return;
+  }
+  if (r->unseen) {  // their seat still looks empty
+    heading(tr("连接中…"), "");
     return;
   }
   heading(tr("两个人都到齐了！"), "");
@@ -724,6 +745,102 @@ void remote_screen_draw_ahead(int part_of) {
   r.view = part_of ? REMOTE_VIEW_WAITING : REMOTE_VIEW_CODE;
   if (part_of == 0) code_pad_place(&r.ui, 1);
   remote_screen_draw(&r);
+}
+
+// ---------------------------------------------------------------- what comes by itself
+
+// In the sizes draw_waiting and the others have them in (remote_scene_test: arrival).
+static int heads(const char* text, const char* info) { return plate_label_ahead(text, 46, CENTRE_W - 80, 1) & plate_label_ahead(info, 30, CENTRE_W - 80, 1); }
+static int on_button(const char* text, float size, float w) { return plate_label_ahead(text, size, w - 36, 0); }
+static int says(const char* text) { return plate_label_ahead(text, 30, CENTRE_W, 1); }
+
+static int notice_ahead(const char* code, int seat) {
+  RemoteEvent of = {.kind = REMOTE_NOTICE, .seat = seat};
+  char text[256];
+  snprintf(of.code, sizeof of.code, "%s", code);
+  remote_notice_text(&of, 0, text, sizeof text);
+  return says(text);
+}
+static int end_ahead(const char* code) {
+  char text[256];
+  remote_error_text(code, text, sizeof text);
+  return heads(text, "");
+}
+
+#define SELECT_SAYS 8
+static int select_says(int which) {
+  char text[256];
+  if (which == 7) {
+    snprintf(text, sizeof text, tr("再过 %d 秒没有操作，房间就会关闭。"), 1234567890);
+    return room_line_corner_ahead(text);
+  }
+  const char* const said[SELECT_SAYS] = {tr("只能选双方都能下载的在线歌曲。"), tr("再按一次离开房间。"), tr("已重新连上。"), tr("连接中断，正在重连…"), tr("对方连接中断，正在等待对方回来…"), tr("正在确认歌曲…"), tr("这首歌不能一起演奏，请换一首。"), ""};
+  return room_line_corner_ahead(said[which]);
+}
+
+#define COMING 16
+static int coming(const RemoteScreen* r, int part) {
+  static const char DIGITS[] = "0123456789";
+  char text[256];
+  switch (part) {
+    case 0: return heads(tr("两个人都到齐了！"), "") & plate_label_ahead(TRC("remote", "请多指教！"), 34, 330, 0) & plate_label_ahead(tr("一起加油！"), 34, 330, 0);
+    case 1:
+      snprintf(text, sizeof text, tr("再过 %d 秒没有操作，房间就会关闭。"), 1234567890);
+      return plate_label_ahead(text, 32, 0, 1) & heads(tr("连接中…"), "") & on_button(TRC("remote", "取消"), 36, 380);
+    case 2: return heads(tr("等待朋友加入"), tr("把这个号码告诉朋友")) & heads(tr("正在找人一起玩"), tr("有人来就会马上开始")) & plate_label_ahead(DIGITS, 84, 0, 0);
+    case 3: return heads(tr("轮到你选歌"), tr("马上进入选歌…")) & heads(tr("对方正在选歌"), tr("选好以后就能选难度")) & on_button(tr("离开房间"), 36, 380);
+    case 4:
+      return on_button(TRC("remote button", "准备好了"), 46, 480) & on_button(tr("取消准备"), 46, 480) & on_button(tr("换一首"), 34, 380) & on_button("-", 48, 80) & on_button("+", 48, 80) &
+             plate_label_ahead("0123456789.", 42, 0, 0) & plate_label_ahead("★0123456789", 28, 0, 0) & plate_course_ahead(62);
+    case 5: {
+      int there = plate_label_ahead(TRC("remote", "流速"), 26, 140, 0) & plate_label_ahead(tr("阴阳"), 26, 130, 0) & plate_label_ahead(tr("消失"), 26, 130, 0) & plate_label_ahead(tr("随机"), 26, 130, 0);
+      for (int i = 0; i < 3; ++i) there &= plate_label_ahead(random_text(i), 34, 130, 0);
+      return there & plate_label_ahead(on_off(1), 34, 130, 0);
+    }
+    case 6: {  // the two cards; a line of them that is too wide is of a size of its own
+      const RemoteSetup all = {.speed = 10, .inverse = 1, .display = 1, .random = 1}, none = {.speed = 10};
+      int there = plate_label_ahead("0123456789.", 26, 0, 1) & plate_label_ahead("—", 40, 410, 1);
+      options_text(&none, text, sizeof text), there &= plate_label_ahead(text, 26, 410, 1);
+      options_text(&all, text, sizeof text), there &= plate_label_ahead(text, 26, 0, 1) & plate_label_ahead(text, 26, 410, 1);
+      return there & plate_label_ahead(tr("大量"), 26, 0, 1) & plate_label_ahead(tr("重连中…"), 30, 270, 0) & plate_label_ahead(TRC("remote", "准备好了"), 30, 270, 0) & plate_label_ahead(tr("正在选择"), 30, 270, 0);
+    }
+    case 7: return says(tr("选择你的难度和选项。")) & says(tr("对方已经准备好了。")) & says(tr("等待对方准备…")) & says(tr("正在准备歌曲…"));
+    case 8:
+      return says(tr("这首歌在这里无法演奏，请换一首。")) & says(tr("当前版本无法演奏这首歌，请让对方换一首。")) & notice_ahead("LOAD_FAILED", 0) & notice_ahead("LOAD_FAILED", 1) &
+             notice_ahead("LOAD_TIMEOUT", 0) & notice_ahead("LOAD_TIMEOUT", 1) & notice_ahead("START_VOIDED", -1) & notice_ahead("AUDIO_MISMATCH", -1) & notice_ahead("CHART_MISMATCH", -1);
+    case 9: return remote_load_ahead() & (!r->song_id[0] || curtain_ahead(r->title, r->subtitle)) & heads(tr("正在准备歌曲…"), "");
+    case 10:
+      return heads(tr("这一曲结束了。"), tr("等待对方答复…")) & heads("", tr("对方想再来一首！")) & heads("", tr("下一首由你来选。")) & heads("", tr("下一首由对方来选。")) & on_button(tr("再来一首"), 42, 400) &
+             on_button(tr("取消等待"), 42, 400) & heads(tr("你离开了这一曲，对方还在演奏。"), tr("对方打完后可以继续一起玩。"));
+    case 11:
+      return end_ahead("PARTNER_LEFT") & end_ahead("CONNECTION_LOST") & end_ahead("RESUME_REFUSED") & end_ahead("IDLE") & heads(tr("正在离开…"), tr("房间已结束")) & heads("", tr("本局你的成绩已保留。")) &
+             on_button(tr("重新找人"), 42, 460) & on_button(tr("房间菜单"), 36, 380) & on_button(tr("返回入口"), 36, 380);
+    case 12:
+      return room_line_ahead(LINE_REMOTE_NOTICE, tr("连接中断，正在重连…")) & room_line_ahead(LINE_REMOTE_NOTICE, tr("对方连接中断，正在等待对方回来…")) & room_line_ahead(LINE_REMOTE_TOAST, tr("已重新连上。")) &
+             room_line_ahead(LINE_REMOTE_TOAST, tr("再按一次离开房间。"));
+    case 13: {
+      int there = plate_label_ahead(TRC("room", "确定"), 40, 170 - 36, 0) & plate_label_ahead(DIGITS, 52, 0, 0);  // code_pad_place
+      for (int i = 0; i < SELECT_SAYS; ++i) there &= select_says(i);
+      return there;
+    }
+    case 14: {  // online.cpp's prepare
+      snprintf(text, sizeof text, tr("谱面 %s　音频 %s"), "0123456789.%", "(KB/MB)");
+      const char* const said[] = {text, tr("等待中"), tr("校验中"), tr("已缓存"), TRC("file", "完成"), tr("正在准备谱面…"), tr("正在加载音频…")};
+      int there = 1;
+      for (size_t i = 0; i < sizeof said / sizeof *said; ++i) there &= curtain_status_ahead(said[i]);
+      return there;
+    }
+    default: return plate_label_ahead(tr("服务器即将更新，不能再开始新的一首。"), 32, 1240, 1) & room_line_ahead(LINE_REMOTE_TOAST, tr("服务器即将更新，不能再开始新的一首。"));
+  }
+}
+
+// One part at a time: what the screen itself asks for meanwhile has little to wait behind.
+void remote_screen_ahead(RemoteScreen* r) {
+  if (coming(r, r->ahead % COMING)) r->ahead = (r->ahead + 1) % COMING;
+}
+
+void remote_screen_select_ahead(RemoteScreen* r) {
+  if (select_says(r->ahead % SELECT_SAYS)) r->ahead = (r->ahead + 1) % SELECT_SAYS;
 }
 
 #endif  // OTPV_ROOMS

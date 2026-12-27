@@ -45,6 +45,11 @@ typedef struct {
   int focus;  // of `plates`; -1 without any that can be pressed
   int hides_focus;  // while the keys do something else and only fingers count (MarksFocus)
   int moved;        // by the player, since `context` began
+  int by_place;     // the four keys go to what stands there, and stop at the edge; else as plates_move has it
+  float column;     // by_place: where up and down keep to
+  int keeps_column;
+  uint32_t held;    // plates_hold: the key that goes on while it is down, 0 for none
+  float next_in;    // likewise: when it steps again
   char focus_key[PLATE_KEY_BYTES], context[PLATE_KEY_BYTES];
 } Plates;
 
@@ -61,11 +66,14 @@ int plates_find(const Plates* ui, const char* key);  // -1: there is none
 
 int plates_move(Plates* ui, int delta);         // in the order they were placed, round the ends; 0 when it cannot
 int plates_move_row(Plates* ui, int direction);  // to the nearest row above (-1) or below (1), and the nearest in it
+int plates_move_beside(Plates* ui, int direction);  // to the next one to the left (-1) or right (1) in the same row
 int plates_focus(Plates* ui, const char* key);
 
 // PLATE_MOVED sounds as a ka, PLATE_PRESSED and PLATE_BACK as upstream's screens have them: a don, a ka.
 typedef enum { PLATE_NOTHING, PLATE_MOVED, PLATE_PRESSED, PLATE_BACK } PlateAct;
 PlateAct plates_input(Plates* ui, uint32_t pressed);  // OTPV_BTN_*
+// A held arrow goes on stepping as it does on ghost mode's lists: `pressed`, with the step that is due.
+uint32_t plates_hold(Plates* ui, uint32_t pressed, uint32_t held, float dt_sec);
 PlateAct plates_tap(Plates* ui, int x, int y);        // focuses and presses what is there
 
 void plates_draw(const Plates* ui);  // those that are no `part`
@@ -80,6 +88,12 @@ void plate_icon(const char* rel, float x, float y, float w, float h);
 // `align`: -1 from x on, 0 about x, 1 up to x.
 void plate_label(const char* text, float size, float x, float y, float max_w, int dark, int align);
 void plate_label_in(const char* text, float size, float x, float y, float max_w, uint32_t color, int outline, int align);
+// text.h's text_ahead of what these two draw, and of plate_course's stars: 1 once it is there. Where nobody could know of
+// a text before, its plate comes with it.
+int plate_label_ahead(const char* text, float size, float max_w, int outline);
+int plate_course_ahead(float height);
+int plates_ahead(const Plates* ui);  // of all their own texts
+int plate_avatar_ahead(const char* name, float size);  // the letter's
 // The account picture in the file `picture` as a disc; before it is there, and without one, the colour of the player's
 // place in the room and the first letter of the name.
 void plate_avatar(int slot, const char* name, const char* picture, float size, float x, float y);
@@ -90,6 +104,7 @@ void plate_course(int course, int level, float height, float x, float y);
 
 // One of a menu's boards, 520 x 340 (PlateUi.Board): placed, and drawn with an icon, a title and two lines.
 int plates_board(Plates* ui, const char* key, float x, float y, uint32_t color, int enabled);
+int plates_board_ahead(const char* title, const char* info0, const char* info1);
 void plates_draw_board(const Plates* ui, const char* key, const char* icon, const char* title, const char* info0, const char* info1);
 
 #ifdef __cplusplus

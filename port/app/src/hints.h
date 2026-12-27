@@ -22,6 +22,8 @@ int hints_courses(const OtpvGame* g, Hint out[HINTS_MAX]);  // the course panel,
 void hints_bar(const Hint* hints, int n, float bar, float alpha);  // `alpha`: what is on it
 int hints_bar_covers(int y);  // of the design's 1080
 // The same in a line about (cx, cy), without the plate.
+int hint_ahead(const char* text);  // plate_label_ahead of one of their words
+void hints_ahead(void);            // of all that song select has
 float hints_width(const Hint* hints, int n);
 void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, float alpha);
 float hint_icon_width(HintIcon icon);
