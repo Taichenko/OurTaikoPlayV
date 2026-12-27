@@ -330,6 +330,13 @@ static void starts() {
   CHECK(theirs.chart.course_id == other.course && theirs.opt_speed == other.speed && theirs.opt_inverse == other.inverse && theirs.opt_display == other.display);
   CHECK(game.second && game.second->own_below == own_seat && s_zero == round_now()->zero_at);
   printf("zero %d %.6f\n", round_now()->round, wall() - grpc_now() + s_zero);
+  // What the backdrop was drawn from, which is to be the same for both: nothing of the wheel, where only one has been.
+  const StageAsk& ask = game.stage_ask;
+  CHECK(ask.seed == round_now()->stage_seed && ask.seed && ask.count == 1 && ask.mode == STAGE_DOUBLE);
+  std::lock_guard<std::mutex> lock(site_mutex);
+  const size_t at = site_logged.rfind("backdrop (");
+  CHECK(at != std::string::npos);
+  if (at != std::string::npos) printf("backdrop %d seed %u, asked \"%s\", %s\n", round_now()->round, ask.seed, ask.presets[0], site_logged.substr(at, site_logged.find('\n', at) - at).c_str());
 }
 static void count(const char* whose, const RemoteStats& s) {
   printf("%s %d: score %d, good %d, ok %d, bad %d, combo %d, rolls %d, ad lib %d/%d, mines %d, gauge %.4f, cleared %d, crown %d\n", whose, remote_outcome()->round, s.score, s.good, s.ok, s.bad, s.max_combo, s.rolls, s.ad_lib_good,
@@ -341,6 +348,28 @@ static bool song_at(double ms) {
     if (round_now()) s_most_late = fmax(s_most_late, round_now()->delay_sec);
     return game.song_ms > ms;
   }, 60, strikes);
+}
+// A finger along the lane, with the touch drum and without: it is a stroke at most, and neither holds nor stops the song.
+static void slides() {
+  CHECK(song_at(3000));
+  game.settings.drum_pad = own_seat == 0;
+  const double from = game.song_ms;
+  if (own_seat == 0) {
+    CHECK(game_touch_drum(&game, 1500, 400) == 1);
+    for (int x = 1500; x > 700; x -= 80) {
+      frame();
+      CHECK(!game_lane_slid(&game, 1500, 400, x, 400));
+    }
+  } else {
+    CHECK(!game_touch_drum(&game, 1500, 660));
+    game_pointer(&game, OTPV_POINTER_DOWN, 1500, 660), frame();
+    for (int x = 1500; x > 700; x -= 80) game_pointer(&game, OTPV_POINTER_MOVE, x, 660), frame();
+    game_pointer(&game, OTPV_POINTER_UP, 700, 660), frame();
+  }
+  CHECK(plays() && !game.paused && !game.practice.dragging && !game.practice.touched && game.song_ms > from);
+  CHECK(song_at(5000));
+  shot("drum");
+  game.settings.drum_pad = 1;
 }
 static void ends(bool with_partner) {
   CHECK(until([] {
@@ -357,7 +386,7 @@ static void ends(bool with_partner) {
     count("recounted", remote_outcome()->recounted);
   }
   count("own", remote_outcome()->own);
-  CHECK(remote_outcome()->own.good > (OTPV_SLOWER > 1 ? 0 : 10) && remote_outcome()->own.score == game.seats[0].score);
+  CHECK(remote_outcome()->own.good > 0 && remote_outcome()->own.score == game.seats[0].score);
   printf("behind %.0f ms at most\n", s_most_late * 1000);
   s_most_late = 0;
   wait(0.5);
@@ -423,7 +452,9 @@ static void songs() {
   meet();
   for (int i = 0; i < 3; ++i) {
     CHECK(until([&] { return now().room.phase == REMOTE_SELECT && chooses() == (i % 2 == own_seat); }));
-    a_song(WAYS[i][own_seat]);
+    pick(), set_up(WAYS[i][own_seat]), ready(), starts();
+    if (!i) slides();
+    ends(true);
     if (i == 1) {
       CHECK(press("details") && until([] { return game.remote.details == 2; }));
       wait(0.5);

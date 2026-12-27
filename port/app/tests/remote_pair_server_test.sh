@@ -43,6 +43,7 @@ for log in "$out"/*.1.log; do
     [[ -n $there ]] || { echo "$name $round: 2P never began"; bad=1; continue; }
     awk -v a="$at" -v b="$there" -v name="$name $round" -v limit="$limit" 'BEGIN { d = (a - b) * 1000; printf "%s: 1P begins %.2f ms after 2P\n", name, d; exit d > limit || d < -limit }' || { echo "too far apart"; bad=1; }
   done < <(grep '^zero ' "$log")
+  diff <(grep '^backdrop ' "$log") <(grep '^backdrop ' "$other") > /dev/null || { echo "$name: two backdrops"; bad=1; }
   # What each has counted for itself is what the other shows of it, and what the other counts from its strikes.
   for pair in "$log $other" "$other $log"; do
     read -r shows has <<< "$pair"
