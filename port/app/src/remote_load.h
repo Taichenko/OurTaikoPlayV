@@ -14,7 +14,7 @@ extern "C" {
 
 RemoteLoad remote_load_at(const RemoteState* s, int seat);
 void remote_load_draw(const RemoteState* s, float alpha);  // as the title: curtain_info
-void remote_load_draw_ahead(void);  // text.h's text_only_asked
+int remote_load_ahead(void);  // text.h's text_ahead
 
 #define REMOTE_LOAD_X(seat) ((seat) ? 1360.0f : 560.0f)
 #define REMOTE_LOAD_DON_Y 860.0f

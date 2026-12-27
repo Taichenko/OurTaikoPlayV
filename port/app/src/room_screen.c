@@ -611,44 +611,44 @@ static void room_ahead(void) {
   static const char* const NOTES[] = {N_("还差 %d 人"), N_("还没回来的 %d 人会被移出房间"), N_("%d 人")};
   char text[128];
   snprintf(text, sizeof text, tr("房间 %s"), DIGITS);
-  plate_label_ready(text, 54, 0, 1);
-  plate_label_ready(DIGITS, 56, 0, 1);
-  plate_label_ready(tr("公开"), 28, 190, 1);
-  plate_label_ready(tr("私人"), 28, 190, 1);
+  plate_label_ahead(text, 54, 0, 1);
+  plate_label_ahead(DIGITS, 56, 0, 1);
+  plate_label_ahead(tr("公开"), 28, 190, 1);
+  plate_label_ahead(tr("私人"), 28, 190, 1);
   for (int phase = MULTI_LOBBY; phase <= MULTI_RESULT; ++phase) {
-    plate_label_ready(room_phase_text(phase), 44, 560, 1);
-    if (phase > MULTI_LOBBY && phase < MULTI_PLAYING) room_line_ready(LINE_INFO, room_phase_text(phase));
+    plate_label_ahead(room_phase_text(phase), 44, 560, 1);
+    if (phase > MULTI_LOBBY && phase < MULTI_PLAYING) room_line_ahead(LINE_INFO, room_phase_text(phase));
   }
-  for (size_t i = 0; i < sizeof LINES / sizeof *LINES; ++i) room_line_ready(LINE_INFO, tr(LINES[i]));
-  plate_label_ready(tr("公开房间"), 36, 380, 0);
-  plate_label_ready(tr("之后任何人都能加入，不能改回"), 22, 380, 0);
-  plate_label_ready(tr("开始"), 48, 420, 0);
+  for (size_t i = 0; i < sizeof LINES / sizeof *LINES; ++i) room_line_ahead(LINE_INFO, tr(LINES[i]));
+  plate_label_ahead(tr("公开房间"), 36, 380, 0);
+  plate_label_ahead(tr("之后任何人都能加入，不能改回"), 22, 380, 0);
+  plate_label_ahead(tr("开始"), 48, 420, 0);
   for (size_t i = 0; i < sizeof NOTES / sizeof *NOTES; ++i) {
     snprintf(text, sizeof text, tr(NOTES[i]), 5);
-    plate_label_ready(text, 24, 420, 0);
+    plate_label_ahead(text, 24, 420, 0);
   }
-  plate_label_ready(DIGITS, 24, 0, 0);
-  plate_label_ready(tr("贴图"), 36, 264, 0);
-  plate_label_ready(tr("上一局结果"), 34, 304, 0);
-  plate_label_ready(tr("退出房间"), 36, 264, 0);
-  plate_label_ready(tr("空位"), 30, room_card_width(MULTI_MEMBERS) - 40, 1);
-  for (int i = 0; i < BOARDS; ++i) plates_board_ready(trc(BOARD[i].title), tr(BOARD[i].info0), tr(BOARD[i].info1));
-  plate_label_ready(TRC("board", "返回"), 38, 264, 0);
-  plate_label_ready("X", 38, 0, 0);
-  plate_label_ready(tr("贴图（△）"), 30, ROOM_ROSTER_WIDTH - 36, 0);  // beside song select, which comes next
+  plate_label_ahead(DIGITS, 24, 0, 0);
+  plate_label_ahead(tr("贴图"), 36, 264, 0);
+  plate_label_ahead(tr("上一局结果"), 34, 304, 0);
+  plate_label_ahead(tr("退出房间"), 36, 264, 0);
+  plate_label_ahead(tr("空位"), 30, room_card_width(MULTI_MEMBERS) - 40, 1);
+  for (int i = 0; i < BOARDS; ++i) plates_board_ahead(trc(BOARD[i].title), tr(BOARD[i].info0), tr(BOARD[i].info1));
+  plate_label_ahead(TRC("board", "返回"), 38, 264, 0);
+  plate_label_ahead("X", 38, 0, 0);
+  plate_label_ahead(tr("贴图（△）"), 30, ROOM_ROSTER_WIDTH - 36, 0);  // beside song select, which comes next
   const float card = room_card_width(5);  // the site's rooms are of five
-  plate_label_ready(TRC("room", "掉线"), 26, card - 130, 0);
-  plate_label_ready(TRC("room", "结算中"), 26, card - 100, 0);
-  plate_label_ready(tr("本局不参加"), 26, card - 40, 0);
-  plate_label_ready(DIGITS, 32, 0, 0);
-  plate_label_ready(DIGITS, 58 * 0.44f, 0, 1);
-  room_line_ready(LINE_TOAST, TRC("room", "再按一次退出房间。"));
-  room_line_ready(LINE_TOAST, tr("再按一次公开房间，之后不能改回。"));
-  room_line_ready(LINE_TOAST, tr("连接中断，正在重连…"));
-  room_line_ready(LINE_TOAST, tr("已重新连上房间。"));
-  room_line_ready(LINE_MESSAGE, tr("连接中…"));
-  plate_label_ready(tr("连接中…"), 34, 1100, 1);
-  room_line_ready(LINE_TOAST, tr("房间号是 5 位数字。"));
+  plate_label_ahead(TRC("room", "掉线"), 26, card - 130, 0);
+  plate_label_ahead(TRC("room", "结算中"), 26, card - 100, 0);
+  plate_label_ahead(tr("本局不参加"), 26, card - 40, 0);
+  plate_label_ahead(DIGITS, 32, 0, 0);
+  plate_course_ahead(58);
+  room_line_ahead(LINE_TOAST, TRC("room", "再按一次退出房间。"));
+  room_line_ahead(LINE_TOAST, tr("再按一次公开房间，之后不能改回。"));
+  room_line_ahead(LINE_TOAST, tr("连接中断，正在重连…"));
+  room_line_ahead(LINE_TOAST, tr("已重新连上房间。"));
+  room_line_ahead(LINE_MESSAGE, tr("连接中…"));
+  plate_label_ahead(tr("连接中…"), 34, 1100, 1);
+  room_line_ahead(LINE_TOAST, tr("房间号是 5 位数字。"));
 }
 
 void room_screen_draw(const RoomScreen* r) {
@@ -684,9 +684,9 @@ void room_screen_draw_ahead(const RoomScreen* r, int part) {
   if (part == 0 && r->view == ROOM_VIEW_MENU) {
     plates_begin(&ui);
     code_pad_place(&ui, 1);
-    plates_ready(&ui);
-    plate_label_ready(TRC("room", "输入房间号"), 44, 700, 1);
-    plate_label_ready("0123456789", 72, 0, 0);
+    plates_ahead(&ui);
+    plate_label_ahead(TRC("room", "输入房间号"), 44, 700, 1);
+    plate_label_ahead("0123456789", 72, 0, 0);
   } else if (part == 0) {
     room_result_ahead(r->now);
   } else if (part == 1) {

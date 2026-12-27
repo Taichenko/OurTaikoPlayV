@@ -259,8 +259,9 @@ int online_plain_plate(int side, OnlinePlate* out);
 // Asks the site for the plate and the Don of an account, for the seat it is on, unless they are here; what failed is asked
 // for again by the next call. "": nobody any more. Something more pressing, a song's files among it, ends a question.
 void online_partner(const char* account, int side);
-enum { ONLINE_PARTNER_PLATE = 1, ONLINE_PARTNER_DON = 2 };
-// Which of the two have come. They are written when that is something else than `*version` says; it says so then.
+enum { ONLINE_PARTNER_PLATE = 1, ONLINE_PARTNER_DON = 2, ONLINE_PARTNER_ASKED = 4 };
+// Which of the two have come, and whether the site has yet to answer. They are written when that is something else than
+// `*version` says; it says so then.
 int online_partner_look(OnlinePlate* plate, DonDress* dress, int* version);
 
 // ---- the look of the player's Don (DonDownloads) ----

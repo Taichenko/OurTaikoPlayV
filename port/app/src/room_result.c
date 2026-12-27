@@ -141,22 +141,22 @@ int room_result_ready(const MultiResult* of) {
   char number[32], text[64];
   room_number(of->team_score, number, sizeof number);
   snprintf(text, sizeof text, tr("团队分数 %s"), number);
-  int ready = plate_label_ready(tr("结果发表"), 54, 700, 1) & plate_label_ready(of->title, 34, 1100, 1) & plate_label_ready(text, 34, 480, 1) &
-              plate_label_ready(TRC("room", "确定"), 40, 284, 0) & plate_label_ready(tr("贴图"), 36, 264, 0);
+  int ready = plate_label_ahead(tr("结果发表"), 54, 700, 1) & plate_label_ahead(of->title, 34, 1100, 1) & plate_label_ahead(text, 34, 480, 1) &
+              plate_label_ahead(TRC("room", "确定"), 40, 284, 0) & plate_label_ahead(tr("贴图"), 36, 264, 0);
   for (int i = 0; i < of->player_count; ++i) {
     const MultiPlayer* p = &of->players[i];
     Count first[3], second[2];
     counts_of(&p->play, first, second);
     snprintf(text, sizeof text, "%d", p->rank);
-    ready &= plate_label_ready(text, disc * 0.52f, 0, 0) & plate_avatar_ready(p->name, disc) & plate_label_ready(plate_name(p->name), 34, 300, 1);
-    ready &= plate_level_ready(p->level, fminf(72, bar - 8));
+    ready &= plate_label_ahead(text, disc * 0.52f, 0, 0) & plate_avatar_ahead(p->name, disc) & plate_label_ahead(plate_name(p->name), 34, 300, 1);
+    ready &= plate_course_ahead(fminf(72, bar - 8));
     room_number(p->play.score, text, sizeof text);
-    ready &= plate_label_ready(text, 46, 230, 1);
-    ready &= plate_label_ready(DIGITS, FIRST_H * 0.84f * counts_scale(first, 3, FIRST_H, FIRST_GAP), 0, 1);
-    if (bar >= 84) ready &= plate_label_ready(DIGITS, SECOND_H * 0.84f * counts_scale(second, 2, SECOND_H, SECOND_GAP), 0, 1);
-    if (p->disconnected) ready &= plate_label_ready(TRC("ranking", "掉线"), 28, 124, 1);
-    else if (!p->all_good && !p->full_combo && !p->cleared) ready &= plate_label_ready(tr("未过关"), 24, 124, 1);
-    ready &= plate_label_ready(award_text(p->award), 22, 100, 0);
+    ready &= plate_label_ahead(text, 46, 230, 1);
+    ready &= plate_label_ahead(DIGITS, FIRST_H * 0.84f * counts_scale(first, 3, FIRST_H, FIRST_GAP), 0, 1);
+    if (bar >= 84) ready &= plate_label_ahead(DIGITS, SECOND_H * 0.84f * counts_scale(second, 2, SECOND_H, SECOND_GAP), 0, 1);
+    if (p->disconnected) ready &= plate_label_ahead(TRC("ranking", "掉线"), 28, 124, 1);
+    else if (!p->all_good && !p->full_combo && !p->cleared) ready &= plate_label_ahead(tr("未过关"), 24, 124, 1);
+    ready &= plate_label_ahead(award_text(p->award), 22, 100, 0);
   }
   return ready;
 }
@@ -178,8 +178,8 @@ void room_result_ahead(const MultiState* s) {
       if (s->room.song.courses[k].course == m->course) p->level = s->room.song.courses[k].level;
   }
   room_result_ready(&of);
-  plate_label_ready(DIGITS, 46, 0, 1);
-  plate_label_ready(DIGITS, 34, 0, 1);  // the team's
+  plate_label_ahead(DIGITS, 46, 0, 1);
+  plate_label_ahead(DIGITS, 34, 0, 1);  // the team's
 }
 
 #endif  // OTPV_ROOMS

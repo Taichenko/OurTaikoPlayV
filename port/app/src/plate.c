@@ -235,23 +235,47 @@ static void item(const Worn* w, int file, int clip, float x, float y, float alph
                    cut ? cuts : NULL, cut ? w->cut_count : 0);
 }
 
+static float row_size(const OnlinePlateRow* r, float room, const char* s) {
+  const float width = text_spaced_width(r->size, TEXT_SPACING, s);
+  return width > room ? r->size * room / width : r->size;
+}
+
 // Centred at (row.x, row.y) of the canvas, by its capitals.
 static void row_text(const OnlinePlateRow* r, float room, float x, float y, float alpha, const char* s) {
   if (!s[0] || room <= 0) return;
-  float size = r->size, spacing = TEXT_SPACING;
-  const float width = text_spaced_width(size, spacing, s);
-  if (width > room) {
-    size *= room / width;
-    spacing *= room / width;
-  }
+  const float size = row_size(r, room, s), spacing = TEXT_SPACING * size / r->size;
   text_draw_spaced(DSX(x + r->x), DSY(y + r->y - text_lift(r->size)), size * 0.5f, spacing * 0.5f, with_alpha(r->color, alpha), r->stroke > 0, s);
+}
+
+static const OnlinePlateRow NAME_ALONE = {.x = 226, .y = 53, .width = 190, .size = 30, .stroke = 3, .color = WHITE};  // PlateComposition.TextOnly
+
+// NameplateLayout.TitleRoom
+static float title_room(const Worn* w, const OnlinePlateRow* title) {
+  return title && w->icon_left >= 0 ? fminf(title->width, 2 * (fmaxf(w->icon_left, ICON_FROM) - ICON_GAP - title->x)) : title ? title->width : 0;
+}
+
+static int row_ahead(const OnlinePlateRow* r, float room, const char* s) {
+  return !s[0] || room <= 0 || text_ahead(row_size(r, room, s) * 0.5f, r->stroke > 0, s);
+}
+
+int plate_there(int who, const char* name) {
+  const Worn* const w = g_on[who].worn;
+  if (g_on[who].next || (who && g_other_is != OTHER_IS)) return 0;
+  if (!who && w && !g_given && w->plate.side != g_side) return 0;
+  if (!w) return row_ahead(&NAME_ALONE, NAME_ALONE.width, name);
+  int there = 1;
+  for (int i = 0; i < w->plate.row_count; ++i) {
+    const OnlinePlateRow* const r = &w->plate.rows[i];
+    if (r->role == ONLINE_PLATE_TITLE) there &= row_ahead(r, title_room(w, r), w->plate.title);
+    if (r->role == ONLINE_PLATE_NAME) there &= row_ahead(r, r->width, name);
+  }
+  return there;
 }
 
 static void draw_worn(const Worn* w, const char* name, float x, float y, float alpha) {
   if (alpha <= 0.002f) return;
-  if (!w) {  // PlateComposition.TextOnly
-    const OnlinePlateRow row = {.x = 226, .y = 53, .width = 190, .size = 30, .stroke = 3, .color = WHITE};
-    row_text(&row, row.width, x, y, alpha, name);
+  if (!w) {
+    row_text(&NAME_ALONE, NAME_ALONE.width, x, y, alpha, name);
     return;
   }
   const OnlinePlate* p = &w->plate;
@@ -261,9 +285,7 @@ static void draw_worn(const Worn* w, const char* name, float x, float y, float a
     if (p->rows[i].role == ONLINE_PLATE_TITLE) title = &p->rows[i];
     badge |= p->rows[i].role == ONLINE_PLATE_BADGE;
   }
-  // NameplateLayout.TitleRoom
-  float room = title ? title->width : 0;
-  if (title && w->icon_left >= 0) room = fminf(room, 2 * (fmaxf(w->icon_left, ICON_FROM) - ICON_GAP - title->x));
+  const float room = title_room(w, title);
   for (int i = 0; i < p->row_count; ++i) {
     const OnlinePlateRow* r = &p->rows[i];
     switch (r->role) {

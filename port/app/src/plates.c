@@ -199,11 +199,9 @@ void plate_label(const char* text, float size, float x, float y, float max_w, in
   plate_label_in(text, size, x, y, max_w, dark ? PLATE_INK : WHITE, !dark, align);
 }
 
-int plate_label_ready(const char* text, float size, float max_w, int outline) {
-  if (!text || !*text) return 1;
+int plate_label_ahead(const char* text, float size, float max_w, int outline) {
   const float w = sel_text_width(size, text);
-  if (max_w > 0 && w > max_w) size *= max_w / w;
-  return text_ahead(size * 0.5f, outline, text);
+  return text_ahead((max_w > 0 && w > max_w ? size * max_w / w : size) * 0.5f, outline, text);
 }
 
 void plates_draw_one(const Plates* ui, int plate) {
@@ -215,9 +213,9 @@ void plates_draw_one(const Plates* ui, int plate) {
   if (p->text[0]) plate_label(p->text, p->size, p->x, p->y - 3, p->w - 36, 1, 0);
 }
 
-int plates_ready(const Plates* ui) {
+int plates_ahead(const Plates* ui) {
   int ready = 1;
-  for (int i = 0; i < ui->count; ++i) ready &= plate_label_ready(ui->plates[i].text, ui->plates[i].size, ui->plates[i].w - 36, 0);
+  for (int i = 0; i < ui->count; ++i) ready &= plate_label_ahead(ui->plates[i].text, ui->plates[i].size, ui->plates[i].w - 36, 0);
   return ready;
 }
 
@@ -230,8 +228,8 @@ int plates_board(Plates* ui, const char* key, float x, float y, uint32_t color, 
   return plates_button(ui, key, 520, 340, x, y, color, enabled);
 }
 
-int plates_board_ready(const char* title, const char* info0, const char* info1) {
-  return plate_label_ready(title, 44, 470, 0) & plate_label_ready(info0, 26, 440, 0) & plate_label_ready(info1, 26, 440, 0);
+int plates_board_ahead(const char* title, const char* info0, const char* info1) {
+  return plate_label_ahead(title, 44, 470, 0) & plate_label_ahead(info0, 26, 440, 0) & plate_label_ahead(info1, 26, 440, 0);
 }
 
 void plates_draw_board(const Plates* ui, const char* key, const char* icon, const char* title, const char* info0, const char* info1) {
@@ -265,10 +263,10 @@ static void first_letter(const char* name, char out[8]) {
   out[0] = (char)toupper((unsigned char)out[0]);
 }
 
-int plate_avatar_ready(const char* name, float size) {
+int plate_avatar_ahead(const char* name, float size) {
   char first[8];
   first_letter(name, first);
-  return plate_label_ready(first, size * 0.5f, 0, 1);
+  return plate_label_ahead(first, size * 0.5f, 0, 1);
 }
 
 void plate_avatar(int slot, const char* name, const char* picture, float size, float x, float y) {
@@ -284,13 +282,6 @@ void plate_avatar(int slot, const char* name, const char* picture, float size, f
   plate_label(first, size * 0.5f, x, y - size * 0.03f, 0, 0, 0);
 }
 
-#define LEVEL "★%d"
-int plate_level_ready(int level, float height) {
-  char text[16];
-  snprintf(text, sizeof text, LEVEL, level);
-  return level <= 0 || plate_label_ready(text, height * 0.44f, 0, 1);
-}
-
 void plate_course(int course, int level, float height, float x, float y) {
   if (course < 0 || course > 4) {  // PlateUi.CoursePill of a course without a name
     plate_plate(x, y, 210, fminf(54, height), OTPV_RGB(102, 102, 115));
@@ -300,6 +291,8 @@ void plate_course(int course, int level, float height, float x, float y) {
   const float w = height * 132 / 96;
   sel_uv("game/lane/lane_difficulty.png", 0, (float)course / 7, 1, (float)(course + 1) / 7, x - 34 - w / 2, y - height / 2, w, height, WHITE);
   if (level <= 0) return;
-  snprintf(text, sizeof text, LEVEL, level);
+  snprintf(text, sizeof text, "★%d", level);
   plate_label(text, height * 0.44f, x + w / 2 - 26, y - 2, 0, 0, -1);
 }
+
+int plate_course_ahead(float height) { return plate_label_ahead("★0123456789", height * 0.44f, 0, 1); }

@@ -195,6 +195,11 @@ static uint32_t follow(OtpvGame* g, uint32_t* held) {
     next_line();
     return 0;
   }
+  if (!strcmp(g_act, "partner")) {  // until there is one in the remote room, or with "none" no more
+    if (bench_partner() == !strcmp(g_args, "none")) return 0;
+    next_line();
+    return 0;
+  }
   if ((g_wait -= g_in_ms ? passed : 1) > 0) return 0;
   uint32_t down = 0;
   if (!strcmp(g_act, "press")) {

@@ -285,7 +285,7 @@ void room_play_draw(const RoomPlay* p, const RoomScreen* r, float from) {
 
 void room_play_draw_ahead(const RoomPlay* p) {
   char text[64];
-  for (int i = 0; i < p->card_count; ++i) plate_label_ready(plate_name(p->cards[i].name), CARD_NAME, CARD_NAME_W, 1);
+  for (int i = 0; i < p->card_count; ++i) plate_label_ahead(plate_name(p->cards[i].name), CARD_NAME, CARD_NAME_W, 1);
   draw_waiting(1234567890);
   text_moving(1);
   plate_label_in("0123456789,", 36, 960, 540, 0, WHITE, 1, 0);
@@ -295,9 +295,9 @@ void room_play_draw_ahead(const RoomPlay* p) {
   snprintf(text, sizeof text, tr("%d 连击"), 1234567890);
   plate_label_in(text, 22, 960, 540, 0, WHITE, 1, 0);
   text_moving(0);
-  room_line_ready(LINE_TOAST, TRC("play", "再按一次退出房间。"));
-  room_line_ready(LINE_TOAST, tr("连接中断，正在重连…"));
-  room_line_ready(LINE_TOAST, tr("已重新连上房间。"));
+  room_line_ahead(LINE_TOAST, TRC("play", "再按一次退出房间。"));
+  room_line_ahead(LINE_TOAST, tr("连接中断，正在重连…"));
+  room_line_ahead(LINE_TOAST, tr("已重新连上房间。"));
 }
 
 #endif  // OTPV_ROOMS

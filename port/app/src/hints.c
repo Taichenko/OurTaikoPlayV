@@ -125,11 +125,11 @@ void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, floa
   }
 }
 
-int hint_ready(const char* text) { return text_ahead(LETTERS * 0.5f, 0, text); }
+int hint_ahead(const char* text) { return text_ahead(LETTERS * 0.5f, 0, text); }
 void hints_ahead(void) {
   static const char* const ALL[] = {N_("选曲"), N_("跳选"), N_("确定"), N_("打开"), N_("返回"), N_("随机"), N_("搜索"), N_("退出搜索"), N_("自动：关"), N_("自动：开"),
                                     N_("选项"), N_("更改"), N_("下一项"), N_("完成"), N_("关闭"), N_("选择"), N_("开始"), N_("切换到表谱面"), N_("切换到里谱面")};
-  for (size_t i = 0; i < sizeof ALL / sizeof *ALL; ++i) hint_ready(tr(ALL[i]));
+  for (size_t i = 0; i < sizeof ALL / sizeof *ALL; ++i) hint_ahead(tr(ALL[i]));
 }
 
 // Opaque and from edge to edge: the wheel's and the list's last board runs out of the screen here.

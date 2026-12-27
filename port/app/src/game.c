@@ -1765,13 +1765,18 @@ static void hide_scene(OtpvGame* g) {
   skin_missing();
   text_missing();
 }
+#ifdef OTPV_ROOMS
+#define HIDES !remote_scene_whole(g)
+#else
+#define HIDES 0
+#endif
 static int scene_whole(OtpvGame* g, float dt_sec) {
   ++g->hidden_frames;
   if (g->hidden_sec < 0) {
     text_missing();  // nobody has seen that frame either
     return 1;
   }
-  const int copies = skin_settle() > 1, pictures = skin_missing(), texts = text_missing(), more = copies || pictures || texts;
+  const int copies = skin_settle() > 1, pictures = skin_missing(), texts = text_missing(), more = copies || pictures || texts || HIDES;
   g->hidden_sec += dt_sec;
   if (more && g->hidden_sec < WHOLE_WAIT_SEC) return 0;
   if (more) log_line("screen %d opens after %d ms with %d pictures and %d texts missing", (int)g->screen, (int)(g->hidden_sec * 1000), pictures, texts);
@@ -2387,11 +2392,11 @@ static void draw_over_round(const OtpvGame* g) {
 // The line over the round's result, and the ranking that comes after it.
 static void round_result_ahead(const OtpvGame* g) {
   char text[96];
-  for (int phase = MULTI_LOBBY; phase <= MULTI_RESULT; ++phase) room_line_ready(LINE_BANNER, room_phase_text(phase));
+  for (int phase = MULTI_LOBBY; phase <= MULTI_RESULT; ++phase) room_line_ahead(LINE_BANNER, room_phase_text(phase));
   snprintf(text, sizeof text, tr("房间 %s"), g->room.now->room.code);
-  room_line_ready(LINE_BANNER, text);
+  room_line_ahead(LINE_BANNER, text);
   snprintf(text, sizeof text, tr("剩余 %d 秒"), 1234567890);
-  room_line_ready(LINE_BANNER, text);
+  room_line_ahead(LINE_BANNER, text);
   room_result_ahead(g->room.now);
 }
 
@@ -3274,7 +3279,7 @@ static void drive_menu_don(OtpvGame* g, float dt_sec) {
     const int anew = scene != g->don_scene;
     g->don_scene = scene;
     g->don_ms = anew ? 0.0 : g->don_ms + dt_sec * 1000.0;
-    remote_dons_update(g, anew);
+    remote_dons_update(g, anew, dt_sec);
     return;
   }
 #endif
@@ -3493,7 +3498,7 @@ static void update_result(OtpvGame* g, float dt_sec, uint32_t pressed) {
 #ifdef OTPV_ROOMS
   if (remote_result_up(g)) {  // the own result is counted out when it is asked for
     if (g->rating.open) run_rating(g, pressed);
-    if (remote_result_up(g)) remote_result_update(g, pressed);
+    if (remote_result_up(g)) remote_result_update(g, dt_sec, pressed);
     return;
   }
 #endif
@@ -4426,7 +4431,12 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
                   (g->screen == OTPV_SCREEN_ENTRY && g->overlay.open && g->overlay.zone == ZONE_CAPTURE);
   g->menu_held = g->held;
   menu_buttons(&g->spent, !raw && !g->cover, &pressed, &g->menu_held);
-  if (game_unseen(g) && !scene_whole(g, dt_sec)) return;
+  if (game_unseen(g) && !scene_whole(g, dt_sec)) {
+#ifdef OTPV_ROOMS
+    remote_scene_hidden(g, dt_sec);
+#endif
+    return;
+  }
   if (g->screen == OTPV_SCREEN_PLAY && g->intro_curtain) {
     g->intro_curtain_t += dt_sec;
     if (g->intro_curtain_t >= CURTAIN_SEC) {
@@ -5208,9 +5218,8 @@ static float anim_curve(const float (*pts)[2], int count, float t);
 const char* visible_subtitle(const char* s) {
   return s && ((s[0]=='-' && s[1]=='-') || (s[0]=='+' && s[1]=='+')) ? s+2 : s;
 }
-void player_tag(const OtpvGame* g, float x, float y, float alpha) {
-  plate_draw(g->player_name[0] ? g->player_name : "Don-chan", x, y, alpha);
-}
+const char* player_tag_name(const OtpvGame* g) { return g->player_name[0] ? g->player_name : "Don-chan"; }
+void player_tag(const OtpvGame* g, float x, float y, float alpha) { plate_draw(player_tag_name(g), x, y, alpha); }
 // ---------------------------------------------------------------- Song Select
 void sel_uv(const char* rel, float u0, float v0, float u1, float v1, float x, float y,
                    float w, float h, uint32_t tint) {
@@ -7948,13 +7957,24 @@ static void result_digits(const char* sheet, int first, int cells, int value, fl
 }
 
 #define RESULT_LINE_EM 1.277f  // PangWa SDF.asset: m_LineHeight 81.75 at m_PointSize 64
+static const char* const RESULT_WORDS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
 static void draw_result_words(const OtpvSeat* seat, float cx, float s, float a, int moving) {
-  static const char* const TEXTS[4][2] = {{N_("再加把劲"), N_("咚!")}, {N_("好可惜咚")}, {N_("节奏很棒咚")}, {N_("做得好咚！")}};
-  const char* const* const text = TEXTS[result_message(seat)];
+  const char* const* const text = RESULT_WORDS[result_message(seat)];
   const float line = text[1] ? 52 * RESULT_LINE_EM * s : 0;
   text_moving(moving);
   for (int i = 0; i < 2 && text[i]; ++i) sel_text_c(cx, 796 + ((float)i - 0.5f) * line, 52 * s, white_a(a), 1, tr(text[i]));
   text_moving(0);
+}
+
+// It pops up: draw_line's sizes of what grows, and its own.
+static int result_words_ahead(const OtpvSeat* seat) {
+  const char* const* const text = RESULT_WORDS[result_message(seat)];
+  int there = 1;
+  for (int i = 0; i < 2 && text[i]; ++i) {
+    there &= text_ahead(26, 1, tr(text[i]));
+    for (float px = 8; px < 40; px *= 1.189207f) there &= text_ahead(px, 1, tr(text[i]));
+  }
+  return there;
 }
 
 static void draw_result_score_page(const OtpvGame* g, const OtpvSeat* seat, float slide, float alpha) {
@@ -8250,6 +8270,13 @@ static void render_result(const OtpvGame* g) {
   if (g->rating.open) rating_draw(&g->rating);
 }
 
+int own_result_ahead(const OtpvGame* g) {
+  const OtpvSeat* const seat = &g->seats[0];
+  int there = fit_ahead(56, 1730, 1, song_played(g) ? song_played(g)->title : "") & fit_ahead(24, 128, 0, tr("成绩")) & fit_ahead(24, 128, 0, tr("判定详情"));
+  there &= fit_ahead(30, 1920, 1, tr("/ 点击屏幕  跳过演出")) & fit_ahead(30, 1920, 1, tr("/ 点击屏幕  返回房间")) & fit_ahead(24, 230, 1, tr("最高分更新！"));
+  return there & result_words_ahead(seat);
+}
+
 // The characters of what comes up at the press of a button. Under the shut cover or curtain, where nobody
 // sees them made: a panel's take tens of milliseconds, which its fade would lose.
 #define AHEAD_PARTS (ENTRY_AHEAD_PARTS - 1)  // Entry's without itself; the others have one
@@ -8276,9 +8303,9 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
       card.fade_sec = 1;
       page_card_draw(&card);
     }
-    hint_ready(tr("选择"));  // hints_entry
-    hint_ready(tr("确定"));
-    hint_ready(tr("返回"));
+    hint_ahead(tr("选择"));  // hints_entry
+    hint_ahead(tr("确定"));
+    hint_ahead(tr("返回"));
   } else if (screen == OTPV_SCREEN_ENTRY) {
     draw_entry_credit(1, 5, 0);  // it fades in
     for (int focus = 0; focus < g->entry_board_count; ++focus)

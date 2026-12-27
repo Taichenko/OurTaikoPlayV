@@ -162,7 +162,7 @@ void room_card_draw(const Plates* ui, const RoomMember* m, RoomPhase phase, floa
   static const SliceBorder BUBBLE = {62, 34, 34, 58};  // bubble.png.meta
   const float top = y - CARD_H / 2;
   // Somebody new sits down once there is a name to show.
-  if (!m || !(plate_label_ready(plate_name(m->name), 32, width - 44, 0) & plate_avatar_ready(m->name, 112))) {
+  if (!m || !(plate_label_ahead(plate_name(m->name), 32, width - 44, 0) & plate_avatar_ahead(m->name, 112))) {
     plate_panel(x, y, width, CARD_H, white_a(0.45f));
     plate_label_in(tr("空位"), 30, x, y, width - 40, white_a(0.6f), 1, 0);
     return;
@@ -180,7 +180,7 @@ void room_card_draw(const Plates* ui, const RoomMember* m, RoomPhase phase, floa
     plates_draw_one(ui, kick);
     plate_label("X", 38, ui->plates[kick].x, ui->plates[kick].y - 3, 0, 1, 0);
   }
-  if (m->stamp >= 0 && m->stamp < ROOM_STAMPS && plate_label_ready(room_stamp_text(m->stamp), 22, 176, 0)) {
+  if (m->stamp >= 0 && m->stamp < ROOM_STAMPS && plate_label_ahead(room_stamp_text(m->stamp), 22, 176, 0)) {
     sel_sliced("multi/bubble.png", x - 105, top - 60, 210, 220, BUBBLE, 120, 132, WHITE);
     stamp_picture(m->stamp, x, top + 10, 118);
     plate_label(room_stamp_text(m->stamp), 22, x, top + 88, 176, 1, 0);
@@ -199,7 +199,7 @@ void room_roster_draw(const RoomMember* members, int count, RoomPhase phase, int
   for (int i = 0; i < count; ++i) {
     const RoomMember* m = &members[i];
     const float y = 160 + (float)i * 86;
-    if (!(plate_label_ready(plate_name(m->name), 28, ROSTER_W - 160, 0) & plate_avatar_ready(m->name, 58))) continue;
+    if (!(plate_label_ahead(plate_name(m->name), 28, ROSTER_W - 160, 0) & plate_avatar_ahead(m->name, 58))) continue;
     const int done = phase == ROOM_COURSES ? m->ready : m->picked;
     plate_plate(x, y, ROSTER_W, H, !m->connected ? PLATE_DIM : m->mine ? PLATE_GOLD : PLATE_PAPER);
     plate_avatar(m->slot, m->name, m->picture, 58, left + 48, y - 2);
@@ -257,10 +257,10 @@ void room_stamps_draw(const Plates* ui, StampsAt at) {
 
 void room_stamps_ahead(void) {
   for (int i = 0; i < ROOM_STAMPS; ++i) {
-    plate_label_ready(room_stamp_text(i), 21, 150, 0);
-    plate_label_ready(room_stamp_text(i), 22, 176, 0);
+    plate_label_ahead(room_stamp_text(i), 21, 150, 0);
+    plate_label_ahead(room_stamp_text(i), 22, 176, 0);
   }
-  plate_label_ready(tr("关闭"), 34, 264, 0);
+  plate_label_ahead(tr("关闭"), 34, 264, 0);
 }
 
 // ---------------------------------------------------------------- lines over a screen
@@ -280,13 +280,11 @@ static int line_begins(LineStyle style, const char* text) {
   static const char DIGITS[] = "0123456789";
   const float size = LINES[style].size, w = sel_text_width(size, text);
   const int counts = strpbrk(text, DIGITS) != NULL;
-  if (counts) plate_label_ready(DIGITS, w > LINES[style].room ? size * LINES[style].room / w : size, 0, 1);
-  if (!plate_label_ready(text, size, LINES[style].room, 1)) return 0;
+  if (counts) plate_label_ahead(DIGITS, w > LINES[style].room ? size * LINES[style].room / w : size, 0, 1);
+  if (!plate_label_ahead(text, size, LINES[style].room, 1)) return 0;
   text_moving(counts);
   return 1;
 }
-
-int room_line_ready(LineStyle style, const char* text) { return plate_label_ready(text, LINES[style].size, LINES[style].room, 1); }
 
 void room_line_draw_at(LineStyle style, float x, float y, const char* text) {
   if (!text || !*text || !line_begins(style, text)) return;
@@ -295,6 +293,8 @@ void room_line_draw_at(LineStyle style, float x, float y, const char* text) {
   plate_label_in(text, LINES[style].size, x, y - up, LINES[style].room, LINES[style].color, 1, 0);
   text_moving(0);
 }
+
+int room_line_ahead(LineStyle style, const char* text) { return plate_label_ahead(text, LINES[style].size, LINES[style].room, 1); }
 
 void room_banner_draw(const char* text, int urgent) {
   const float x = LINES[LINE_BANNER].x, y = LINES[LINE_BANNER].y;
@@ -307,8 +307,12 @@ void room_banner_draw(const char* text, int urgent) {
 void room_line_draw(LineStyle style, const char* text) { room_line_draw_at(style, LINES[style].x, LINES[style].y, text); }
 
 // RemoteDirector.CornerLeft and the others
+#define CORNER_SIZE 25
+#define CORNER_SMALLER 23
+int room_line_corner_ahead(const char* text) { return plate_label_ahead(text, CORNER_SIZE, 0, 1) & plate_label_ahead(text, CORNER_SMALLER, 0, 1); }
+
 float room_line_draw_corner(LineStyle style, float top, const char* text) {
-  const float X = 1466 + 220, W = 440, SIZE = 25, SMALLER = 23, GAP = 6, MARGIN = 16;
+  const float X = 1466 + 220, W = 440, SIZE = CORNER_SIZE, SMALLER = CORNER_SMALLER, GAP = 6, MARGIN = 16;
   if (!text || !*text) return top;
   // Upstream's line breaks take care that no full stop stands on a line of its own; here it is a little smaller then.
   const float full = panel_text_height(SIZE, W - 2 * MARGIN, text), less = panel_text_height(SMALLER, W - 2 * MARGIN, text);

@@ -548,14 +548,14 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     sized = g_moving == 1;
   }
   int still = !known || placed;
-  // One that has been seen in another size, and whose characters for this one were asked for, does not grow.
-  if (known && !sized && !g_moving && g_threaded && all_there(face, size, x, 0, px, spacing, outline, 1, 0, utf8)) sized = 1;
-  if (known && !sized) {
+  // One that was there at another size is made of its own pictures all the same where text_ahead has had them made.
+  const int stepped = known && !sized && !(g_threaded && !g_moving && all_there(face, size, x, 0, px, spacing, outline, 1, 0, utf8));
+  if (stepped) {
     float next = 8;
     while (next < px && next < 200) next *= 1.189207f;
     size = (int)(next * 16 + 0.5f);
   }
-  const float scale = known && !sized ? px / ((float)size / 16) : 1;
+  const float scale = stepped ? px / ((float)size / 16) : 1;
   static GfxPiece pieces[2][256];
   int n[2] = {0, 0};
   // While the thread makes the pictures for this very place, those for a whole pixel do.
