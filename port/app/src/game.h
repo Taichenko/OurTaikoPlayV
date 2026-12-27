@@ -517,6 +517,7 @@ typedef struct {
   int loading_step;      // of the play screen's pictures and stage: 0 to be begun with, -1 all there
   int loading_chart;     // those the chart itself needs have been asked for
   StageAsk stage_ask;    // PlayRequest.ScenePresets: for the chart's own the first place is free
+  int stage_asked;       // stage_choose_begin was for this play
   int stage_chosen;      // SceneSwitcher.PreparedStage: a restart keeps it
   float stage_sec;       // how long its files have been waited for
   int stage_said;        // and on the curtain

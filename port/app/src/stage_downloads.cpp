@@ -333,10 +333,9 @@ void* choose_main(void*) {
   const std::vector<std::string> presets(chooser.ask.presets, chooser.ask.presets + chooser.ask.count);
   const uint32_t seed = chooser.ask.seed;
   const Choice choice = resolve(presets, mode_of(chooser.ask.mode), [seed] { return draw_of(seed); }, chooser.cancel, pool_of(seed).get());
-  plan_of(*catalog(), choice, &chooser.plan);
-  std::string line = "backdrop" + (choice.preset.empty() ? "" : " " + choice.preset) + ":";
-  for (const auto& set : chooser.plan.sets) line += *set ? std::string(" ") + set : " -";
-  say(line);
+  const auto all = catalog();
+  plan_of(*all, choice, &chooser.plan);
+  say_choice(*all, presets, chooser.ask.mode, choice, chooser.plan);
   chooser.done = true;
   return nullptr;
 }
