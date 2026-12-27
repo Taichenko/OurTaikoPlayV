@@ -48,7 +48,8 @@ static void write_song(const char* name, const char* title, const char* header) 
 static void press(uint32_t button) {
   g.voice_playing = 0;
   game_update(&g, 1.f / 60, 0, 0, button);
-  if (g.screen == OTPV_SCREEN_LOADING) usleep(200);  // the threads'
+  // For the threads: song select too stays until its curtain has been read.
+  if (g.screen == OTPV_SCREEN_LOADING || g.cover || (g.screen == OTPV_SCREEN_SELECT && g.select_phase == 3)) usleep(200);
 }
 static void frames(int n) {
   while (n-- > 0) press(0);

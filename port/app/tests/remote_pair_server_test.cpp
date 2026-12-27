@@ -568,7 +568,8 @@ static void leaves() {
   meet();
   // Asleep while it waits for the start: there is no song, for neither.
   pick(), set_up(PLAIN), ready();
-  CHECK(until([] { return game.screen == OTPV_SCREEN_PLAY; }, 60) && !game.song_running);
+  // 2P may have slept, and the room gone back, before 1P has so much as loaded.
+  CHECK(until([] { return game.screen == OTPV_SCREEN_PLAY || (own_seat == 0 && in_view(REMOTE_VIEW_SETUP) && !is_ready()); }, 60) && !game.song_running);
   if (own_seat == 1) game.suspended = 1, frame(), game.suspended = 0;
   CHECK(until([] { return on(OTPV_SCREEN_REMOTE); }) && back() && !remote_outcome() && !s_starts);
   shot("slept");
