@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -232,7 +233,7 @@ static int put(Picture* to, uint32_t c, uint32_t how, const Made* made) {
 // ---------------------------------------------------------------- made on a thread
 enum { FREE, ASKED, MAKING, DONE };
 #define JOBS 640
-static struct { int state; unsigned turn; uint32_t c, how; Made made; } g_jobs[JOBS];
+static struct { int state, later; unsigned turn; uint32_t c, how; Made made; } g_jobs[JOBS];  // `later`: nothing on the screen waits for it
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_wake = PTHREAD_COND_INITIALIZER;
 static pthread_t g_thread;
@@ -247,8 +248,10 @@ static void* make_all(void* arg) {
   pthread_mutex_lock(&g_lock);
   while (!g_stop) {
     int next = -1;
-    for (int i = 0; i < JOBS; ++i)
-      if (g_jobs[i].state == ASKED && (next < 0 || (int)(g_jobs[i].turn - g_jobs[next].turn) < 0)) next = i;
+    for (int i = 0; i < JOBS; ++i) {
+      if (g_jobs[i].state != ASKED) continue;
+      if (next < 0 || g_jobs[i].later < g_jobs[next].later || (g_jobs[i].later == g_jobs[next].later && (int)(g_jobs[i].turn - g_jobs[next].turn) < 0)) next = i;
+    }
     if (next < 0 && face < GFX_FONT_FACES) {
       pthread_mutex_unlock(&g_lock);
       gfx_font_open(face++);
@@ -287,8 +290,22 @@ void text_start_thread(void) {
 
 int text_ready(int face) { return !g_threaded || gfx_font_ready(face); }
 
+static int g_only_asked;
+static int job_of(const Picture* p) {
+  for (int i = 0; i < JOBS; ++i)
+    if (g_jobs[i].state != FREE && g_jobs[i].c == p->c && g_jobs[i].how == p->how) return i;
+  return -1;
+}
+
 static int ask(Picture* p, uint32_t c, uint32_t how) {
-  if (p->how && p->asked) return 1;
+  if (p->how && p->asked) {
+    if (g_only_asked) return 1;
+    pthread_mutex_lock(&g_lock);
+    const int job = job_of(p);
+    if (job >= 0) g_jobs[job].later = 0;
+    pthread_mutex_unlock(&g_lock);
+    return 1;
+  }
   if (!p->how && g_count >= PICTURES * 3 / 4) {  // the table must not fill up
     g_full = 1;
     return 0;
@@ -297,10 +314,16 @@ static int ask(Picture* p, uint32_t c, uint32_t how) {
   pthread_mutex_lock(&g_lock);
   for (int i = 0; i < JOBS && free_one < 0; ++i)
     if (g_jobs[i].state == FREE) free_one = i;
+  for (int i = 0; i < JOBS && free_one < 0 && !g_only_asked; ++i) {  // in the place of one that can wait
+    if (g_jobs[i].state != ASKED || !g_jobs[i].later) continue;
+    place_of(g_jobs[i].c, g_jobs[i].how)->asked = 0;
+    free_one = i;
+  }
   if (free_one >= 0) {
     g_jobs[free_one].c = c;
     g_jobs[free_one].how = how;
     g_jobs[free_one].turn = g_turn++;
+    g_jobs[free_one].later = g_only_asked;
     g_jobs[free_one].state = ASKED;
     pthread_cond_signal(&g_wake);
   }
@@ -318,12 +341,9 @@ static int ask(Picture* p, uint32_t c, uint32_t how) {
 static int take_back(Picture* p) {
   int mine = 1;
   pthread_mutex_lock(&g_lock);
-  for (int i = 0; i < JOBS; ++i) {
-    if (g_jobs[i].state == FREE || g_jobs[i].c != p->c || g_jobs[i].how != p->how) continue;
-    if (g_jobs[i].state == ASKED) g_jobs[i].state = FREE;
-    else mine = 0;
-    break;
-  }
+  const int job = job_of(p);
+  if (job >= 0 && g_jobs[job].state == ASKED) g_jobs[job].state = FREE;
+  else if (job >= 0) mine = 0;
   pthread_mutex_unlock(&g_lock);
   if (mine) p->asked = 0;
   return mine;
@@ -349,10 +369,27 @@ static int g_spent, g_most;
 void text_hurry(int most) { g_most = most; }
 
 static int g_missing;
+#if defined(OTPV_BENCH) || !defined(__vita__)
+#define TELLS_MISSED
+static char g_missed[600];
+const char* text_missed(void) { return g_missed; }
+#endif
 int text_missing(void) {
   const int n = g_missing;
   g_missing = 0;
+#ifdef TELLS_MISSED
+  g_missed[0] = 0;
+#endif
   return n;
+}
+static void missed(const char* utf8, int size) {
+  ++g_missing;
+#ifdef TELLS_MISSED
+  const size_t n = strlen(g_missed);
+  snprintf(g_missed + n, sizeof g_missed - n, " [%s] %d/16", utf8, size);
+#else
+  (void)utf8, (void)size;
+#endif
 }
 
 static const Picture* picture(uint32_t c, uint32_t how) {
@@ -403,6 +440,8 @@ static int all_there(int face, int size, float at, float base, float px, float s
       if (!wanted) return 0;
       ask(p, c, how);
       there = 0;
+    } else if (wanted && g_threaded && p->sheet != g_sheet) {
+      ask(p, c, how);  // it would go with the next sheet
     }
     at += advance(face, c) * px + spacing;
   }
@@ -428,7 +467,7 @@ static int was_there(uint32_t mark) {
   return 0;
 }
 
-static int g_moving, g_only_asked;
+static int g_moving;
 void text_moving(int how) { g_moving = how; }
 void text_only_asked(int on) { g_only_asked = on && g_threaded; }
 
@@ -509,6 +548,8 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     sized = g_moving == 1;
   }
   int still = !known || placed;
+  // One that has been seen in another size, and whose characters for this one were asked for, does not grow.
+  if (known && !sized && !g_moving && g_threaded && all_there(face, size, x, 0, px, spacing, outline, 1, 0, utf8)) sized = 1;
   if (known && !sized) {
     float next = 8;
     while (next < px && next < 200) next *= 1.189207f;
@@ -526,7 +567,7 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
   // Not of a number, which changes: it is finished in any case, and shows what there is of it.
   const int number = !utf8[strspn(utf8, "0123456789+-,.:%/ ")];
   if (!number && g_threaded && !g_only_asked && g_most && g_spent >= g_most && !all_there(face, size, x, base, px, spacing, outline, !still, 1, utf8)) {
-    ++g_missing;
+    missed(utf8, size);
     return;
   }
   const char* const whole = utf8;
@@ -540,7 +581,7 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     const uint32_t how = how_of(face, size, (int)((at - ox) * 4), (int)((base - oy) * 4), outline);
     if (g_only_asked) {
       Picture* p = place_of(c, how);
-      if (p->state != HERE && !g_full) ask(p, c, how);
+      if (p->state != HERE) ask(p, c, how);
       x += advance(face, c) * px + spacing;
       continue;
     }
@@ -548,10 +589,10 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     if (number || !g_threaded || !g_most || g_spent < g_most || place_of(c, how)->state == HERE) p = picture(c, how);
     if (!p && g_threaded && !number) {  // the same amid a text
       all_there(face, size, from, base, px, spacing, outline, !still, 1, whole);
-      ++g_missing;
+      missed(whole, size);
       return;
     }
-    g_missing += !p;
+    if (!p) missed(whole, size);
     if (p && p->w)
       pieces[p->sheet][n[p->sheet]++] = (GfxPiece){p->x, p->y, p->w, p->h, ox + (float)p->left * scale, oy + (float)p->top * scale, (float)p->w * scale, (float)p->h * scale};
     x += advance(face, c) * px + spacing;

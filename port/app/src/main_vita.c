@@ -257,6 +257,9 @@ static void tell_late(void) {
     screen = (int)g_game.screen;
   }
   if (game_unseen(&g_game)) return;  // the cover waits for them (scene_whole)
+#ifdef OTPV_BENCH
+  if (!unseen && text_missed()[0]) sceClibPrintf("OTPV_BENCH late on screen %d:%s\n", screen, text_missed());
+#endif
   if (text_missing() && !unseen && !texts++) first_ms = ms;
 }
 
