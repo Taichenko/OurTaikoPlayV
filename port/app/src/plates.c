@@ -213,6 +213,12 @@ void plates_draw_one(const Plates* ui, int plate) {
   if (p->text[0]) plate_label(p->text, p->size, p->x, p->y - 3, p->w - 36, 1, 0);
 }
 
+int plates_ahead(const Plates* ui) {
+  int ready = 1;
+  for (int i = 0; i < ui->count; ++i) ready &= plate_label_ahead(ui->plates[i].text, ui->plates[i].size, ui->plates[i].w - 36, 0);
+  return ready;
+}
+
 void plates_draw(const Plates* ui) {
   for (int i = 0; i < ui->count; ++i)
     if (!ui->plates[i].part) plates_draw_one(ui, i);
@@ -220,6 +226,10 @@ void plates_draw(const Plates* ui) {
 
 int plates_board(Plates* ui, const char* key, float x, float y, uint32_t color, int enabled) {
   return plates_button(ui, key, 520, 340, x, y, color, enabled);
+}
+
+int plates_board_ahead(const char* title, const char* info0, const char* info1) {
+  return plate_label_ahead(title, 44, 470, 0) & plate_label_ahead(info0, 26, 440, 0) & plate_label_ahead(info1, 26, 440, 0);
 }
 
 void plates_draw_board(const Plates* ui, const char* key, const char* icon, const char* title, const char* info0, const char* info1) {
@@ -244,6 +254,21 @@ uint32_t plate_slot_color(int slot) {
 
 const char* plate_name(const char* name) { return name && name[strspn(name, " \t\r\n")] ? name : tr("玩家"); }
 
+static void first_letter(const char* name, char out[8]) {
+  int n = 1;
+  name = plate_name(name);
+  while ((name[n] & 0xC0) == 0x80 && n < 4) ++n;
+  memset(out, 0, 8);
+  memcpy(out, name, (size_t)n);
+  out[0] = (char)toupper((unsigned char)out[0]);
+}
+
+int plate_avatar_ahead(const char* name, float size) {
+  char first[8];
+  first_letter(name, first);
+  return plate_label_ahead(first, size * 0.5f, 0, 1);
+}
+
 void plate_avatar(int slot, const char* name, const char* picture, float size, float x, float y) {
   const float side = size * 0.84f;
   GfxTexture* face = picture && picture[0] ? pictures_get(picture, (int)(DSW(side) + 0.5f), 1) : NULL;
@@ -252,12 +277,8 @@ void plate_avatar(int slot, const char* name, const char* picture, float size, f
     gfx_texture_draw(face, DSX(x - side / 2), DSY(y - side / 2), DSW(side), DSH(side), WHITE);
     return;
   }
-  name = plate_name(name);
-  char first[8] = {0};
-  int n = 1;
-  while ((name[n] & 0xC0) == 0x80 && n < 4) ++n;
-  memcpy(first, name, (size_t)n);
-  first[0] = (char)toupper((unsigned char)first[0]);
+  char first[8];
+  first_letter(name, first);
   plate_label(first, size * 0.5f, x, y - size * 0.03f, 0, 0, 0);
 }
 

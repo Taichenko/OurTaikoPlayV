@@ -2,8 +2,10 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "draw.h"
+#include "lang.h"
 #include "menu_clips.h"
 #include "skin.h"
 #include "text.h"
@@ -56,7 +58,15 @@ int curtain_load(const char* title, const char* subtitle, int wait) {
                                          PICTURE("chara_left"), PICTURE("chara_right"), PICTURE("band"), PICTURE("hint")};
   static int step;
   const int pictures = (int)(sizeof PICTURES / sizeof *PICTURES);
+  static const char* const STATES[] = {N_("正在检查服务器…"), N_("等待中"), N_("校验中"), N_("已缓存"), NC_("file", "完成")};  // online_prepare's
   if (step == 0) curtain_status("", 0);
+  curtain_ahead(title, subtitle);
+  for (int i = 0; i < 5; ++i) curtain_status_ahead(trc(STATES[i]));
+  curtain_status_ahead(tr("谱面 %s　音频 %s"));
+  curtain_status_ahead(tr("正在加载音频…"));
+  curtain_status_ahead("0123456789.%(/)KMB");
+  // Those that are there already are in use, or the later ones would put them out again where memory is short.
+  for (int i = 0; i < step && i < pictures && !wait; ++i) skin_want(PICTURES[i]);
   if (step < pictures && !wait && !skin_want(PICTURES[step])) return -1;
   if (step < pictures) {
     const int patient = skin_patient(0);
@@ -145,7 +155,9 @@ void curtain_draw(float t, int opening) {
     line_draw(&g_title, info);
     line_draw(&g_subtitle, info);
   }
+  text_moving(strchr(g_status.text, '%') != NULL);  // another text with every percent
   line_draw(&g_status, 1);  // it does not fade
+  text_moving(0);
   if (covers) {
     gfx_rect(0, 0, OTPV_SCREEN_W, DSY(0), OTPV_RGB(0, 0, 0));
     gfx_rect(0, DSY(1080), OTPV_SCREEN_W, DSY(0), OTPV_RGB(0, 0, 0));

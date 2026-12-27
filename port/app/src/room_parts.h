@@ -72,6 +72,7 @@ void room_stamps_place(Plates* ui, StampsAt at);  // settle on "stamp:0"
 void room_stamps_draw(const Plates* ui, StampsAt at);
 #define STAMP_NOT_ITS_KEY -1
 #define STAMP_CLOSE -2
+void room_stamps_ahead(void);  // plate_label_ahead of their words, there and over a card
 int room_stamp_pressed(const char* key);  // which it is
 const char* room_stamp_text(int stamp);
 #define ROOM_STAMP_SEC 3.0f  // so long one is seen (MultiRoomScene.StampSeconds)

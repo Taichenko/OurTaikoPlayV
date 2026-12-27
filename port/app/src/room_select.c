@@ -15,6 +15,7 @@
 #include "pictures.h"
 #include "site_rooms.h"
 #include "skin.h"
+#include "text.h"
 
 // SongSelectManager.Multi.cs, and MultiDirector.UrgentSeconds
 #define ROLL_MS 2600.0
@@ -461,18 +462,23 @@ const RoomPick* room_select_pick(const OtpvGame* g, const WheelBoard* b) {
   return g->room_select.on && g->room_select.drawing && b->ordinal >= 0 && b->ordinal < ROOM_PICKS ? &g->room_select.picks[b->ordinal] : NULL;
 }
 
+#define PICK_DISC 84.0f
+#define PICK_NAME 28.0f
+#define PICK_NAME_W 300.0f
+static int pick_ready(const char* name) { return plate_label_ahead(plate_name(name), PICK_NAME, PICK_NAME_W, 1) & plate_avatar_ahead(name, PICK_DISC); }
+
 // SongSelectScene.ShowPick
 void room_select_draw_pick(const OtpvGame* g, const WheelBoard* b) {
-  const float DISC = 84, x = (float)b->x - 396, y = (float)b->y;
+  const float DISC = PICK_DISC, x = (float)b->x - 396, y = (float)b->y;
   const RoomPick* pick = room_select_pick(g, b);
-  if (!pick) return;
+  if (!pick || !pick_ready(pick->name)) return;
   RoomMember who[MULTI_MEMBERS];
   const char* picture = "";
   const int n = room_members(&g->room, g->room.now, who);
   for (int i = 0; i < n; ++i)
     if (!strcmp(who[i].id, pick->id)) picture = who[i].picture;
   plate_avatar(pick->slot, pick->name, picture, DISC, x, y);
-  plate_label(plate_name(pick->name), 28, x + DISC / 2 + 12, y - DISC / 2 + 6, 300, 0, -1);
+  plate_label(plate_name(pick->name), PICK_NAME, x + DISC / 2 + 12, y - DISC / 2 + 6, PICK_NAME_W, 0, -1);
 }
 
 const char* room_select_random_title(const OtpvGame* g, const WheelBoard* b) {
@@ -509,9 +515,7 @@ int room_select_hints(const OtpvGame* g, Hint out[HINTS_MAX]) {
 }
 
 // DrawnBy
-static void drawn_by(const OtpvGame* g, char* out, size_t size) {
-  const char* id = room_of(g)->picked_by;
-  const MultiMember* who = id[0] ? multi_find(g->room.now, id) : NULL;
+static void drawn_by(const MultiMember* who, char* out, size_t size) {
   if (who) snprintf(out, size, tr("%s 选的歌"), plate_name(who->name));
   else snprintf(out, size, "%s", tr("随机抽中的歌"));
 }
@@ -523,7 +527,7 @@ static void draw_banner(const OtpvGame* g) {
   char number[64], phase[160], left[64] = "", text[320];
   const int owes = me && ((room->phase == MULTI_SONG_SELECT && !me->picked) || (room->phase == MULTI_COURSE && !me->ready));
   const int64_t ms = multi_left_ms(g->room.now, grpc_now());
-  if (settled(s)) drawn_by(g, phase, sizeof phase);
+  if (settled(s)) drawn_by(room->picked_by[0] ? multi_find(g->room.now, room->picked_by) : NULL, phase, sizeof phase);
   else snprintf(phase, sizeof phase, "%s", choosing(room->phase) && !owes && !s->drawing && room->phase != MULTI_SONG_DRAW ? TRC("room", "等待其他玩家…") : room_phase_text(room->phase));
   snprintf(number, sizeof number, tr("房间 %s"), room->code);
   if (ms >= 0) snprintf(left, sizeof left, tr("剩余 %d 秒"), (int)fmin(86400, (double)((ms + 999) / 1000)));
@@ -531,11 +535,51 @@ static void draw_banner(const OtpvGame* g) {
   room_banner_draw(text, s->ticked > 0);
 }
 
+// What the room may say here at its word or at a press.
+static void words_ahead(void) {
+  static const char* const HINTS[] = {N_("取消选择"), N_("贴图"), N_("关闭"), N_("退出房间"), N_("退出搜索"), N_("返回"), N_("确定")};
+  char text[160];
+  room_line_ahead(LINE_TOAST, TRC("room", "再按一次退出房间。"));
+  room_line_ahead(LINE_TOAST, tr("连接中断，正在重连…"));
+  room_line_ahead(LINE_TOAST, tr("已重新连上房间。"));
+  room_line_ahead(LINE_TOAST, tr("房间里只能选在线服务器上的歌曲。"));
+  plate_label_ahead(tr("已选择"), 44, 480, 1);
+  plate_label_ahead(tr("贴图（△）"), 30, ROOM_ROSTER_WIDTH - 36, 0);
+  plate_label_ahead(tr("取消选择"), 32, 0, 0);
+  for (size_t i = 0; i < sizeof HINTS / sizeof *HINTS; ++i) hint_ahead(tr(HINTS[i]));
+  hint_ahead(TRC("room", "随机"));
+  drawn_by(NULL, text, sizeof text);
+  room_line_ahead(LINE_BANNER, text);
+  room_line_ahead(LINE_BANNER, TRC("room", "等待其他玩家…"));
+  for (int phase = MULTI_SONG_SELECT; phase <= MULTI_LOADING; ++phase) room_line_ahead(LINE_BANNER, room_phase_text(phase));
+  snprintf(text, sizeof text, tr("房间 %s"), "0123456789");
+  room_line_ahead(LINE_BANNER, text);
+  snprintf(text, sizeof text, tr("剩余 %d 秒"), 0);
+  room_line_ahead(LINE_BANNER, text);
+}
+
+// While the songs are chosen: what the draw has of the members, whom nobody knows before the room is there.
+static void draw_ahead(const OtpvGame* g) {
+  const MultiRoom* room = room_of(g);
+  char text[160];
+  for (int i = 0; i < room->member_count; ++i) {
+    pick_ready(room->members[i].name);
+    drawn_by(&room->members[i], text, sizeof text);
+    room_line_ahead(LINE_BANNER, text);
+  }
+}
+
 // MultiDirector.Show
 void room_select_draw(const OtpvGame* g) {
   const RoomSelect* s = &g->room_select;
   const Plates* ui = &s->ui;
+  static unsigned frames;
   if (!s->on) return;
+  text_only_asked(1);
+  if (++frames % 16 == 0) words_ahead();  // room_screen_draw has why
+  if (frames % 16 == 8) room_stamps_ahead();
+  if (g->room.now->has_room && room_of(g)->phase == MULTI_SONG_SELECT) draw_ahead(g);
+  text_only_asked(0);
   if (g->room.now->has_room) {
     const int picked = roster_up(g) && s->waiting && room_of(g)->phase == MULTI_SONG_SELECT;
     if (picked) gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, OTPV_RGBA(0, 0, 0, 89));  // PickedDimAlpha, 0.35
@@ -562,20 +606,8 @@ void room_select_draw(const OtpvGame* g) {
 }
 
 void room_select_draw_ahead(int part) {
-  static Plates ui;
-  plates_begin(&ui);
-  if (part == 1) {
-    room_stamps_place(&ui, STAMPS_OVER_SCREEN);
-    room_stamps_draw(&ui, STAMPS_OVER_SCREEN);
-    plates_draw(&ui);
-  } else if (part == 2) {
-    room_line_draw(LINE_TOAST, TRC("room", "再按一次退出房间。"));
-    room_line_draw(LINE_TOAST, tr("连接中断，正在重连…"));
-    plate_label_in(tr("已选择"), 44, 960, 712, 480, WHITE, 1, 0);
-    hint_text(HINT_LEFT_RIGHT, 960, 712, 32, PLATE_INK, 0, tr("取消选择"));
-    room_banner_draw(TRC("room", "等待其他玩家…"), 0);
-    room_banner_draw("0123456789", 0);
-  }
+  if (part == 1) words_ahead();
+  else if (part == 2) room_stamps_ahead();
 }
 
 #endif  // OTPV_ROOMS

@@ -8,6 +8,7 @@
 #include "draw.h"
 #include "lang.h"
 #include "skin.h"
+#include "text.h"
 
 // ---------------------------------------------------------------- pictures
 
@@ -160,7 +161,8 @@ static void stamp_picture(int stamp, float x, float y, float size) {
 void room_card_draw(const Plates* ui, const RoomMember* m, RoomPhase phase, float x, float y, float width) {
   static const SliceBorder BUBBLE = {62, 34, 34, 58};  // bubble.png.meta
   const float top = y - CARD_H / 2;
-  if (!m) {
+  // Somebody new sits down once there is a name to show.
+  if (!m || !(plate_label_ahead(plate_name(m->name), 32, width - 44, 0) & plate_avatar_ahead(m->name, 112))) {
     plate_panel(x, y, width, CARD_H, white_a(0.45f));
     plate_label_in(tr("空位"), 30, x, y, width - 40, white_a(0.6f), 1, 0);
     return;
@@ -178,7 +180,7 @@ void room_card_draw(const Plates* ui, const RoomMember* m, RoomPhase phase, floa
     plates_draw_one(ui, kick);
     plate_label("X", 38, ui->plates[kick].x, ui->plates[kick].y - 3, 0, 1, 0);
   }
-  if (m->stamp >= 0 && m->stamp < ROOM_STAMPS) {
+  if (m->stamp >= 0 && m->stamp < ROOM_STAMPS && plate_label_ahead(room_stamp_text(m->stamp), 22, 176, 0)) {
     sel_sliced("multi/bubble.png", x - 105, top - 60, 210, 220, BUBBLE, 120, 132, WHITE);
     stamp_picture(m->stamp, x, top + 10, 118);
     plate_label(room_stamp_text(m->stamp), 22, x, top + 88, 176, 1, 0);
@@ -197,6 +199,7 @@ void room_roster_draw(const RoomMember* members, int count, RoomPhase phase, int
   for (int i = 0; i < count; ++i) {
     const RoomMember* m = &members[i];
     const float y = 160 + (float)i * 86;
+    if (!(plate_label_ahead(plate_name(m->name), 28, ROSTER_W - 160, 0) & plate_avatar_ahead(m->name, 58))) continue;
     const int done = phase == ROOM_COURSES ? m->ready : m->picked;
     plate_plate(x, y, ROSTER_W, H, !m->connected ? PLATE_DIM : m->mine ? PLATE_GOLD : PLATE_PAPER);
     plate_avatar(m->slot, m->name, m->picture, 58, left + 48, y - 2);
@@ -252,6 +255,14 @@ void room_stamps_draw(const Plates* ui, StampsAt at) {
   }
 }
 
+void room_stamps_ahead(void) {
+  for (int i = 0; i < ROOM_STAMPS; ++i) {
+    plate_label_ahead(room_stamp_text(i), 21, 150, 0);
+    plate_label_ahead(room_stamp_text(i), 22, 176, 0);
+  }
+  plate_label_ahead(tr("关闭"), 34, 264, 0);
+}
+
 // ---------------------------------------------------------------- lines over a screen
 
 static const struct { float x, y, w, h, size, room; uint32_t color; } LINES[LINE_STYLES] = {
@@ -263,19 +274,34 @@ static const struct { float x, y, w, h, size, room; uint32_t color; } LINES[LINE
     [LINE_REMOTE_TOAST] = {960, 1016, 1320, 104, 36, 1250, WHITE},
 };
 
+// Nobody knows before what a room says next, and its line comes a frame or two later with its text rather than without.
+// One that counts seconds is another every time: the digits for it are made with the first, and for any place.
+static int line_begins(LineStyle style, const char* text) {
+  static const char DIGITS[] = "0123456789";
+  const float size = LINES[style].size, w = sel_text_width(size, text);
+  const int counts = strpbrk(text, DIGITS) != NULL;
+  if (counts) plate_label_ahead(DIGITS, w > LINES[style].room ? size * LINES[style].room / w : size, 0, 1);
+  if (!plate_label_ahead(text, size, LINES[style].room, 1)) return 0;
+  text_moving(counts);
+  return 1;
+}
+
 void room_line_draw_at(LineStyle style, float x, float y, const char* text) {
-  if (!text || !*text) return;
+  if (!text || !*text || !line_begins(style, text)) return;
   plate_panel(x, y, LINES[style].w, LINES[style].h, WHITE);
   const float up = style == LINE_INFO || style == LINE_MESSAGE ? 2 : 0;  // those two are PlateUi's labels
   plate_label_in(text, LINES[style].size, x, y - up, LINES[style].room, LINES[style].color, 1, 0);
+  text_moving(0);
 }
 
 int room_line_ahead(LineStyle style, const char* text) { return plate_label_ahead(text, LINES[style].size, LINES[style].room, 1); }
 
 void room_banner_draw(const char* text, int urgent) {
   const float x = LINES[LINE_BANNER].x, y = LINES[LINE_BANNER].y;
+  if (!line_begins(LINE_BANNER, text)) return;
   plate_panel(x, y, LINES[LINE_BANNER].w, LINES[LINE_BANNER].h, WHITE);
   plate_label_in(text, LINES[LINE_BANNER].size, x, y, LINES[LINE_BANNER].room, urgent ? OTPV_RGB(255, 115, 102) : WHITE, 1, 0);  // UrgentColor
+  text_moving(0);
 }
 
 void room_line_draw(LineStyle style, const char* text) { room_line_draw_at(style, LINES[style].x, LINES[style].y, text); }
