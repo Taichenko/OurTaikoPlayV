@@ -12,7 +12,7 @@
 // It alone takes the session's events (remote_take), and looks at it (remote_look) but while a play does (remote_play.h):
 // `now` is good until the next frame.
 //
-// No player comes here yet: only the host's build and a bench build have any of it (OTPV_ROOMS).
+// Only a build with the rooms has any of it (OTPV_ROOMS).
 #ifndef OTPV_REMOTE_SCREEN_H
 #define OTPV_REMOTE_SCREEN_H
 

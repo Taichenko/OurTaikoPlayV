@@ -46,7 +46,8 @@ static struct {
   int running, off;        // left before its end, or never begun
   int slept;               // the console did, since the play screen came
   double zero_at;
-  float leave_left;        // of the time in which a second press leaves
+  double leave_by;         // a second press leaves until then
+  float leave_left;
   RemotePlayout playout;
   double progress_ms;      // up to where the player's drum is complete
   int over, to_finish;     // the song is; and the room does not know yet
@@ -75,9 +76,10 @@ static void go_back(OtpvGame* g) {
 }
 
 // RemoteMode.LeaveAsked
-static int leaves(int pressed) {
+static int leaves(const OtpvGame* g, int pressed) {
   if (!pressed) return 0;
   if (s.leave_left > 0) return 1;
+  s.leave_by = frame_at(g) + LEAVE_CONFIRM_SEC;
   s.leave_left = LEAVE_CONFIRM_SEC;
   return 0;
 }
@@ -206,7 +208,7 @@ static int starts(void* of, OtpvGame* g, int leave) {
   if (s.slept || g->suspended) return remote_leave_play(), go_back(g), 0;
   if (!s.loaded) s.loaded = remote_loaded(s.digests[0], s.digests[1], lead_sec);
   if (!r->has_start) {
-    if (leaves(leave)) remote_leave_play(), go_back(g);
+    if (leaves(g, leave)) remote_leave_play(), go_back(g);
     return 0;
   }
   const int in_time = remote_in_time(s.now, now, lead_sec);
@@ -229,7 +231,7 @@ static int goes_on(void* of, OtpvGame* g, int leave) {
   // player who was cut off meanwhile.
   if (r && r->abandoned && (frame_at(g) < s.zero_at || r->voided)) return go_back(g), 0;
   // Nobody can say what the presses would have been while the console slept.
-  if (leaves(leave) || s.slept || g->suspended) return remote_leave_play(), go_back(g), 0;
+  if (leaves(g, leave) || s.slept || g->suspended) return remote_leave_play(), go_back(g), 0;
   return 1;
 }
 
@@ -368,9 +370,10 @@ static void draw_ahead(void* of) {
 
 static void frame(void* of, OtpvGame* g, float dt_sec) {
   (void)of;
+  (void)dt_sec;
   s.now = remote_look();
   if (g->suspended && g->screen == OTPV_SCREEN_PLAY) s.slept = 1;
-  s.leave_left = fmaxf(0, s.leave_left - dt_sec);
+  s.leave_left = fmaxf(0, (float)(s.leave_by - frame_at(g)));
   if (s.to_finish) s.to_finish = !remote_finish(&s.stats, s.progress_ms);
   if (s.counted) follow_outcome(g);
   if (g->screen != OTPV_SCREEN_LOADING || g->cover || s.off || g->loading_error >= 0 || g->loading_timer < CURTAIN_SEC) return;

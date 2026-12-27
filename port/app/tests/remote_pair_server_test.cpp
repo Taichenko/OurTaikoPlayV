@@ -541,9 +541,8 @@ static void leaves() {
   if (own_seat == 1) game.suspended = 1, frame(), game.suspended = 0;
   CHECK(until([] { return on(OTPV_SCREEN_REMOTE); }) && back() && !remote_outcome() && !s_starts);
   shot("slept");
-  CHECK(until([] { return in_view(REMOTE_VIEW_OVER) || r().view == REMOTE_VIEW_CHOOSING || selecting(); }, 40));
-  if (in_view(REMOTE_VIEW_OVER)) CHECK(press("again"));
-  pick(), set_up(PLAIN), ready(), starts();
+  CHECK(until([] { return in_view(REMOTE_VIEW_SETUP) && !is_ready(); }));
+  set_up(PLAIN), ready(), starts();
   if (own_seat == 1) {
     CHECK(song_at(3000));
     game.suspended = 1, frame(), game.suspended = 0;
@@ -592,7 +591,8 @@ static void lacks() {
   CHECK(until([] { return in_view(REMOTE_VIEW_SETUP) && r().failure[0]; }, 60) && !is_ready() && !remote_outcome() && back());
   printf("told: %s\n", r().failure);
   shot("lacks");
-  wait(3);  // for the other to have read it too
+  if (own_seat == 1) tell("read");  // before it is another song's setup
+  else told("read");
   if (own_seat == 0) CHECK(press("change"));  // another song, or as here the same once more
   else CHECK(until([] { return in_view(REMOTE_VIEW_CHOOSING); }));
   if (own_seat == 1) site_has(SONG, AUDIO);
