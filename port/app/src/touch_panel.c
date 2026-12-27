@@ -57,6 +57,11 @@ void touch_panel_read(TouchPanel* p, OtpvGame* g, const TouchSample* samples, in
       p->finger[i].id = s->finger[i].id;
       p->finger[i].stayed = known < before.count;
       p->finger[i].taken = known < before.count ? before.finger[known].taken : !ours || game_touch_drum(g, s->finger[i].x, s->finger[i].y);
+      p->finger[i].alone = s->count == 1 && ours && (known == before.count || before.finger[known].alone);
+      p->finger[i].from_x = known < before.count ? before.finger[known].from_x : s->finger[i].x;
+      p->finger[i].from_y = known < before.count ? before.finger[known].from_y : s->finger[i].y;
+      if (p->finger[i].taken && p->finger[i].alone && game_lane_slid(g, p->finger[i].from_x, p->finger[i].from_y, s->finger[i].x, s->finger[i].y))
+        p->finger[i].taken = 0;
     }
     if (ours) follow(p, g, s);
   }

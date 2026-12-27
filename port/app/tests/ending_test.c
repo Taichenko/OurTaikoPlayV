@@ -38,7 +38,16 @@ static void seen_quad(const GfxTexture* tex, const float xy[8], const float uv[8
   if (!s_only_seen) gfx_texture_draw_quad(tex, xy, uv, tint);
 }
 static void seen_uv(const GfxTexture* tex, float sx, float sy, float sw, float sh, float dx, float dy, float dw, float dh, uint32_t tint) {
-  if (s_count) s_drawn[s_count - 1].alpha = (int)(tint >> 24);
+  if (s_count) {
+    Drawn* const d = &s_drawn[s_count - 1];
+    const float x0 = dx * 2, y0 = (dy - 2) * 2, x1 = (dx + dw) * 2, y1 = (dy + dh - 2) * 2;
+    const int first = d->x0 == d->x1;  // or one of many cut from the sheet
+    d->alpha = (int)(tint >> 24);
+    if (first || x0 < d->x0) d->x0 = x0;
+    if (first || y0 < d->y0) d->y0 = y0;
+    if (first || x1 > d->x1) d->x1 = x1;
+    if (first || y1 > d->y1) d->y1 = y1;
+  }
   gfx_texture_draw_uv(tex, sx, sy, sw, sh, dx, dy, dw, dh, tint);
 }
 #define skin_get seen_get
@@ -273,28 +282,51 @@ static void drum_goes(const char* who) {
   want("  frames with it from 0.25 s on", still, 0);
 }
 
-// During the play: with one lane the last of the HUD, with two under all but the backdrop.
+// During the play it is the last of the HUD, as upstream has it; with two lanes it is whole in what is free under them.
+static int over(const Drawn* a, const Drawn* b) { return a->x0 < b->x1 && b->x0 < a->x1 && a->y0 < b->y1 && b->y0 < a->y1; }
 static void where_the_drum_is(int two) {
   g.settings.drum_pad = 1;
-  g.settings.drum_pad_sides = 0;
   for (int i = 0; i < seat_count(&g); ++i) {
     g.seats[i].combo = 120;
     g.seats[i].roll_counter_timer = 2.0f;
     g.seats[i].roll_counter = 12;
   }
   g.own.judge_counter = 1;
-  draw_play(0);
-  const int drum = first_of("overlay/touch_drum");
-  want("the drum is there", drum_alpha(), 128);
-  want("the same drum once", last_of("overlay/touch_drum"), drum);
   static const char* const PARTS[] = {"lane/lane_hit_circle", "game/notes/", "game/gauge/", "combo/counter", "lane_cover", "lane/lane_score_cover", "judge_counter"};
-  for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; ++i) {
-    printf(" %s\n", PARTS[i]);
-    want("  is drawn", first_of(PARTS[i]) >= 0, 1);
-    want(two ? "  and over the drum" : "  and under the drum", two ? first_of(PARTS[i]) > drum : last_of(PARTS[i]) < drum, 1);
+  for (int way = 0; way < 6; ++way) {
+    g.settings.drum_pad_sides = way / 3;
+    g.settings.drum_pad_size = 50 + way % 3 * 50;
+    printf(" %s, %d%%\n", way / 3 ? "in the corners" : "in the middle", g.settings.drum_pad_size);
+    draw_play(0);
+    const int drum = first_of("overlay/touch_drum"), last = last_of("overlay/touch_drum");
+    want("  the drum is there", drum_alpha(), 128);
+    want("  once, or in both corners", last - drum, way / 3);
+    int before = 0, veiled = 0;
+    for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; ++i) before += first_of(PARTS[i]) >= 0 && last_of(PARTS[i]) < drum;
+    want("  over the whole HUD", before, (int)(sizeof PARTS / sizeof *PARTS));
+    want("  under the roll's number", first_of("drumroll_counter/bubble") > last, 1);
+    if (!two) continue;
+    for (int k = drum; k <= last; ++k)
+      for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; ++i)
+        for (int n = 0; n < s_count; ++n)
+          if (strstr(s_drawn[n].name, PARTS[i]) && over(&s_drawn[k], &s_drawn[n]) &&
+              !(i == 1 && s_drawn[n].y0 + s_drawn[n].y1 > 2 * 804)) {  // a note that flies to the soul is off its lane
+            if (!veiled++) printf("  %s %g %g %g %g\n", s_drawn[n].name, s_drawn[n].x0, s_drawn[n].y0, s_drawn[n].x1, s_drawn[n].y1);
+          }
+    want("  nothing to be read is under it", veiled, 0);
+    want("  no higher than the free part", s_drawn[drum].y0 >= 880, 1);
   }
-  want("the roll's number is over it", first_of("drumroll_counter/bubble") > drum, 1);
-  if (two) want("nothing of the game is under it", first_of("game/") > drum, 1);
+  g.settings.drum_pad_sides = 0;
+  g.settings.drum_pad_size = 100;
+  // DrumPad.Zone: 503 by 465 about the middle of the lower edge, however large the picture is.
+  static const struct { int x, y, face; } AT[] = {{960, 640, KEY_RIGHT_DON}, {959, 640, KEY_LEFT_DON}, {470, 1070, KEY_LEFT_DON}, {1450, 1070, KEY_RIGHT_DON},
+                                                  {440, 1070, KEY_LEFT_KA}, {1480, 1070, KEY_RIGHT_KA}, {959, 600, KEY_LEFT_KA}, {960, 600, KEY_RIGHT_KA}};
+  int moved = 0;
+  for (size_t i = 0; i < sizeof AT / sizeof *AT; ++i) {
+    const int ka = AT[i].face == KEY_LEFT_KA || AT[i].face == KEY_RIGHT_KA;
+    moved += settings_drum_pad_zone(0, 100, AT[i].x, AT[i].y) != AT[i].face || game_drum_sound(game_drum_now(&g), AT[i].x, AT[i].y) != 1 + ka;
+  }
+  want(" places that strike another face than upstream's", moved, 0);
   for (int i = 0; i < seat_count(&g); ++i) g.seats[i].roll_counter_timer = 0;
 }
 

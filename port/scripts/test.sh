@@ -62,13 +62,13 @@ arguments() {
     don_reactions_test) echo "$dir $assets/skin" ;;
     roll_lane_test) echo "$dir $root/port/app/tests/rolls $assets/skin" ;;
     don_outfit_test) echo "$dir $assets/skin $assets/stage ${OTPV_DON_FILES:-}" ;;  # the last: a folder of the site's files
-    loads_test | stage_catalog_test | stage_downloads_test | stage_test) echo "$dir $assets/stage" ;;
+    loads_test | stage_catalog_test | stage_downloads_test | stage_flow_test | stage_test) echo "$dir $assets/stage" ;;
     otanim_test) echo "$assets/stage" ;;
     lyrics_test) echo "$assets/fonts $dir" ;;
     text_test | ui_font_test) echo "$assets/fonts" ;;
     modes_test | title_test) echo "$dir $assets/skin $assets/fonts" ;;
     title_people_test) echo "$dir $assets/skin $assets/fonts $root/port/app/assets/title/Contributors.json" ;;
-    chart_reading_test | chart_sides_test | dan_test | ghost_battle_test | note_kinds_test | online_replays_test | online_test | practice_test | presence_test | press_time_test | remote_playout_test | replay_test | result_test | scan_test | scores_test | select_test | site_rooms_test | song_measure_test | touch_test) echo "$dir" ;;
+    chart_reading_test | chart_sides_test | dan_test | ghost_battle_test | note_kinds_test | online_replays_test | online_test | practice_test | scrub_test | presence_test | press_time_test | remote_playout_test | replay_test | result_test | scan_test | scores_test | select_test | site_rooms_test | song_measure_test | touch_test) echo "$dir" ;;
     settings_test) echo "$dir $assets/fonts" ;;
     curtain_test | digits_test | don_test | skin_test | webp_test) return 1 ;;  # tools, with a caller of their own
     *) echo ;;

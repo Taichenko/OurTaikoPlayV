@@ -8,6 +8,8 @@
 //                                   ls-left ls-right ls-up ls-down, rs-... for the sticks
 //   <frames> touch <x> <y> [<x2> <y2> <frames>]   a tap, or a drag, in design px
 //   <frames> finger <x> <y> <n> <ms>   a finger on the panel itself, n times, one every ms
+//   <frames> slide <x> <y> <x2> <y2> <ms> <stays>   likewise one that goes from here to there in ms, and is lifted `stays` ms later
+//   <frames> where                  practice's start, the lane, the music and what was counted, to the log
 //   <frames> shot <name>            writes bench/<name>.bmp
 //   <frames> still <n>              the game's time stands still for n frames
 //   <frames> stall <ms>             the frame is held up for so long
