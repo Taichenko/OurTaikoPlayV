@@ -181,16 +181,20 @@ static const MultiStatus* status_of(const MultiState* s, const char* id) {
   return NULL;
 }
 
+static float cards_width(const RoomPlay* p) { return (float)p->card_count * (CARD_W + CARD_GAP) - CARD_GAP; }
+// MultiHudView has them around the middle whatever is there: five lie on the judge counter's numbers.
+static float cards_left(const RoomPlay* p, float from) { return fmaxf(from, CARDS_X - cards_width(p) / 2); }
+float room_play_cards_end(const RoomPlay* p, float from) { return cards_left(p, from) + cards_width(p); }
+
 // MultiHudView.Show: the player's own is newer here than what the room has sent back.
-static void stand(const RoomPlay* p, const MultiState* s, Standing out[MULTI_MEMBERS]) {
-  const float total = (float)p->card_count * (CARD_W + CARD_GAP) - CARD_GAP;
+static void stand(const RoomPlay* p, const MultiState* s, float from, Standing out[MULTI_MEMBERS]) {
   for (int i = 0; i < p->card_count; ++i) {
     const RoundCard* c = &p->cards[i];
     const MultiStatus* sent = status_of(s, c->id);
     const MultiPlay* play = c->mine ? &p->now : sent ? &sent->play : NULL;
     const int connected = c->mine || !sent || sent->connected, gauge = play ? play->gauge : 0;
     Standing* o = &out[i];
-    o->left = CARDS_X - total / 2 + (float)i * (CARD_W + CARD_GAP);
+    o->left = cards_left(p, from) + (float)i * (CARD_W + CARD_GAP);
     o->score = play ? play->score : 0;
     o->combo = play ? play->combo : 0;
     o->filled = fmaxf(0, fminf(1, (float)gauge / 10000));
@@ -209,13 +213,13 @@ static void bar(float left, float y, float w, float h, uint32_t color) {
 }
 
 // Layer by layer and not card by card, which would change the picture with every part.
-static void draw_cards(const RoomPlay* p, const MultiState* s) {
+static void draw_cards(const RoomPlay* p, const MultiState* s, float from) {
   Standing all[MULTI_MEMBERS];
   GfxTexture* photos[MULTI_MEMBERS];
   char text[64];
   const int n = p->card_count;
   const float mid = CARD_W / 2;
-  stand(p, s, all);
+  stand(p, s, from, all);
   for (int i = 0; i < n; ++i) plate_panel(all[i].left + mid, CARDS_TOP + CARD_H / 2, CARD_W, CARD_H, WHITE);
   for (int i = 0; i < n; ++i) {
     photos[i] = p->cards[i].picture[0] ? pictures_get(p->cards[i].picture, (int)DSW(CARD_H), PICTURE_CARD) : NULL;
@@ -252,8 +256,8 @@ static void draw_cards(const RoomPlay* p, const MultiState* s) {
     if (p->cards[i].mine) sel_nineslice("multi/focus.png", all[i].left - 14, CARDS_TOP - 14, CARD_W + 28, CARD_H + 28, 44, 120, 120, WHITE);
 }
 
-void room_play_draw(const RoomPlay* p, const RoomScreen* r) {
-  draw_cards(p, r->now);
+void room_play_draw(const RoomPlay* p, const RoomScreen* r, float from) {
+  draw_cards(p, r->now, from);
   plate_plate(54, 26, 80, 48, PLATE_ROSE);
   plate_label_in(TRC("play", "退出"), 22, 54, 26, 54, OTPV_RGB(0, 0, 0), 0, 0);  // 68 there, where "Leave" ends on the black rim
   if (!p->waiting) return;

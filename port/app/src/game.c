@@ -2071,15 +2071,19 @@ static int neiro_step(int neiro, int direction) {
   return (neiro + 1 + direction + NEIRO_SETS + 1) % (NEIRO_SETS + 1) - 1;
 }
 
+// OptionMenu.IsGreyed: 演奏スキップ in single play. Here also 自動 in a room, where a round is played by hand whatever it
+// says (MultiMode.StandardRules).
+static int in_room(const OtpvGame* g);
+static int option_greyed(const OtpvGame* g, int row) { return row == 5 || (row == 0 && in_room(g)); }
+
 static void change_option_value(OtpvGame* g, OtpvSeat* seat, int direction) {
-  if (seat->option_closing) return;
+  if (seat->option_closing || option_greyed(g, seat->option_row)) return;
   switch (seat->option_row) {
     case 0: seat->auto_play = !seat->auto_play; break;
     case 1: seat->opt_speed = option_step_speed(seat->opt_speed, direction); break;
     case 2: seat->opt_display = !seat->opt_display; break;
     case 3: seat->opt_inverse = !seat->opt_inverse; break;
     case 4: seat->opt_random = (seat->opt_random + direction + 3) % 3; break;
-    case 5: return;  // 演奏スキップ is greyed in single play (OptionMenu.IsGreyed)
     case 6:
       seat->opt_neiro = neiro_step(seat->opt_neiro, direction);
       if (seat->opt_neiro >= 0) emit(g, OTPV_ACT_SFX_DON, NULL, 0, NULL, 0, 0, 0, 0);  // OnOptionChanged: a taste of it
@@ -2646,7 +2650,7 @@ void game_typed(OtpvGame* g, const char* text) {
 void open_options(OtpvGame* g, OtpvSeat* seat) {
   seat->option_open = 1;
   seat->option_closing = 0;
-  seat->option_row = 0;
+  seat->option_row = option_greyed(g, 0);
   seat->option_timer = seat->opt_nudge_timer = 0;
   sfx(g, OTPV_ACT_SFX_VOICE_OPTIONS);
 }
@@ -5345,7 +5349,7 @@ void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat) {
   for (int row = 0; row < 7; ++row) {
     const float cy = py + row_y[row];
     sel_tex("song_select/modifier/mod_bg.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, WHITE);
-    if (row == 5) {  // OptionMenu.IsGreyed: 演奏スキップ
+    if (option_greyed(g, row)) {
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f, OTPV_RGB(166, 168, 171));
     } else if (row == seat->option_row) {
       sel_tex("song_select/modifier/mod_bg_highlight.png", 31.0f, cy - 28.0f, 368.0f, 56.0f,
@@ -5377,7 +5381,7 @@ void draw_option_panel(const OtpvGame* g, const OtpvSeat* seat) {
       case 6: snprintf(val, sizeof val, "%s", settings_neiro_name(seat->opt_neiro)); break;
     }
     sel_text_fit(300.0f, cy, 26.0f, 170.0f, WHITE, 1, val);
-    if (row == 5)  // the greyed row's scrim, over everything on it
+    if (option_greyed(g, row))  // the greyed row's scrim, over everything on it
       gfx_rect(DSX(31.0f), DSY(cy - 28.0f), DSW(368.0f), DSH(56.0f), OTPV_RGBA(0, 0, 0, 128));
   }
 }
@@ -6726,6 +6730,11 @@ static void draw_dons(const OtpvGame* g, const LaneShown* lanes, int count, int 
   don_done();
 }
 
+#ifdef OTPV_ROOMS
+// The scoreboard begins past the judge counter and the rim of the player's own card.
+static float cards_from(const OtpvGame* g) { return g->own.judge_counter ? 396 + 200 * 0.9f + 16 : 0; }
+#endif
+
 static void draw_play_title(const OtpvGame* g, const LaneShown* lanes, int count) {
   // Song title / subtitle top-right
   if (g->dan_mode) dan_draw_exams(g);
@@ -6734,10 +6743,14 @@ static void draw_play_title(const OtpvGame* g, const LaneShown* lanes, int count
     const char* lines[]={s->title,g->dan_mode ? visible_subtitle(s->subtitle) : play_subtitle(g, s)};
     for (int j = 0; j < 2 && g->dan_mode; ++j)
       dan_text(1878, 2, j ? 126 : 63, DAN_TEXT_MIDDLE, j ? 33 : 57, 1113, WHITE, lines[j]);
+    float room = 1170;
+#ifdef OTPV_ROOMS
+    if (in_round(g)) room = fminf(room, 1878 - 20 - room_play_cards_end(&g->round, cards_from(g)));
+#endif
     for(int j=0;j<2 && !g->dan_mode;++j) {
       float size=j?36:57;
-      float w=fminf(1170,sel_text_width(size,lines[j]));
-      sel_text_fit(1878-w/2,j?125:66,size,1170,WHITE,1,lines[j]);
+      float w=fminf(room,sel_text_width(size,lines[j]));
+      sel_text_fit(1878-w/2,j?125:66,size,room,WHITE,1,lines[j]);
     }
     // 3D Don (DonLaneDriver): its 640x640 area stands at lane (248,29) = design (-72,-207),
     // drawn over the header and under the lane. While it holds a balloon it moves to the
@@ -7397,7 +7410,7 @@ void render_play(const OtpvGame* g) {
 
   // SongTransition opening half (frames 60..109, 532 ms) over the play scene.
 #ifdef OTPV_ROOMS
-  if (in_round(g)) room_play_draw(&g->round, &g->room);
+  if (in_round(g)) room_play_draw(&g->round, &g->room, cards_from(g));
 #endif
   if (g->second && g->second->draw) g->second->draw(g->second->of, g);
   if (g->intro_curtain) curtain_draw(g->intro_curtain_t, 1);

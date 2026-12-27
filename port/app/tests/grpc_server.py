@@ -630,7 +630,7 @@ async def rounds(s, number):
     knows what it waits for of the player, and the four others play. In 10032 the song and the courses are chosen first,
     and whatever the player picks the draw is the chart's. In 10033 nobody can be reached for five seconds in the middle
     of the first play, and whoever joins again is in it still."""
-    chart = json.loads(SONG["chart"])
+    chart = {"duration": 40, **json.loads(SONG["chart"])}  # not every list gives one
     now, names = lambda: int(time.time() * 1000), ["P0", "Katsu", "\u4e09\u90ce", "Shiro", "Goro"]
     chooses, picked, ready = number == "10032", set(), set()
     everyone, courses = [ME] + OTHERS, ["Oni", "Normal", "Oni", "Oni", "Normal"]

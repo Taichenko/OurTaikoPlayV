@@ -378,8 +378,7 @@ static void course(bool listed) {
   // The options, then the course.
   if (touch) finger(572, 462);
   else turn(OTPV_BTN_LEFT), turn(OTPV_BTN_CIRCLE);
-  CHECK(seat().option_open);
-  turn(OTPV_BTN_DOWN);
+  CHECK(seat().option_open && seat().option_row == 1);  // AUTO is not to be had in a room
   const int speed = seat().opt_speed;
   turn(OTPV_BTN_RIGHT);
   CHECK(seat().opt_speed != speed);
@@ -433,8 +432,9 @@ static void pulled() {
       if (from == 0) open_pop();
       if (from >= 1) {
         to(WHEEL_SEARCH);
-        don();
-        CHECK(g->search.open);
+        CHECK(plates_find(&s().ui, "stamps") >= 0);
+        don(), turn();
+        CHECK(g->search.open && plates_find(&s().ui, "stamps") < 0);  // the search reaches under the members
       }
       if (from == 2) {  // with the keyboard up
         turn(OTPV_BTN_UP), turn(OTPV_BTN_CIRCLE);

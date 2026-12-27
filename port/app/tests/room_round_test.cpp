@@ -447,13 +447,16 @@ static void through_select(bool listed) {
     r.phase = MULTI_COURSE, r.left_ms = 60000;
     CHECK(shows(r) && until([&] { return select.courses && game.select_phase == 2 && game.sel_ms - game.wheel.chosen_at > 1000; }));
     CHECK(game.sel_song == game.song_count && !strcmp(game.songs[game.sel_song].title, "房间歌") && game.songs[game.sel_song].courses[1].best_score == (!listed ? 0 : number == 1 ? 1000 : game.songs[1].courses[1].best_score));
-    // AUTO and practice on, and another speed: of these the round has the speed
+    // AUTO cannot be had here. That and practice on all the same, and another speed: of these the round has the speed
     OtpvSeat* const seat = &game.seats[0];
     seat->diff_focus = -1;
     turn(OTPV_BTN_CIRCLE);
-    CHECK(seat->option_open && seat->option_row == 0);
-    turn(OTPV_BTN_RIGHT);
-    CHECK(seat->auto_play);
+    CHECK(seat->option_open && seat->option_row == 1);
+    turn(OTPV_BTN_UP), turn(OTPV_BTN_RIGHT);
+    CHECK(seat->option_row == 0 && !seat->auto_play);
+    tap(350, 640);
+    CHECK(seat->option_row == 0 && !seat->auto_play);
+    seat->auto_play = 1;
     turn(OTPV_BTN_DOWN), turn(OTPV_BTN_RIGHT);
     const int speed = seat->opt_speed;
     CHECK(speed != 10);
@@ -843,6 +846,15 @@ static void looks() {
     CHECK(statuses(all));
     for (int i = 0; i < 60; ++i) turn();
     shot("playing");
+    // five begin past the judge counter, and a long title past the five; fewer stay in the middle
+    snprintf(game.round.song.title, sizeof game.round.song.title, "%s", std::string(60, 'M').c_str());
+    CHECK(room_play_cards_end(&game.round, 0) == 1430 && room_play_cards_end(&game.round, 592) == 1492);
+    RoomPlay fewer = game.round;
+    fewer.card_count = 4;
+    CHECK(room_play_cards_end(&fewer, 592) == room_play_cards_end(&fewer, 0));
+    game.own.judge_counter = 1, game.seats[0].good = 1234, game.seats[0].rolls = 1234;
+    draw();
+    shot("counter");
     turn(OTPV_BTN_START);
     shot("leave");
     // each part by itself: it keeps to its place
@@ -852,7 +864,7 @@ static void looks() {
       one = game.round;
       one.card_count = 1, one.cards[0] = game.round.cards[i], one.cards[0].mine = 0, one.waiting = 0;
       clean();
-      room_play_draw(&one, &game.room);
+      room_play_draw(&one, &game.room, 0);
       // the plate that leaves is at its own
       const float(*now)[3] = (const float(*)[3])gfx_soft_pixels();
       for (int y = 0; y < 40; ++y) memcpy(before[y * 960], now[y * 960], sizeof(float) * 3 * 54);
@@ -861,7 +873,7 @@ static void looks() {
     one = game.round;
     one.card_count = 0, one.waiting = 1;
     clean();
-    room_play_draw(&one, &game.room);
+    room_play_draw(&one, &game.room, 0);
     const float(*now)[3] = (const float(*)[3])gfx_soft_pixels();
     for (int y = 0; y < 40; ++y) memcpy(before[y * 960], now[y * 960], sizeof(float) * 3 * 54);
     inside("what is waited for", 960 - 491, 604, 960 + 491, 716);
