@@ -11,14 +11,14 @@
 // of it room_screen_open(&r, 0), which begins with the round's ranking (room_result.h). room_call says when the room
 // wants the player somewhere else.
 //
-// No player comes here yet: only the host's build and a bench build have any of it (OTPV_ROOMS).
+// The host's build, a bench build and one with -DOTPV_ONLINE=ON (CMakeLists.txt) have it, and its board on Entry: OTPV_ROOMS.
 #ifndef OTPV_ROOM_SCREEN_H
 #define OTPV_ROOM_SCREEN_H
 
 #include "multi.h"
 #include "room_parts.h"
 
-#if defined(OTPV_BENCH) || !defined(__vita__)
+#if defined(OTPV_ONLINE) || defined(OTPV_BENCH) || !defined(__vita__)
 #define OTPV_ROOMS 1
 
 #ifdef __cplusplus

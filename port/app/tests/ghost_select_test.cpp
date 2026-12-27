@@ -1274,7 +1274,7 @@ static void memory() {
   for (int i = 0; i < 30; ++i) frame(), draw();
   const long after = gfx_soft_bytes();
   printf("textures: %ld KB on Entry before, %ld KB after\n", before / 1024, after / 1024);
-  static const char* const LEFT[] = {"ghost/ghost_bg", "ghost/ghost_mark", "ghost/ghost_face", "ghost/wisp", "ghost/vs", "multi/", "game/lane/lane_difficulty.png",
+  static const char* const LEFT[] = {"ghost/ghost_bg", "ghost/ghost_mark", "ghost/ghost_face", "ghost/wisp", "ghost/vs", "multi/panel", "multi/plate", "multi/inset", "multi/focus", "multi/disc", "multi/ribbon", "multi/crown", "game/lane/lane_difficulty.png",
                                      "result/score/max_combo_ja.png"};  // the boards are Entry's
   for (const char* own : LEFT) skin_evict(own);
   CHECK(gfx_soft_bytes() == after);  // there were none left

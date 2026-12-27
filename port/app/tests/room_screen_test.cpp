@@ -873,7 +873,7 @@ static void around() {
   CHECK(!s_game.login.open && s_game.screen == OTPV_SCREEN_ROOM && !s_game.cover && s_game.room.message == words("SIGN_IN_REQUIRED"));
   turn(OTPV_BTN_CROSS);
   CHECK(turn_until([] { return s_game.screen == OTPV_SCREEN_ENTRY && !s_game.cover; }));
-  CHECK(!skin_cached("multi/") && !skin_cached("game/lane/lane_difficulty.png"));
+  CHECK(skin_cached("multi/") == skin_cached("multi/entry_board") && !skin_cached("game/lane/lane_difficulty.png"));
   game_fini(&s_game);
 }
 
