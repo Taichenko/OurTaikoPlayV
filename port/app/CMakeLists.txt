@@ -92,6 +92,7 @@ add_executable(${PROJECT_NAME}
   src/song_clock.c
   src/audio_pace.c
   src/practice.c
+  src/scrub.c
   src/pause_menu.c
   src/about.c
   src/modes.c

@@ -14,6 +14,9 @@ board,返回,BACK,もどる,Common/back,
 options,开,On,する,Menu/options.on,
 options,关,Off,しない,Menu/options.off,
 ,从第 %d 小节 · %d.%d× · 2 秒准备,From measure %d · %d.%d× · 2 s lead-in,%d 小節から · %d.%d× · 準備 2 秒,,Play/practice.start.detail
+,从 %s · %d.%d× · 2 秒准备,From %s · %d.%d× · 2 s lead-in,%s から · %d.%d× · 準備 2 秒,,"the line above, for a start that is on no measure"
+,起点 %s · 第 %d / %d 小节,Start %s · Measure %d / %d,開始 %s · %d / %d 小節,,the port's own
+,在音符轨道上左右拖动，松手处就是练习的起点,Drag the notes left or right: practice starts where you let go,レーンを左右にドラッグすると、指をはなした位置から練習できます,,the port's own
 ,跳过演奏,Skip,演奏スキップ,,"Menu/options.skip, whose ""Skip Performance"" is too long for the panel"
 ,个人最佳,Personal Best,自己ベスト,Menu/select.bestScore,
 panel,连打,連打,連打,,"lang: keep, the panel is Japanese art"
