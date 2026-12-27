@@ -314,8 +314,12 @@ static void whole() {
   enter(r);
   game.entry_auto_mode = 1, game.settings.judge_custom = 1;
   web.files.state = 0;
+  // what a play from a folder, and practice, asked for is not the round's
+  game.stage_ask.count = 2, game.stage_ask.seed = 7, game.keeps_picture = 1;
+  snprintf(game.stage_ask.presets[1], sizeof game.stage_ask.presets[1], "MIKU");
   r = loading(r);
   CHECK(until([] { return game.screen == OTPV_SCREEN_LOADING; }) && in_round(&game) && !game.room.up);
+  CHECK(!game.stage_ask.seed && !game.keeps_picture && !game.stage_asked && !game.stage_chosen);
   CHECK(web.asked == CHART && web.times == 1 && !strcmp(song_played(&game)->title, "房间歌") && game.stage_ask.count == 1);
   // while it is fetched nothing is said, however long that is; the others get ready
   for (int i = 0; i < 300; ++i) turn();
@@ -323,6 +327,7 @@ static void whole() {
   web.files.state = 1;
   CHECK(until([] { return game.screen == OTPV_SCREEN_PLAY; }) && game.intro_curtain && !told(MULTI_SAY_LOADED));
   Bytes m;
+  CHECK(game.stage_ask.mode == STAGE_SINGLE && game.stage_ask.count == 1 && !game.stage_ask.presets[0][0]);  // the chart names none
   CHECK(until(waits) && !game.intro_curtain && until([&] { return told(MULTI_SAY_LOADED, &m) == 1; }) && part_of(m, 1) == "1" && part_of(m, 2) == "-");
   CHECK(game.seats[0].chart.course_id == ONI && !game.seats[0].auto_play && !game.seats[0].played.judge_custom);
   // and there it stays: no clock, no music, nothing more said
@@ -719,6 +724,19 @@ static void leaving(bool fingers) {
   if (fingers) {
     const int now = game_drum_now(&game);
     CHECK(now && !game_drum_sound(now, 54, 26) && !game_drum_sound(now, 2, 2) && game_drum_sound(now, 960, 900) == 1);
+    // the lane goes with no finger here, whatever practice left behind
+    const double before = game.song_ms;
+    game.practice_mode = 1;
+    game_touch_drum(&game, 1500, 370);
+    for (int x = 1500; x > 700; x -= 40) {
+      CHECK(!game_lane_slid(&game, 1500, 370, x, 370));
+      turn();
+    }
+    game_pointer(&game, OTPV_POINTER_DOWN, 1500, 370);
+    for (int x = 1500; x > 700; x -= 40) game_pointer(&game, OTPV_POINTER_MOVE, x, 370), turn();
+    game_pointer(&game, OTPV_POINTER_UP, 700, 370);
+    game.practice_mode = 0;
+    CHECK(!game.practice.dragging && !game.paused && plays() && game.song_ms > before);
   }
   acts.clear();
   ask();
