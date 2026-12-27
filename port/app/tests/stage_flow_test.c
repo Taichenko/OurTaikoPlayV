@@ -172,6 +172,7 @@ static void pictures_kept(void) {
 static void left_early(int late) {
   enter(1);
   open_folder(folder_of("Inner"));
+  s_late = 3;  // or it may be made within the frame that asks for it
   decide("Nothing of its own");
   for (int i = 0; i < 6000 && !stage_choosing(); ++i) press(0);
   want("practice's is being chosen", stage_choosing(), 1);
