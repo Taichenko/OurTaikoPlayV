@@ -375,9 +375,13 @@ int main(int argc, char** argv) {
   player.song = ID.c_str();
   player.asked = player.ready = -1;
   s_before = grpc_now();
-  // 1P sits down first.
+  // 1P sits down first; the room is not there before.
   if (own_seat && argc < 8) sleep(1);
-  CHECK(remote_join(argv[3]) && until([] { return remote_look()->status != REMOTE_CONNECTING; }, 10) && remote_look()->seat == own_seat);
+  int tries = 0;
+  do {
+    CHECK(remote_join(argv[3]) && until([] { return remote_look()->status != REMOTE_CONNECTING; }, 10));
+  } while (own_seat && remote_look()->status == REMOTE_OUT && ++tries < 20 && !sleep(1));
+  CHECK(remote_look()->seat == own_seat);
   if (s_plan == "songs") songs();
   else if (s_plan == "cut") cut();
   else if (s_plan == "leaves") leaves();

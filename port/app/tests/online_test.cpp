@@ -851,6 +851,32 @@ int main(int argc, char** argv) {
     return wait_until([&] { return online_plate(0, &plate, &plate_version) != 0; }) && !strcmp(plate.title, title);
   };
   CHECK(title_becomes(LANG_EN, "An Honour") && title_becomes(LANG_JA, "Title") && title_becomes(LANG_ZH, "称号"));
+  // the partner of a remote room: the pictures of their title come too, and the player's own plate stays
+  {
+    const std::string partner(32, 'e');
+    {
+      std::lock_guard<std::mutex> lock(site_mutex);
+      pages["https://net.ourtaiko.org/api/v2/users/" + partner + "/nameplate"] = "{\"title\":{\"name\":\"Partner\",\"nameTranslations\":{},\"style\":\"wood\"},\"dan\":{\"index\":11,\"verdict\":5,\"gold\":false}}";
+    }
+    OnlinePlate theirs, own;
+    DonDress dress;
+    int version = -1, own_version = -1;
+    CHECK(online_partner_look(&theirs, &dress, &version) == 0);
+    online_partner(partner.c_str(), 0);
+    CHECK(wait_until([&] { return online_partner_look(&theirs, &dress, &version) == ONLINE_PARTNER_PLATE; }));
+    CHECK(!strcmp(theirs.title, "Partner") && theirs.files[ONLINE_PLATE_BAND_FILE][0] && !access(theirs.files[ONLINE_PLATE_BAND_FILE], F_OK));
+    CHECK(online_plate(0, &own, &own_version) && !strcmp(own.title, "称号"));
+    // the Don failed: asked for again, and only that
+    {
+      std::lock_guard<std::mutex> lock(site_mutex);
+      pages["https://net.ourtaiko.org/api/v2/users/" + partner + "/don"] = "{\"look\":{\"costume\":true,\"cos\":0,\"head\":0,\"body\":0,\"puchi\":0,\"colors\":[\"#102030\",\"#ffffff\",\"#ffffff\"]},\"files\":[]}";
+    }
+    online_partner(partner.c_str(), 0);
+    CHECK(wait_until([&] { return online_partner_look(&theirs, &dress, &version) == (ONLINE_PARTNER_PLATE | ONLINE_PARTNER_DON); }) && dress.look.color[0][0] == 0x10);
+    CHECK(times_asked("GET https://net.ourtaiko.org/api/v2/users/" + partner + "/nameplate") == 1);
+    online_partner("../nobody", 0);
+    CHECK(online_partner_look(&theirs, &dress, &version) == 0);
+  }
   f = fopen(plate.files[ONLINE_PLATE_EMBLEM], "rb");
   char said[32] = "";
   if (f) {

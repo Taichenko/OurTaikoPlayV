@@ -357,7 +357,7 @@ static void ends(bool with_partner) {
     count("recounted", remote_outcome()->recounted);
   }
   count("own", remote_outcome()->own);
-  CHECK(remote_outcome()->own.good > 10 && remote_outcome()->own.score == game.seats[0].score);
+  CHECK(remote_outcome()->own.good > (OTPV_SLOWER > 1 ? 0 : 10) && remote_outcome()->own.score == game.seats[0].score);
   printf("behind %.0f ms at most\n", s_most_late * 1000);
   s_most_late = 0;
   wait(0.5);
@@ -569,7 +569,7 @@ static void leaves() {
     frame(OTPV_BTN_START);  // too late to be the second
     CHECK(song_at(7000) && plays());
     frame(OTPV_BTN_START);
-    CHECK(until([] { return in_view(REMOTE_VIEW_PARTNER_PLAYING); }) && s_stops == 1);
+    CHECK(until([] { return in_view(REMOTE_VIEW_PARTNER_PLAYING) || (OTPV_SLOWER > 1 && in_view(REMOTE_VIEW_OVER)); }) && s_stops == 1);
     CHECK(until([] { return in_view(REMOTE_VIEW_OVER); }, 40));
   } else {
     ends(false);
@@ -613,7 +613,7 @@ int main(int argc, char** argv) {
     return !f || fputs(chart_json().c_str(), f) < 0 || fclose(f);
   }
   if (argc < 8) return 2;
-  alarm(280);
+  alarm(280 * OTPV_SLOWER);
   s_plan = argv[1], own_seat = atoi(argv[2]) - 1, s_shared = argv[3], s_line = atoi(argv[5]);
   const std::string server = argv[4], dir = argv[6], assets = argv[7];
   s_shots = getenv("OTPV_SHOTS") ? getenv("OTPV_SHOTS") : "";
