@@ -57,7 +57,7 @@ static void focus_on(Plates* ui, int i) {
 void plates_settle(Plates* ui, const char* context, const char* preferred) {
   if (strcmp(context, ui->context)) {
     snprintf(ui->context, sizeof ui->context, "%s", context);
-    ui->moved = 0;
+    ui->moved = ui->keeps_column = 0;
   }
   const int kept = control(ui, ui->focus_key), wanted = control(ui, preferred);
   int focus = ui->moved && kept >= 0 ? kept : wanted >= 0 ? wanted : kept;
@@ -86,15 +86,36 @@ int plates_move(Plates* ui, int delta) {
   return 1;
 }
 
+static const float SAME_ROW = 12;  // PlateUi.RowTolerance
+
+int plates_move_beside(Plates* ui, int direction) {
+  if (ui->focus < 0 || !direction) return 0;
+  const Plate* here = &ui->plates[ui->focus];
+  int best = -1;
+  float best_across = 0;
+  for (int i = 0; i < ui->count; ++i) {
+    const Plate* p = &ui->plates[i];
+    const float across = (p->x - here->x) * (float)direction;
+    if (!p->enabled || fabsf(p->y - here->y) >= SAME_ROW || across <= 0 || (best >= 0 && across >= best_across)) continue;
+    best = i;
+    best_across = across;
+  }
+  if (best < 0) return 0;
+  focus_on(ui, best);
+  ui->moved = 1;
+  ui->keeps_column = 0;
+  return 1;
+}
+
 int plates_move_row(Plates* ui, int direction) {
-  const float SAME_ROW = 12;  // PlateUi.RowTolerance
   if (ui->focus < 0) return 0;
   const Plate* here = &ui->plates[ui->focus];
+  const float column = ui->by_place && ui->keeps_column ? ui->column : here->x;
   int best = -1;
   float best_down = 0, best_across = 0;
   for (int i = 0; i < ui->count; ++i) {
     const Plate* p = &ui->plates[i];
-    const float down = (p->y - here->y) * (float)direction, across = fabsf(p->x - here->x);
+    const float down = (p->y - here->y) * (float)direction, across = fabsf(p->x - column);
     if (!p->enabled || down < SAME_ROW) continue;
     const int same = best >= 0 && fabsf(down - best_down) < SAME_ROW;
     if (best >= 0 && !(same ? across < best_across : down < best_down)) continue;
@@ -105,7 +126,23 @@ int plates_move_row(Plates* ui, int direction) {
   if (best < 0) return 0;
   focus_on(ui, best);
   ui->moved = 1;
+  ui->column = column;
+  ui->keeps_column = 1;
   return 1;
+}
+
+uint32_t plates_hold(Plates* ui, uint32_t pressed, uint32_t held, float dt_sec) {
+  const uint32_t ARROWS = OTPV_BTN_LEFT | OTPV_BTN_RIGHT | OTPV_BTN_UP | OTPV_BTN_DOWN;
+  const float FIRST_SEC = 0.2f, STEP_SEC = 0.12f;  // ghost_select.c: HELD_MS, STEP_MS
+  if (pressed) {
+    ui->held = pressed & ARROWS & (~(pressed & ARROWS) + 1);  // one of them
+    ui->next_in = FIRST_SEC;
+    return pressed;
+  }
+  if (!(held & ui->held)) ui->held = 0;
+  if (!ui->held || (ui->next_in -= dt_sec) > 0) return 0;
+  ui->next_in += STEP_SEC;
+  return ui->held;
 }
 
 // PlateUi.ReadKeys
@@ -115,7 +152,7 @@ PlateAct plates_input(Plates* ui, uint32_t pressed) {
   if (pressed & OTPV_BTN_CROSS) return PLATE_BACK;
   if (pressed & (OTPV_BTN_CIRCLE | OTPV_BTN_START)) return ui->focus < 0 ? PLATE_NOTHING : PLATE_PRESSED;
   if (row) return plates_move_row(ui, row) ? PLATE_MOVED : PLATE_NOTHING;
-  return plates_move(ui, ka) ? PLATE_MOVED : PLATE_NOTHING;
+  return (ui->by_place ? plates_move_beside(ui, ka) : plates_move(ui, ka)) ? PLATE_MOVED : PLATE_NOTHING;
 }
 
 PlateAct plates_tap(Plates* ui, int x, int y) {
@@ -124,6 +161,7 @@ PlateAct plates_tap(Plates* ui, int x, int y) {
     if (!p->enabled || !panel_hit(x, y, p->x - p->w / 2, p->y - p->h / 2, p->w, p->h)) continue;
     focus_on(ui, i);
     ui->moved = 1;
+    ui->keeps_column = 0;
     return PLATE_PRESSED;
   }
   return PLATE_NOTHING;

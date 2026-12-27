@@ -24,6 +24,7 @@ void remote_result_place(Plates* ui, const RemoteOutcome* o, const RemoteState* 
   const RemoteMember* const me = remote_me(s);
   const int closed = remote_result_closed(o, s) != NULL, over = s->has_room && s->room.phase == REMOTE_RESULT, mine = me && me->again;
   plates_begin(ui);
+  ui->by_place = 1;
   if (closed) plates_text_button(ui, "find", 440, 104, 480, 940, PLATE_ORANGE, tr("重新找人"), 40, 1);
   else plates_text_button(ui, "again", 440, 104, 480, 940, mine ? PLATE_SLATE : PLATE_ORANGE, mine ? tr("取消等待") : tr("再来一首"), 42, over && !s->leaving && (mine || !draining));
   plates_text_button(ui, "details", 440, 104, 960, 940, PLATE_TEAL, tr("我的成绩详情"), 38, 1);

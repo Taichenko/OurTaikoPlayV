@@ -21,6 +21,7 @@ extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
 extern const uint32_t* gfx_soft_pixels(void);  // three floats each
 }
+#include "plates_walk.h"
 #include "remote_desk.h"
 
 static int checks, failures;
@@ -87,7 +88,7 @@ static bool press(const char* key) {
     tap(p.x, p.y);
     return true;
   }
-  for (int i = 0; i <= PLATES_MAX && !on(key); ++i) frame(OTPV_BTN_RIGHT);
+  for (int i = 0; i <= PLATES_MAX && !on(key); ++i) frame(plates_walk(&r.ui, key));
   if (!on(key)) return false;
   frame(OTPV_BTN_CIRCLE);
   return true;
@@ -154,6 +155,63 @@ static void set_up(int seat) {
   CHECK(shows(REMOTE_VIEW_SETUP));
 }
 
+// By key: where each of the four leads from it, "" where it stays.
+struct Ways { const char *from, *left, *right, *up, *down; };
+static void leads(const std::vector<Ways>& all) {
+  static const uint32_t KEYS[4] = {OTPV_BTN_LEFT, OTPV_BTN_RIGHT, OTPV_BTN_UP, OTPV_BTN_DOWN};
+  for (const Ways& w : all) {
+    const char* const to[4] = {w.left, w.right, w.up, w.down};
+    for (int k = 0; k < 4; ++k) {
+      r.ui.keeps_column = 0;
+      CHECK(plates_focus(&r.ui, w.from));
+      frame(KEYS[k]);
+      const char* const want = to[k][0] ? to[k] : w.from;
+      if (!on(want)) printf("from %s by key %d: %s, not %s\n", w.from, k, plates_focused(&r.ui), want);
+      CHECK(on(want));
+    }
+  }
+}
+// The keys go to what stands there and stop at the edge; up and down keep the column. A finger finds each key alone.
+static void by_place() {
+  open_menu();
+  leads({{"quick", "", "create", "", "back"}, {"create", "quick", "join", "", "back"}, {"join", "create", "", "", "back"}, {"back", "", "", "quick", ""}});
+  CHECK(plates_focus(&r.ui, "join"));
+  r.ui.keeps_column = 0;
+  frame(OTPV_BTN_DOWN), frame(OTPV_BTN_UP);
+  CHECK(on("join"));  // back up to where it came from
+  CHECK(press("join") && r.view == REMOTE_VIEW_CODE && on("key:ok"));
+  leads({{"key:1", "", "key:2", "", "key:4"}, {"key:3", "key:2", "", "", "key:6"}, {"key:4", "", "key:5", "key:1", "key:7"}, {"key:5", "key:4", "key:6", "key:2", "key:8"},
+         {"key:9", "key:8", "", "key:6", "key:ok"}, {"key:0", "key:delete", "key:ok", "key:8", "back"}, {"key:ok", "key:0", "", "key:9", "back"}, {"back", "", "", "key:delete", ""}});
+  for (int digit = 0; digit < 10; ++digit) {
+    const char key[] = {'k', 'e', 'y', ':', (char)('0' + digit), 0};
+    const Plate p = r.ui.plates[plates_find(&r.ui, key)];
+    for (int corner = 0; corner < 5; ++corner) {
+      memset(&r.pad, 0, sizeof r.pad);
+      tap(p.x + (corner == 4 ? 0 : corner & 1 ? 1 : -1) * (p.w / 2 - 2), p.y + (corner == 4 ? 0 : corner & 2 ? 1 : -1) * (p.h / 2 - 2));
+      CHECK(r.pad.digits[0] == '0' + digit && !r.pad.digits[1]);
+    }
+    memset(&r.pad, 0, sizeof r.pad);
+    tap(p.x + p.w / 2 + 8, p.y), tap(p.x, p.y + p.h / 2 + 7);  // between two of them
+    CHECK(!r.pad.digits[0]);
+  }
+  frame(OTPV_BTN_CROSS);
+  // held: a step at once, the next after 0.2 s, then every 0.12
+  Plates ui = {};
+  int steps = 0;
+  for (int i = 0; i < 60; ++i) steps += plates_hold(&ui, i ? 0 : OTPV_BTN_RIGHT, OTPV_BTN_RIGHT, 1.f / 60) != 0;
+  CHECK(steps == 8);
+  CHECK(!plates_hold(&ui, 0, 0, 1) && !plates_hold(&ui, 0, OTPV_BTN_RIGHT, 1));
+  // the setup: the courses, the options, ready, and the two ways out
+  set_up(0);
+  leads({{"course:1", "", "course:3", "", "speed+"}, {"course:3", "course:1", "", "", "inverse"}, {"speed-", "", "speed+", "course:1", "ready"}, {"speed+", "speed-", "inverse", "course:1", "ready"},
+         {"inverse", "speed+", "display", "course:3", "ready"}, {"display", "inverse", "random", "course:3", "ready"}, {"random", "display", "", "course:3", "ready"},
+         {"ready", "", "", "inverse", "change"}, {"change", "", "leave", "ready", ""}, {"leave", "change", "", "ready", ""}});
+  CHECK(plates_focus(&r.ui, "random"));
+  r.ui.keeps_column = 0;
+  frame(OTPV_BTN_DOWN), frame(OTPV_BTN_UP);
+  CHECK(on("random"));
+}
+
 // ---------------------------------------------------------------- the menu, the number, the waiting
 
 static void menu() {
@@ -162,6 +220,8 @@ static void menu() {
   CHECK(remote_screen_sitter(&r, 0) == REMOTE_NOBODY && remote_screen_sitter(&r, 1) == REMOTE_NOBODY);
   if (!touch) {
     frame(OTPV_BTN_LEFT);
+    CHECK(on("quick") && !heard);  // the edge
+    frame(OTPV_BTN_DOWN);
     CHECK(on("back") && heard == REMOTE_SOUND_KA);
   }
   // looking for anyone: no number, and stopped at once
@@ -714,6 +774,7 @@ int main(int argc, char** argv) {
     mashing();
   }
   touch = false;
+  by_place();
   lost();
   where();
   looks();

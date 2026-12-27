@@ -45,6 +45,11 @@ typedef struct {
   int focus;  // of `plates`; -1 without any that can be pressed
   int hides_focus;  // while the keys do something else and only fingers count (MarksFocus)
   int moved;        // by the player, since `context` began
+  int by_place;     // the four keys go to what stands there, and stop at the edge; else as plates_move has it
+  float column;     // by_place: where up and down keep to
+  int keeps_column;
+  uint32_t held;    // plates_hold: the key that goes on while it is down, 0 for none
+  float next_in;    // likewise: when it steps again
   char focus_key[PLATE_KEY_BYTES], context[PLATE_KEY_BYTES];
 } Plates;
 
@@ -61,11 +66,14 @@ int plates_find(const Plates* ui, const char* key);  // -1: there is none
 
 int plates_move(Plates* ui, int delta);         // in the order they were placed, round the ends; 0 when it cannot
 int plates_move_row(Plates* ui, int direction);  // to the nearest row above (-1) or below (1), and the nearest in it
+int plates_move_beside(Plates* ui, int direction);  // to the next one to the left (-1) or right (1) in the same row
 int plates_focus(Plates* ui, const char* key);
 
 // PLATE_MOVED sounds as a ka, PLATE_PRESSED and PLATE_BACK as upstream's screens have them: a don, a ka.
 typedef enum { PLATE_NOTHING, PLATE_MOVED, PLATE_PRESSED, PLATE_BACK } PlateAct;
 PlateAct plates_input(Plates* ui, uint32_t pressed);  // OTPV_BTN_*
+// A held arrow goes on stepping as it does on ghost mode's lists: `pressed`, with the step that is due.
+uint32_t plates_hold(Plates* ui, uint32_t pressed, uint32_t held, float dt_sec);
 PlateAct plates_tap(Plates* ui, int x, int y);        // focuses and presses what is there
 
 void plates_draw(const Plates* ui);  // those that are no `part`

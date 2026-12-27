@@ -55,6 +55,7 @@ extern int gfx_soft_save_png(const char* path);
 extern const uint32_t* gfx_soft_pixels(void);  // three floats each
 extern long gfx_soft_bytes(void);
 }
+#include "plates_walk.h"
 #include "remote_desk.h"
 
 static int checks, failures;
@@ -182,7 +183,7 @@ static bool press(const char* key) {  // the way a player does
     turn();
     return true;
   }
-  for (int i = 0; i <= PLATES_MAX && strcmp(plates_focused(&buttons()), key); ++i) turn(OTPV_BTN_RIGHT);
+  for (int i = 0; i <= PLATES_MAX && strcmp(plates_focused(&buttons()), key); ++i) turn(plates_walk(&buttons(), key));
   if (strcmp(plates_focused(&buttons()), key)) return false;
   turn(OTPV_BTN_CIRCLE);
   return true;

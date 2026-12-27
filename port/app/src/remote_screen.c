@@ -346,6 +346,7 @@ static void place(RemoteScreen* r) {
   r->view = remote_view(s, r->entering);
   if (r->view == REMOTE_VIEW_SETUP) take_setup(r);
   plates_begin(ui);
+  ui->by_place = 1;  // upstream's keys go round everything in one line
   switch (r->view) {
     case REMOTE_VIEW_MENU:
       plates_board(ui, "quick", 380, 500, PLATE_ORANGE, can_join(r));

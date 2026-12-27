@@ -225,8 +225,10 @@ static void act(OtpvGame* g, RemoteWish wish) {
 }
 
 void remote_scene_update(OtpvGame* g, float dt_sec, uint32_t pressed) {
+  const int listens = !g->cover && !g->login.open && !remote_play_on();
   tell_screen(g);
-  act(g, remote_screen_update(&g->remote.screen, dt_sec, g->cover || g->login.open || remote_play_on() ? 0 : pressed));
+  pressed = plates_hold(&g->remote.screen.ui, listens ? pressed : 0, listens ? g->menu_held : 0, dt_sec);
+  act(g, remote_screen_update(&g->remote.screen, dt_sec, pressed));
   dress(g);
   go(g);
 }
