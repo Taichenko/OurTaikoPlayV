@@ -256,24 +256,32 @@ static void draw_cards(const RoomPlay* p, const MultiState* s, float from) {
     if (p->cards[i].mine) sel_nineslice("multi/focus.png", all[i].left - 14, CARDS_TOP - 14, CARD_W + 28, CARD_H + 28, 44, 120, 120, WHITE);
 }
 
+// Every second it is another text: its characters are made for any place, or it would be gone until they are there.
+static void draw_waiting(int left_sec) {
+  char text[256];
+  int n = snprintf(text, sizeof text, "%s", TRC("play", "等待其他玩家…"));
+  if (left_sec >= 0 && n < (int)sizeof text) {
+    n += snprintf(text + n, sizeof text - (size_t)n, "　");
+    if (n < (int)sizeof text) snprintf(text + n, sizeof text - (size_t)n, tr("剩余 %d 秒"), left_sec);
+  }
+  plate_panel(960, 660, 980, 110, WHITE);
+  text_moving(1);
+  plate_label_in(text, 44, 960, 660, 920, WHITE, 1, 0);
+  text_moving(0);
+}
+
 void room_play_draw(const RoomPlay* p, const RoomScreen* r, float from) {
   draw_cards(p, r->now, from);
   plate_plate(54, 26, 80, 48, PLATE_ROSE);
   plate_label_in(TRC("play", "退出"), 22, 54, 26, 54, OTPV_RGB(0, 0, 0), 0, 0);  // 68 there, where "Leave" ends on the black rim
   if (!p->waiting) return;
-  char text[256];
   const int64_t left = multi_left_ms(r->now, grpc_now());
-  int n = snprintf(text, sizeof text, "%s", TRC("play", "等待其他玩家…"));
-  if (left >= 0 && n < (int)sizeof text) {
-    n += snprintf(text + n, sizeof text - (size_t)n, "　");
-    if (n < (int)sizeof text) snprintf(text + n, sizeof text - (size_t)n, tr("剩余 %d 秒"), (int)((left + 999) / 1000));
-  }
-  plate_panel(960, 660, 980, 110, WHITE);
-  plate_label_in(text, 44, 960, 660, 920, WHITE, 1, 0);
+  draw_waiting(left < 0 ? -1 : (int)((left + 999) / 1000));
 }
 
 void room_play_draw_ahead(void) {
   char text[64];
+  draw_waiting(1234567890);
   for (int how = 2; how; --how) {
     text_moving(how);
     plate_label_in("0123456789,", 36, 960, 540, 0, WHITE, 1, 0);
