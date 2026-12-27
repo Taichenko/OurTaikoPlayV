@@ -3963,8 +3963,6 @@ static void pause_act(OtpvGame* g, PauseEvent e) {
     case PAUSE_KEEP: break;
     case PAUSE_CHOSEN:
       if (g->practice_mode && e.row == PAUSE_RESTART) {  // the menu stays
-        // Once more, with nothing played since: from the first measure after all.
-        if (!g->practice.review && g->practice.at.target == g->practice.start) g->practice.has_start = 0;
         clear_review(g);
         g->practice.furthest = 0.0;
         reset_attempt(g, &g->seats[0]);

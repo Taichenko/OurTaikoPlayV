@@ -260,7 +260,16 @@ static void stays(void) {
   frames(20);
   focus_row(PAUSE_RESTART);
   frame(OTPV_BTN_CIRCLE);
-  want("one more, with nothing played: the first measure", g.practice.at.target, 0);
+  want("one more, with nothing played, as well", g.practice.at.target, start);
+  frames(20);
+  slide(LANE_X, LANE_Y, LANE_X - 57, LANE_Y, 5);
+  lift();
+  const double again = g.practice.at.target;
+  want("dragged once more", again > start, 1);
+  frames(20);
+  focus_row(PAUSE_RESTART);
+  frame(OTPV_BTN_CIRCLE);
+  want("a restart that is the first thing after it", g.practice.at.target, again);
 
   // The measures by the buttons, as ever.
   open_play(1, "", "1111,\n1111,\n1111,\n1111,", 1);
