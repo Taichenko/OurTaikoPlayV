@@ -39,10 +39,17 @@ static void line_set(struct Line* l, const char* text, int error) {
 
 // About x 960; a text wider than its room is smaller, in proportion. SongLoadingScene: Color(1, 0.35, 0.35)
 // for an error.
+static float line_px(const struct Line* l, const char* text) { return l->size * 0.5f * fminf(1, l->max_w / fmaxf(1, text_width(l->size, text))); }
 static void line_draw(const struct Line* l, float alpha) {
-  const float width = text_width(l->size, l->text), px = l->size * 0.5f * fminf(1, l->max_w / fmaxf(1, width));
+  const float px = line_px(l, l->text);
   text_draw(DSX(960) - text_width(px, l->text) * 0.5f, DSY(l->cy), px, with_alpha(l->error ? OTPV_RGB(255, 89, 89) : WHITE, alpha), 1, l->text);
 }
+
+int curtain_ahead(const char* title, const char* subtitle) {
+  return text_ahead(line_px(&g_title, title), 1, title) & text_ahead(line_px(&g_subtitle, subtitle), 1, subtitle);
+}
+
+int curtain_status_ahead(const char* text) { return text_ahead(g_status.size * 0.5f, 1, text); }  // one that fits
 
 int curtain_load(const char* title, const char* subtitle, int wait) {
   static const char* const PICTURES[] = {PICTURE("rainbow_bg_top"), PICTURE("rainbow_bg"), PICTURE("glow"), PICTURE("stars"),

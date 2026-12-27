@@ -108,7 +108,11 @@ int remote_side(const OtpvGame* g);      // the player's place in the room: 0 1P
 const OnlinePlate* remote_partner_plate(const OtpvGame* g);  // the other player's, NULL while no more than their name is known
 const DonDress* remote_partner_don(const OtpvGame* g);       // likewise
 int remote_dons(const OtpvGame* g);      // both Dons are remote_scene.c's
-void remote_dons_update(OtpvGame* g, int anew);
+int own_result_ahead(const OtpvGame* g);  // text.h's text_ahead: what the own result begins with
+const char* player_tag_name(const OtpvGame* g);
+void remote_dons_update(OtpvGame* g, int anew, float dt_sec);
+int remote_scene_whole(const OtpvGame* g);  // whether who is to be seen can be: the cover waits for them
+void remote_scene_hidden(OtpvGame* g, float dt_sec);  // a frame of that waiting
 void remote_select_enter(OtpvGame* g);   // song select, for a pick
 uint32_t remote_select_update(OtpvGame* g, uint32_t pressed);  // before the screen's own input
 int remote_select_blocks(const OtpvGame* g);  // the wheel takes nothing
@@ -118,7 +122,7 @@ int remote_select_hints(const OtpvGame* g, Hint out[HINTS_MAX]);
 void remote_curtain_shut(OtpvGame* g);   // the room's pictures go
 void remote_curtain_draw(const OtpvGame* g);  // over the curtain
 int remote_result_up(const OtpvGame* g);  // the two results are, not the own
-void remote_result_update(OtpvGame* g, uint32_t pressed);
+void remote_result_update(OtpvGame* g, float dt_sec, uint32_t pressed);
 void remote_result_tap(OtpvGame* g, int x, int y);
 int remote_result_back(OtpvGame* g);     // the way out of the own result: 1 when it led to the two
 int remote_result_rated(OtpvGame* g);    // 1: what waited for the answer goes on

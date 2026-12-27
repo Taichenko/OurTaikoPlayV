@@ -29,12 +29,18 @@ typedef struct {
   char picked[64];
 
   Plates result;
-  int details;          // the own result: 1 its pictures are coming, 2 it is up instead of the two rows
+  int details;          // the own result: 1 its pictures and characters are coming, 2 it is up instead of the two rows
+  float details_sec;    // since that was asked for
   int leaving;          // the result, for good
   int next;             // what the player was about to do when they were asked how the chart was
 
   int side, partner;    // whose colours the nameplate has, and whether somebody stands on the other: -1 not said yet
-  int dons_at;          // where the two Dons were placed last
+  int dons_at[2];       // where the player's Don and the partner's were placed last
+  // Whoever sits down is seen once all of them is there: the Don in its look, the plate and the name (REMOTE_OWN,
+  // REMOTE_OTHER, bits). For so long each has been waited for; the partner is not dressed before their look is known.
+  int there;
+  float hidden_sec[2], look_waits;
+  int dressed;
   DonDress own_don;     // online_don's, once don_version says so
   int don_side;         // whose colours it has where the account has none
 

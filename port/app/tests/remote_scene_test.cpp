@@ -27,6 +27,8 @@
 #define online_submit site_submit
 #define online_my_vote site_my_vote
 #define online_vote site_vote
+#define online_partner site_partner
+#define online_partner_look site_partner_look
 #include "../src/online.cpp"
 #undef online_prepare
 #undef online_prepare_state
@@ -34,6 +36,8 @@
 #undef online_submit
 #undef online_my_vote
 #undef online_vote
+#undef online_partner
+#undef online_partner_look
 
 #include "../src/game.h"
 #include "../src/pictures.h"
@@ -50,6 +54,7 @@ extern "C" {
 #include "../src/game_parts.h"
 #include "../src/second_seat.h"
 #include "../src/text.h"
+#include "../src/work.h"
 extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
 extern const uint32_t* gfx_soft_pixels(void);  // three floats each
@@ -78,6 +83,32 @@ void online_prepare_state(OnlinePrepare* out) { *out = web.files; }
 int online_submit(const OtpvSongEntry*, const OnlinePlay*) { return ++web.submitted; }
 int online_my_vote(void) { return web.vote; }
 void online_vote(const OtpvSongEntry*, int stars) { web.voted = stars; }
+}
+
+// The partner's look: nothing is known of it, or it comes so long after it was asked for.
+static struct {
+  double after = -1, from = 0;
+  bool asked = false;
+} s_look;
+extern "C" {
+void online_partner(const char* id, int) {
+  if (!s_look.asked && id[0]) s_look.from = grpc_now();
+  s_look.asked = id[0] != 0;
+}
+int online_partner_look(OnlinePlate* plate, DonDress* don, int* version) {
+  if (s_look.after < 0 || !s_look.asked) return *version = 0;
+  if (grpc_now() < s_look.from + s_look.after) return 4;  // still to be answered
+  if (*version != 1) {
+    *plate = {};
+    plate->side = 1, plate->row_count = 1;
+    plate->rows[0].role = ONLINE_PLATE_NAME;
+    plate->rows[0].x = 204, plate->rows[0].y = 48, plate->rows[0].width = 190, plate->rows[0].size = 30, plate->rows[0].stroke = 3, plate->rows[0].color = 0xFFFFFFFF;
+    *don = {};
+    don->look = {1, 0, 0, 0, 0, 0, 0, {{200, 40, 220}, {240, 220, 40}, {249, 240, 225}}};
+    *version = 1;
+  }
+  return 3;
+}
 }
 
 // ---------------------------------------------------------------- the game
@@ -667,6 +698,106 @@ static void lines() {
   lang_choose(LANG_ZH);
 }
 
+// ---------------------------------------------------------------- who sits down is whole at once
+
+struct Seen { int teal, red, purple, plate, bubble; };
+static float light(float v) { return v <= 0.04045f * 255 ? v / 255 / 12.92f : powf((v / 255 + 0.055f) / 1.055f, 2.4f); }
+static bool like(const float* p, float r, float g, float b) { return fabsf(p[0] - light(r)) < 0.03f && fabsf(p[1] - light(g)) < 0.03f && fabsf(p[2] - light(b)) < 0.03f; }
+static Seen seen_at(int seat) {
+  const float* const px = (const float*)gfx_soft_pixels();
+  const float sx = (float)OTPV_SCREEN_W / 1920, sy = (float)OTPV_SCREEN_H / 1080;
+  Seen s = {};
+  for (int y = 0; y < (int)(800 * sy); ++y)
+    for (int x = (int)((REMOTE_SEAT_X(seat) - 260) * sx); x < (int)((REMOTE_SEAT_X(seat) + 260) * sx); ++x) {
+      const float* const p = px + (y * OTPV_SCREEN_W + x) * 3;
+      const float dy = (float)y / sy;
+      const int white = p[0] > 0.97f && p[1] > 0.97f && p[2] > 0.97f;
+      if (dy > 145 && dy < 260) s.bubble += white;
+      else if (dy > 690) s.plate += white;
+      else if (dy > 330 && dy < 660) s.teal += like(p, 104, 191, 192), s.red += like(p, 249, 71, 40), s.purple += like(p, 200, 40, 220);
+    }
+  return s;
+}
+
+static struct Watch {
+  int frames, own_gone, half, plain, late, first;  // the frame the partner was first seen in, -1
+  double first_sec;
+} w;
+// Every frame of the remote room drawn, `sec` long: `own` the player's seat, `greets` whether the bubble belongs to it.
+static void watch(double sec, int own, bool greets, bool guest = false) {
+  w = {}, w.first = -1;
+  const double from = grpc_now();
+  bool own_was = !guest;
+  text_missing();
+  while (grpc_now() < from + sec * SLOWER) {
+    turn();
+    work_frame();
+    draw();
+    const int late = text_missing() + work_count(WORK_GLYPHS);  // the frame makes some itself here; on the console that takes too long
+    if (!on(OTPV_SCREEN_REMOTE) || game_unseen(&game)) continue;
+    w.late += late;
+    if (r().view != REMOTE_VIEW_WAITING && r().view != REMOTE_VIEW_CHOOSING && r().view != REMOTE_VIEW_SETUP) continue;
+    const Seen me = seen_at(own), other = seen_at(1 - own);
+    const bool don = other.purple > 500, plain = other.red > 500 || other.teal > 500, plate = other.plate > 40, bubble = other.bubble > 500;
+    if (getenv("OTPV_WATCH")) printf("     %4d %5.0f ms view %d: own %d/%d, other %d/%d/%d plate %d bubble %d, late %d\n", w.frames, (grpc_now() - from) * 1000, r().view, me.teal, me.red, other.teal, other.red, other.purple, other.plate, other.bubble, late);
+    ++w.frames;
+    own_was |= me.teal > 500 || me.red > 500;
+    w.own_gone += own_was && me.teal < 500 && me.red < 500;
+    w.plain += plain && !don;
+    if (w.first < 0 && (don || plain || plate || bubble)) w.first = w.frames - 1, w.first_sec = grpc_now() - from;
+    if (w.first >= 0) w.half += !((don || plain) && plate && (bubble || !greets || r().view != REMOTE_VIEW_CHOOSING || r().met));
+  }
+  printf("     %d frames: own gone in %d, partner first in frame %d (%.0f ms), not whole in %d, plain in %d, %d characters not made ahead\n", w.frames, w.own_gone, w.first, w.first_sec * 1000, w.half, w.plain, w.late);
+}
+
+static void arrival() {
+  text_start_thread();
+  // The player waits, and somebody comes.
+  s_look.after = 0.3;
+  open_menu(0);
+  CHECK(press("create") && until([] { return in_view(REMOTE_VIEW_WAITING); }));
+  watch(2, 0, true);
+  CHECK(w.first < 0 && !w.own_gone && !w.late);
+  shot("waiting");
+  duo.partner_enters();
+  watch(2, 0, true);
+  CHECK(w.first > 0 && w.first_sec > 0.3 && !w.own_gone && !w.half && !w.plain && !w.late);
+  shot("arrived");
+  // The line breaks and is there again: both have stayed.
+  duo.partner_connected(0);
+  watch(0.5, 0, true);
+  CHECK(w.first == 0 && !w.own_gone && !w.half && !w.late);
+  duo.partner_connected(1);
+  watch(0.5, 0, true);
+  CHECK(w.first == 0 && !w.own_gone && !w.half && !w.late);
+  duo.close("PARTNER_LEFT");
+  watch(1, 0, true);
+  CHECK(!w.late);
+  // A look that never comes: they are the plain one of their side.
+  s_look.after = 1000;
+  open_menu(0);
+  CHECK(press("create") && until([] { return in_view(REMOTE_VIEW_WAITING); }));
+  watch(2, 0, true);
+  duo.partner_enters();
+  watch(3.5, 0, true);
+  CHECK(w.first > 0 && w.first_sec > 1 && w.first_sec < 2.5 * SLOWER && !w.own_gone && !w.half && w.plain && !w.late);
+  // The partner sits there already.
+  s_look.after = 0.3;
+  open_menu(1);
+  duo.partner_there();
+  CHECK(press("join"));
+  type(NUMBER);
+  watch(3, 1, true, true);
+  CHECK(w.first >= 0 && !w.own_gone && !w.half && !w.plain && !w.late);
+  // The song they take.
+  CHECK(until([] { return in_view(REMOTE_VIEW_CHOOSING) && r().met; }));
+  watch(1, 1, false);
+  CHECK(!w.own_gone && !w.half && !w.late);
+  pick(1);
+  watch(1, 1, false);
+  CHECK(w.first == 0 && !w.own_gone && !w.half && !w.plain && !w.late);
+}
+
 // ---------------------------------------------------------------- what stays
 
 static void costs() {
@@ -691,7 +822,7 @@ static void costs() {
 
 static const struct { const char* name; void (*run)(); } PARTS[] = {
     {"playing", playing}, {"costs", costs}, {"keys", [] { touch = false, whole(0); }}, {"fingers", [] { touch = true, whole(1); touch = false; }}, {"result", ended}, {"loading", loading},
-    {"looks", looks}, {"left", left}, {"setup", setting_up}, {"choosing", choosing}, {"lines", lines}, {"guest", guest}};
+    {"looks", looks}, {"left", left}, {"setup", setting_up}, {"choosing", choosing}, {"lines", lines}, {"guest", guest}, {"arrival", arrival}};
 enum { PART_COUNT = sizeof PARTS / sizeof *PARTS, AT_ONCE = SLOWER > 1 ? 2 : 4 };
 
 // Songs take their time, so the parts run beside each other, each in a process and a folder of its own.

@@ -270,6 +270,8 @@ void room_line_draw_at(LineStyle style, float x, float y, const char* text) {
   plate_label_in(text, LINES[style].size, x, y - up, LINES[style].room, LINES[style].color, 1, 0);
 }
 
+int room_line_ahead(LineStyle style, const char* text) { return plate_label_ahead(text, LINES[style].size, LINES[style].room, 1); }
+
 void room_banner_draw(const char* text, int urgent) {
   const float x = LINES[LINE_BANNER].x, y = LINES[LINE_BANNER].y;
   plate_panel(x, y, LINES[LINE_BANNER].w, LINES[LINE_BANNER].h, WHITE);
@@ -279,8 +281,12 @@ void room_banner_draw(const char* text, int urgent) {
 void room_line_draw(LineStyle style, const char* text) { room_line_draw_at(style, LINES[style].x, LINES[style].y, text); }
 
 // RemoteDirector.CornerLeft and the others
+#define CORNER_SIZE 25
+#define CORNER_SMALLER 23
+int room_line_corner_ahead(const char* text) { return plate_label_ahead(text, CORNER_SIZE, 0, 1) & plate_label_ahead(text, CORNER_SMALLER, 0, 1); }
+
 float room_line_draw_corner(LineStyle style, float top, const char* text) {
-  const float X = 1466 + 220, W = 440, SIZE = 25, SMALLER = 23, GAP = 6, MARGIN = 16;
+  const float X = 1466 + 220, W = 440, SIZE = CORNER_SIZE, SMALLER = CORNER_SMALLER, GAP = 6, MARGIN = 16;
   if (!text || !*text) return top;
   // Upstream's line breaks take care that no full stop stands on a line of its own; here it is a little smaller then.
   const float full = panel_text_height(SIZE, W - 2 * MARGIN, text), less = panel_text_height(SMALLER, W - 2 * MARGIN, text);

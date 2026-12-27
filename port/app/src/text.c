@@ -355,6 +355,15 @@ int text_missing(void) {
   return n;
 }
 
+static void is_late(const char* text, int size) {
+  ++g_missing;
+#ifdef OTPV_BENCH
+  sceClibPrintf("OTPV_BENCH without %s, %d/16 px\n", text, size);
+#else
+  (void)text, (void)size;
+#endif
+}
+
 static const Picture* picture(uint32_t c, uint32_t how) {
   Picture* p = place_of(c, how);
   if (p->state == HERE) {
@@ -509,12 +518,14 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     sized = g_moving == 1;
   }
   int still = !known || placed;
-  if (known && !sized) {
+  // One that was there at another size is made of its own pictures all the same where text_ahead has had them made.
+  const int stepped = known && !sized && !(g_threaded && !g_moving && all_there(face, size, x, 0, px, spacing, outline, 1, 0, utf8));
+  if (stepped) {
     float next = 8;
     while (next < px && next < 200) next *= 1.189207f;
     size = (int)(next * 16 + 0.5f);
   }
-  const float scale = known && !sized ? px / ((float)size / 16) : 1;
+  const float scale = stepped ? px / ((float)size / 16) : 1;
   static GfxPiece pieces[2][256];
   int n[2] = {0, 0};
   // While the thread makes the pictures for this very place, those for a whole pixel do.
@@ -526,7 +537,7 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
   // Not of a number, which changes: it is finished in any case, and shows what there is of it.
   const int number = !utf8[strspn(utf8, "0123456789+-,.:%/ ")];
   if (!number && g_threaded && !g_only_asked && g_most && g_spent >= g_most && !all_there(face, size, x, base, px, spacing, outline, !still, 1, utf8)) {
-    ++g_missing;
+    is_late(utf8, size);
     return;
   }
   const char* const whole = utf8;
@@ -548,10 +559,10 @@ static void draw_line(int face, float x, float base, float px, float spacing, ui
     if (number || !g_threaded || !g_most || g_spent < g_most || place_of(c, how)->state == HERE) p = picture(c, how);
     if (!p && g_threaded && !number) {  // the same amid a text
       all_there(face, size, from, base, px, spacing, outline, !still, 1, whole);
-      ++g_missing;
+      is_late(whole, size);
       return;
     }
-    g_missing += !p;
+    if (!p) is_late(whole, size);
     if (p && p->w)
       pieces[p->sheet][n[p->sheet]++] = (GfxPiece){p->x, p->y, p->w, p->h, ox + (float)p->left * scale, oy + (float)p->top * scale, (float)p->w * scale, (float)p->h * scale};
     x += advance(face, c) * px + spacing;

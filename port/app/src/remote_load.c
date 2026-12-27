@@ -19,9 +19,11 @@ void remote_load_draw(const RemoteState* s, float alpha) {
   }
 }
 
-void remote_load_draw_ahead(void) {
+int remote_load_ahead(void) {
   static const RemoteLoad ALL[] = {REMOTE_LOAD_DOWNLOADING, REMOTE_LOAD_READY, REMOTE_LOAD_WAITING, REMOTE_LOAD_RECONNECTING};
-  for (int i = 0; i < 4; ++i) plate_label_in(remote_load_text(ALL[i]), 32, 560, 1008, 370, PLATE_INK, 0, 0);
+  int there = 1;
+  for (int i = 0; i < 4; ++i) there &= plate_label_ahead(remote_load_text(ALL[i]), 32, 370, 0);
+  return there;
 }
 
 #endif  // OTPV_ROOMS
