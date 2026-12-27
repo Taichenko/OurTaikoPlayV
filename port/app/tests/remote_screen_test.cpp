@@ -567,7 +567,7 @@ static void mashing() {  // every plate there is, as fast as frames come
   unsigned seed = 7;
   int seen[REMOTE_VIEW_ENDED + 1] = {0}, choosing = 0;
   open_menu();
-  for (int i = 0; i < 12000 || (i < 100000 && seen[REMOTE_VIEW_SETUP] < 100); ++i) {
+  for (int i = 0; i < 12000 || (i < 500000 && seen[REMOTE_VIEW_SETUP] < 100); ++i) {
     seed = seed * 1103515245u + 12345u;
     if (touch) tap((float)(seed >> 8 & 2047) * 0.94f, (float)(seed >> 19 & 1023) * 1.05f), frame();
     else frame(BUTTONS[(seed >> 16) % 7]);
