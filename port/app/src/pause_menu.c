@@ -29,6 +29,8 @@
 #define BAND_TOP 240.0f
 #define BAND_BOTTOM 588.0f
 #define BUMP_SEC 0.2f
+#define PLACE_X 546.0f
+#define PLACE_W 960.0f
 
 #define INK OTPV_RGB(0xF4, 0xF7, 0xFB)
 #define MUTED OTPV_RGB(0x9F, 0xB0, 0xCC)
@@ -422,6 +424,10 @@ void pause_menu_draw(const PauseMenu* m) {
   if (m->practice) {
     gfx_rect(0, 0, OTPV_SCREEN_W, DSY(BAND_TOP), shade);
     gfx_rect(0, DSY(BAND_BOTTOM), OTPV_SCREEN_W, OTPV_SCREEN_H - DSY(BAND_BOTTOM), shade);
+    // The port's own: over the lane, where the finger that drags it is not in the way; and that it can be.
+    s_x = 0;
+    left_text(PLACE_X, BAND_TOP - 42, 48, PLACE_W, INK, m->place);
+    left_text(PLACE_X, BAND_BOTTOM + 40, 30, 1920 - PLACE_X - 40, INK, tr("在音符轨道上左右拖动，松手处就是练习的起点"));
   } else {
     gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, shade);
   }

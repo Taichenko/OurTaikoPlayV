@@ -17,6 +17,7 @@
 #include "prompts.h"
 #include "pause_menu.h"
 #include "practice.h"
+#include "scrub.h"
 #include "title.h"
 #include "room_play.h"
 #include "remote_scene.h"
@@ -251,6 +252,7 @@ typedef struct {
   int rolls;
   double gauge;        // 0..10000 (SoulGauge.Points; clear >= ClearPoints)
   double gauge_inc[3][3];  // SoulGauge.Increment: percent per 良 / 可 / 不可 on each route
+  int judged;                // notes so far
   int adlib_good, adlib_ok;  // bonus notes, not counted as 良 / 可
   int mines;                 // hit mines: no 不可, but no full combo either
   int kadon_waiting;         // the Kadon whose other colour is awaited, -1 for none
@@ -415,6 +417,7 @@ typedef struct {
     int pending;                  // of a swipe over Entry's boards
     int about;                    // the AboutPart it came down on
     double since;                 // when, by res_ms
+    int lane;                     // it came down on practice's lane, which it may drag yet
   } pointer;
 
   // Entry menu
@@ -483,6 +486,15 @@ typedef struct {
     OtpvPlayOptions own, kept;  // the player's from before; those before a change in the menu
     double kept_target;
     int kept_speed, kept_route;
+    // The lane dragged by a finger (scrub.h), which upstream has not: where it was let go practice starts, and starts anew.
+    int dragging, has_start, kept_has_start;
+    double start, kept_start;
+    ScrubMap map;
+    // While an attempt plays: the player as they were when the last finger came down on the lane. If that one turns out to
+    // drag it, it struck nothing.
+    int touched;
+    double touched_ms;  // real_ms
+    OtpvSeat before;
     // PracticeTimingReview: of the last attempt, note by note, until the next.
     struct { int timed, missed; float offset_ms; } * review;
     int reviewed;
@@ -598,6 +610,9 @@ void game_count_frame(OtpvGame* g, float sec);
 // The front touch panel, in design px (touch_panel.h). Every finger that comes down goes to the drum first:
 // 1 when that took it, and it is no pointer. AUTO has no drum.
 int game_touch_drum(OtpvGame* g, int design_x, int design_y);
+// A finger the drum has, the only one on the panel since it came down at `from`: 1 once it drags practice's lane instead,
+// and is a pointer from there on.
+int game_lane_slid(OtpvGame* g, int from_x, int from_y, int design_x, int design_y);
 // For another thread, which has the drum sound before the frame that judges the finger: what it is now, 0 where a finger
 // strikes nothing or not at once; and what a finger there sounds like: 1 don, 2 ka, 0 nothing. That goes into pad_sounded.
 int game_drum_now(const OtpvGame* g);

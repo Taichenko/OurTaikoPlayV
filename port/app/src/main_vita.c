@@ -119,6 +119,8 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       audio_song_start_at(offset_ms);
       break;
     case OTPV_ACT_SEEK_SONG:
+      log_line("practice starts at %d us of the chart, in measure %d%s, the music from %d us at %d tenths", (int)(g_game.practice.start_ms * 1000),
+               g_game.practice.at.measure + 1, g_game.practice.has_start ? ", where a finger let go" : "", (int)(offset_ms * 1000), score);
       audio_song_seek(offset_ms, score / 10.0);
       break;
     case OTPV_ACT_SAVE_SCORE:

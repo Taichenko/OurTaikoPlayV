@@ -101,9 +101,20 @@ static int practise(void) {
   press(OTPV_BTN_DOWN);
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);  // 0.7x
   if (game.practice.at.speed != 7) return 0;
+  // The lane dragged by a finger: held, and let go between two notes.
+  game_pointer(&game, OTPV_POINTER_DOWN, 1500, 380);
+  for (int x = 1490; x >= 1277; x -= 10) game_pointer(&game, OTPV_POINTER_MOVE, x, 380), press(0);
+  if (!game.practice.dragging) return 0;
+  shot("practice_drag.png");
+  game_pointer(&game, OTPV_POINTER_UP, 1280, 380);
+  run(10);
+  shot("practice_dragged.png");
+  const double start = game.practice.at.target;
+  if (game.practice.dragging || start != game.practice.start || start == game.practice.at.bars[game.practice.at.measure]) return 0;
   press(OTPV_BTN_START);
   run(60);
   if (game.paused || game.song_rate != 0.7) return 0;
+  if (game.practice.start_ms != start) return 0;
   shot("practice_lead_in.png");
   run(60 * 6);
   shot("practice_play.png");
