@@ -2,7 +2,7 @@
 
 更新时间：2026-12-27。当前快照：PR #31 之上的 G1、G2、G3（第六十六轮，分支 `fix/r66-lead`，推到 `fix/pr30-p0`），代码 `500a101`，`OurTaikoPlayV.vpk` 76,897,936 字节，SHA-256 `363fadd72ad66eb81453b99b4684a8cc566c52b9dac168dc19972a25e5854aad`，`eboot.bin` 3,769,455 字节，SHA-256 `93f6a8ecbd86b889cfeb35e80c6341184ff9c93a53d5c007b9357cc231e3c20b`。
 在 macOS 上打的包，**没有在真机上跑过**。真机步骤见 `docs/reports/r66-steps.md`。上一个包（d456ef2，R1 到 R3）在 2026-12-27 真机复测过，三项不再列为问题。
-PR #30、#31 没有合并。**接着做联机演奏（Multi）和远程双人（Remote），两个一起做，不等真机确认**；测试通过以前，正式包里没有它们的入口。**世界模式不做，任何地方不放牌子**；同屏双人继续不做。
+PR #30、#31 没有合并。**联机演奏（Multi）和远程双人（Remote）已经接到主菜单（第六十七轮，分支 `feat/r66-online`，叠在 PR #31 上），等真机和真实服务器联调**：联机包 `OurTaikoPlayV-online-2638a3f.vpk`，77,900,159 字节，SHA-256 `9440dbf53726e665ed9fdbdf19dceb57ede3b31ea70343ab85d97b0ad486d813`；测试通过以前，正式包里没有它们的入口。**世界模式不做，任何地方不放牌子**；同屏双人继续不做。
 PR #31（76d0174）：Linux 包 76,944,267 字节，2026-12-26 真机复测过，结论见 `docs/PR30_FIXES_AND_NEXT.md`：剩这三项没有解决。
 第二批总安装包（分支 `test/fourth-batch`，PR #30，0d8a44e）：Linux 包 76,924,434 字节，2026-12-26 真机跑过，结论见 `docs/PR30_FIXES_AND_NEXT.md`；macOS 包 76,868,841 字节，步骤见 `docs/reports/second-batch-steps.md`。
 第一批总安装包（分支 `test/first-batch`，PR #3 到 #13）：76,201,209 字节，SHA-256 `a09adc1c96e8cc9ce92edd13f1b8cef668112fc3dc30354b012fd196bd225da5`，步骤见 `docs/reports/first-batch-steps.md`。每个 PR 自己的安装包写在 `docs/pc28/README.md` 的各轮里。
@@ -28,6 +28,8 @@ PR #4 停在第三十九轮：76,059,524 字节，SHA-256 `83d4ef0bf2386530cedca
 
 - [x] 编译开关 `OTPV_ONLINE`（默认关）、主菜单的板子、`modes.h` 的画面编号、房间图片和 `skin/remote`、nghttp2 的许可
 - [x] 联机演奏：从主菜单走到名次再回来，补上断线、令牌过期、计分板遮挡、等人时熄屏等缺口（对着假服务器）
+- [x] 对方坐下时缺咚酱和名牌、进房间和看名次时文字晚几帧、「新纪录」的图晚 1 帧：已改，Vita3K 日志里 `came late` 为 0
+- [ ] **真机**：取回 `log.txt`，看联机各画面有没有 `came late`
 - [x] 远程双人：两个本机实例从标题画面走到标题画面，两边计数逐项相同（对着假服务器）
 - [ ] **真机 + 真实服务器**：联机演奏按 `docs/reports/r66-online-steps.md`
 - [ ] **真机 + 真实服务器**：远程双人按 `docs/reports/r66-remote-steps.md`（R6 联调，要第二台真机或上游客户端）
