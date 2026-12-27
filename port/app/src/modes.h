@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include "room_screen.h"  // OTPV_ROOMS
 #include "settings.h"
 
 #ifdef __cplusplus
@@ -13,8 +14,12 @@ extern "C" {
 
 // The OtpvScreen a mode opens, -1 while the port has none. This is the one place that says a mode can be entered:
 // without a screen it has no board, and neither the star button nor its code does or says anything.
+#ifdef OTPV_ROOMS
+#define REMOTE_TWO_PLAYER_SCREEN OTPV_SCREEN_REMOTE
+#else
 #define REMOTE_TWO_PLAYER_SCREEN (-1)
-#define WORLD_MODE_SCREEN (-1)
+#endif
+#define WORLD_MODE_SCREEN (-1)  // the port will not have it
 
 enum { MODE_REMOTE_TWO_PLAYER = 1, MODE_WORLD = 2 };  // bits
 

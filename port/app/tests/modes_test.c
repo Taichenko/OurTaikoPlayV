@@ -1,6 +1,7 @@
 // The modes that are not announced (modes.h): what the star button and the codes do for every set of modes that can
 // be entered, that it is there after a restart, and which boards Entry has. Arguments: a folder to write to, the
 // staged skin, the fonts.
+#include "../src/game.h"
 #include "../src/modes.h"
 static const int COMPILED[2] = {REMOTE_TWO_PLAYER_SCREEN, WORLD_MODE_SCREEN};
 static int s_remote_screen = -1, s_world_screen = -1;
@@ -70,8 +71,13 @@ static void join(void) {
   frames(120);
 }
 
-static void none_yet(void) {
-  want("neither mode can be entered in this build", COMPILED[0] < 0 && COMPILED[1] < 0, 1);
+static void compiled(void) {
+#ifdef OTPV_ROOMS
+  want("remote two-player play has its screen", COMPILED[0], OTPV_SCREEN_REMOTE);
+#else
+  want("remote two-player play cannot be entered in this build", COMPILED[0], -1);
+#endif
+  want("world mode has none in any", COMPILED[1], -1);
 }
 
 static int s_star_x, s_star_y;
@@ -273,7 +279,7 @@ int main(int argc, char** argv) {
   ui_font_load_table(path);
   pictures_at_once();
   find_star();
-  none_yet();
+  compiled();
   star();
   codes();
   boards();
