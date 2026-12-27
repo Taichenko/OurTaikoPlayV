@@ -7296,7 +7296,10 @@ static StageHeader stage_header(const OtpvGame* g, const OtpvSeat* seat) {
 static float drum_pad_alpha(const OtpvGame* g) {
   return g->ending_active ? fmaxf(0.0f, 1.0f - g->ending_t / DRUM_FADE_SEC) : 1.0f;
 }
-static void draw_drum_pad(const OtpvGame* g) {
+// Of its own size it is 466 high, and under the lower lane's gauge there are 196: there, unlike upstream, it is no more
+// than fits, whole and over nothing that is to be read. What a finger strikes is as large as ever (DrumPad.Zone).
+#define DRUM_UNDER_TWO 42
+static void draw_drum_pad(const OtpvGame* g, int lanes) {
   const float alpha = drum_pad_alpha(g);
   if (!drum_pad_shown(g) || alpha <= 0.0f) return;
   float scale[2];
@@ -7304,7 +7307,9 @@ static void draw_drum_pad(const OtpvGame* g) {
     const float t = drum_pad_enabled(g) ? (float)((g->real_ms - g->pad_at_ms[i]) / 70.0) : 2;
     scale[i] = t < 0 || t >= 2 ? 1.0f : 0.95f + 0.05f * fabsf(1.0f - t);
   }
-  settings_draw_drum_pad(g->settings.drum_pad_sides, g->settings.drum_pad_size, scale[0], scale[1], alpha);
+  const int size = g->settings.drum_pad_size;
+  settings_draw_drum_pad(g->settings.drum_pad_sides, lanes == 2 ? DRUM_UNDER_TWO * (size < 100 ? size : 100) / 100 : size,
+                         scale[0], scale[1], alpha);
 }
 
 void render_play(const OtpvGame* g) {
@@ -7332,8 +7337,6 @@ void render_play(const OtpvGame* g) {
     stage_draw(&view);
   }
 
-  // Unlike upstream, as the user asked: it would veil the lower lane and what is under it.
-  if (count == 2) draw_drum_pad(g);
   draw_play_title(g, lanes, count);
   // What lies in one layer of the scene is drawn for both before the next.
 #define EACH_LANE for (const LaneShown* l = lanes; l < lanes + count; ++l)
@@ -7360,7 +7363,7 @@ void render_play(const OtpvGame* g) {
   // PlayScene.HeardTime: from the audio's start.
   lyrics_draw(g->lyrics, (g->song_ms + game_audio_offset_ms(g) * g->song_rate - g->seats[0].chart.offset_ms) / 1000.0);
 
-  if (count == 1) draw_drum_pad(g);  // the last of the HUD
+  draw_drum_pad(g, count);  // the last of the HUD
 
   // Over the HUD's canvas (100), each on its own: DrumrollCounter 105, ScoreAddition and TimingFeedback 110,
   // PlayScoreRank 120, Kusudama 130.

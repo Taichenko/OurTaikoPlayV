@@ -194,7 +194,8 @@ static int title_page(const char* songs_dir, OtpvCallbacks cb) {
 }
 
 // OTPV_SECOND=ghost, =partner or =alone: the first song of a Songs folder with somebody on the second lane (second_demo.c), from
-// Entry to the result, a picture each second. With OTPV_BELOW the player has the lower lane.
+// Entry to the result, a picture each second. With OTPV_BELOW the player has the lower lane; with OTPV_DRUM the player
+// strikes nothing and has the touch drum, whose size it is in percent and, below zero, in both corners.
 static int second_lane(const char* who) {
   char name[64];
   while (game.cover) run(1);
@@ -212,7 +213,14 @@ static int second_lane(const char* who) {
   run(60);
   for (int i = 0; i < 6 && p1->diff_focus < 3; ++i) press(OTPV_BTN_RIGHT);
   if (game.screen != OTPV_SCREEN_SELECT || p1->diff_focus != 3) return 30;
-  p1->auto_play = 1;
+  p1->auto_play = !getenv("OTPV_DRUM");
+  if (!p1->auto_play) {
+    const int size = atoi(getenv("OTPV_DRUM"));
+    game.settings.drum_pad = 1;
+    game.settings.drum_pad_sides = size < 0;
+    game.settings.drum_pad_size = abs(size);
+    game.settings.judge_counter = 1;
+  }
   p1->opt_speed = 10;
   if (strcmp(who, "alone")) second_demo(&game, !strcmp(who, "partner") ? SECOND_REMOTE : SECOND_GHOST, getenv("OTPV_BELOW") != NULL, 0);
   for (int i = 0; i < 6 && game.screen == OTPV_SCREEN_SELECT; ++i) {
