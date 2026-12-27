@@ -422,7 +422,7 @@ static void* reader_main(void* second) {
 }
 
 void stage_prepare(void) {
-  if (!g_dir[0] || !g_planned || g_reading || g_next || g_made || pictures_are_at_once()) return;
+  if (!g_dir[0] || !g_planned || __atomic_load_n(&g_reading, __ATOMIC_ACQUIRE) || __atomic_load_n(&g_next, __ATOMIC_RELAXED) || g_made || pictures_are_at_once()) return;
   pthread_attr_t attr;
   pthread_attr_init(&attr);
   pthread_attr_setstacksize(&attr, 128 * 1024);

@@ -49,6 +49,7 @@ typedef struct {
   int branch;      // the branch it stands in, -1 for the common part
   int route;       // 0 Normal, 1 Expert, 2 Master
   int number;      // its place in upstream's list of the notes, by which a replay names it
+  int judged;      // OtpvSeat.judged when it was, or when it went by
 } OtpvNote;
 
 typedef struct {

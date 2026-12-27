@@ -23,6 +23,7 @@ void draw_entry_ahead(const OtpvGame* g, int part);
 // The song of a play: the one chosen on the wheel, the one of 段位道場's course at hand, or the second seat's own.
 OtpvSongEntry* song_played(const OtpvGame* g);
 void start_song(OtpvGame* g);
+void stage_ask_anew(OtpvGame* g);                 // as a play's loading begins
 void load_song(OtpvGame* g);                      // every frame until the curtain begins to close over the screen: song_played
 double lead_in_ms(const OtpvGame* g);             // PlayScene.LeadIn: from the opened curtain to the music's start
 OtpvScreen way_back(const OtpvGame* g);           // from a song, to where it was chosen

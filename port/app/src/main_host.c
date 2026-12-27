@@ -101,9 +101,20 @@ static int practise(void) {
   press(OTPV_BTN_DOWN);
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_LEFT);  // 0.7x
   if (game.practice.at.speed != 7) return 0;
+  // The lane dragged by a finger: held, and let go between two notes.
+  game_pointer(&game, OTPV_POINTER_DOWN, 1500, 380);
+  for (int x = 1490; x >= 1277; x -= 10) game_pointer(&game, OTPV_POINTER_MOVE, x, 380), press(0);
+  if (!game.practice.dragging) return 0;
+  shot("practice_drag.png");
+  game_pointer(&game, OTPV_POINTER_UP, 1280, 380);
+  run(10);
+  shot("practice_dragged.png");
+  const double start = game.practice.at.target;
+  if (game.practice.dragging || start != game.practice.start || start == game.practice.at.bars[game.practice.at.measure]) return 0;
   press(OTPV_BTN_START);
   run(60);
   if (game.paused || game.song_rate != 0.7) return 0;
+  if (game.practice.start_ms != start) return 0;
   shot("practice_lead_in.png");
   run(60 * 6);
   shot("practice_play.png");
@@ -194,7 +205,8 @@ static int title_page(const char* songs_dir, OtpvCallbacks cb) {
 }
 
 // OTPV_SECOND=ghost, =partner or =alone: the first song of a Songs folder with somebody on the second lane (second_demo.c), from
-// Entry to the result, a picture each second. With OTPV_BELOW the player has the lower lane.
+// Entry to the result, a picture each second. With OTPV_BELOW the player has the lower lane; with OTPV_DRUM the player
+// strikes nothing and has the touch drum, whose size it is in percent and, below zero, in both corners.
 static int second_lane(const char* who) {
   char name[64];
   while (game.cover) run(1);
@@ -212,7 +224,14 @@ static int second_lane(const char* who) {
   run(60);
   for (int i = 0; i < 6 && p1->diff_focus < 3; ++i) press(OTPV_BTN_RIGHT);
   if (game.screen != OTPV_SCREEN_SELECT || p1->diff_focus != 3) return 30;
-  p1->auto_play = 1;
+  p1->auto_play = !getenv("OTPV_DRUM");
+  if (!p1->auto_play) {
+    const int size = atoi(getenv("OTPV_DRUM"));
+    game.settings.drum_pad = 1;
+    game.settings.drum_pad_sides = size < 0;
+    game.settings.drum_pad_size = abs(size);
+    game.settings.judge_counter = 1;
+  }
   p1->opt_speed = 10;
   if (strcmp(who, "alone")) second_demo(&game, !strcmp(who, "partner") ? SECOND_REMOTE : SECOND_GHOST, getenv("OTPV_BELOW") != NULL, 0);
   for (int i = 0; i < 6 && game.screen == OTPV_SCREEN_SELECT; ++i) {

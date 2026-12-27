@@ -274,6 +274,21 @@ void plan_of(const Catalog& catalog, const Choice& choice, StagePlan* out) {
   }
 }
 
+void say_choice(const Catalog& catalog, const std::vector<std::string>& presets, int stage_mode, const Choice& choice, const StagePlan& plan) {
+  static const char* const MODES[] = {"single", "dan", "practice", "double"};
+  const Pack* pack = catalog.pack(choice.preset);
+  const bool own = pack && ((stage_mode == STAGE_DAN && pack == catalog.pack("DAN")) || (stage_mode == STAGE_PRACTICE && pack == catalog.pack("PRACTICE")));
+  std::string line = "backdrop" + (pack ? " " + choice.preset : "") + " (" + MODES[stage_mode] + ", ";
+  line += own ? "the mode's" : !pack ? "drawn" : !presets.empty() && catalog.pack(presets[0]) == pack ? "the chart's" : "its folder's";
+  if (!own) {
+    line += "; asked";
+    for (const auto& preset : presets) line += " " + (preset.empty() ? "-" : preset);
+  }
+  line += "):";
+  for (const auto& set : plan.sets) line += *set ? std::string(" ") + set : " -";
+  say(line);
+}
+
 }  // namespace stage
 
 extern "C" {
@@ -298,7 +313,22 @@ int stage_file(int part, const char* name, int place, char* path, size_t size) {
 void stage_choose_here(const char* const* presets, int count, int mode, uint32_t seed, StagePlan* out) {
   const std::vector<std::string> asked(presets, presets + count);
   const auto catalog = stage::catalog();
-  stage::plan_of(*catalog, catalog->choose(asked, stage::mode_of(mode), stage::draw_of(seed), stage::has, stage::pool_of(seed).get()), out);
+  const auto choose = [&](const std::vector<std::string>& of) { return catalog->choose(of, stage::mode_of(mode), stage::draw_of(seed), stage::has, stage::pool_of(seed).get()); };
+  // StageLibrary.ChooseHere: a preset whose files are not all here would leave parts of the screen empty.
+  stage::Choice choice;
+  bool here = false;
+  for (size_t i = 0; i < asked.size() && !here; ++i) {
+    if (!catalog->asked({asked[i]}, stage::mode_of(mode))) continue;
+    choice = choose({asked[i]});
+    here = true;
+    for (const auto& [part, name] : catalog->files(choice)) {
+      const std::string set = part == stage::CHIBI ? catalog->pack(choice.preset)->chibi : choice.parts[part];
+      here = here && (name != catalog->main_file(part, set) || stage::has(part, set));
+    }
+  }
+  if (!here) choice = choose({});
+  stage::plan_of(*catalog, choice, out);
+  stage::say_choice(*catalog, asked, mode, choice, *out);
 }
 
 }  // extern "C"

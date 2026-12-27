@@ -33,6 +33,9 @@ Catalog::Random draw_of(uint32_t seed);
 std::shared_ptr<const Catalog> pool_of(uint32_t seed);
 void plan_of(const Catalog& catalog, const Choice& choice, StagePlan* out);
 Mode mode_of(int stage_mode);
+// To the log: the backdrop, and by which rule it is this one: the mode's own, the chart's (the first of the presets), a
+// folder's, or drawn.
+void say_choice(const Catalog& catalog, const std::vector<std::string>& presets, int stage_mode, const Choice& choice, const StagePlan& plan);
 
 long long file_size(const std::string& path);  // -1 for none
 bool read_file(const std::string& path, std::string* out, size_t most);
