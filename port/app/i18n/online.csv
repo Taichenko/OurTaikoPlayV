@@ -13,6 +13,7 @@ file,完成,done,完了,Menu/loading.complete,
 ,无法解码音频,Could not decode the audio,音源をデコードできませんでした,Menu/loading.audioDecodeFailed,
 ,等待中,waiting,待機中,Menu/loading.waiting,
 ,谱面 %s　音频 %s,Chart %s　Audio %s,譜面 %s　音源 %s,,Menu/loading.chartFile and audioFile
+,背景 %s,Backdrop %s,背景 %s,,Menu/loading.stageFile
 ,正在准备谱面…,Preparing the chart…,譜面を準備中…,Menu/loading.preparing,
 ,正在加载音频…,Loading audio…,音源を読み込み中…,Menu/loading.audio,
 ,%s 的登录已过期，请重新登录。,%s's sign-in has expired. Sign in again.,%s のログインが切れました。もう一度ログインしてください。,,Menu/login.expired
@@ -25,8 +26,15 @@ file,完成,done,完了,Menu/loading.complete,
 ,正在将 1P 登录到 %s…,Signing 1P in to %s…,1P を %s にログイン中…,,Online/activity.signingIn
 ,已登录为 %s,signed in as %s,%s でログインしました,,Online/summary.signedInAs
 ,网络错误,network error,ネットワークエラー,,
+,正在准备 %s 的 3D 咚酱…,Getting %s's 3D Don…,%s の 3D どんちゃんを準備中…,,Online/activity.donLook
+,正在下载 %s 的 3D 咚酱… %s / %s MB,Downloading %s's 3D Don… %s / %s MB,%s の 3D どんちゃんをダウンロード中… %s / %s MB,,Online/activity.donDownload
 ,正在准备名牌…,Getting the nameplates…,ネームプレートを準備中…,Online/activity.nameplateArt,
 ,失败（没有网络）,failed (no network),失敗しました (ネットワークなし),,Online/error.failed
 ,1P 未登录。,1P is not signed in.,1P はログインしていません。,,Settings/status.seatNotSignedIn
 ,1P 已退出登录。,1P signed out.,1P がログアウトしました。,,Settings/status.signedOut
 ,本地谱面,Local,ローカル,Menu/select.local,
+,上线了,is now online,がオンラインになりました,Online/presence.cameOnline,Under the friend's name on the card in the corner
+,开始游戏了,is now playing,がゲームを始めました,Online/presence.startedGame,
+,%d 位好友上线了,%d friends are online,フレンド %d 人がオンライン,,Online/presence.friendsOnline
+,%s 等,%s and others,%s さん ほか,,Online/presence.andOthers: the first of those friends
+,玩家,Player,プレイヤー,Multi/player.unnamed,A friend without a nickname

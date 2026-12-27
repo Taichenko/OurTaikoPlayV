@@ -162,18 +162,40 @@ bool JsonReader::value(Json* out, int depth) {
   char* end;
   const double v = strtod(number, &end);
   if (!n || *end) return fail();
-  if (out) { out->type = Json::NUMBER; out->number = v; }
+  if (out) { out->type = Json::NUMBER; out->number = v; out->whole = !strpbrk(number, ".eE"); }
   return true;
 }
 
-bool json_parse(const std::string& text, Json* out) {
+Json::Type JsonReader::type() {
+  switch (const int c = failed_ ? -1 : token()) {
+    case '{': return Json::OBJECT;
+    case '[': return Json::ARRAY;
+    case '"': return Json::STRING;
+    case 't': case 'f': return Json::BOOL;
+    default: return c == '-' || (c >= '0' && c <= '9') ? Json::NUMBER : Json::NONE;
+  }
+}
+
+bool JsonReader::scalar(Json* out) {
+  const Json::Type kind = type();
+  if (out) *out = Json();
+  if (kind != Json::ARRAY && kind != Json::OBJECT) return value(out);
+  if (out) out->type = kind;
+  return value(nullptr);
+}
+
+JsonReader::Source json_source(const std::string& text) {
   size_t at = 0;
-  JsonReader reader([&](char* buffer, int size) {
+  return [&text, at](char* buffer, int size) mutable {
     const size_t n = std::min((size_t)size, text.size() - at);
     memcpy(buffer, text.data() + at, n);
     at += n;
     return (int)n;
-  });
+  };
+}
+
+bool json_parse(const std::string& text, Json* out) {
+  JsonReader reader(json_source(text));
   *out = Json();
   return reader.value(out);
 }

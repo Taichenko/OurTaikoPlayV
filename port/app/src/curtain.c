@@ -2,8 +2,10 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "draw.h"
+#include "lang.h"
 #include "menu_clips.h"
 #include "skin.h"
 #include "text.h"
@@ -39,20 +41,38 @@ static void line_set(struct Line* l, const char* text, int error) {
 
 // About x 960; a text wider than its room is smaller, in proportion. SongLoadingScene: Color(1, 0.35, 0.35)
 // for an error.
+static float line_px(const struct Line* l, const char* text) { return l->size * 0.5f * fminf(1, l->max_w / fmaxf(1, text_width(l->size, text))); }
 static void line_draw(const struct Line* l, float alpha) {
-  const float width = text_width(l->size, l->text), px = l->size * 0.5f * fminf(1, l->max_w / fmaxf(1, width));
+  const float px = line_px(l, l->text);
   text_draw(DSX(960) - text_width(px, l->text) * 0.5f, DSY(l->cy), px, with_alpha(l->error ? OTPV_RGB(255, 89, 89) : WHITE, alpha), 1, l->text);
 }
+
+int curtain_ahead(const char* title, const char* subtitle) {
+  return text_ahead(line_px(&g_title, title), 1, title) & text_ahead(line_px(&g_subtitle, subtitle), 1, subtitle);
+}
+
+int curtain_status_ahead(const char* text) { return text_ahead(g_status.size * 0.5f, 1, text); }  // one that fits
 
 int curtain_load(const char* title, const char* subtitle, int wait) {
   static const char* const PICTURES[] = {PICTURE("rainbow_bg_top"), PICTURE("rainbow_bg"), PICTURE("glow"), PICTURE("stars"),
                                          PICTURE("chara_left"), PICTURE("chara_right"), PICTURE("band"), PICTURE("hint")};
   static int step;
   const int pictures = (int)(sizeof PICTURES / sizeof *PICTURES);
+  static const char* const STATES[] = {N_("正在检查服务器…"), N_("等待中"), N_("校验中"), N_("已缓存"), NC_("file", "完成")};  // online_prepare's
   if (step == 0) curtain_status("", 0);
-  if (step < pictures && !wait && !skin_want(PICTURES[step])) return 1;
-  if (step < pictures) skin_get(PICTURES[step]);
-  else {
+  curtain_ahead(title, subtitle);
+  for (int i = 0; i < 5; ++i) curtain_status_ahead(trc(STATES[i]));
+  curtain_status_ahead(tr("谱面 %s　音频 %s"));
+  curtain_status_ahead(tr("正在加载音频…"));
+  curtain_status_ahead("0123456789.%(/)KMB");
+  // Those that are there already are in use, or the later ones would put them out again where memory is short.
+  for (int i = 0; i < step && i < pictures && !wait; ++i) skin_want(PICTURES[i]);
+  if (step < pictures && !wait && !skin_want(PICTURES[step])) return -1;
+  if (step < pictures) {
+    const int patient = skin_patient(0);
+    skin_get(PICTURES[step]);
+    skin_patient(patient);
+  } else {
     line_set(&g_title, title, 0);
     line_set(&g_subtitle, subtitle, 0);
     step = 0;
@@ -95,10 +115,15 @@ static void half(float left, float cx, float sx) {
   gfx_texture_draw_uv(t, left, 0, 480, 540, DSX(cx - 480 * sx), DSY(0), DSW(960 * sx), 540, WHITE);
 }
 
+// SongTransition.InfoAlpha
+float curtain_info(float t, int opening) { return opening ? clamp01(1 - fmaxf(0, t) / 0.133f) : clamp01((t - 0.266f) / 0.266f); }
+
+static int g_hintless;
+void curtain_hintless(int on) { g_hintless = on; }
+
 // SongTransition.Show, layer by layer.
 void curtain_draw(float t, int opening) {
-  const float f = frame_at(t, opening);
-  const float info = opening ? clamp01(1 - fmaxf(0, t) / 0.133f) : clamp01((t - 0.266f) / 0.266f);
+  const float f = frame_at(t, opening), info = curtain_info(t, opening);
   const float don = lumen_sample(&otpv_load_don_a, f, 0), katsu = lumen_sample(&otpv_load_katsu_a, f, 0);
   const int covers = curtain_covers(t, opening);
   if (!covers) {
@@ -126,11 +151,13 @@ void curtain_draw(float t, int opening) {
     const float w = 1600 * (opening ? 1.5f - 0.5f * info : 0.25f + 0.75f * info), h = 256 * (opening ? 0.1f + 0.9f * info : 1);
     GfxTexture* band = skin_get(PICTURE("band"));
     if (band) gfx_texture_draw(band, DSX(960 - w * 0.5f), DSY(400 - h * 0.5f), DSW(w), DSH(h), white_a(info));
-    picture(PICTURE("hint"), HINT_X, DSY(568) + HINT_Y, info);
+    if (!g_hintless) picture(PICTURE("hint"), HINT_X, DSY(568) + HINT_Y, info);
     line_draw(&g_title, info);
     line_draw(&g_subtitle, info);
   }
+  text_moving(strchr(g_status.text, '%') != NULL);  // another text with every percent
   line_draw(&g_status, 1);  // it does not fade
+  text_moving(0);
   if (covers) {
     gfx_rect(0, 0, OTPV_SCREEN_W, DSY(0), OTPV_RGB(0, 0, 0));
     gfx_rect(0, DSY(1080), OTPV_SCREEN_W, DSY(0), OTPV_RGB(0, 0, 0));

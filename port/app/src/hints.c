@@ -5,6 +5,7 @@
 #include "draw.h"
 #include "lang.h"
 #include "skin.h"
+#include "text.h"
 
 // ---------------------------------------------------------------- what they say
 
@@ -31,7 +32,7 @@ int hints_entry(const OtpvGame* g, Hint out[HINTS_MAX]) {
 
 static int add_auto(const OtpvGame* g, Hint* out, int n) {
   static const char* const STATES[] = {N_("自动：关"), N_("自动：开")};
-  n = add(out, n, HINT_SELECT, HINT_NONE, tr(STATES[!!g->auto_play]));
+  n = add(out, n, HINT_SELECT, HINT_NONE, tr(STATES[!!g->seats[0].auto_play]));
   among(&out[n - 1], STATES, 2);
   return n;
 }
@@ -57,21 +58,22 @@ static int has_course(const OtpvGame* g, int id) {
 }
 
 int hints_courses(const OtpvGame* g, Hint out[HINTS_MAX]) {
+  const OtpvSeat* const seat = &g->seats[0];
   static const char* const DOES[] = {N_("返回"), N_("选项"), N_("开始")};
   int n = 0;
   if (g->select_phase != 2) return 0;  // decided: nothing is taken any more
-  if (g->option_open && !g->option_closing) {
+  if (seat->option_open && !seat->option_closing) {
     n = add(out, n, HINT_UP_DOWN, HINT_NONE, tr("选项"));
-    if (g->option_row != 5) n = add(out, n, HINT_LEFT_RIGHT, HINT_NONE, tr("更改"));  // greyed (change_option_value)
-    n = add(out, n, HINT_CIRCLE, HINT_NONE, g->option_row < 6 ? tr("下一项") : tr("完成"));
+    if (seat->option_row != 5) n = add(out, n, HINT_LEFT_RIGHT, HINT_NONE, tr("更改"));  // greyed (change_option_value)
+    n = add(out, n, HINT_CIRCLE, HINT_NONE, seat->option_row < 6 ? tr("下一项") : tr("完成"));
     return add(out, n, HINT_CROSS, HINT_NONE, tr("关闭"));
   }
   n = add(out, n, HINT_LEFT_RIGHT, HINT_STICK, tr("选择"));
-  n = add(out, n, HINT_CIRCLE, HINT_NONE, tr(DOES[g->diff_focus == -2 ? 0 : g->diff_focus == -1 ? 1 : 2]));
+  n = add(out, n, HINT_CIRCLE, HINT_NONE, tr(DOES[seat->diff_focus == -2 ? 0 : seat->diff_focus == -1 ? 1 : 2]));
   among(&out[n - 1], DOES, 3);
   n = add(out, n, HINT_CROSS, HINT_NONE, tr("返回"));
-  if (g->diff_focus >= 3 && has_course(g, 3) && has_course(g, 4))  // course_right
-    n = add(out, n, HINT_RIGHT, HINT_NONE, g->diff_ura ? tr("切换到表谱面") : tr("切换到里谱面"));
+  if (seat->diff_focus >= 3 && has_course(g, 3) && has_course(g, 4))  // course_right
+    n = add(out, n, HINT_RIGHT, HINT_NONE, seat->diff_ura ? tr("切换到表谱面") : tr("切换到里谱面"));
   return add_auto(g, out, n);
 }
 
@@ -121,6 +123,13 @@ void hints_line(const Hint* hints, int n, float cx, float cy, uint32_t ink, floa
     sel_text_c(x + w * 0.5f, cy, LETTERS, with_alpha(ink, alpha), 0, h->text);
     x += text_room(h) + APART;
   }
+}
+
+int hint_ahead(const char* text) { return text_ahead(LETTERS * 0.5f, 0, text); }
+void hints_ahead(void) {
+  static const char* const ALL[] = {N_("选曲"), N_("跳选"), N_("确定"), N_("打开"), N_("返回"), N_("随机"), N_("搜索"), N_("退出搜索"), N_("自动：关"), N_("自动：开"),
+                                    N_("选项"), N_("更改"), N_("下一项"), N_("完成"), N_("关闭"), N_("选择"), N_("开始"), N_("切换到表谱面"), N_("切换到里谱面")};
+  for (size_t i = 0; i < sizeof ALL / sizeof *ALL; ++i) hint_ahead(tr(ALL[i]));
 }
 
 // Opaque and from edge to edge: the wheel's and the list's last board runs out of the screen here.

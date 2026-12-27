@@ -1,0 +1,448 @@
+#!/usr/bin/env python3
+"""A gRPC server for the trial, on frames of its own: HTTP/2 (RFC 9113) and HPACK (RFC 7541) as far as gRPC needs them,
+written from the RFCs and sharing nothing with nghttp2, so that a client cannot be wrong in the same way.
+
+  fake_server.py [--tls cert.pem key.pem] [--alpn NAME] [--port N]
+
+Prints the port it listens on. What a stream does is in its path (see PATHS). It listens on 127.0.0.1 alone.
+"""
+import argparse, asyncio, hashlib, random, ssl, struct, sys, time
+
+DATA, HEADERS, PRIORITY, RST, SETTINGS, PUSH, PING, GOAWAY, WINDOW, CONTINUATION = range(10)
+END_STREAM, ACK, END_HEADERS, PADDED, PRIORITIZED = 1, 1, 4, 8, 32
+PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+TOKEN = "Bearer test-session"
+CLOCK_AHEAD_MS = 1234567.0  # of this machine's monotonic clock, which the client reads too
+
+STATIC = [l.split("|") for l in (":authority| :method|GET :method|POST :path|/ :path|/index.html :scheme|http :scheme|https "
+    ":status|200 :status|204 :status|206 :status|304 :status|400 :status|404 :status|500 accept-charset| accept-encoding|gzip,_deflate "
+    "accept-language| accept-ranges| accept| access-control-allow-origin| age| allow| authorization| cache-control| content-disposition| "
+    "content-encoding| content-language| content-length| content-location| content-range| content-type| cookie| date| etag| expect| "
+    "expires| from| host| if-match| if-modified-since| if-none-match| if-range| if-unmodified-since| last-modified| link| location| "
+    "max-forwards| proxy-authenticate| proxy-authorization| range| referer| refresh| retry-after| server| set-cookie| "
+    "strict-transport-security| transfer-encoding| user-agent| vary| via| www-authenticate|").split(" ")]
+assert len(STATIC) == 61
+STATIC = [(a, b.replace("_", " ")) for a, b in STATIC]
+
+# RFC 7541, appendix B: the length of each symbol's code, 'A' for 5 bits. The code is canonical, so that is all of it.
+LENGTHS = ("ISXXXXXXXTZXXZXXXXXXXXZXXXXXXXXXBFFHIBDGFFDGDBBBAAABBBBBBBCDKBHFIBCCCCCCCCCCCCCCCCCCCCCCDCDIOIJBKABABABBBACCBBBABCBAABCCCCC"
+           "KGJIXPRPPRRRSRSSSSSTSTTRSTSSSSQRSRSSTRQPRRSSQSRRTQRSSQQRQSRSSPRRRSRRSVVPORSRUVVVWWVTUOQVWWVWTQQVVXWWWPTPQRQQSRRUUTTVSVWVV"
+           "WWWWWXWWWWWVZ")
+assert len(LENGTHS) == 257
+CODES, code, was = {}, 0, 0
+for length, symbol in sorted((ord(c) - ord("A") + 5, i) for i, c in enumerate(LENGTHS)):
+    code <<= length - was
+    was = length
+    CODES[length, code] = symbol
+    code += 1
+
+
+def unhuffman(data):
+    out, code, length = bytearray(), 0, 0
+    for byte in data:
+        for bit in range(7, -1, -1):
+            code, length = code << 1 | byte >> bit & 1, length + 1
+            symbol = CODES.get((length, code))
+            if symbol is None: continue
+            assert symbol != 256
+            out.append(symbol)
+            code = length = 0
+    assert length < 8 and code == (1 << length) - 1, "padding"
+    return bytes(out)
+
+
+class Decoder:
+    """What the client's encoder says; the table's size is the protocol's default."""
+    def __init__(self): self.table, self.size, self.most = [], 0, 4096
+
+    def number(self, data, at, bits):
+        n = data[at] & (1 << bits) - 1
+        at += 1
+        if n < (1 << bits) - 1: return n, at
+        shift = 0
+        while True:
+            n += (data[at] & 127) << shift
+            shift += 7
+            at += 1
+            if data[at - 1] < 128: return n, at
+
+    def string(self, data, at):
+        packed = data[at] & 128
+        n, at = self.number(data, at, 7)
+        raw = data[at:at + n]
+        assert len(raw) == n
+        return (unhuffman(raw) if packed else raw).decode(), at + n
+
+    def entry(self, i): return STATIC[i - 1] if i <= 61 else self.table[i - 62]
+
+    def fit(self):
+        while self.size > self.most:
+            a, b = self.table.pop()
+            self.size -= len(a) + len(b) + 32
+
+    def read(self, data):
+        at, out = 0, []
+        while at < len(data):
+            b = data[at]
+            if b & 128:
+                i, at = self.number(data, at, 7)
+                out.append(self.entry(i))
+                continue
+            if b & 0xE0 == 0x20:
+                self.most, at = self.number(data, at, 5)
+                assert self.most <= 4096
+                self.fit()
+                continue
+            keep = b & 0xC0 == 0x40
+            i, at = self.number(data, at, 6 if keep else 4)
+            if i: name = self.entry(i)[0]
+            else: name, at = self.string(data, at)
+            value, at = self.string(data, at)
+            out.append((name, value))
+            if keep:
+                self.table.insert(0, (name, value))
+                self.size += len(name) + len(value) + 32
+                self.fit()
+        return out
+
+
+class Encoder:
+    """Literals that go into the dynamic table, and indexes once they are in it."""
+    def __init__(self): self.table = []
+
+    @staticmethod
+    def number(first, bits, n):
+        if n < (1 << bits) - 1: return bytes([first | n])
+        out = [first | (1 << bits) - 1]
+        n -= (1 << bits) - 1
+        while n > 127: out.append(n & 127 | 128); n >>= 7
+        return bytes(out + [n])
+
+    def write(self, fields):
+        out = b""
+        for field in fields:
+            if field in self.table: out += self.number(128, 7, 62 + self.table.index(field)); continue
+            if field in STATIC: out += self.number(128, 7, 1 + STATIC.index(field)); continue
+            out += b"\x40" + b"".join(self.number(0, 7, len(s)) + s.encode() for s in field)
+            self.table.insert(0, field)
+        return out
+
+
+def pb(data):
+    """A message's fields by number; repeated ones in a list."""
+    out, at = {}, 0
+    def varint():
+        nonlocal at
+        n = shift = 0
+        while True:
+            b = data[at]; at += 1
+            n |= (b & 127) << shift; shift += 7
+            if b < 128: return n
+    while at < len(data):
+        key = varint()
+        if key & 7 == 0: v = varint()
+        elif key & 7 == 1: v = struct.unpack_from("<d", data, at)[0]; at += 8
+        elif key & 7 == 2: n = varint(); v = bytes(data[at:at + n]); assert len(v) == n; at += n
+        else: raise ValueError("wire type %d" % (key & 7))
+        out.setdefault(key >> 3, []).append(v)
+    return out
+
+
+def msg(*fields):
+    """(number, int | float | str | bytes)"""
+    def varint(n):
+        out = b""
+        while n > 127: out += bytes([n & 127 | 128]); n >>= 7
+        return out + bytes([n])
+    out = b""
+    for number, v in fields:
+        if isinstance(v, float): out += varint(number << 3 | 1) + struct.pack("<d", v)
+        elif isinstance(v, int): out += varint(number << 3) + varint(v)
+        else:
+            v = v.encode() if isinstance(v, str) else v
+            out += varint(number << 3 | 2) + varint(len(v)) + v
+    return out
+
+
+def pattern(size, kept={}):
+    if size not in kept: kept[size] = bytes((i * i * 31 + i * 7 + size) & 255 for i in range(size))
+    return kept[size]
+
+
+class Gone(Exception): pass
+
+
+class Stream:
+    def __init__(self, line, number, headers):
+        self.line, self.number, self.headers = line, number, dict(headers)
+        self.window, self.inbox, self.raw = line.initial, asyncio.Queue(), b""
+        self.granted, self.trickles, self.begun, self.over = 65535, False, False, False
+
+    async def take(self):
+        m = await self.inbox.get()
+        if isinstance(m, Exception): raise m
+        return m
+
+    def feed(self, data):
+        self.raw += data
+        while len(self.raw) >= 5:
+            assert self.raw[0] == 0, "compressed"
+            n = struct.unpack(">I", self.raw[1:5])[0]
+            if len(self.raw) < 5 + n: return
+            self.inbox.put_nowait(self.raw[5:5 + n])
+            self.raw = self.raw[5 + n:]
+
+    def begin(self):
+        if self.begun: return
+        self.begun = True
+        self.line.headers(self.number, [(":status", "200"), ("content-type", "application/grpc"), ("server", "fake")], 0)
+
+    async def data(self, data, chop=16384, pad=False):
+        self.begin()
+        while data:
+            while min(self.window, self.line.window) <= 0 and not self.over:
+                self.line.starved += 1
+                self.line.opened.clear()
+                await self.line.opened.wait()
+            if self.over: raise Gone
+            padding = random.randrange(1, 40) if pad and min(self.window, self.line.window) > 64 else 0
+            extra = padding + 1 if padding else 0
+            n = max(1, min(len(data), chop, 16384 - extra, min(self.window, self.line.window) - extra))
+            part, data = data[:n], data[n:]
+            self.window -= n + extra
+            self.line.window -= n + extra
+            if padding: self.line.frame(DATA, PADDED, self.number, bytes([padding]) + part + bytes(padding))
+            else: self.line.frame(DATA, 0, self.number, part)
+            await self.line.writer.drain()
+
+    async def send(self, message, **how): await self.data(b"\0" + struct.pack(">I", len(message)) + message, **how)
+
+    def end(self, status=0, text=""):
+        fields = [("grpc-status", str(status))] + ([("grpc-message", text)] if text else [])
+        if not self.begun: fields = [(":status", "200"), ("content-type", "application/grpc")] + fields
+        self.begun = self.over = True
+        self.line.headers(self.number, fields, END_STREAM)
+
+
+class Line:
+    def __init__(self, reader, writer):
+        self.reader, self.writer = reader, writer
+        self.decoder, self.encoder = Decoder(), Encoder()
+        self.streams, self.window, self.initial, self.last = {}, 65535, 65535, 0
+        self.opened, self.granted, self.starved, self.mute = asyncio.Event(), 65535, 0, False
+        self.tasks = []
+
+    def frame(self, kind, flags, stream, body=b""):
+        if not self.mute: self.writer.write(struct.pack(">I", len(body))[1:] + bytes([kind, flags]) + struct.pack(">I", stream) + body)
+
+    def headers(self, stream, fields, flags):
+        # Cut in two always: a client has to put HEADERS and CONTINUATION together.
+        block = self.encoder.write(fields)
+        self.frame(HEADERS, flags, stream, block[:3])
+        self.frame(CONTINUATION, END_HEADERS, stream, block[3:])
+
+    async def run(self):
+        assert await self.reader.readexactly(len(PREFACE)) == PREFACE
+        self.frame(SETTINGS, 0, 0, struct.pack(">HIHI", 3, 100, 4, 65535))
+        first, block, whose = True, None, None
+        while True:
+            head = await self.reader.readexactly(9)
+            size, kind, flags, stream = struct.unpack(">I", b"\0" + head[:3])[0], head[3], head[4], struct.unpack(">I", head[5:])[0]
+            assert size <= 16384
+            body = await self.reader.readexactly(size)
+            assert not first or kind == SETTINGS
+            assert block is None or kind == CONTINUATION
+            first = False
+            if kind == SETTINGS and not flags & ACK:
+                for i in range(0, size, 6):
+                    key, value = struct.unpack_from(">HI", body, i)
+                    if key == 4:
+                        for s in self.streams.values(): s.window += value - self.initial
+                        self.initial = value
+                self.frame(SETTINGS, ACK, 0)
+            elif kind == PING and not flags & ACK: self.frame(PING, ACK, 0, body)
+            elif kind == WINDOW:
+                more = struct.unpack(">I", body)[0]
+                assert more
+                if stream == 0: self.window += more
+                elif stream in self.streams: self.streams[stream].window += more
+                self.opened.set()
+            elif kind == HEADERS:
+                assert not flags & PADDED
+                block, whose = body[5:] if flags & PRIORITIZED else body, (stream, flags)
+            elif kind == CONTINUATION: block += body
+            elif kind == DATA:
+                s = self.streams[stream]
+                self.granted -= size
+                s.granted -= size
+                assert self.granted >= 0 and s.granted >= 0, "the client went over its window"
+                s.feed(body)
+                if s.trickles: self.tasks.append(asyncio.ensure_future(self.trickle(s, size)))
+                elif size: self.grant(s, size)
+                if flags & END_STREAM: s.inbox.put_nowait(EOFError())
+            elif kind == RST:
+                s = self.streams[stream]
+                s.over = True
+                s.inbox.put_nowait(Gone())
+                self.opened.set()
+            if kind in (HEADERS, CONTINUATION) and flags & END_HEADERS:
+                number, begun = whose
+                assert number > self.last and number % 2
+                self.last = number
+                s = self.streams[number] = Stream(self, number, self.decoder.read(block))
+                block = None
+                if begun & END_STREAM: s.inbox.put_nowait(EOFError())
+                self.tasks.append(asyncio.ensure_future(self.serve(s)))
+            await self.writer.drain()
+
+    def grant(self, s, n):
+        self.granted += n
+        s.granted += n
+        for number in (0, s.number): self.frame(WINDOW, 0, number, struct.pack(">I", n))
+
+    async def trickle(self, s, n):
+        while n:
+            part = min(n, 3000)
+            await asyncio.sleep(0.0005)
+            self.grant(s, part)
+            n -= part
+
+    async def serve(self, s):
+        h = s.headers
+        try:
+            assert h[":method"] == "POST" and h["te"] == "trailers" and h["content-type"] == "application/grpc", h
+            assert h["user-agent"].startswith("OurTaikoPlay")
+            if h.get("authorization") != TOKEN: return s.end(16, "AUTH_REQUIRED")
+            path = h[":path"].split("/")
+            await PATHS.get(path[-1] if path[1].startswith("spike") else h[":path"], unknown)(s)
+        except (Gone, ConnectionError): pass
+        except EOFError: s.end()
+
+
+async def unknown(s): s.end(12, "unknown%20service%3A " + s.headers[":path"])
+
+async def unary(s):
+    m = await s.take()
+    try: await s.take()
+    except EOFError: pass
+    await s.send(m[::-1])
+    s.end()
+
+async def deny(s): s.end(14, "AUTH_UNAVAILABLE")
+
+async def many(s):
+    """Small messages, several in a frame and some cut across two."""
+    n = struct.unpack("<I", await s.take())[0]
+    out = b"".join(b"\0" + struct.pack(">I", len(m)) + m for m in (b"%d" % i for i in range(n)))
+    await s.data(out, chop=101)
+    s.end()
+
+async def big(s):
+    size = struct.unpack("<I", await s.take())[0]
+    await s.send(pattern(size), pad=True)
+    s.end()
+
+async def upload(s):
+    s.trickles = True
+    m = await s.take()
+    await s.send(hashlib.sha256(m).digest())
+    s.end()
+
+async def flood(s):
+    """As much as the client's window lets out, of messages it does not take; says how much left within a second."""
+    count, size = struct.unpack("<II", await s.take())
+    started, left, before = time.monotonic(), 0, 0
+    for i in range(count):
+        await s.send(struct.pack("<I", i) + pattern(size)[4:])
+        left += size
+        if time.monotonic() - started < 1: before = left
+    await s.send(struct.pack("<II", before, s.line.starved))
+    s.end()
+
+async def reset(s):
+    await s.send(await s.take())
+    s.over = True
+    s.line.frame(RST, 0, s.number, struct.pack(">I", 11))
+
+async def go_away(s):
+    await s.send(await s.take())
+    s.line.frame(GOAWAY, 0, 0, struct.pack(">II", s.number, 0) + b"draining")
+    for i in range(3):
+        await asyncio.sleep(0.05)
+        await s.send(b"still %d" % i)
+    s.end()
+
+async def go_away_lost(s):
+    await s.take()
+    s.line.frame(GOAWAY, 0, 0, struct.pack(">II", 0, 0))
+    await s.take()
+
+async def cut(s):
+    await s.send(await s.take())
+    await asyncio.sleep(0.05)
+    s.line.writer.transport.abort()
+
+async def mute(s):
+    await s.send(await s.take())
+    s.line.mute = True
+    await s.take()
+
+async def echo(s):
+    while True: await s.send(await s.take())
+
+async def duo(s):
+    """As much of ourtaiko.duo.v1.Duo as a player alone sees: the numbers are proto/duo.proto's."""
+    first = pb(await s.take())
+    if 1 not in first: return s.end(9, "the first message was not join")
+    join = pb(first[1][0])
+    assert join[5] == [1] and join[6] == [1], join
+    member = msg((1, 1), (2, "user-1"), (3, "名無し"), (5, 1))
+    await s.send(msg((1, msg((1, "user-1"), (2, 1), (3, "token"), (4, 1), (6, 15000)))))
+    await s.send(msg((2, msg((1, "12345"), (2, 1), (5, 1), (6, 1), (7, member)))))
+    batch = 0
+    while True:
+        m = pb(await s.take())
+        if 13 in m: await s.send(msg((8, msg((1, pb(m[13][0])[1][0]), (2, time.clock_gettime(time.CLOCK_MONOTONIC) * 1000 + CLOCK_AHEAD_MS)))))
+        elif 9 in m:
+            b = pb(m[9][0])
+            assert b[2] == [batch + 1], b
+            batch += 1
+            assert len(b.get(3, [b""])[0]) == 8 * len(b.get(4, [b""])[0])
+            await s.send(msg((5, msg((1, b[1][0]), (2, batch)))))
+        elif 2 in m:
+            await s.send(msg((10, msg((1, "LEFT")))))
+            return s.end()
+
+PATHS = {"Unary": unary, "Deny": deny, "Many": many, "Big": big, "Upload": upload, "Flood": flood, "Reset": reset, "GoAway": go_away,
+         "GoAwayLost": go_away_lost, "Cut": cut, "Mute": mute, "Echo": echo, "/ourtaiko.duo.v1.Duo/Connect": duo}
+
+
+async def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--tls", nargs=2)
+    p.add_argument("--alpn", default="h2")
+    p.add_argument("--port", type=int, default=0)
+    a = p.parse_args()
+    context = None
+    if a.tls:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(*a.tls)
+        context.set_alpn_protocols([a.alpn])
+
+    async def on(reader, writer):
+        line = Line(reader, writer)
+        try: await line.run()
+        except (asyncio.IncompleteReadError, ConnectionError, ssl.SSLError): pass
+        except AssertionError as error: print("SERVER: the client broke the protocol:", repr(error), file=sys.stderr, flush=True); raise
+        finally:
+            for t in line.tasks:
+                if t.done() and not t.cancelled() and t.exception(): print("SERVER:", repr(t.exception()), file=sys.stderr, flush=True)
+                t.cancel()
+            writer.close()
+
+    server = await asyncio.start_server(on, "127.0.0.1", a.port, ssl=context)
+    print(server.sockets[0].getsockname()[1], flush=True)
+    async with server: await server.serve_forever()
+
+try: asyncio.run(main())
+except KeyboardInterrupt: pass

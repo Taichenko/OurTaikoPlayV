@@ -1,12 +1,17 @@
 // What the play tests share: the game with its statics, and a chart written to a folder and opened.
 #include <stddef.h>
+#include <stdio.h>
 
 #include "../src/online.h"
 
 // What was last handed over to be sent to a server.
-static int s_turned[4096], s_turned_count = -1, s_recorded;
+static int s_turned[4096], s_turned_count = -1, s_recorded, s_submitted;
+static OnlinePlay s_submission_seen;  // but for its presses, which are gone by now
+static char s_submitted_song[64];
 static void keep_submitted(const OtpvSongEntry* song, const OnlinePlay* play) {
-  (void)song;
+  ++s_submitted;
+  s_submission_seen = *play;
+  snprintf(s_submitted_song, sizeof s_submitted_song, "%s", song->online_id);
   s_recorded = play->inputs != NULL;
   s_turned_count = play->flipped_count;
   for (int i = 0; i < play->flipped_count && i < 4096; ++i) s_turned[i] = play->flipped[i];
@@ -15,12 +20,16 @@ static void keep_submitted(const OtpvSongEntry* song, const OnlinePlay* play) {
 #include "../src/game.c"
 
 static OtpvGame g;
+static OtpvSeat* const p1 = &g.seats[0];
 static int s_fail = 0;
 static const char* s_dir;
 
+static int s_drums, s_acts;  // drums sounded, and everything asked of the console
 static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry* s, int c, int sc,
                int cr, int r) {
-  (void)u; (void)a; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
+  ++s_acts;
+  s_drums += a == OTPV_ACT_SFX_DON || a == OTPV_ACT_SFX_KA;
+  (void)u; (void)o; (void)f; (void)s; (void)c; (void)sc; (void)cr; (void)r;
   return 0;
 }
 static void want(const char* what, double got, double expected) {
@@ -48,7 +57,7 @@ static void open_chart(const char* headers, const char* body, int automatic) {
   const OtpvCallbacks cb = {act, NULL};
   game_fini(&g);
   game_init(&g, s_dir, NULL, NULL, cb);
-  g.sel_song = g.sel_course = 0;
-  g.auto_play = automatic;
+  g.sel_song = p1->sel_course = 0;
+  p1->auto_play = automatic;
   begin();
 }

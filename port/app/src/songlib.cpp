@@ -1,5 +1,7 @@
 #include "songlib.h"
 
+#include <pthread.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -10,9 +12,12 @@
 #include <unordered_map>
 #include <vector>
 
+#include "lines.hpp"
 #include "tja.hpp"
 #include "asset_io.h"
 #include "charset.h"
+#include "threads_vita.h"
+#include "work.h"
 
 #ifdef __vita__
 #include <psp2/io/dirent.h>
@@ -229,18 +234,11 @@ const char* kept_text(const std::string& text) {
 // songlib_free_search. SongInfo.Read has the song's names from the same headers.
 void read_names(const std::string& text, const std::string& title, const std::string& subtitle, OtpvSongEntry* e) {
   std::string found, names[2][LANGUAGES];
-  for (size_t at = 0; at < text.size();) {
-    size_t end = text.find('\n', at);
-    if (end == std::string::npos) end = text.size();
-    std::string line = trimmed(text.substr(at, end - at));
-    at = end + 1;
-    if (line.compare(0, 3, "\xEF\xBB\xBF") == 0) line.erase(0, 3);
-    const size_t colon = line.find(':');
-    if (colon == std::string::npos || line[0] == '#') continue;
-    const std::string key = lower(trimmed(line.substr(0, colon)));
+  ot::tja::Lines lines(text.data(), text.size());
+  for (ot::tja::Line line; lines.next(&line);) {
+    if (line.kind != ot::tja::LineKind::Header) continue;
+    const std::string key = lower(line.key), &value = line.value;
     if (key.compare(0, 5, "title") != 0 && key.compare(0, 8, "subtitle") != 0 && key != "maker") continue;
-    std::string value = line.substr(colon + 1);
-    value = trimmed(value.substr(0, value.find("//")));
     songlib_search_line(&found, value);
     const int which = key[0] == 's', lang = key == "maker" ? -1 : title_language(key.substr(which ? 8 : 5));
     if (lang >= 0) names[which][lang] = value;
@@ -248,6 +246,35 @@ void read_names(const std::string& text, const std::string& title, const std::st
   songlib_set_names(e, &found, 0, title, names[0]);
   songlib_set_names(e, &found, 1, subtitle, names[1]);
   e->search = kept_text(found);
+}
+
+// The title the records of a chart have always been kept under: TITLE as it was read before the charts were read as
+// upstream reads them (lines.hpp), with its comments, and with the wide spaces at its ends.
+std::string title_of_records(const std::string& text, const std::string& now) {
+  const auto trim = [](const std::string& s) {
+    size_t a = 0, b = s.size();
+    while (a < b && (unsigned char)s[a] <= ' ') ++a;
+    while (b > a && (unsigned char)s[b - 1] <= ' ') --b;
+    return s.substr(a, b - a);
+  };
+  if (text.find('\n') == std::string::npos) return now;  // of lone CRs, which were no lines
+  std::string title;
+  bool in_block = false;
+  for (size_t at = text.compare(0, 3, "\xEF\xBB\xBF") ? 0 : 3; at < text.size();) {
+    const size_t end = std::min(text.find('\n', at), text.size());
+    std::string line = text.substr(at, end - at);
+    at = end + 1;
+    line = trim(line.substr(0, line.find("//")));
+    if (!line.empty() && line[0] == '#') {
+      const std::string command = ot::tja::upper(line.substr(0, line.find_first_of(" \t")));
+      if (command == "#START") in_block = true;
+      if (command == "#END") in_block = false;
+      continue;
+    }
+    const size_t colon = line.find(':');
+    if (!in_block && colon != std::string::npos && ot::tja::upper(trim(line.substr(0, colon))) == "TITLE") title = trim(line.substr(colon + 1));
+  }
+  return title.empty() ? "Untitled" : title.substr(0, sizeof OtpvSongEntry().title - 1);
 }
 
 bool fill_entry_from_text(const std::string& text, const char* tja_path, int builtin_idx,
@@ -301,10 +328,11 @@ bool fill_entry_from_text(const std::string& text, const char* tja_path, int bui
   });
 
   int nc = 0;
+  const std::string records = title_of_records(text, e->title);
   for (const auto* c : sorted) {
     if (nc >= OTPV_MAX_COURSES) break;
     OtpvCourseInfo& ci = e->courses[nc++];
-    const std::string key = std::string(e->title) + "|" + ot::tja::course_name(c->course);
+    const std::string key = records + "|" + ot::tja::course_name(c->records);
     songlib_set_course(&ci, (int)c->course, c->level, key.c_str());
     ci.total_hittable = c->don + c->ka + c->big_don + c->big_ka + c->kadon;
     ci.has_branch = c->has_branch ? 1 : 0;
@@ -349,7 +377,7 @@ void list_dir(const std::string& dir, std::vector<std::string>* dirs, std::vecto
 // LocalSongScanner.ReadBoxDef: "#KEY:value" lines, the last of a key winning. Its title in a language is in
 // #TITLEEN, #TITLEJA or #TITLEZH; the port has always read #TITLEZHHANS too.
 OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
-  std::string title, names[LANGUAGES], zh_hans, genre, collection;
+  std::string title, names[LANGUAGES], zh_hans, genre, collection, preset;
   bool has_genre = false, named[LANGUAGES] = {};
   std::string text = read_text(path.c_str());
   for (size_t at = 0; at < text.size();) {
@@ -367,6 +395,7 @@ OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
     else if (key == "#TITLEZHHANS") zh_hans = value;
     else if (key == "#GENRE") { genre = value; has_genre = true; }
     else if (key == "#COLLECTION") collection = value;
+    else if (key == "#SCENEPRESET") preset = value;
   }
   OtpvFolder f = {};
   if (!named[LANG_ZH] && !zh_hans.empty()) { names[LANG_ZH] = zh_hans; named[LANG_ZH] = true; }
@@ -376,6 +405,7 @@ OtpvFolder read_box_def(const std::string& path, const std::string& dir_name) {
   }
   songlib_name_folders(&f, 1);
   f.genre = genre_frame(has_genre ? genre : collection);
+  copy_str(f.preset, sizeof f.preset, preset);
   return f;
 }
 
@@ -391,7 +421,7 @@ struct Remembered {
 std::string g_memory_path;
 std::unordered_map<std::string, Remembered> g_memory;
 bool g_memory_changed;
-constexpr uint32_t MEMORY_MAGIC = 0x3253544Fu;  // "OTS2"; to be raised when fill_entry_from_text makes other entries
+constexpr uint32_t MEMORY_MAGIC = 0x3353544Fu;  // "OTS3"; to be raised when fill_entry_from_text makes other entries
 
 bool stamp_of(const std::string& path, uint64_t* size, uint64_t* time) {
 #ifdef __vita__
@@ -596,6 +626,75 @@ std::vector<CountRec> read_counts(const char* scores) {
   return recs;
 }
 
+struct Saved {
+  std::string path;
+  ScoreRec score;
+  bool counted;
+  CountRec counts;
+};
+std::vector<Saved> g_saved;  // in memory, not yet in the files
+struct Kept {
+  int score, crown, rank, has_counts, counts[4];
+};
+std::unordered_map<uint64_t, Kept> g_kept;  // all the bests there are, so that nobody reads them from the card again
+pthread_mutex_t g_saved_lock = PTHREAD_MUTEX_INITIALIZER;    // over both, for a moment only: the game takes it
+pthread_mutex_t g_writing_lock = PTHREAD_MUTEX_INITIALIZER;  // over the files
+
+void show(const Kept& k, OtpvCourseInfo* c) {
+  c->best_score = k.score;
+  c->best_crown = k.crown;
+  c->best_rank = k.rank;
+  c->has_counts = k.has_counts;
+  std::memcpy(c->best_counts, k.counts, sizeof c->best_counts);
+}
+
+void keep(const Saved& made, std::unordered_map<uint64_t, Kept>* kept) {
+  Kept& k = (*kept)[made.score.key];
+  k.score = made.score.score;
+  k.crown = made.score.crown;
+  k.rank = made.score.rank;
+  if (!made.counted) return;
+  std::memcpy(k.counts, made.counts.counts, sizeof k.counts);
+  k.has_counts = 1;
+}
+
+// Reads the records there are and writes them again with this one, under another name first.
+void write_saved(const Saved& made) {
+  const char* const path = made.path.c_str();
+  std::vector<ScoreRec> recs;
+  if (FILE* f = std::fopen(path, "rb")) {
+    uint32_t magic = 0;
+    if (std::fread(&magic, 4, 1, f) == 1 && magic == 0x5650544Fu) {
+      ScoreRec r;
+      while (std::fread(&r, sizeof r, 1, f) == 1) recs.push_back(r);
+    }
+    std::fclose(f);
+  }
+  bool updated = false;
+  for (ScoreRec& r : recs)
+    if (!updated && r.key == made.score.key) { r = made.score; updated = true; }
+  if (!updated) recs.push_back(made.score);
+  const std::string tmp = made.path + ".tmp";
+  FILE* wf = std::fopen(tmp.c_str(), "wb");
+  if (!wf) return;
+  const uint32_t magic = 0x5650544Fu;
+  std::fwrite(&magic, 4, 1, wf);
+  for (const ScoreRec& r : recs) std::fwrite(&r, sizeof r, 1, wf);
+  std::fclose(wf);
+  std::remove(path);
+  std::rename(tmp.c_str(), path);
+  if (!made.counted) return;
+  std::vector<CountRec> kept = read_counts(path);
+  bool found = false;
+  for (CountRec& r : kept)
+    if (r.key == made.counts.key) { r = made.counts; found = true; }
+  if (!found) kept.push_back(made.counts);
+  if (FILE* cf = std::fopen(counts_path(path).c_str(), "wb")) {
+    std::fwrite(kept.data(), sizeof(CountRec), kept.size(), cf);
+    std::fclose(cf);
+  }
+}
+
 void files_under(const std::string& dir, const char* suffix, int depth, std::vector<std::string>* out) {
   std::vector<std::string> dirs, files;
   list_dir(dir, &dirs, &files, suffix);
@@ -739,25 +838,50 @@ int songlib_scan(const char* songs_dir, OtpvSongEntry* out, int max_songs, OtpvF
   return lib.count;
 }
 
-int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out) {
+static std::string chart_text(const OtpvSongEntry* entry) {
+  if (entry->builtin_idx >= 0 && entry->builtin_idx < NUM_BUILTINS) return BUILTINS[entry->builtin_idx];
+  return entry->tja_path[0] ? read_text(entry->tja_path) : std::string();
+}
+
+// TjaNoteTimes.OfSong
+int songlib_note_times(const OtpvSongEntry* entry, double** out) {
+  *out = nullptr;
+  const std::string text = chart_text(entry);
+  if (text.empty()) return 0;
+  const ot::tja::ParseResult r = ot::tja::parse(text);
+  if (!r.ok) return 0;
+  const double offset_sec = entry->server ? entry->offset_sec : r.song.offset_sec;
+  std::vector<double> times;
+  const auto add = [&](const ot::tja::CourseChart& c) {
+    for (const ot::tja::Note& n : c.notes)
+      if (n.kind != ot::tja::NoteKind::Mine && n.kind != ot::tja::NoteKind::LongEnd && n.kind != ot::tja::NoteKind::None)
+        times.push_back(n.time_ms / 1000.0 - offset_sec);
+  };
+  for (const auto& c : r.song.courses) if (!c.side) add(c);
+  if (times.empty() && !r.song.courses.empty()) add(r.song.courses[0]);
+  int count = 0;
+  copy_all(times, out, &count, [](double t, double& d) { d = t; });
+  return count;
+}
+
+// `side` -1: the block that is played alone.
+static int load_chart(const OtpvSongEntry* entry, int course_slot, int side, OtpvLoadedChart* out) {
+  const struct Work { int was = work_on(WORK_CHART); ~Work() { work_on(was); } } work;
   if (!entry || !out || course_slot < 0 || course_slot >= entry->num_courses) return 0;
-  std::string text;
-  if (entry->builtin_idx >= 0 && entry->builtin_idx < NUM_BUILTINS) {
-    text = BUILTINS[entry->builtin_idx];
-  } else if (entry->tja_path[0]) {
-    text = read_text(entry->tja_path);
-  }
+  const std::string text = chart_text(entry);
   if (text.empty()) return 0;
 
-  ot::tja::ParseResult r = ot::tja::parse(text);
+  ot::tja::ParseOptions options;
+  options.sides = side >= 0;
+  const ot::tja::ParseResult r = ot::tja::parse(text, options);
   if (!r.ok) return 0;
 
   const int want_course = entry->courses[course_slot].course_id;
   const ot::tja::CourseChart* found = nullptr;
   for (const auto& c : r.song.courses) {
-    if ((int)c.course == want_course) { found = &c; break; }
+    if ((int)c.course == want_course && (side < 0 || c.side == side)) { found = &c; break; }
   }
-  if (!found && entry->server) return 0;  // TJA_BLOCK_MISMATCH
+  if (!found && (entry->server || side >= 0)) return 0;  // TJA_BLOCK_MISMATCH
   if (!found) found = &r.song.courses[0];
 
   std::memset(out, 0, sizeof *out);
@@ -766,6 +890,7 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
     name = dir_of(entry->tja_path) + name;
     return file_exists(name.c_str()) ? name : std::string();
   };
+  copy_str(out->preset, sizeof out->preset, r.song.scene_preset);
   if (entry->tja_path[0] && !r.song.bgimage.empty()) copy_str(out->background, sizeof out->background, beside(r.song.bgimage));
   if (entry->tja_path[0] && !entry->server) {
     std::string lyrics;
@@ -882,6 +1007,14 @@ int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedCh
   return 1;
 }
 
+int songlib_load_chart(const OtpvSongEntry* entry, int course_slot, OtpvLoadedChart* out) {
+  return load_chart(entry, course_slot, -1, out);
+}
+
+int songlib_load_side(const OtpvSongEntry* entry, int course_slot, int side, OtpvLoadedChart* out) {
+  return side >= 0 && load_chart(entry, course_slot, side, out);
+}
+
 void songlib_assign_moji(OtpvLoadedChart* c) {
   std::vector<ot::tja::Note> notes((std::size_t)c->note_count);
   for (std::size_t i = 0; i < notes.size(); ++i) {
@@ -916,35 +1049,92 @@ void songlib_free_chart(OtpvLoadedChart* c) {
   std::memset(c, 0, sizeof *c);
 }
 
-void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
-  if (!path || !*path) return;
-  FILE* f = std::fopen(path, "rb");
-  if (!f) return;
-  uint32_t magic = 0;
-  if (std::fread(&magic, 4, 1, f) != 1 || magic != 0x5650544Fu) {
-    std::fclose(f);
-    return;
+void songlib_prepare(void) {
+  static bool made;
+  if (!made) {
+    sync_make(&g_saved_lock, nullptr);
+    sync_make(&g_writing_lock, nullptr);
   }
-  std::unordered_map<uint64_t, ScoreRec> scores;
-  ScoreRec rec;
-  while (std::fread(&rec, sizeof rec, 1, f) == 1) scores[rec.key] = rec;
-  std::fclose(f);
-  std::unordered_map<uint64_t, CountRec> counts;
-  for (const CountRec& r : read_counts(path)) counts[r.key] = r;
-  for (int i = 0; i < count; ++i)
-    for (int c = 0; c < songs[i].num_courses; ++c) {
-      OtpvCourseInfo& ci = songs[i].courses[c];
-      const auto s = scores.find(ci.score_key);
-      if (s != scores.end()) {
-        ci.best_score = s->second.score;
-        ci.best_crown = s->second.crown;
-        ci.best_rank = s->second.rank;
+  made = true;
+}
+
+void songlib_load_scores(const char* path, OtpvSongEntry* songs, int count) {
+  songlib_write_scores(nullptr);
+  std::unordered_map<uint64_t, Kept> kept;
+  if (FILE* f = path && *path ? std::fopen(path, "rb") : nullptr) {
+    uint32_t magic = 0;
+    if (std::fread(&magic, 4, 1, f) == 1 && magic == 0x5650544Fu) {
+      ScoreRec rec;
+      while (std::fread(&rec, sizeof rec, 1, f) == 1) kept[rec.key] = {rec.score, rec.crown, rec.rank, 0, {}};
+      for (const CountRec& r : read_counts(path)) {
+        Kept& k = kept[r.key];
+        std::memcpy(k.counts, r.counts, sizeof k.counts);
+        k.has_counts = 1;
       }
-      const auto n = counts.find(ci.score_key);
-      if (n == counts.end()) continue;
-      std::memcpy(ci.best_counts, n->second.counts, sizeof ci.best_counts);
-      ci.has_counts = 1;
     }
+    std::fclose(f);
+  }
+  if (!kept.empty())
+    for (int i = 0; i < count; ++i)
+      for (int c = 0; c < songs[i].num_courses; ++c) {
+        const auto k = kept.find(songs[i].courses[c].score_key);
+        if (k != kept.end()) show(k->second, &songs[i].courses[c]);
+      }
+  pthread_mutex_lock(&g_saved_lock);
+  for (const Saved& s : g_saved) keep(s, &kept);  // what came after the files were written
+  g_kept.swap(kept);
+  pthread_mutex_unlock(&g_saved_lock);
+}
+
+int songlib_index_scores(const OtpvSongEntry* songs, int count, OtpvScoreIndex* out) {
+  std::memset(out, 0, sizeof *out);
+  int courses = 0;
+  for (int i = 0; i < count; ++i) courses += songs[i].num_courses;
+  out->places = (OtpvScorePlace*)std::malloc(sizeof(OtpvScorePlace) * (size_t)(courses + 1));
+  out->scored = (uint8_t*)std::calloc((size_t)count + 1, 1);
+  if (!out->places || !out->scored) {
+    songlib_free_index(out);
+    return 0;
+  }
+  out->songs = count;
+  for (int i = 0; i < count; ++i)
+    for (int c = 0; c < songs[i].num_courses; ++c) out->places[out->count++] = {songs[i].courses[c].score_key, i, c};
+  std::sort(out->places, out->places + out->count, [](const OtpvScorePlace& a, const OtpvScorePlace& b) {
+    return a.key != b.key ? a.key < b.key : a.song != b.song ? a.song < b.song : a.course < b.course;
+  });
+  return 1;
+}
+
+void songlib_free_index(OtpvScoreIndex* index) {
+  std::free(index->places);
+  std::free(index->scored);
+  std::memset(index, 0, sizeof *index);
+}
+
+const OtpvScorePlace* songlib_place(const OtpvScoreIndex* index, uint64_t key) {
+  const OtpvScorePlace* const end = index->places + index->count;
+  const OtpvScorePlace* const at = std::lower_bound((const OtpvScorePlace*)index->places, end, key, [](const OtpvScorePlace& p, uint64_t k) { return p.key < k; });
+  return at != end && at->key == key ? at : nullptr;
+}
+
+void songlib_clear_bests(OtpvSongEntry* songs, int count, OtpvScoreIndex* index) {
+  for (int i = 0; i < index->songs && i < count; ++i) {
+    if (!index->scored[i]) continue;
+    index->scored[i] = 0;
+    for (int c = 0; c < songs[i].num_courses; ++c) show(Kept(), &songs[i].courses[c]);
+  }
+}
+
+void songlib_show_scores(OtpvSongEntry* songs, int count, OtpvScoreIndex* index) {
+  songlib_clear_bests(songs, count, index);
+  pthread_mutex_lock(&g_saved_lock);
+  for (const auto& k : g_kept)
+    for (const OtpvScorePlace* p = songlib_place(index, k.first); p && p < index->places + index->count && p->key == k.first; ++p) {
+      if (p->song >= count) continue;
+      show(k.second, &songs[p->song].courses[p->course]);
+      index->scored[p->song] = 1;
+    }
+  pthread_mutex_unlock(&g_saved_lock);
 }
 
 void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
@@ -961,51 +1151,23 @@ void songlib_save_score(const char* path, OtpvSongEntry* entry, int course_slot,
   if (crown > ci.best_crown) ci.best_crown = crown;
   if (rank > ci.best_rank) ci.best_rank = rank;
   if (!path || !*path) return;
+  Saved made = {path, {ci.score_key, ci.best_score, ci.best_crown, ci.best_rank, 0}, higher && counts, {ci.score_key, {}}};
+  if (made.counted) std::memcpy(made.counts.counts, counts, sizeof made.counts.counts);
+  pthread_mutex_lock(&g_saved_lock);
+  keep(made, &g_kept);
+  g_saved.push_back(made);
+  pthread_mutex_unlock(&g_saved_lock);
+}
 
-  // Read existing records, update in memory, rewrite atomically.
-  std::vector<ScoreRec> recs;
-  FILE* f = std::fopen(path, "rb");
-  if (f) {
-    uint32_t magic = 0;
-    if (std::fread(&magic, 4, 1, f) == 1 && magic == 0x5650544Fu) {
-      ScoreRec r;
-      while (std::fread(&r, sizeof r, 1, f) == 1) recs.push_back(r);
-    }
-    std::fclose(f);
-  }
-  bool updated = false;
-  for (auto& r : recs) {
-    if (r.key == ci.score_key) {
-      r.score = ci.best_score;
-      r.crown = ci.best_crown;
-      r.rank = ci.best_rank;
-      updated = true;
-      break;
-    }
-  }
-  if (!updated) {
-    recs.push_back(ScoreRec{ci.score_key, ci.best_score, ci.best_crown, ci.best_rank, 0});
-  }
-  std::string tmp = std::string(path) + ".tmp";
-  FILE* wf = std::fopen(tmp.c_str(), "wb");
-  if (!wf) return;
-  uint32_t magic = 0x5650544Fu;
-  std::fwrite(&magic, 4, 1, wf);
-  for (const auto& r : recs) std::fwrite(&r, sizeof r, 1, wf);
-  std::fclose(wf);
-  std::remove(path);
-  std::rename(tmp.c_str(), path);
-  if (!higher || !counts) return;
-  std::vector<CountRec> kept = read_counts(path);
-  CountRec mine = {ci.score_key, {counts[0], counts[1], counts[2], counts[3]}};
-  bool found = false;
-  for (CountRec& r : kept)
-    if (r.key == mine.key) { r = mine; found = true; }
-  if (!found) kept.push_back(mine);
-  if (FILE* cf = std::fopen(counts_path(path).c_str(), "wb")) {
-    std::fwrite(kept.data(), sizeof(CountRec), kept.size(), cf);
-    std::fclose(cf);
-  }
+void songlib_write_scores(void*) {
+  const struct Work { int was = work_on(WORK_FILES); ~Work() { work_on(was); } } work;
+  pthread_mutex_lock(&g_writing_lock);  // who reads them next waits for it, and has all
+  std::vector<Saved> now;
+  pthread_mutex_lock(&g_saved_lock);
+  now.swap(g_saved);
+  pthread_mutex_unlock(&g_saved_lock);
+  for (const Saved& s : now) write_saved(s);
+  pthread_mutex_unlock(&g_writing_lock);
 }
 
 }  // extern "C"

@@ -5,10 +5,10 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "game.h"
 #include "gfx.h"
+#include "pictures.h"
 #include "skin.h"
 #include "stage.h"
 #include "don3d.h"
@@ -18,6 +18,7 @@ extern void gfx_soft_clear(uint32_t color);
 extern int gfx_soft_save_png(const char* path);
 
 static OtpvGame g;
+static OtpvSeat* const p1 = &g.seats[0];
 static int s_fail = 0;
 static const char* s_out = NULL;
 
@@ -29,7 +30,6 @@ static int act(void* u, OtpvActionType a, const char* o, double f, OtpvSongEntry
 static void step(uint32_t b) {
   g.voice_playing = 0;
   game_update(&g, 1.0f / 60.0f, 0, 0, b);
-  if (g.screen == OTPV_SCREEN_LOADING) usleep(1000);  // the stage is read on a thread, in its own time
 }
 static void run(int frames) { while (frames-- > 0) step(0); }
 // Until the scene cover has opened on the next screen.
@@ -70,6 +70,7 @@ static int until_not(int anim, int most) {
 int main(int argc, char** argv) {
   if (argc < 4) return 2;
   char p[600];
+  pictures_at_once();  // its frames wait for no thread
   skin_set_root(argv[1]);
   don3d_set_root(argv[1]);
   stage_set_root(argv[3]);
@@ -100,8 +101,8 @@ int main(int argc, char** argv) {
   run(100);
   to_courses();
   expect("Select, courses", DON_ANIM_SELECT_LOOP);
-  while (g.diff_focus > -1) step(OTPV_BTN_LEFT);
-  while (g.diff_focus < -1) step(OTPV_BTN_RIGHT);
+  while (p1->diff_focus > -1) step(OTPV_BTN_LEFT);
+  while (p1->diff_focus < -1) step(OTPV_BTN_RIGHT);
   step(OTPV_BTN_CIRCLE);
   expect("Select, options opened", DON_ANIM_SELECT_PANEL_UP);
   run(12);
@@ -113,11 +114,11 @@ int main(int argc, char** argv) {
   until_not(DON_ANIM_SELECT_PANEL_DOWN, 600);
   expect("Select, after closing", DON_ANIM_SELECT_LOOP);
 
-  while (g.diff_focus < 0) step(OTPV_BTN_RIGHT);
+  while (p1->diff_focus < 0) step(OTPV_BTN_RIGHT);
   step(OTPV_BTN_SELECT);
   step(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 60 * 600 && !g.ending_active; ++i) step(0);
-  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", g.res_clear, g.good, g.ok, g.bad);
+  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", p1->res_clear, p1->good, p1->ok, p1->bad);
   expect("Ending, full combo", DON_ANIM_FULL_COMBO);
   run(20);
   shot("ending_fullcombo");
@@ -131,11 +132,11 @@ int main(int argc, char** argv) {
   if (!g.cover) step(OTPV_BTN_CIRCLE);  // the first landed the reveal
   until_screen(OTPV_SCREEN_SELECT);
   to_courses();
-  while (g.diff_focus < 0) step(OTPV_BTN_RIGHT);
-  if (g.auto_play) step(OTPV_BTN_SELECT);
+  while (p1->diff_focus < 0) step(OTPV_BTN_RIGHT);
+  if (p1->auto_play) step(OTPV_BTN_SELECT);
   step(OTPV_BTN_CIRCLE);
   for (int i = 0; i < 60 * 600 && !g.ending_active; ++i) step(0);
-  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", g.res_clear, g.good, g.ok, g.bad);
+  printf("     ending: clear=%d good=%d ok=%d bad=%d\n", p1->res_clear, p1->good, p1->ok, p1->bad);
   if (don3d_anim() == DON_ANIM_FULL_COMBO) s_fail |= printf("FAIL cheers on a failed play\n") > 0;
   for (int i = 0; i < 60 * 60 && g.screen == OTPV_SCREEN_PLAY; ++i) step(0);
   expect("Result, failed", DON_ANIM_MISS_NORMAL);
@@ -144,7 +145,7 @@ int main(int argc, char** argv) {
   until_not(DON_ANIM_MISS_NORMAL, 600);
   expect("Result, failed, waiting", DON_ANIM_NORMAL);
   int n = 0;
-  while (!g.don_result_miss && n < 3000) { step(0); ++n; }
+  while (!p1->don_result_miss && n < 3000) { step(0); ++n; }
   printf("     sulks at %.3f s\n", g.end_timer);
   expect("Result, failed, rows landed", DON_ANIM_MISS6);
   run(10);

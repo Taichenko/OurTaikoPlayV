@@ -8,6 +8,7 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/threadmgr.h>
 #include <psp2/net/net.h>
 #include <psp2/net/netctl.h>
 #include <psp2/sysmodule.h>
@@ -28,9 +29,22 @@ std::string g_proxy;  // run-vita3k.sh: the computer's own, where it reaches the
 
 #ifdef __vita__
 // The certificates of `g_ca_file`, read once for every connection: libcurl reads them anew for each client, which
-// is most of what a first handshake costs.
+// is most of what a first handshake costs. Kept only when it is whole: with some of them missing, servers would be
+// refused for the rest of the run.
 X509_STORE* g_trusted;
 std::mutex g_trusted_mutex;
+
+// OpenSSL says "malloc failure" for more than memory: how many semaphores the console still gives (one of VitaSDK's
+// locks takes 7, so that a single one says little), and the heap.
+void log_means() {
+  SceUID made[32];
+  int n = 0, last = 0;
+  while (n < 32 && (last = sceKernelCreateSema("otpv_test", 0, 0, 1, nullptr)) >= 0) made[n++] = last;
+  for (int i = 0; i < n; ++i) sceKernelDeleteSema(made[i]);
+  const struct mallinfo heap = mallinfo();
+  log_line("net: %d of 32 semaphores to be had, 0x%08X; heap: %d KB taken so far, %d of them free", n, (unsigned)(last < 0 ? last : 0),
+           (int)(heap.arena / 1024), (int)(heap.fordblks / 1024));
+}
 
 X509_STORE* trusted() {
   std::lock_guard<std::mutex> lock(g_trusted_mutex);
@@ -38,18 +52,29 @@ X509_STORE* trusted() {
   FILE* file = fopen(g_ca_file.c_str(), "r");
   if (!file) return nullptr;
   setvbuf(file, nullptr, _IOFBF, 32 * 1024);
+  ERR_clear_error();
   X509_STORE* store = X509_STORE_new();
   int n = 0;
   while (X509* one = store ? PEM_read_X509(file, nullptr, nullptr, nullptr) : nullptr) {
-    n += X509_STORE_add_cert(store, one);
+    const int added = X509_STORE_add_cert(store, one);
     X509_free(one);
+    if (!added) break;
+    ERR_clear_error();
+    ++n;
   }
-  ERR_clear_error();  // the file's end is one
+  const unsigned long error = ERR_peek_error();  // the file's end is one: no further certificate begins
+  const bool whole = n && !ferror(file) && ERR_GET_LIB(error) == ERR_LIB_PEM && ERR_GET_REASON(error) == PEM_R_NO_START_LINE;
+  char why[160];
+  ERR_error_string_n(error, why, sizeof why);
+  ERR_clear_error();
   fclose(file);
-  if (!n) {
+  if (!whole) {
+    log_line("net: only %d certificates could be read: %s", n, why);
+    log_means();  // while what was read still has its share
     X509_STORE_free(store);
-    return nullptr;
+    return nullptr;  // libcurl reads them itself, and the next request tries this again
   }
+  log_line("net: %d certificates", n);
   X509_STORE_set_flags(store, X509_V_FLAG_TRUSTED_FIRST | X509_V_FLAG_PARTIAL_CHAIN);  // as libcurl does
   return g_trusted = store;
 }
@@ -85,6 +110,19 @@ int on_progress(void* user, curl_off_t, curl_off_t got, curl_off_t, curl_off_t) 
   return t->request->keep_on && t->request->keep_on((long long)got) ? 0 : 1;
 }
 
+// OnlineEndpoint.NetworkCode
+const char* network_code(CURLcode result) {
+  switch (result) {
+    case CURLE_COULDNT_RESOLVE_HOST: return "NETWORK_DNS_ERROR";
+    case CURLE_COULDNT_RESOLVE_PROXY: return "NETWORK_PROXY_DNS_ERROR";
+    case CURLE_COULDNT_CONNECT: return "NETWORK_CONNECT_ERROR";
+    case CURLE_OPERATION_TIMEDOUT: return "NETWORK_TIMEOUT";
+    case CURLE_PEER_FAILED_VERIFICATION: return "TLS_CERTIFICATE_VERIFY_FAILED";
+    case CURLE_SSL_CONNECT_ERROR: return "TLS_HANDSHAKE_FAILED";
+    default: return "NETWORK_ERROR";
+  }
+}
+
 // The log names the host alone: what follows it may say who plays.
 std::string host_of(const std::string& url) {
   const size_t from = url.find("://");
@@ -102,6 +140,8 @@ void net_log(const char* line) {
 }
 
 #ifdef __vita__
+extern "C" X509_STORE* net_trusted(void) { return trusted(); }
+
 // curl takes any answer but 0 for "this is an IP address" when it checks a certificate's name. The
 // console answers 0 to a host name, Vita3K an error. (CMakeLists.txt: --wrap=inet_pton)
 extern "C" int __real_inet_pton(int family, const char* text, void* address);
@@ -135,6 +175,7 @@ extern "C" struct hostent* __wrap_gethostbyname(const char* name) {
 bool net_start(const std::string& ca_file) {
   g_ca_file = ca_file;
 #ifdef __vita__
+  { std::lock_guard<std::mutex> lock(g_trusted_mutex); }  // made now (threads_vita.h)
 #ifdef OTPV_BENCH
   if (FILE* file = fopen("ux0:data/ourtaiko/bench_proxy.txt", "r")) {
     char line[256] = "";
@@ -223,7 +264,7 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
   curl_slist_free_all(headers);
   curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, nullptr);
 #ifdef __vita__
-  if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK) {
+  if (result != CURLE_OK && result != CURLE_ABORTED_BY_CALLBACK && !quiet) {
     // A certificate is refused when the console's clock is wrong, and nothing answers without Wi-Fi.
     int state = -1;
     sceNetCtlInetGetState(&state);
@@ -234,6 +275,7 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
     curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &error);
     log_line("net: %s: %s (curl %d, errno %ld); Wi-Fi state %d, clock %s UTC", host_of(request.url).c_str(),
              why[0] ? why : curl_easy_strerror(result), (int)result, error, state, day);
+    if (result == CURLE_OUT_OF_MEMORY || result == CURLE_SSL_CONNECT_ERROR || result == CURLE_SSL_CACERT_BADFILE) log_means();
   }
 #endif
 #ifdef OTPV_BENCH
@@ -256,10 +298,14 @@ NetReply NetClient::send(const NetRequest& request, const std::atomic<bool>& can
     curl_easy_getinfo(curl, CURLINFO_RETRY_AFTER, &after);
     reply.status = (int)status;
     reply.retry_after = (int)after;
-    if (status >= 400) net_log(("net: " + host_of(request.url) + ": HTTP " + std::to_string(status)).c_str());
+    if (status >= 400 && !quiet) net_log(("net: " + host_of(request.url) + ": HTTP " + std::to_string(status)).c_str());
   } else {
     reply.timed_out = result == CURLE_OPERATION_TIMEDOUT;
-    reply.body = curl_easy_strerror(result);
+    reply.code = network_code(result);
+    // Shown to the player. libcurl's "Out of memory" is also what it says when OpenSSL cannot begin, and it blames the
+    // certificates' file when they cannot be kept; the log has why.
+    const bool unsure = result == CURLE_OUT_OF_MEMORY || result == CURLE_SSL_CACERT_BADFILE;
+    reply.body = unsure ? "no secure connection, curl " + std::to_string((int)result) : curl_easy_strerror(result);
   }
   return reply;
 }

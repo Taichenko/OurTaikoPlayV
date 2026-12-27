@@ -12,6 +12,7 @@ extern "C" {
 int pack_open(const char* path);  // 0: there is none
 int pack_is_open(void);
 int pack_has(const char* name);
+int pack_pixels(const char* name);  // how many it has, 0 for no picture
 // The picture as w x h of OTPV_RGBA, for the caller to free; NULL when it is not in there or cannot be read.
 uint32_t* pack_picture(const char* name, int* w, int* h);
 // The names a screen begins with, a line each, for the caller to free; NULL without such a list.

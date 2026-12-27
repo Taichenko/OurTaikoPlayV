@@ -141,7 +141,7 @@ static void rebuild(Wheel* w) {
   const int old_count = w->count;
   memcpy(old, w->boards, sizeof(WheelBoard) * (size_t)old_count);
   w->count = 0;
-  for (int f = 0; f < w->folder_count; ++f)
+  for (int f = w->first_folder; f < w->folder_count; ++f)
     if (w->folders[f].parent < 0) add_folder(w, f);
   if (!w->open_count || w->searching) add_board(w, WHEEL_SEARCH, -1, 0, -1, 0);
   if (!w->open_count) add_board(w, WHEEL_BACK, -1, 0, -1, 0);
@@ -314,6 +314,7 @@ void wheel_reset(Wheel* w, const OtpvSongEntry* songs, const OtpvFolder* folders
 void wheel_show(Wheel* w, const OtpvFolder* folders, int folder_count, int searching) {
   set_folders(w, folders, folder_count);
   w->searching = searching;
+  w->first_folder = 0;
   w->reopen = -1;
   w->count = w->focused = w->open_count = 0;
   memset(w->open_index, 0, sizeof w->open_index);
@@ -382,6 +383,26 @@ void wheel_load(Wheel* w, int song, double now) {
     if (song >= 0) at = find_song(w, song);
     w->focused = at >= 0 ? at : anchor_of(w, w->reopen);
   }
+  loaded(w, now);
+}
+
+static void add_song(Wheel* w, int song, int ordinal) {
+  add_board(w, song >= 0 ? WHEEL_SONG : WHEEL_RANDOM, -1, ordinal, song, song >= 0 ? w->songs[song].genre_frame : 0);
+}
+
+void wheel_show_songs(Wheel* w, const int* songs, int count, double now) {
+  if (count < 1) return;
+  w->count = w->open_count = w->focused = 0;
+  ++w->change;
+  for (int i = 0; i < count; ++i) add_song(w, songs[i], i);
+  loaded(w, now);
+}
+
+void wheel_reveal(Wheel* w, int song, double now) {
+  const int count = w->count;
+  w->count = w->focused;
+  add_song(w, song, w->focused);
+  w->count = count;
   loaded(w, now);
 }
 

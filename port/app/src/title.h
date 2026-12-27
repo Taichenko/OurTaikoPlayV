@@ -17,6 +17,7 @@ typedef struct {
   int announced;
   int left;         // PresentedScene.HasLeft
   int step;         // how far Entry is prepared: TITLE_* in title.c
+  int ahead;        // and how many parts of it have been drawn unseen
   double told_ms;   // when `progress` last changed
   char progress[256];
 } TitleScreen;

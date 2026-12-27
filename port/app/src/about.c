@@ -113,8 +113,7 @@ void page_card_draw(const PageCard* c) {
   const float t = 1.0f - fminf(1.0f, c->fade_sec / (c->open ? CARD_OPEN_SEC : CARD_CLOSE_SEC));
   const float eased = 1.0f - t * t * t, a = c->open ? eased : 1.0f - eased;
   if (a <= 0.0f) return;
-  gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, with_alpha(OTPV_RGBA(7, 12, 24, 158), a));
-  panel_box(500, 140, 920, 800, 36, with_alpha(OTPV_RGBA(13, 20, 36, 240), a));
+  panel_shaded_box(with_alpha(OTPV_RGBA(7, 12, 24, 158), a), 500, 140, 920, 800, 36, with_alpha(OTPV_RGBA(13, 20, 36, 240), a));
   sel_text_fit(960, 214, 48, 840, with_alpha(GLASS_INK, a), 0, c->part == ABOUT_FEEDBACK ? tr("反馈问题") : tr("OurTaikoPlay 的 GitHub 主页"));
   panel_qr(740, 276, 440, &c->qr, a);
   sel_text_fit(960, 770, 28, 860, with_alpha(GLASS_INK, a), 0, about_url(c->part) + strlen("https://"));

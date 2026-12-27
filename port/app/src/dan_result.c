@@ -58,6 +58,7 @@ static void keep(OtpvGame* g) {
     if (songs[i]->server && online_has_bests()) continue;
     OtpvSongEntry* known = in_library(g, songs[i]);
     memcpy(g->saved_counts, r->counts, sizeof g->saved_counts);
+    if (known) note_best(g, known);
     emit(g, OTPV_ACT_SAVE_SCORE, NULL, 0, known ? known : &d->course->songs[i].song, c->songs[i].slot, r->score, r->crown, r->rank);
   }
 }

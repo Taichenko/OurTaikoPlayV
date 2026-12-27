@@ -24,6 +24,7 @@ enum {
   ID_SCHEME = 30,  // and the SCHEME_*
   ID_VOLUME = 40,  // and the VOLUME_* on top
   ID_KEY = 50,     // and the KEY_*
+  ID_AUTO_OFFSET = 56,
   ID_SHOW = 60     // and the PAGE_*
 };
 
@@ -61,6 +62,7 @@ static int* place_of(OtpvSettings* s, int id) {
   switch (id) {
     case ID_AUDIO_OFFSET: return &s->audio_offset_ms;
     case ID_JUDGE_OFFSET: return &s->judge_offset_ms;
+    case ID_AUTO_OFFSET: return &s->auto_offset;
     case ID_JUDGE_CUSTOM: return &s->judge_custom;
     case ID_JUDGE_GOOD: case ID_JUDGE_OK: case ID_JUDGE_BAD: return &s->judge_ms[id - ID_JUDGE_GOOD];
     case ID_INPUT_DELAY: return &s->input_delay_ms;
@@ -155,6 +157,8 @@ static void build_play(SettingsOverlay* o, const OtpvSettings* s) {
   static const char* const WINDOWS[3] = {N_("良判定范围"), N_("可判定范围"), N_("不可判定范围")};
   static const int STANDARD[3] = {25, 75, 108};
   add_number(o, SETTING_NUMBER, ID_AUDIO_OFFSET, tr("偏移"), tr("偏移 A（音频）"), tr("相对音乐移动谱面。负数：提前；正数：推迟。"), -9999, 9999, 1, 0);
+  add(o, SETTING_TOGGLE, ID_AUTO_OFFSET, NULL, tr("自动校正谱面偏移"),
+      tr("加载时测量谱面与音乐的偏差，结果可靠时才移动谱面。偏移 A 仍在其上生效。"));
   add_number(o, SETTING_NUMBER, ID_JUDGE_OFFSET, NULL, tr("偏移 B（判定）"), tr("只移动判定范围。负数：提前；正数：推迟。"), -9999, 9999, 1, 0);
   add(o, SETTING_TOGGLE, ID_JUDGE_CUSTOM, NULL, tr("自定义判定范围"),
       tr("所有难度和模式都使用自定义的良/可/不可判定范围。关：各难度的标准范围。开启期间不保存也不上传成绩。"));
@@ -727,9 +731,31 @@ static void hold(SettingsOverlay* o) {
   o->repeat_at = 0.35f;
 }
 
+// SettingsOverlay.EnterCode. ○ and × are where a pad has the A and B of upstream's keyboard.
+static int enter_code(SettingsOverlay* o, OtpvSettings* s, uint32_t pressed, int* out) {
+  static const uint32_t PRESSES[] = {OTPV_BTN_UP, OTPV_BTN_DOWN, OTPV_BTN_LEFT, OTPV_BTN_RIGHT, OTPV_BTN_CIRCLE, OTPV_BTN_CROSS};  // CODE_*
+  if (o->zone != ZONE_RAIL) {
+    mode_codes_reset(&o->codes);
+    return 0;
+  }
+  int press = 0;
+  while (press <= CODE_B && !(pressed & PRESSES[press])) ++press;
+  if (press > CODE_B) return 0;
+  const char* said;
+  const int taken = mode_codes_enter(&o->codes, s, press, &said);
+  *out = 0;
+  if (said) {
+    snprintf(o->status, sizeof o->status, "%s", said);
+    *out = SETTINGS_CHANGED | SETTINGS_DON;
+  }
+  return taken;
+}
+
 int settings_overlay_input(SettingsOverlay* o, OtpvSettings* s, uint32_t pressed, uint32_t held, float dt_sec) {
   const SettingsZone from = o->zone;
+  int done;
   if (!o->open) return 0;
+  if (enter_code(o, s, pressed, &done)) return done;
   if (o->zone == ZONE_CAPTURE) {
     if (!pressed) return 0;
     const int key = o->rows[o->row].id - ID_KEY;
@@ -1478,8 +1504,8 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
   s_alpha = o->open ? eased : 1.0f - eased;
   if (s_alpha <= 0.0f) return;
   s_grown = o->open ? 0.975f + 0.025f * eased : 1.0f - 0.015f * eased;
-  gfx_rect(0, 0, OTPV_SCREEN_W, OTPV_SCREEN_H, faded(OTPV_RGBA(7, 12, 24, 158)));
-  box(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 36, OTPV_RGBA(13, 20, 36, 240));
+  panel_shaded_box(faded(OTPV_RGBA(7, 12, 24, 158)), at_x(PANEL_X), at_y(PANEL_Y), PANEL_W * s_grown, PANEL_H * s_grown, 36 * s_grown,
+                   faded(OTPV_RGBA(13, 20, 36, 240)));
   text_moving(left > 0 ? 2 : 0);
   draw_header(o);
   draw_rail(o);
@@ -1505,7 +1531,7 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
     const SettingRow* r = &o->rows[o->row];
     if (r->id != ID_DRUM_PAD_SIDES && r->id != ID_DRUM_PAD_SIZE) return;
     if (o->zone == ZONE_ADJUST) set(&now, r, o->adjust);
-    settings_draw_drum_pad(now.drum_pad_sides, now.drum_pad_size, 1, 1);
+    settings_draw_drum_pad(now.drum_pad_sides, now.drum_pad_size, 1, 1, 1);
   }
 }
 
@@ -1517,10 +1543,10 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s) {
 #define DRUM_W 1128.0f
 #define DRUM_H 466.0f
 
-void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale) {
+void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale, float alpha) {
   for (int i = 0; i <= sides; ++i) {
     const float centre = sides ? (i ? 1920.0f : 0.0f) : 960.0f, k = (float)percent / 100.0f * (i ? right_scale : left_scale);
-    sel_tex("global/overlay/touch_drum.png", centre + (DRUM_X - 960) * k, 1080 + (DRUM_Y - 1080) * k, DRUM_W * k, DRUM_H * k, white_a(0.5f));
+    sel_tex("global/overlay/touch_drum.png", centre + (DRUM_X - 960) * k, 1080 + (DRUM_Y - 1080) * k, DRUM_W * k, DRUM_H * k, white_a(0.5f * alpha));
   }
 }
 

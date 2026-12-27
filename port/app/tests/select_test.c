@@ -182,22 +182,22 @@ static void sticks(void) {
   to_kind(WHEEL_SONG);
   press(OTPV_BTN_CIRCLE);
   frames(90);
-  want("on the course panel", g.select_phase == 2 && g.diff_focus == -2, 1);
+  want("on the course panel", g.select_phase == 2 && p1->diff_focus == -2, 1);
   hold(OTPV_BTN_RS_RIGHT, 60);
   let_go();
-  want("a push goes one on, held or not", g.diff_focus, -1);
+  want("a push goes one on, held or not", p1->diff_focus, -1);
   press(OTPV_BTN_CIRCLE);
   frames(30);
-  const int speed = g.opt_speed;
+  const int speed = p1->opt_speed;
   press(OTPV_BTN_LS_DOWN);
   press(OTPV_BTN_LS_RIGHT);
-  want("in the options: a row, and its value", g.option_open && g.option_row == 1 && g.opt_speed == speed + 1, 1);
+  want("in the options: a row, and its value", p1->option_open && p1->option_row == 1 && p1->opt_speed == speed + 1, 1);
   press(OTPV_BTN_RS_LEFT);
-  want("and back", g.opt_speed, speed);
+  want("and back", p1->opt_speed, speed);
   press(OTPV_BTN_CROSS);
   frames(30);
   press(OTPV_BTN_LS_LEFT);
-  want("the courses again", g.diff_focus, -2);
+  want("the courses again", p1->diff_focus, -2);
   press(OTPV_BTN_CROSS);
   frames(60);
   want("and the wheel", g.select_phase, 1);
@@ -242,9 +242,9 @@ static void under_the_hints(void) {
   press(OTPV_BTN_R);
   press(OTPV_BTN_CIRCLE);
   frames(30);
-  want("the options", g.option_open, 1);
+  want("the options", p1->option_open, 1);
   finger(100, 1020, 100, 1020);
-  want("their last row lies there and takes taps", g.option_row, 6);
+  want("their last row lies there and takes taps", p1->option_row, 6);
   press(OTPV_BTN_CROSS);
   frames(30);
   press(OTPV_BTN_CROSS);
@@ -257,17 +257,17 @@ static void flipping(void) {
   to_kind(WHEEL_SONG);
   press(OTPV_BTN_CIRCLE);
   frames(90);
-  for (int i = 0; i < 6 && g.diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
+  for (int i = 0; i < 6 && p1->diff_focus != 3; ++i) press(OTPV_BTN_RIGHT);
   forget();
   frames(10);
-  want("coming to Oni does not flip it", g.diff_focus == 3 && !g.diff_ura && !s_flips, 1);
+  want("coming to Oni does not flip it", p1->diff_focus == 3 && !p1->diff_ura && !s_flips, 1);
   press(OTPV_BTN_RIGHT);
-  want("one press more does", g.diff_focus == 4 && g.diff_ura && s_flips == 1, 1);
+  want("one press more does", p1->diff_focus == 4 && p1->diff_ura && s_flips == 1, 1);
   want("and it is seen at once", g.diff_ura_frame, 0);
   press(OTPV_BTN_RIGHT);
   frames(10);
   press(OTPV_BTN_RIGHT);
-  want("a hasty press does not turn it back", g.diff_ura && s_flips == 1, 1);
+  want("a hasty press does not turn it back", p1->diff_ura && s_flips == 1, 1);
   int last = g.diff_ura_frame, whole = 1;
   for (int i = 0; i < 200; ++i) {
     frames(1);
@@ -280,12 +280,12 @@ static void flipping(void) {
   g.held = OTPV_BTN_RIGHT;
   press(OTPV_BTN_RIGHT);
   frames(200);
-  want("held down it flips once", !g.diff_ura && g.diff_focus == 3 && s_flips == 2, 1);
+  want("held down it flips once", !p1->diff_ura && p1->diff_focus == 3 && s_flips == 2, 1);
   let_go();
   press(OTPV_BTN_RIGHT);
   frames(40);  // the card has changed
   press(OTPV_BTN_RIGHT);
-  want("it can be turned back on its way", !g.diff_ura && s_flips == 4 && g.diff_ura_frame == 0, 1);
+  want("it can be turned back on its way", !p1->diff_ura && s_flips == 4 && g.diff_ura_frame == 0, 1);
   frames(5);
   press(OTPV_BTN_CROSS);
   frames(60);
@@ -310,23 +310,23 @@ static void elsewhere(void) {
   want("nothing while the panel fades in", s_skips + s_moves, 0);
   g.held = 0;
   press(OTPV_BTN_R);
-  want("on the course panel R goes one on", g.diff_focus, -1);
+  want("on the course panel R goes one on", p1->diff_focus, -1);
   press(OTPV_BTN_L);
-  want("and L one back", g.diff_focus, -2);
+  want("and L one back", p1->diff_focus, -2);
   want("with the ka", s_moves == 2 && !s_skips, 1);
   want("Back is what a don does there", hints_courses(&g, h) == 4 && !strcmp(h[1].text, "返回"), 1);
   press(OTPV_BTN_R);
   want("then the options", !strcmp((hints_courses(&g, h), h[1].text), "选项"), 1);
   press(OTPV_BTN_CIRCLE);
-  want("the options open", g.option_open, 1);
+  want("the options open", p1->option_open, 1);
   frames(30);
   press(OTPV_BTN_DOWN);
   forget();
-  const int speed = g.opt_speed;
+  const int speed = p1->opt_speed;
   press(OTPV_BTN_R);
-  want("in the options R changes a value", g.opt_speed, speed + 1);
+  want("in the options R changes a value", p1->opt_speed, speed + 1);
   press(OTPV_BTN_L);
-  want("and L takes it back", g.opt_speed, speed);
+  want("and L takes it back", p1->opt_speed, speed);
   want("without skipping", !s_skips && g.wheel.focused == from, 1);
   want("four buttons in the options", hints_courses(&g, h) == 4 && h[0].icon == HINT_UP_DOWN && h[1].icon == HINT_LEFT_RIGHT, 1);
   for (int i = 0; i < 4; ++i) press(OTPV_BTN_DOWN);
@@ -336,7 +336,7 @@ static void elsewhere(void) {
   g.held = OTPV_BTN_L;
   press(OTPV_BTN_CROSS);
   frames(30);
-  want("closed", g.option_open, 0);
+  want("closed", p1->option_open, 0);
   press(OTPV_BTN_CROSS);
   want("back to the wheel", g.select_phase, 1);
   forget();
@@ -349,7 +349,7 @@ static void elsewhere(void) {
   frames(90);
   want("four on the first columns", hints_courses(&g, h), 4);
   for (int i = 0; i < 3; ++i) press(OTPV_BTN_RIGHT);
-  want("Oni", g.diff_focus, 3);
+  want("Oni", p1->diff_focus, 3);
   want("and how to come to Ura", hints_courses(&g, h) == 5 && h[3].icon == HINT_RIGHT, 1);
   press(OTPV_BTN_CIRCLE);
   want("decided: nothing more", hints_courses(&g, h), 0);
@@ -460,7 +460,7 @@ static void entry(void) {
   want("and down", g.entry_focus, row);
 
   // The settings, which take a stick for itself where a button is waited for.
-  g.entry_focus = 4;
+  g.entry_focus = ENTRY_BOARDS - 3;  // without the two that are not announced
   press(OTPV_BTN_CIRCLE);
   frames(30);
   want("the settings", g.overlay.open, 1);

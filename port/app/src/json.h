@@ -10,6 +10,7 @@
 
 struct Json {
   enum Type { NONE, BOOL, NUMBER, STRING, ARRAY, OBJECT } type = NONE;
+  bool whole = false;  // a NUMBER written without a point or an exponent
   double number = 0;  // 0 or 1 for a BOOL
   std::string text;
   std::vector<Json> items;
@@ -31,6 +32,8 @@ class JsonReader {
   bool object(const std::function<bool(const std::string& key)>& field);  // `field` reads or skips the value
   bool array(const std::function<bool()>& item);
   bool value(Json* out, int depth = 0);  // NULL skips it
+  bool scalar(Json* out);  // the same, but of an array or an object it keeps no more than that it is one
+  Json::Type type();       // of the value that comes next, which is not taken; NONE for null and what is none
   bool failed() const { return failed_; }
 
  private:
@@ -47,6 +50,7 @@ class JsonReader {
   bool failed_ = false;
 };
 
+JsonReader::Source json_source(const std::string& text);  // which has to stay
 bool json_parse(const std::string& text, Json* out);
 std::string json_quote(const std::string& text);
 std::string json_text(const Json& value);

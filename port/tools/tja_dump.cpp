@@ -1,7 +1,8 @@
 // Host-side dump tool for the portable TJA core (port/src/tja).
 // Build:  g++ -std=c++17 -O2 tools/tja_dump.cpp src/tja/tja.cpp -o tja_dump
-// Usage:  tja_dump <chart.tja> [--notes | --raw]
+// Usage:  tja_dump <chart.tja> [--notes | --raw] [--sides]
 //   --raw: every field in full precision, for port/app/tests/tja_golden.py
+//   --sides: the single, P1 and P2 blocks of each course, not only the one played alone
 
 #include <cstdio>
 #include <cstring>
@@ -80,7 +81,7 @@ static void dump_raw(const ot::tja::Song& s) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: %s <chart.tja> [--notes]\n", argv[0]);
+    std::fprintf(stderr, "usage: %s <chart.tja> [--notes | --raw] [--sides]\n", argv[0]);
     return 2;
   }
   bool ok = false;
@@ -90,7 +91,9 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  const ot::tja::ParseResult r = ot::tja::parse(text);
+  ot::tja::ParseOptions options;
+  options.sides = argc > 2 && std::strcmp(argv[argc - 1], "--sides") == 0;
+  const ot::tja::ParseResult r = ot::tja::parse(text, options);
   if (argc > 2 && std::strcmp(argv[2], "--raw") == 0) {
     dump_raw(r.song);
     return r.ok ? 0 : 1;

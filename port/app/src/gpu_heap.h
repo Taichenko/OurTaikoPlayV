@@ -1,6 +1,6 @@
 // Textures' memory. libvita2d takes a block of its own from the system for each, and those of the console's
 // video memory come in steps of 256 KB: the play screen's 170 pictures, 84 MB, took 112 MB, all there is. Here
-// a few large blocks are divided. Only bookkeeping: the memory itself is not touched. One thread's alone.
+// a few large blocks are divided. Only bookkeeping: the memory itself is not touched. The caller locks.
 #ifndef OTPV_GPU_HEAP_H
 #define OTPV_GPU_HEAP_H
 

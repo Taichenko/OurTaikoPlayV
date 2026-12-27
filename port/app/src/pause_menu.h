@@ -30,7 +30,8 @@ typedef struct {
   const char* back;            // another place it leads back to than 选曲, or NULL
   const char* song;
   char value[PAUSE_ROWS][24];  // of the rows with arrows
-  char detail[64];             // the line under Start
+  char detail[96];             // the line under Start
+  char place[96];              // of practice: where the lane stands, which a finger drags (scrub.h)
   int route;                   // 0 to 2
 
   int open;                    // on the screen, until it has closed

@@ -111,8 +111,35 @@ static void languages(const std::string& root) {
   lang_set(LANG_ZH);
 }
 
+// ABoxDefNamesItsFoldersBackdrop: the last #SCENEPRESET of a box.def is the one.
+static void presets(const std::string& root) {
+  const std::string dir = root + "/preset";
+  fs::create_directories(dir + "/Outer/Quiet/Inner");
+  std::ofstream(dir + "/Outer/box.def") << "#TITLE:Outer\n#SCENEPRESET: TOHO \n";
+  std::ofstream(dir + "/Outer/Quiet/box.def") << "#TITLE:Quiet\n";
+  std::ofstream(dir + "/Outer/Quiet/Inner/box.def") << "#TITLE:Inner\n#SCENEPRESET:MIKU\n#SCENEPRESET:GUMI\n";
+  chart(dir + "/Outer/o.tja", "O", "");
+  chart(dir + "/Outer/Quiet/q.tja", "Q", "");
+  chart(dir + "/Outer/Quiet/Inner/i.tja", "I", "");
+  const Songs songs = scan(dir, nullptr);
+  CHECK(songs.size() >= 3);  // and the built-in ones
+  const auto preset = [&](const char* title) -> std::string {
+    for (const OtpvSongEntry& s : songs) if (!strcmp(s.title, title)) return folders[s.folder].preset;
+    return "?";
+  };
+  CHECK(preset("O") == "TOHO" && preset("Q").empty() && preset("I") == "GUMI");
+  std::ofstream(dir + "/Outer/o.tja", std::ios::app) << "SCENEPRESET:IMAS\n";
+  OtpvLoadedChart loaded;
+  for (const OtpvSongEntry& s : songs) {
+    CHECK(songlib_load_chart(&s, 0, &loaded) != 0);
+    CHECK(!strcmp(loaded.preset, strcmp(s.title, "O") ? "" : "IMAS"));
+    songlib_free_chart(&loaded);
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc < 2) return 2;
+  presets(argv[1]);
   languages(argv[1]);
   const std::string dir = std::string(argv[1]) + "/songs", kept = std::string(argv[1]) + "/songs.cache";
   fs::create_directories(dir + "/A");

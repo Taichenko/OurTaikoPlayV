@@ -6,13 +6,14 @@ Outputs (to --out, default <repo>/build/assets/skin/don):
   body.png, facehip.png  - the two recolourable sheets with the 1P default colours applied
                             (Chara3D.SetDonColors: body=color1 (104,191,192), face=color2
                             (249,71,40), rim=color3 (249,240,225))
+  body_raw.png, facehip_raw.png - the two as cos/0.glb has them, for the colours an account chose
   face.png               - Resources/Chara/face/face_000000.png (12 faces, 128x128 cells)
   *_streak.png           - the three sheets with the miss streak's tint (black, 0.35)
   *_full.png             - the three sheets with the full gauge's tint ((125,110,5) added)
   don3d.bin              - model + the 25 motions of the play and the menus as per-frame skin matrices
 
 Binary layout (little endian):
-  'D3D1', u32 version=1, u32 joints, u32 motions, u32 prims
+  'D3D1', u32 version=2, u32 joints, u32 motions, u32 prims
   motions[motions]: { u32 anim_id, u32 frames, u32 mat_off, u32 face_off,
                       f32 min/step[k][12] (interleaved: min,step per component) }
   prims[prims]: { u32 kind (0/1/2), u32 vcount, u32 icount, u32 mat_off, u32 idx_off }
@@ -20,6 +21,8 @@ Binary layout (little endian):
       weights 4 x f32; indices at idx_off: u16[icount]
   then per motion: int16 skin matrices (frames*joints*12, 3x4 rows, quantised) and
       u8 faces[frames] (255 = the motion leaves the face alone)
+  last, for the models of the site (don_model.h), which are matched to the motions by the joints' names:
+  joints[joints]: { char name[32], f32 bind[12] } where a joint is in cos/0.glb's bind pose, 3x4 rows
 """
 import io
 import json
@@ -311,6 +314,8 @@ def main():
     RIM = (249, 240, 225)
     filter_rows(recolor(image_of(0), BODY, FACE, RIM), 8).save(os.path.join(out_dir, "body.png"))
     recolor(image_of(1), BODY, FACE, RIM).save(os.path.join(out_dir, "facehip.png"))
+    image_of(0).convert("RGBA").save(os.path.join(out_dir, "body_raw.png"))
+    image_of(1).convert("RGBA").save(os.path.join(out_dir, "facehip_raw.png"))
     face_sheet = Image.open(os.path.join(SRC, "face", "face_000000.png"))
     face_sheet.save(os.path.join(out_dir, "face.png"))
     for name in ("body", "facehip", "face"):
@@ -465,7 +470,7 @@ def main():
         face_blob += bytes(m["faces"])
 
     out = bytearray()
-    out += b"D3D1" + struct.pack("<4I", 1, nj, len(motions), len(prims))
+    out += b"D3D1" + struct.pack("<4I", 2, nj, len(motions), len(prims))
     for m, mo, fo in zip(motions, mat_offsets, face_offsets):
         out += struct.pack("<4I", m["anim_id"], m["frames"], mo, fo)
     for (kind, vc, ic, voff, ioff) in new_prim_desc:
@@ -476,6 +481,11 @@ def main():
     out += all_idx
     assert len(out) == data_off
     out += mat_blob + face_blob
+    out += bytes(-len(out) % 4)
+    for k in range(nj):
+        name = nodes[joint_nodes[k]].get("name", "").encode("utf-8")
+        assert len(name) < 32, name
+        out += struct.pack("<32s12f", name, *np.linalg.inv(invbind[k])[0:3, :].reshape(12))
     path = os.path.join(out_dir, "don3d.bin")
     open(path, "wb").write(out)
     print("wrote", path, len(out), "bytes; verts", total_v, "indices", total_i,

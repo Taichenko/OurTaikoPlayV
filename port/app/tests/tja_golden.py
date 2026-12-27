@@ -41,7 +41,7 @@ def ms(sec):
 
 
 def read(path):
-    out = subprocess.run([DUMP, path, "--raw"], capture_output=True, text=True).stdout
+    out = subprocess.run([DUMP, path, "--raw", "--sides"], capture_output=True, text=True).stdout
     courses, song = [], None
     for line in out.splitlines():
         f = line.split("\t")

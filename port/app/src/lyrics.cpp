@@ -1,6 +1,7 @@
 #include "lyrics.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <map>
@@ -79,16 +80,40 @@ bool breaks(uint32_t c, uint32_t next) {
 
 }  // namespace
 
+// From where to where a character's ink goes, by its face: read from all over the font, so not while the song plays.
+typedef std::map<std::pair<int, uint32_t>, std::array<float, 2>> Inks;
+
 struct Lyrics {
   LyricTrack track;
+  Inks inks;
   std::map<const LyricLine*, std::unique_ptr<Row>> rows;
   std::vector<const LyricLine*> shown;
 };
 
 namespace {
 
+int face_of(uint32_t c) {
+  return ui_font_has(GFX_FONT_UI, c) ? GFX_FONT_UI : ui_font_has(GFX_FONT_TITLE, c) ? GFX_FONT_TITLE : ui_font_has(GFX_FONT_ZH, c) ? GFX_FONT_ZH : GFX_FONT_UI;
+}
+
+#define INK_READER 2  // of gfx_glyph's, for whoever loads
+
+Inks inks_of(const LyricTrack& track) {
+  Inks inks;
+  for (const LyricLine& line : track.lines)
+    for (const LyricSpan& span : line.spans)
+      for (size_t at = 0; at < span.text.size();) {
+        const uint32_t c = next_char(span.text, &at);
+        const auto key = std::make_pair(face_of(c), c);
+        float ink[2];
+        if (!blank(c) && !inks.count(key) && gfx_glyph_ink(INK_READER, key.first, c, ink)) inks[key] = {ink[0], ink[1]};
+      }
+  gfx_glyph_done(INK_READER);
+  return inks;
+}
+
 // LyricsView.Take. The canvas is stretched onto 1920x1080.
-std::unique_ptr<Row> set_up(const LyricTrack& track, const LyricLine& line) {
+std::unique_ptr<Row> set_up(const LyricTrack& track, const Inks& inks, const LyricLine& line) {
   const float sx = 1920 / track.width, sy = 1080 / track.height;
   auto row = std::make_unique<Row>();
   row->line = &line;
@@ -116,8 +141,7 @@ std::unique_ptr<Row> set_up(const LyricTrack& track, const LyricLine& line) {
       l.span = (int)s;
       l.size = span.size * sy;
       l.spacing = span.spacing * sx;
-      l.face = ui_font_has(GFX_FONT_UI, l.c) ? GFX_FONT_UI : ui_font_has(GFX_FONT_TITLE, l.c) ? GFX_FONT_TITLE
-               : ui_font_has(GFX_FONT_ZH, l.c) ? GFX_FONT_ZH : GFX_FONT_UI;
+      l.face = face_of(l.c);
       l.advance = l.c == '\n' ? 0 : text_advance(l.face, l.c) * l.size;
       row->letters.push_back(l);
     }
@@ -167,8 +191,8 @@ std::unique_ptr<Row> set_up(const LyricTrack& track, const LyricLine& line) {
       l.base = base;
       l.left = l.right = l.x;
       if (blank(l.c)) continue;
-      float ink[2];
-      if (gfx_glyph_ink(l.face, l.c, ink)) l.left = l.x + ink[0] * l.size - pad, l.right = l.x + ink[1] * l.size + pad;
+      const auto ink = inks.find({l.face, l.c});
+      if (ink != inks.end()) l.left = l.x + ink->second[0] * l.size - pad, l.right = l.x + ink->second[1] * l.size + pad;
       row->box[0] = std::min(row->box[0], l.x);
       row->box[1] = std::min(row->box[1], base - ASCENT * l.size);
       row->box[2] = std::max(row->box[2], l.x + l.advance);
@@ -222,7 +246,7 @@ std::unique_ptr<Row> set_up(const LyricTrack& track, const LyricLine& line) {
 
 Row& row_of(Lyrics* l, const LyricLine* line) {
   std::unique_ptr<Row>& row = l->rows[line];
-  if (!row) row = set_up(l->track, *line);
+  if (!row) row = set_up(l->track, l->inks, *line);
   return *row;
 }
 
@@ -377,9 +401,9 @@ Lyrics* lyrics_load(const char* paths) {
     if (dot != std::string::npos && lyric_read(text_as_utf8(read_all(path)), path.substr(dot), &track) && !track.lines.empty()) tracks.push_back(std::move(track));
   }
   if (tracks.empty()) return nullptr;
-  text_looks_forget();
   auto* l = new Lyrics;
   l->track = lyric_merge(std::move(tracks));
+  l->inks = inks_of(l->track);
   return l;
 }
 

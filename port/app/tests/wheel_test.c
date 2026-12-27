@@ -213,6 +213,28 @@ int main(void) {
   w.count = 0;
   wheel_skip(&w, 1, now);
   w.count = all;
+
+  // a room's round: the servers' folders only, whichever the player opens or searches
+  wheel_reset(&w, songs, more, 7);
+  w.first_folder = 4;
+  wheel_load(&w, -1, now);
+  CHECK(w.count == 3 && w.boards[0].folder == 4 && w.boards[1].kind == WHEEL_SEARCH && w.boards[2].kind == WHEEL_BACK);
+  w.reopen = 6;
+  wheel_load(&w, n + 1, now);
+  CHECK(wheel_current_folder(&w) == 6 && wheel_focus(&w)->song == n + 1);
+  // the draw's boards, of which two may be one song; the folder comes back with the next select
+  wheel_show_songs(&w, (const int[]){3, -1, 3}, 3, now);
+  CHECK(w.count == 3 && !w.open_count && w.focused == 0 && wheel_current_folder(&w) == -1);
+  CHECK(w.boards[0].kind == WHEEL_SONG && w.boards[1].kind == WHEEL_RANDOM && w.boards[2].song == 3 && w.boards[2].ordinal == 2);
+  wheel_navigate(&w, 1, now);
+  wheel_reveal(&w, n + 2, now);
+  CHECK(w.count == 3 && w.focused == 1 && wheel_focus(&w)->kind == WHEEL_SONG && wheel_focus(&w)->song == n + 2 && wheel_focus(&w)->ordinal == 1);
+  wheel_show_songs(&w, NULL, 0, now);
+  CHECK(w.count == 3);
+  wheel_load(&w, n + 1, now);
+  CHECK(wheel_current_folder(&w) == 6 && wheel_focus(&w)->song == n + 1);
+  wheel_show(&w, more, 7, 1);  // what a search found is told by its own folders
+  CHECK(!w.first_folder);
   free(lists);
 
   printf("wheel_test: %d checks, %d failed\n", checks, failures);

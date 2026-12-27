@@ -41,6 +41,7 @@ typedef struct {
   const OtpvSongEntry* songs;
   const OtpvFolder* folders;
   int folder_count;
+  int first_folder;                   // those before it are not offered: a room's songs are the servers'
 
   WheelBoard boards[WHEEL_MAX];
   int count, focused;
@@ -84,6 +85,10 @@ void wheel_load_search(Wheel* w, double now);
 void wheel_focus_search(Wheel* w, int folder, double now);
 // More songs and folders came after the ones there are: the wheel stays where it is.
 void wheel_extend(Wheel* w, const OtpvSongEntry* songs, const OtpvFolder* folders, int folder_count, double now);
+// A room's round (SongSelectManager.Multi): boards of songs and nothing else, the first in focus; -1 is one that names none,
+// a random board. Each `ordinal` is its place. The folders come back with the next wheel_load.
+void wheel_show_songs(Wheel* w, const int* songs, int count, double now);
+void wheel_reveal(Wheel* w, int song, double now);  // the focused board becomes that song's
 // A new song select: coming back from `song` (-1 for none) in a folder reopens that folder on it.
 void wheel_load(Wheel* w, int song, double now);
 

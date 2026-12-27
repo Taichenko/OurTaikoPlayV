@@ -22,6 +22,7 @@ int main(int argc, char** argv) {
   skin_set_root(argv[1]);
   don3d_set_root(argv[1]);
   don3d_reset();
+  don3d_read();
   if (!don3d_ready()) return 3;
   if (!strcmp(argv[2], "png")) {
     frame(atoi(argv[3]), atoi(argv[4]));

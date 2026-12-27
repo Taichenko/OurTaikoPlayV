@@ -24,6 +24,8 @@ void sel_vslice(const char* rel, float x, float y, float w, float h, float borde
 // `border` design px of a picture `tw` x `th` stay as they are, the rest stretches.
 void sel_nineslice(const char* rel, float x, float y, float w, float h, float border, float tw, float th,
                    uint32_t tint);
+typedef struct { float left, top, right, bottom; } SliceBorder;  // a sprite's spriteBorder is left, bottom, right, top
+void sel_sliced(const char* rel, float x, float y, float w, float h, SliceBorder border, float tw, float th, uint32_t tint);
 
 // One line about (cx, cy). A text wider than `max_w` is drawn smaller, in proportion.
 void sel_text_c(float cx, float cy, float size, uint32_t col, int outline, const char* s);
@@ -45,6 +47,7 @@ float sel_text_width(float size, const char* s);
 
 // SettingsShapes: a box from its top left, and its outline (14/64 of the radius thick).
 void panel_box(float x, float y, float w, float h, float radius, uint32_t color);
+void panel_shaded_box(uint32_t shade, float x, float y, float w, float h, float radius, uint32_t color);  // gfx_shaded_box
 void panel_rim(float x, float y, float w, float h, float radius, uint32_t color);
 // An ellipse about (cx, cy), and its outline.
 void panel_dot(float cx, float cy, float w, float h, uint32_t color);
@@ -56,6 +59,7 @@ void panel_glass(float x, float y, float w, float h, float alpha);
 void panel_text_left(float x, float cy, float size, float max_w, uint32_t col, const char* s);
 // Lines about cx from `top` on, broken where they reach `max_w`. Returns how many.
 int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, int outline, const char* s);
+float panel_text_height(float size, float max_w, const char* s);  // of those lines
 // The code on a white square of `size`, its quiet zone included.
 void panel_qr(float left, float top, float size, const QrCode* qr, float alpha);
 int panel_hit(int x, int y, float left, float top, float w, float h);

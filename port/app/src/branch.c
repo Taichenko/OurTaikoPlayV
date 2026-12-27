@@ -130,6 +130,14 @@ int branch_gogo_at(const OtpvLoadedChart* c, double ms, double* start_ms) {
   return on;
 }
 
+double branch_gogo_changes_in(const OtpvLoadedChart* c, double ms) {
+  const int on = branch_gogo_at(c, ms, NULL);
+  for (int i = 0; i < c->gogo_count; ++i)
+    if (c->gogos[i].time_ms > ms && c->gogos[i].on != on && branch_active(c, c->gogos[i].branch, c->gogos[i].route))
+      return c->gogos[i].time_ms - ms;
+  return -1.0;
+}
+
 static const OtpvTempo* tempo_at(const OtpvLoadedChart* c, double ms) {
   int lo = 0, hi = c->tempo_count;
   while (lo < hi) {

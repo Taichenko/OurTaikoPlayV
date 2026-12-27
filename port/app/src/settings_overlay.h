@@ -5,6 +5,7 @@
 
 #include <stdint.h>
 
+#include "modes.h"
 #include "settings.h"
 
 #ifdef __cplusplus
@@ -44,6 +45,7 @@ typedef struct {
   int running;     // the ONLINE_TASK_* it waits for
   int done;        // bits of those that are over
   char status[256];  // instead of the footer's hint
+  ModeCodes codes;
 
   // SettingsOverlayView
   float clock, bump_sec;
@@ -86,8 +88,8 @@ void settings_overlay_draw(const SettingsOverlay* o, const OtpvSettings* s);
 
 // The options' names, 静音 at NEIRO_MUTE.
 const char* settings_neiro_name(int set);
-// DrumPad: the half drum's picture where the settings put it, each side's about its bottom centre at `scale`.
-void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale);
+// DrumPad: the half drum's picture where the settings put it, each side's about its bottom centre at `scale`, `alpha` of its own.
+void settings_draw_drum_pad(int sides, int percent, float left_scale, float right_scale, float alpha);
 // DrumPad.Zone: the face a point in design pixels strikes, KEY_LEFT_DON to KEY_RIGHT_KA.
 int settings_drum_pad_zone(int sides, int percent, int x, int y);
 

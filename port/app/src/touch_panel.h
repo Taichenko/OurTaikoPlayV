@@ -10,12 +10,13 @@
 typedef struct {
   int count;
   struct { int id, x, y; } finger[TOUCH_FINGERS];  // design px; a finger keeps its id until it is lifted
+  double age_ms;                                   // how long before the frame's presses are read it was taken
 } TouchSample;
 
 typedef struct {
   int count;
-  struct { int id, taken, stayed; } finger[TOUCH_FINGERS];  // those on the panel; taken: no pointer until it is lifted;
-                                                   // stayed: it was there in the sample before
+  struct { int id, taken, stayed, from_x, from_y, alone; } finger[TOUCH_FINGERS];  // those on the panel; taken: no pointer until it is lifted;
+                                                   // stayed: it was there in the sample before; alone: ever since it came down
   int down, id, x, y, moved;                        // the pointer
 } TouchPanel;
 
