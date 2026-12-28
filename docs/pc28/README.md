@@ -5261,3 +5261,13 @@ Vita3K d，连打三局再回主菜单（日志每 2 秒一行）：三局演奏
 远程双人那一局两边的计数 0 处不同，对方延迟 250 ms。
 
 **仍然没有验证**：真机、真实账号、真实房间服务器、上游客户端、真实 Wi-Fi 断线。文字是否都赶得上，要看真机日志里的 `came late`。
+
+## 第六十八轮：只选了头饰的 Don 没有身体（2026-12-28，macOS）
+
+用户反馈 PS Vita 2000 上 3D Don 加载不出来。实际是缺了身体：装扮为「头 + 默认身体」时，网站给的 0 号身体被当成「没有」丢掉，只剩脸和头饰。与机型无关。经过、改动、检查和要用户补充的信息见 `docs/reports/psv2000-don3d-load-failure.md`。
+
+- `don_look_needs`（`don_look.c`）：分开选的头和身体，0 号也有自己的文件。
+- `Builder::stand_in`（`don_outfit.cpp`）：缺的那一份用自带的默认 Don 顶上。上游会缺一块，这里不照搬。
+- `log.txt` 写出装扮的编号、缺了哪一份，以及完全没有 3D Don 时的原因。
+
+安装包：`OurTaikoPlayV-online-cafa88c.vpk`（`OTPV_ONLINE=1`，和 v0.53 正式发布一样带联机入口）：77,902,027 字节，SHA-256 `fd740523fa0cc546b279cc27da7b36945a7802111bf1b318b1f782ae9a0a79ab`；`eboot.bin` 3,990,318 字节，SHA-256 `6ebd2462a5bd6a9fe885feca3933261406ae52f65c2080baf0cde4e243907058`。
