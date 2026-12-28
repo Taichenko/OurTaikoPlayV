@@ -1097,6 +1097,21 @@ int main(int argc, char** argv) {
     CHECK(look("{\"costume\":true,\"cos\":3,\"paint\":7}").paint == 7 && look("{\"cos\":3,\"background\":4}").background == 4 && look("{\"cos\":3}").costume);
     for (const char* bad : {"[\"#112233\",\"#445566\"]", "[\"#112233\",\"#445566\",\"#77889\"]", "[\"#112233\",\"#445566\",\"#77889g\"]", "[1,2,3]", "\"#112233\""})
       CHECK(!memcmp(look((std::string("{\"colors\":") + bad + "}").c_str()).color, plain.color, sizeof plain.color));
+    // A head and a body worn apart have files of their own for number 0, which is the plain Don's; nothing else has.
+    const auto dress = [](const std::string& chosen, DonDress* out) {
+      Json v;
+      std::string files;
+      for (const char* kind : {"cos", "body", "head", "puchi", "paint", "background"})
+        for (const char* id : {"0", "4"}) files += std::string(files.empty() ? "" : ",") + "{\"kind\":\"" + kind + "\",\"id\":" + id + "}";
+      CHECK(json_parse("{\"look\":" + chosen + ",\"files\":[" + files + "]}", &v));
+      return don_look_dress(v, [](const Json& file) { return file["kind"].text + "/" + std::to_string((int)file["id"].number); }, out);
+    };
+    DonDress worn;
+    CHECK(dress("{\"costume\":false,\"cos\":0,\"head\":4,\"body\":0}", &worn) && !strcmp(worn.path[DON_FILE_MODEL], "body/0") && !strcmp(worn.path[DON_FILE_HEAD], "head/4"));
+    CHECK(!worn.path[DON_FILE_PUCHI][0] && !worn.path[DON_FILE_PAINT][0] && !worn.path[DON_FILE_BACKGROUND][0]);
+    CHECK(dress("{\"costume\":false,\"cos\":4,\"head\":0,\"body\":4}", &worn) && !strcmp(worn.path[DON_FILE_MODEL], "body/4") && !strcmp(worn.path[DON_FILE_HEAD], "head/0"));
+    CHECK(dress("{\"costume\":true,\"cos\":0,\"head\":4,\"body\":4}", &worn) && !worn.path[DON_FILE_MODEL][0] && !worn.path[DON_FILE_HEAD][0]);
+    CHECK(dress("{\"costume\":true,\"cos\":4,\"head\":0,\"body\":0}", &worn) && !strcmp(worn.path[DON_FILE_MODEL], "cos/4") && !worn.path[DON_FILE_HEAD][0]);
     CHECK(don_look_same(&(l = look("null")), &plain) && don_look_same(&(l = look("[]")), &plain) && !look("{\"cos\":1e300}").cos);
   }
 

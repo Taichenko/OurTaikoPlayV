@@ -254,8 +254,10 @@ static void stands_in(void) {
       {"broken.glb", NULL, NULL, NULL, NULL, 0, 0, 0, 1},
       {"", NULL, NULL, NULL, NULL, 0, 0, 0, 1},
       {"good.glb", "broken.glb", NULL, NULL, NULL, 1, WALLS, 0, 0},  // a body without its head, and a head without its body
-      {"broken.glb", "good.glb", NULL, NULL, NULL, 1, WALLS, 0, 0},
-      {"none.glb", "broken.glb", NULL, NULL, NULL, 0, 0, 0, 0},      // and neither
+      {"broken.glb", "good.glb", NULL, NULL, NULL, 2, WALLS + 2, 0, 0},
+      {"", "good.glb", NULL, NULL, NULL, 2, WALLS + 2, 0, 0},     // (the plain Don's body stands in, which upstream lacks)
+      {"none.glb", "broken.glb", NULL, NULL, NULL, 2, 3, 0, 0},   // and neither: the plain Don's both
+      {"", "", NULL, NULL, NULL, 2, 3, 0, 0},
       {"good.glb", NULL, "broken.glb", "broken.glb", "broken.glb", 1, WALLS, 0, 0},
       {"good.glb", NULL, "face.png", "none.glb", "none.png", 1, WALLS, 0, 0},
       {NULL, NULL, NULL, "wall.glb", NULL, 0, 0, WALLS, 1},
@@ -413,7 +415,8 @@ static void changes_clothes(void) {
   printf("look bytes: %u with a wall, %u with a puchichara\n", standing, don3d_look_bytes());
   don3d_wear(NULL);
   CHECK(until_dressed() && don3d_look_bytes() == 0);
-  CHECK(of[1] != of[0] && of[2] != of[0] && of[2] != of[1] && of[3] != of[0] && of[4] != of[0]);
+  CHECK(of[1] != of[0] && of[2] != of[0] && of[2] != of[1] && of[3] != of[0]);
+  CHECK(of[4] == of[0]);  // a head and a body whose files are not there are the plain Don's, to the pixel
   don3d_reset();
   double now = 2e6;
   int changes = 0;

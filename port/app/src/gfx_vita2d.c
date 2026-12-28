@@ -1782,7 +1782,10 @@ static void model_fini(void) {
 int gfx_model_ready(void) {
   if (!g_model_state) {
     g_model_state = model_create() ? 1 : -1;
-    if (g_model_state < 0) model_release();
+    if (g_model_state < 0) {
+      log_line("no Don: the GPU's targets, memory or programs for it cannot be had");
+      model_release();
+    }
     sceClibPrintf("OTPV_MODEL target=%d\n", g_model_state);
   }
   return g_model_state > 0;

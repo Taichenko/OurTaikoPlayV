@@ -77,7 +77,7 @@ bool don_look_dress(const Json& answer, const std::function<std::string(const Js
     for (int i = 0; i < DON_FILES; ++i) {
       int id = 0;
       const char* kind = don_look_kind(&out->look, i, &id);
-      if (id > 0 && id == file.id && file.kind == kind && path.size() < sizeof out->path[i]) memcpy(out->path[i], path.c_str(), path.size() + 1);
+      if (don_look_needs(&out->look, i) && id == file.id && file.kind == kind && path.size() < sizeof out->path[i]) memcpy(out->path[i], path.c_str(), path.size() + 1);
     }
   }
   return true;

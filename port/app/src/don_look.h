@@ -22,9 +22,11 @@ int don_look_same(const DonLook* a, const DonLook* b);
 
 // The files a look is of.
 enum { DON_FILE_MODEL, DON_FILE_HEAD, DON_FILE_PUCHI, DON_FILE_PAINT, DON_FILE_BACKGROUND, DON_FILES };
-// "cos", "body", "head", "puchi", "paint", "background": which kind that is of this look, and its number (0: none, or
-// one the game has itself).
+// "cos", "body", "head", "puchi", "paint", "background": which kind that is of this look, and its number.
 const char* don_look_kind(const DonLook* look, int file, int* id);
+// Whether the look has a file of the site's there. Number 0 is none, or cos/0, which the game has itself. But a body and
+// a head that are worn apart have theirs for 0 too: the plain Don's body under any head is body/0.
+int don_look_needs(const DonLook* look, int file);
 
 #ifdef __cplusplus
 }
