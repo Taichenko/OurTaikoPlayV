@@ -417,6 +417,17 @@ static void changes_clothes(void) {
   CHECK(until_dressed() && don3d_look_bytes() == 0);
   CHECK(of[1] != of[0] && of[2] != of[0] && of[2] != of[1] && of[3] != of[0]);
   CHECK(of[4] == of[0]);  // a head and a body whose files are not there are the plain Don's, to the pixel
+  // and in the colours that the account chose, as cos/0 is in them
+  DonDress painted[2] = {s_wardrobe[0], dress_of("none.glb", "none.glb", NULL, NULL, NULL)};
+  uint32_t in[2];
+  for (int i = 0; i < 2; ++i) {
+    static const unsigned char COLORS[3][3] = {{0x80, 0x40, 0xC0}, {0x30, 0xB0, 0x40}, {0xF0, 0xD0, 0x20}};
+    memcpy(painted[i].look.color, COLORS, sizeof COLORS);
+    don3d_wear(&painted[i]);
+    CHECK(until_dressed());
+    in[i] = held(DON_ANIM_NORMAL, 6);
+  }
+  CHECK(in[0] == in[1] && in[0] != of[0]);
   don3d_reset();
   double now = 2e6;
   int changes = 0;
