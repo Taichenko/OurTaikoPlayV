@@ -276,10 +276,18 @@ class Builder {
 
   // `still`: it is never posed (Chara3D.background). False: it cannot be read, and nothing of it is there.
   bool part(const std::vector<uint8_t>& file, bool normalize_face, bool still);
+  // The plain Don's own part in the look's colours, for a file that is not there: its face plate, or all the rest.
+  bool stand_in(const DonModel* plain, bool face);
+  bool faced() const {
+    for (const Prim& p : prims_)
+      if (p.stage == DON_FACE) return true;
+    return false;
+  }
   bool finish(const Pixels& faces, bool still);
 
  private:
   int joint(int of, const float bind[16], bool still);
+  int joint(const DonJoint& j);
   int sheet(const Glb& glb, const Material& m, int part);
   bool primitive(const Glb& glb, const Json& p, const std::vector<int>& joints, int part, Prim* out);
   void split(Prim* p, const Pixels& px);
@@ -315,6 +323,10 @@ int Builder::joint(int of, const float bind[16], bool still) {
     if (off < 2e-5f) for (int k = 0; k < 12; ++k) j.fix[k] = k % 5 ? 0.0f : 1.0f;
     else j.moved = 1;
   }
+  return joint(j);
+}
+
+int Builder::joint(const DonJoint& j) {
   for (size_t i = 0; i < joints_.size(); ++i) {
     if (joints_[i].of != j.of) continue;
     float off = 0;
@@ -501,6 +513,52 @@ bool Builder::part(const std::vector<uint8_t>& file, bool normalize_face, bool s
       }
       prims_.push_back(std::move(prim));
     }
+  ++m_->parts;
+  return true;
+}
+
+bool plain_sheet(int sheet, const DonLook& look, Pixels* out) {
+  if (!skin_sheet(sheet ? "don/facehip_raw.png" : "don/body_raw.png", out)) return false;
+  recolor(out, look);
+  if (!sheet) more_rows(out, 8);
+  return true;
+}
+
+bool Builder::stand_in(const DonModel* plain, bool face) {
+  if (!plain) return false;
+  std::vector<int> joints;
+  for (int k = 0; k < plain->njoint; ++k) {
+    DonJoint j;
+    memset(&j, 0, sizeof j);
+    j.of = plain->joint[k].of;
+    for (int c = 0; c < 12; c += 5) j.fix[c] = 1;
+    joints.push_back(joint(j));
+    if (joints.back() < 0) return false;
+  }
+  std::vector<Prim> prims;
+  std::vector<Sheet> sheets;
+  for (int i = 0; i < plain->nprim; ++i) {
+    const DonPrim& from = plain->prim[i];
+    if ((from.stage == DON_FACE) != face) continue;
+    Prim prim;
+    prim.v.assign(from.verts, from.verts + from.vcount);
+    for (DonVertex& v : prim.v)
+      for (uint8_t& j : v.j) j = (uint8_t)joints[j];
+    prim.idx.assign(from.idx, from.idx + from.icount);
+    prim.part = m_->parts;
+    prim.stage = from.stage;
+    prim.two_sided = from.two_sided;
+    prim.sheet = (int)(sheets_.size() + sheets.size());
+    Sheet s;
+    s.part = m_->parts;
+    s.face = face;
+    if (!face && !plain_sheet(from.sheet, look_, &s.px)) return false;
+    sheets.push_back(std::move(s));
+    prims.push_back(std::move(prim));
+  }
+  if (prims.empty() || prims_.size() + prims.size() > DON_MOST_PRIMS || sheets_.size() + sheets.size() > DON_MOST_SHEETS) return false;
+  for (Prim& prim : prims) prims_.push_back(std::move(prim));
+  for (Sheet& s : sheets) sheets_.push_back(std::move(s));
   ++m_->parts;
   return true;
 }
@@ -717,10 +775,7 @@ bool Builder::finish(const Pixels& faces, bool still) {
 // cos/0 in other colours: the baked one with sheets of its own.
 bool plain_model(const DonModel* plain, const DonLook& look, const Pixels& faces, DonModel* m) {
   Pixels body, hip;
-  if (!plain || !skin_sheet("don/body_raw.png", &body) || !skin_sheet("don/facehip_raw.png", &hip)) return false;
-  recolor(&body, look);
-  recolor(&hip, look);
-  more_rows(&body, 8);
+  if (!plain || !plain_sheet(0, look, &body) || !plain_sheet(1, look, &hip)) return false;
   m->parts = plain->parts;
   m->nprim = plain->nprim;
   m->njoint = plain->njoint;
@@ -734,10 +789,25 @@ bool plain_model(const DonModel* plain, const DonLook& look, const Pixels& faces
   return don_model_finish(m) != 0;
 }
 
+void tell(const DonDress& dress, int file, const char* what) {
+  int id;
+  const char* const kind = don_look_kind(&dress.look, file, &id);
+  log_line("the Don's %s %d: %s", kind, id, what);
+  (void)kind, (void)what;
+}
+
 bool file_of(const DonDress& dress, int file, std::vector<uint8_t>* out) {
-  if (!dress.path[file][0]) return false;
-  if (read_file(dress.path[file], out)) return true;
-  log_line("the Don's file %d cannot be read", file);
+  if (dress.path[file][0] && read_file(dress.path[file], out)) return true;
+  if (don_look_needs(&dress.look, file)) tell(dress, file, dress.path[file][0] ? "its file cannot be read" : "the site named no file for it");
+  return false;
+}
+
+// A part of the Don from its file. What cannot be used is as good as not there.
+bool part_of(const DonDress& dress, int file, bool normalize_face, Builder* to) {
+  std::vector<uint8_t> bytes;
+  if (!file_of(dress, file, &bytes)) return false;
+  if (to->part(bytes, normalize_face, false)) return true;
+  tell(dress, file, "its file has no model that can be shown");
   return false;
 }
 
@@ -773,15 +843,19 @@ bool build(const DonDress& dress, const DonModel* plain, const DonBone* bones, i
   bool made = false;
   if (look.cos > 0 || !look.costume) {
     Builder builder(&o->model, look, bones, nbones);
-    bool any = false;
-    if (file_of(dress, DON_FILE_MODEL, &file)) any = builder.part(file, false, false);
-    if (!look.costume && file_of(dress, DON_FILE_HEAD, &file)) any = builder.part(file, true, false) || any;
     std::vector<uint8_t>().swap(file);
+    bool any = part_of(dress, DON_FILE_MODEL, false, &builder);
+    if (!look.costume) {
+      // Chara3D takes body/0 and head/0 for those that are not there. Where not even they are, upstream's Don goes
+      // without: a face alone in the air. Here the plain Don's own stand in, which look the same.
+      if (!any) any = builder.stand_in(plain, false);
+      if (part_of(dress, DON_FILE_HEAD, true, &builder) || (!builder.faced() && builder.stand_in(plain, true))) any = true;
+    }
     made = any && builder.finish(faces, false);
     if (!made) don_model_free(&o->model);
   }
-  // A costume that is not there is cos/0; a body or a head is not there without a file.
-  if (!made && look.costume && !plain_model(plain, look, faces, &o->model)) return false;
+  // What is not there, or too much, is cos/0.
+  if (!made && !plain_model(plain, look, faces, &o->model)) return false;
   if (look.background > 0 && file_of(dress, DON_FILE_BACKGROUND, &file)) {
     Builder builder(&o->back, look, bones, nbones);
     if (!builder.part(file, false, true) || !builder.finish(faces, true)) don_model_free(&o->back);

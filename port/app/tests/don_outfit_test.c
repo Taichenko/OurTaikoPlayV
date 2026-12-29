@@ -254,8 +254,10 @@ static void stands_in(void) {
       {"broken.glb", NULL, NULL, NULL, NULL, 0, 0, 0, 1},
       {"", NULL, NULL, NULL, NULL, 0, 0, 0, 1},
       {"good.glb", "broken.glb", NULL, NULL, NULL, 1, WALLS, 0, 0},  // a body without its head, and a head without its body
-      {"broken.glb", "good.glb", NULL, NULL, NULL, 1, WALLS, 0, 0},
-      {"none.glb", "broken.glb", NULL, NULL, NULL, 0, 0, 0, 0},      // and neither
+      {"broken.glb", "good.glb", NULL, NULL, NULL, 2, WALLS + 2, 0, 0},
+      {"", "good.glb", NULL, NULL, NULL, 2, WALLS + 2, 0, 0},     // (the plain Don's body stands in, which upstream lacks)
+      {"none.glb", "broken.glb", NULL, NULL, NULL, 2, 3, 0, 0},   // and neither: the plain Don's both
+      {"", "", NULL, NULL, NULL, 2, 3, 0, 0},
       {"good.glb", NULL, "broken.glb", "broken.glb", "broken.glb", 1, WALLS, 0, 0},
       {"good.glb", NULL, "face.png", "none.glb", "none.png", 1, WALLS, 0, 0},
       {NULL, NULL, NULL, "wall.glb", NULL, 0, 0, WALLS, 1},
@@ -413,7 +415,19 @@ static void changes_clothes(void) {
   printf("look bytes: %u with a wall, %u with a puchichara\n", standing, don3d_look_bytes());
   don3d_wear(NULL);
   CHECK(until_dressed() && don3d_look_bytes() == 0);
-  CHECK(of[1] != of[0] && of[2] != of[0] && of[2] != of[1] && of[3] != of[0] && of[4] != of[0]);
+  CHECK(of[1] != of[0] && of[2] != of[0] && of[2] != of[1] && of[3] != of[0]);
+  CHECK(of[4] == of[0]);  // a head and a body whose files are not there are the plain Don's, to the pixel
+  // and in the colours that the account chose, as cos/0 is in them
+  DonDress painted[2] = {s_wardrobe[0], dress_of("none.glb", "none.glb", NULL, NULL, NULL)};
+  uint32_t in[2];
+  for (int i = 0; i < 2; ++i) {
+    static const unsigned char COLORS[3][3] = {{0x80, 0x40, 0xC0}, {0x30, 0xB0, 0x40}, {0xF0, 0xD0, 0x20}};
+    memcpy(painted[i].look.color, COLORS, sizeof COLORS);
+    don3d_wear(&painted[i]);
+    CHECK(until_dressed());
+    in[i] = held(DON_ANIM_NORMAL, 6);
+  }
+  CHECK(in[0] == in[1] && in[0] != of[0]);
   don3d_reset();
   double now = 2e6;
   int changes = 0;

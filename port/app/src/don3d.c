@@ -675,10 +675,12 @@ static int read_files(void) {
   g_bin = read_all(path, &len);
   if (!g_bin) {
     fprintf(stderr, "don3d: missing %s\n", path);
+    log_line("no Don: %s cannot be read", path);
     return 0;
   }
   if (len < 20 || memcmp(g_bin, "D3D1", 4) != 0) {
     fprintf(stderr, "don3d: bad header %s\n", path);
+    log_line("no Don: %s is no model of ours, %u bytes", path, (unsigned)len);
     return 0;
   }
   const unsigned version = rd32(g_bin + 4);
@@ -688,6 +690,7 @@ static int read_files(void) {
   if (version < 1 || version > 2 || g_joints > DON_MAX_JOINTS || g_nmot > 32 || prims < 1 || prims > 8) {
     fprintf(stderr, "don3d: unsupported data (v%u, %d joints, %d motions, %d prims)\n", version,
             g_joints, g_nmot, prims);
+    log_line("no Don: its data has version %u, %d joints, %d motions, %d primitives", version, g_joints, g_nmot, prims);
     return 0;
   }
   for (int i = 0; i < 128; ++i) g_slot[i] = -1;
@@ -722,7 +725,10 @@ static int read_files(void) {
     p->idx = (const uint16_t*)(g_bin + rd32(g_bin + off + 16));
     off += 20;
   }
-  if (!don_model_finish(m) || !make_work(&s_dons[0], m)) return 0;  // on the pictures' thread, which `don` says nothing
+  if (!don_model_finish(m) || !make_work(&s_dons[0], m)) {  // on the pictures' thread, which `don` says nothing
+    log_line("no Don: no memory for its %d vertices", m->verts);
+    return 0;
+  }
   static const char* const tex_names[3] = {"body", "facehip", "face"};
   static const char* const tint_names[3] = {"", "_streak", "_full"};
   for (int t = 0; t < 3; ++t) {
@@ -732,6 +738,7 @@ static int read_files(void) {
       uint32_t* const px = to->px[t] = skin_read(path, &to->w, &to->h);
       if (!px) {
         fprintf(stderr, "don3d: missing texture %s\n", path);
+        log_line("no Don: %s cannot be read", path);
         return 0;
       }
       uint32_t all = 0xFFFFFFFFu;
@@ -767,7 +774,10 @@ static void read_job(void* arg) {
   __atomic_store_n(&s_reads, READ_DONE, __ATOMIC_RELEASE);
 }
 
-static void make_textures(void) { g_loaded = don_model_textures(&g_plain, 0) == 1 ? 1 : -1; }
+static void make_textures(void) {
+  g_loaded = don_model_textures(&g_plain, 0) == 1 ? 1 : -1;
+  if (g_loaded < 0) log_line("no Don: no room for its textures, %u KB", don_model_texture_bytes(&g_plain) / 1024);
+}
 
 void don3d_set_root(const char* skin_root) {
   if (!skin_root) skin_root = "";
@@ -1732,6 +1742,12 @@ static int dress(void) {
   don->dress.patience = 30;
   log_line("the Don wears another look: %d vertices, %d triangles, %d sheets of %u KB, room for %d poses", model->verts, model->corners / 3,
            model->nsheet, don_model_texture_bytes(model) / 1024, places);
+  if (don->dress.worn) {
+    const DonLook* const l = &don->dress.worn->look;
+    log_line("  that is %s: costume %d, head %d, body %d, puchichara %d, makeup %d, background %d", l->costume ? "a costume" : "a head and a body",
+             l->cos, l->head, l->body, l->puchi, l->paint, l->background);
+    (void)l;
+  }
   return 1;
 }
 
