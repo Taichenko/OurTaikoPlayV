@@ -181,18 +181,26 @@ int panel_text_wrap(float cx, float top, float size, float max_w, uint32_t col, 
 
 float panel_text_height(float size, float max_w, const char* s) { return size * LINE_PITCH * (float)wrap(0, 0, 0, size, max_w, 0, 0, s); }
 
+// What a phone reads is pixels: each module is the same whole number of them, where at 3.1 one in ten would be a third
+// wider. 3 pixels a side are left to the round corners, which would cut into the quiet zone.
 void panel_qr(float left, float top, float size, const QrCode* qr, float alpha) {
   panel_box(left, top, size, size, 20, with_alpha(WHITE, alpha));
-  const int n = qr->size;
-  const float module = n ? (size - 28) / (float)(n + 8) : 0, x0 = left + 14 + 4 * module, y0 = top + 14 + 4 * module;
+  const int n = qr->size, module = (int)(DSW(size) - 6) / (n + 8);
+  const float rest = (DSW(size) - (float)(module * n)) * 0.5f;
+  const float x0 = floorf(DSX(left) + rest + 0.5f), y0 = floorf(DSY(top) + rest + 0.5f);
+  uint64_t dark[QR_MAX_SIZE] = {0};  // a bit a module, until it is drawn
   for (int row = 0; row < n; ++row)
-    for (int from = 0; from < n;) {
-      int to = from;
-      while (to < n && qr->dark[row][to]) ++to;
-      if (to > from)
-        gfx_rect(DSX(x0 + module * (float)from), DSY(y0 + module * (float)row), DSW(module * (float)(to - from)),
-                 DSH(module), with_alpha(OTPV_RGB(0, 0, 0), alpha));
-      from = to + 1;
+    for (int k = 0; k < n; ++k) dark[row] |= (uint64_t)qr->dark[row][k] << k;
+  // A run goes down as far as the rows have all of it, for a fifth fewer rectangles. None lies on another: that would
+  // show while the code fades in.
+  for (int row = 0; row < n; ++row)
+    while (dark[row]) {
+      const int from = __builtin_ctzll(dark[row]), wide = __builtin_ctzll(~(dark[row] >> from));
+      const uint64_t run = ((1ull << wide) - 1) << from;
+      int end = row;
+      while (end < n && (dark[end] & run) == run) dark[end++] ^= run;
+      gfx_rect(x0 + (float)(module * from), y0 + (float)(module * row), (float)(module * wide), (float)(module * (end - row)),
+               with_alpha(OTPV_RGB(0, 0, 0), alpha));
     }
 }
 
