@@ -224,8 +224,12 @@ struct State {
   // What the worker is to do, the first of these first.
   bool prepare_wanted = false, plate_wanted = false, stages_wanted = false, vote_ask_wanted = false, stars_wanted = false;
   bool preview_wanted = false, cover_wanted = false;  // the song thread's
-  enum LoginJob { NO_LOGIN, PASSWORD, USE_ACCOUNT, SIGN_IN, CHECK } login_job = NO_LOGIN;
-  std::string username, password;      // of a sign-in that is about to begin; wiped as it does
+  enum LoginJob { NO_LOGIN, AUTHORIZE, USE_ACCOUNT, SIGN_IN, CHECK } login_job = NO_LOGIN;
+  struct {                             // a sign-in that waits for the player's phone
+    std::string code;                  // the deviceCode, which is a secret; "" while none waits
+    std::chrono::steady_clock::time_point poll_at, until;
+    std::chrono::seconds interval, wait;  // between two polls: what the account centre allows, and the present one
+  } approval;
   std::vector<std::pair<OtpvSongEntry, int>> votes;
   std::vector<std::string> logouts;  // tokens nobody uses any more
   OtpvSongEntry prepare_song, vote_song, preview_song, cover_song;
@@ -1808,9 +1812,19 @@ void forget(const std::string id) {
   save_accounts();
 }
 
+// With the mutex held: nobody is signing in any more.
+void clear_login() {
+  g.login_cancel = true;  // whatever was still at it
+  wipe(&g.approval.code);
+  memset(&g.login, 0, sizeof g.login);
+  g.login_said = Line();
+}
+
 void login_failed(const Line& message) {
   Lock lock(g.mutex);
   if (g.login_cancel) return;
+  wipe(&g.approval.code);
+  g.login.page[0] = g.login.user_code[0] = 0;
   g.login.state = ONLINE_LOGIN_FAILED;
   g.login_said = message;
 }
@@ -1874,47 +1888,108 @@ void sign_in(NetClient& net, Account account, bool save) {
 
 // OnlineManager.Describe
 Line describe(const Answer& answer) {
-  return answer.status == 401 || answer.status == 403 ? say(N_("用户名或密码错误"))
+  return answer.status == 401 || answer.status == 403 ? say(N_("登录被拒绝"))
          : answer.status == 429                      ? say(N_("登录尝试次数过多，请稍后再试"))
                                                      : failed(answer.error);
 }
 
-// AccountCenter.LoginAsync. The password goes to the account centre and nowhere else, and is kept nowhere.
-void password_login(NetClient& net, std::string username, std::string password) {
-  const std::atomic<bool>& cancel = g.login_cancel;
-  NetRequest request;
-  request.url = std::string(ISSUER) + "/api/v1/game/account/login";
-  request.method = "POST";
-  std::string quoted = json_quote(password);
-  request.body.reserve(quoted.size() + username.size() * 6 + 160);  // no copy is left behind as it grows
-  request.body += "{\"username\":" + json_quote(username) + ",\"deviceName\":" + json_quote(DEVICE_NAME) + ",\"password\":";
-  request.body += quoted;
-  request.body += '}';
-  wipe(&quoted);
-  wipe(&password);
-  const Answer answer = call(net, request, cancel);
-  wipe(&request.body);
-  if (answer.outcome != OK) {
-    login_failed(describe(answer));
+// AccountCenter.BrowserLoginAsync, up to the page: a code that the player agrees to on their phone.
+void ask_approval(NetClient& net) {
+  Answer grant = call(net, std::string(ISSUER) + "/api/v1/game/account/device", g.login_cancel, "POST",
+                      std::string("{\"deviceName\":") + json_quote(DEVICE_NAME) + "}");
+  if (grant.status < 200 || grant.status >= 300) {
+    login_failed(grant.status == 404 ? say(N_("暂时无法登录。")) : describe(grant));
     return;
   }
-  const Account account = read_account(answer.json);
-  if (account.token.empty() || account.id.empty()) {
+  std::string secret;
+  for (auto& field : grant.json.fields)
+    if (field.first == "deviceCode") secret.swap(field.second.text);  // no copy is left behind
+  const std::string code = grant.json["userCode"].text, lang = lang_code();
+  const double expires = grant.json["expiresIn"].number, interval = grant.json["interval"].number;
+  if (!is_hex(secret, 64) || code.size() != 8 || code.find_first_not_of("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") != std::string::npos ||
+      !(expires >= 1 && expires <= 600) || !(interval >= 1 && interval <= expires)) {
+    wipe(&secret);
     login_failed(failed("API_TOKEN_INVALID"));
     return;
   }
   Lock lock(g.mutex);
-  if (cancel) {  // given up meanwhile: nobody will use the sign-in
-    g.logouts.push_back(account.token);
+  if (!g.login_cancel) {
+    const auto now = std::chrono::steady_clock::now();
+    g.approval.code.swap(secret);
+    g.approval.interval = g.approval.wait = std::chrono::seconds((int)interval);
+    g.approval.poll_at = now + g.approval.wait;
+    g.approval.until = now + std::chrono::seconds((int)expires);
+    put(g.login.user_code, code);
+    put(g.login.page, std::string(ISSUER) + "/game/authorize/?code=" + code + "&lang=" + (lang == "zh" ? "zh-Hans" : lang));
+    g.login.state = ONLINE_LOGIN_CODE;
+  }
+  wipe(&secret);
+}
+
+// With the mutex held.
+bool poll_due() { return !g.approval.code.empty() && std::chrono::steady_clock::now() >= g.approval.poll_at; }
+
+// While the network is away upstream doubles the wait up to the code's whole life. Here the phone that is to agree may
+// be the console's network too, and drop it just then: its player is not to look at the code for minutes afterwards.
+const std::chrono::seconds LONGEST_WAIT(10);
+const int FINISH_POLL_MS = 1000;
+
+// The rest of it: asks once whether the player has agreed. Until it is time again the worker does what else there is.
+void poll_approval(NetClient& net) {
+  NetRequest request;
+  request.url = std::string(ISSUER) + "/api/v1/game/account/device/token";
+  request.method = "POST";
+  request.keep_on = finish_little(0, FINISH_POLL_MS);  // it may bring a sign-in that nobody wants any more, and that is to be ended
+  {
+    Lock lock(g.mutex);
+    if (g.approval.code.empty()) return;
+    if (std::chrono::steady_clock::now() < g.approval.until) {
+      request.body.reserve(96);  // no copy is left behind as it grows
+      request.body += "{\"deviceCode\":\"";
+      request.body += g.approval.code;
+      request.body += "\"}";
+    }
+  }
+  const Line too_late = say(N_("授权已过期，请重新发起。"));
+  if (request.body.empty()) {
+    login_failed(too_late);
     return;
   }
+  const Answer answer = call(net, request, g.login_cancel);
+  wipe(&request.body);
+  const Json& pending = answer.json["pending"];
+  const bool waiting = answer.outcome == OK && pending.type == Json::BOOL && pending.number != 0;
+  const bool away = answer.outcome == OFFLINE || answer.status >= 500;  // upstream gives up on the latter
+  const Account account = answer.outcome == OK && !waiting ? read_account(answer.json) : Account();
+  Lock lock(g.mutex);
+  if (g.login_cancel) {
+    if (!account.token.empty()) g.logouts.push_back(account.token);
+    return;
+  }
+  if (waiting || away || answer.status == 429) {
+    auto& a = g.approval;
+    if (answer.status == 429) a.interval = std::max(a.interval + std::chrono::seconds(5), std::chrono::seconds(answer.retry_after));
+    a.wait = away ? std::max(a.interval, std::min(a.wait * 2, LONGEST_WAIT)) : a.interval;
+    a.poll_at = std::min(std::chrono::steady_clock::now() + a.wait, a.until);
+    return;
+  }
+  if (account.token.empty() || account.id.empty()) {
+    lock.unlock();
+    login_failed(answer.status == 410                                                  ? too_late
+                 : answer.status == 403 && answer.json["code"].text == "DEVICE_DENIED" ? say(N_("已拒绝本次授权。"))
+                 : answer.status >= 200 && answer.status < 300                         ? failed("API_TOKEN_INVALID")
+                                                                                       : describe(answer));
+    return;
+  }
+  wipe(&g.approval.code);
+  memset(&g.login, 0, sizeof g.login);
   g.login_account = account;
   g.login.who = shown(account);
   g.login.state = ONLINE_LOGIN_AUTHORIZED;
   lock.unlock();
-  const std::string picture = avatar(net, account.avatar, cancel);
+  const std::string picture = avatar(net, account.avatar, g.login_cancel);
   lock.lock();
-  if (!cancel) put(g.login.picture, picture);
+  if (!g.login_cancel) put(g.login.picture, picture);
 }
 
 // OnlineEndpoint.AuthorizedAsync: with the player's session, traded once more when it ran out. Not sent
@@ -2305,7 +2380,7 @@ bool presence_wanted() { return !g.presence && g.connected && !g.current.token.e
 
 // With the mutex held.
 bool wants_worker() {
-  return g.accounts_unsaved || g.stop || presence_wanted() || g.prepare_wanted || g.login_job != State::NO_LOGIN || g.plate_wanted || g.partner.wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
+  return g.accounts_unsaved || g.stop || presence_wanted() || g.prepare_wanted || g.login_job != State::NO_LOGIN || poll_due() || g.plate_wanted || g.partner.wanted || g.stages_wanted || g.settings_wanted || !g.votes.empty() || g.vote_ask_wanted ||
          !g.logouts.empty() || g.relist_wanted || g.dan_wanted || g.stars_wanted;
 }
 
@@ -2340,6 +2415,7 @@ void wait_for_work(Lock& lock) {
   while (!wants_worker()) {
     const auto now = std::chrono::steady_clock::now();
     auto until = now + std::chrono::hours(1);
+    if (!g.approval.code.empty()) until = std::min(until, g.approval.poll_at);
     if (uploads_wait()) until = std::min(until, g.upload_at);
     if (bests_wait()) until = std::min(until, g.bests_at);
     if (until <= now) return;
@@ -2367,16 +2443,15 @@ void* work_main(void*) {
       const State::LoginJob job = g.login_job;
       const Account account = g.login_account;
       const bool save = g.login_save;
-      std::string username, password;
-      username.swap(g.username);
-      password.swap(g.password);
       g.login_job = State::NO_LOGIN;
       g.login_cancel = false;
       lock.unlock();
-      if (job == State::PASSWORD) password_login(net, username, password);
+      if (job == State::AUTHORIZE) ask_approval(net);
       else if (job == State::CHECK) check_account(net);
       else sign_in(net, account, save);
-      wipe(&password);
+    } else if (poll_due()) {
+      lock.unlock();
+      poll_approval(net);
     } else if (presence_wanted()) {
       g.presence = true;
       lock.unlock();
@@ -2541,10 +2616,8 @@ int keep_upload(Upload* made, const std::string& body) {
 }
 
 void begin_login(State::LoginJob job, int state) {
-  g.login_cancel = true;  // whatever was still at it
   if (g.login_job == State::CHECK) show_task(ONLINE_TASK_LOGIN, item("1P", say(N_("已取消"))), false);
-  memset(&g.login, 0, sizeof g.login);
-  g.login_said = Line();
+  clear_login();
   g.login.state = state;
   g.login_job = job;
   g.preview_cancel = g.cover_cancel = g.plate_cancel = true;
@@ -2708,7 +2781,9 @@ void online_stop(void) {
   if (!g.started) return;
   {
     Lock lock(g.mutex);
-    g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.picture_cancel = g.plate_cancel = g.login_cancel = true;
+    g.stop = g.prepare_cancel = g.preview_cancel = g.cover_cancel = g.picture_cancel = g.plate_cancel = true;
+    clear_login();
+    g.login_job = State::NO_LOGIN;
     g.wake.notify_all();
   }
   stage_choose_stop();
@@ -3180,17 +3255,12 @@ void online_use_account(const char* id) {
 }
 
 void online_authorize(void) {
+  online_login_cancel();
   Lock lock(g.mutex);
-  begin_login(State::NO_LOGIN, ONLINE_LOGIN_ASKING);
+  begin_login(State::AUTHORIZE, ONLINE_LOGIN_ASKING);
 }
 
-void online_password(const char* username, const char* password) {
-  Lock lock(g.mutex);
-  begin_login(State::PASSWORD, ONLINE_LOGIN_WORKING);
-  g.username = username;
-  wipe(&g.password);
-  g.password = password;
-}
+void online_password(const char*, const char*) { online_authorize(); }
 
 void online_sign_in(int save) {
   Lock lock(g.mutex);
@@ -3205,16 +3275,14 @@ void online_login_cancel(void) {
   Lock lock(g.mutex);
   // Authorized, and then not wanted after all.
   if (g.login.state == ONLINE_LOGIN_AUTHORIZED) g.logouts.push_back(g.login_account.token);
-  g.login_cancel = true;
+  clear_login();
   if (g.login_job != State::CHECK) g.login_job = State::NO_LOGIN;
-  wipe(&g.password);
-  memset(&g.login, 0, sizeof g.login);
-  g.login_said = Line();
   g.wake.notify_all();
 }
 
 void online_login_state(OnlineLogin* out) {
   Lock lock(g.mutex);
+  if (poll_due()) g.plate_cancel = true;  // the plates' files may take long; they go on after the poll
   *out = g.login;
   put(out->message, g.login_said.now());
 }
