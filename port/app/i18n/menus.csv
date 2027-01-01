@@ -12,14 +12,9 @@ context,zh,en,ja,upstream,comment
 ,选项,Options,オプション,,Hints of the course panel
 ,更改,Change,かえる,,
 ,下一项,Next,つぎへ,,
-,输入的内容过长。,That is too long.,入力が長すぎます。,,
 ,游客游玩,Play as a guest,ゲストであそぶ,Menu/login.guest,
 ,登录其他账号,Sign in to another account,ほかのアカウントでログイン,Menu/login.other,
 ,仅本次,This sitting only,今回のみ,Menu/login.session,
-,用户名,Username,ユーザー名,,
-,密码,Password,パスワード,,
-,登录,Sign in,ログイン,,
-,按 ○ 输入,Press ○ to type,○ で入力,,
 ,1P：选择游玩账号,1P: who is playing?,1P：だれがあそぶ？,,Menu/login.title
 ,本机账号,Accounts on this device,このデバイスのアカウント,Menu/login.saved,
 ,正在登录…,Signing in…,ログイン中…,Menu/login.signingIn,
@@ -27,7 +22,9 @@ context,zh,en,ja,upstream,comment
 ,仅本次使用,Not this time,今回のみ,Menu/login.dontKeep,
 ,保存,Save,保存する,Menu/login.keep,
 ,保存后下次可直接选择，无需重新登录。,A saved account can be picked next time without signing in again.,保存すると、次回はログインなしでえらべます。,Menu/login.keepHint,
-,账号密码登录,Sign in with your password,パスワードでログイン,,
+,扫码登录,Sign in with a QR code,QRコードでログイン,Menu/login.qr,
+,用手机扫描二维码授权,Scan it with your phone,スマートフォンで読み取ります,Menu/login.qrHint,
+,扫码后请确认页面显示相同的验证码，然后确认授权。,"Scan the code, check that the page shows this code, then confirm there.",QRコードを読み取り、同じコードが表示されていることを確認して、許可してください。,Menu/login.waitQr,
 ,正在向账号中心发起请求…,Asking the account center…,アカウントセンターに問い合わせ中…,Menu/login.starting,
 login,切换,Move,えらぶ,,Menu/login.keys
 ,确认,Confirm,決定,,Menu/login.keys

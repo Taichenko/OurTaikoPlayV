@@ -3179,6 +3179,11 @@ void online_use_account(const char* id) {
     }
 }
 
+void online_authorize(void) {
+  Lock lock(g.mutex);
+  begin_login(State::NO_LOGIN, ONLINE_LOGIN_ASKING);
+}
+
 void online_password(const char* username, const char* password) {
   Lock lock(g.mutex);
   begin_login(State::PASSWORD, ONLINE_LOGIN_WORKING);
