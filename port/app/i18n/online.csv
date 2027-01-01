@@ -17,7 +17,10 @@ file,完成,done,完了,Menu/loading.complete,
 ,正在准备谱面…,Preparing the chart…,譜面を準備中…,Menu/loading.preparing,
 ,正在加载音频…,Loading audio…,音源を読み込み中…,Menu/loading.audio,
 ,%s 的登录已过期，请重新登录。,%s's sign-in has expired. Sign in again.,%s のログインが切れました。もう一度ログインしてください。,,Menu/login.expired
-,用户名或密码错误,wrong username or password,ユーザー名またはパスワードが違います,Online/error.wrongPassword,
+,登录被拒绝,sign-in refused,ログインが拒否されました,,Online/error.refused since upstream 25840fe
+,授权已过期，请重新发起。,The authorization expired. Try again.,有効期限が切れました。もう一度お試しください。,Menu/login.timedOut,
+,已拒绝本次授权。,The authorization was declined.,ログインが拒否されました。,Menu/login.denied,
+,暂时无法登录。,Signing in is unavailable right now.,現在ログインできません。,Menu/login.unavailable,
 ,登录尝试次数过多，请稍后再试,"too many sign-in attempts, try again later",ログインの試行回数が多すぎます。しばらくしてからお試しください,Online/error.tooManyAttempts,
 ,游客（未登录）,guest (not signed in),ゲスト (ログインしていません),Online/summary.guest,
 ,登录已过期,sign-in expired,ログインの有効期限が切れました,Online/summary.signInExpired,

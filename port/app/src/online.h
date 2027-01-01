@@ -187,13 +187,17 @@ int online_last_was_guest(void);
 
 typedef enum {
   ONLINE_LOGIN_IDLE,
-  ONLINE_LOGIN_WORKING,     // signing in, or asking the account centre about a password
-  ONLINE_LOGIN_AUTHORIZED,  // it knows the player: online_sign_in goes on
+  ONLINE_LOGIN_WORKING,     // signing in
+  ONLINE_LOGIN_ASKING,      // asking the account centre for a code
+  ONLINE_LOGIN_CODE,        // `page` and `user_code` wait for the player's phone
+  ONLINE_LOGIN_AUTHORIZED,  // the player agreed there: online_sign_in goes on
   ONLINE_LOGIN_DONE,
   ONLINE_LOGIN_FAILED,
 } OnlineLoginState;
 typedef struct {
   int state;
+  char user_code[16];  // eight characters, which the page shows too: the player compares them
+  char page[160];      // the address the QR code holds; like the code "" but for ONLINE_LOGIN_CODE
   OnlineAccount who;
   char message[160];  // what a sign-in is doing, or why it failed
   char picture[256];  // the authorized account's, "" until it is here
@@ -201,7 +205,9 @@ typedef struct {
 
 void online_use_guest(void);
 void online_use_account(const char* id);
-void online_password(const char* username, const char* password);  // neither is kept
+// A new account, by the player's approval on the account centre's page, which their phone opens (AccountCenter
+// .BrowserLoginAsync). No password comes near the game.
+void online_authorize(void);
 void online_sign_in(int save);
 void online_login_cancel(void);
 void online_login_state(OnlineLogin* out);

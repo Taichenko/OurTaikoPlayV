@@ -634,7 +634,7 @@ static void ended() {
 static void guest() {
   open_menu(0);
   s_account = 0;
-  CHECK(press("create") && until([] { return game.login.open != 0; }, 5));
+  CHECK(press("create") && until([] { return game.login.open != 0; }, 5) && game.login.stage == LOGIN_CHOOSE);
   for (int i = 0; i < 10; ++i) turn();
   CHECK(game.screen == OTPV_SCREEN_REMOTE && now().status != REMOTE_CONNECTED);
   s_account = 1;

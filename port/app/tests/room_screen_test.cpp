@@ -911,7 +911,7 @@ static void around() {
   // without an account: the panel, and × closes that alone
   s_account = 0;
   turn(OTPV_BTN_CIRCLE);
-  CHECK(s_game.login.open);
+  CHECK(s_game.login.open && s_game.login.stage == LOGIN_CHOOSE);  // that press was the room's alone
   turn(), turn(OTPV_BTN_CROSS);
   CHECK(!s_game.login.open && s_game.screen == OTPV_SCREEN_ROOM && !s_game.cover && s_game.room.message == words("SIGN_IN_REQUIRED"));
   turn(OTPV_BTN_CROSS);
