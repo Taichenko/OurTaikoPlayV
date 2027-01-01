@@ -47,10 +47,10 @@ static std::atomic<bool> stars_hang{false};
 static std::atomic<int> lines_begun{0};  // how often a line was being asked which files are the player's
 static std::string sent_key, begun;  // the last: the url now being asked for
 static std::vector<std::string> sent_keys;
-static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b'), DEVICE = "https://sso.ourtaiko.org/api/v1/game/account/device";
-// The account centre, and the phone that its page is opened on: the player agrees as soon as it is asked about them.
-static std::function<void(int n, NetReply* out)> phone;  // what the n-th poll of a code is told instead, from 1
-static std::function<std::string()> grant;               // what who asks for a code is told instead
+static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b'), SECRET(64, '5'), DEVICE = "https://sso.ourtaiko.org/api/v1/game/account/device";
+// A sign-in by phone that does not go as usual.
+static std::function<void(int n, NetReply* out)> phone;  // what the n-th poll of a code is told, from 1
+static std::function<std::string()> grant;               // what who asks for a code is told
 static std::atomic<bool> polls_hang{false}, plates_hang{false};
 static std::atomic<int> hanging{0};
 static int codes;                                                 // how many were asked for
@@ -97,14 +97,10 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   const std::string user = "\"user\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"username\":\"tester\",\"nickname\":\"太鼓 \\\"T\\\"\",\"avatarUrl\":\"https://distrib.ourtaiko.org/sso/avatars/t.webp\"}";
   out.status = 200;
   if (r.url == DEVICE) {
-    ++codes;
-    polled.assign(1, std::chrono::steady_clock::now());
     out.status = grant_status;
-    out.body = grant_status != 200 ? "{}" : grant ? grant() : a_grant(secret_of(codes), code_of(codes), "300", "1");
-  } else if (r.url == DEVICE + "/token") {
-    polled.push_back(std::chrono::steady_clock::now());
+    out.body = grant_status == 200 ? "{\"deviceCode\":\"" + SECRET + "\",\"userCode\":\"ABCD2345\",\"expiresIn\":300,\"interval\":1}" : "{}";
+  } else if (r.url == DEVICE + "/token") {  // the player agrees at once
     out.body = "{\"token\":\"" + ACCOUNT + "\"," + user + "}";
-    if (phone) phone((int)polled.size() - 1, &out);
   } else if (r.url == "https://net.ourtaiko.org/api/v2/game/settings") {
     if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
     else out.body = "{\"settings\":{\"scoreTableCourses\":\"ura\",\"scoreTableScope\":\"later\",\"timingDisplay\":\"ok\",\"judgeCounter\":false,"
@@ -138,6 +134,14 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   } else {
     out.status = 404;
     out.body = "{}";
+  }
+  if (r.url == DEVICE) {
+    ++codes;
+    polled.assign(1, std::chrono::steady_clock::now());
+    if (grant) out.body = grant();
+  } else if (r.url == DEVICE + "/token") {
+    polled.push_back(std::chrono::steady_clock::now());
+    if (phone) phone((int)polled.size() - 1, &out);
   }
   if (r.sink && out.status == 200) {
     for (size_t at = 0; at < out.body.size(); at += 1000)
@@ -839,6 +843,7 @@ static std::vector<pid_t> phones(const std::string& dir) {
     out.push_back(fork());
     if (out.back()) continue;
     mkdir(own.c_str(), 0777);
+    lasts("300", "1");
     CHECK(online_start(own.c_str(), "", "", "device secret") && wait_until([] { return online_connected() != 0; }));
     one(own);
     online_stop();
