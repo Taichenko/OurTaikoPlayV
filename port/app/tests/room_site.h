@@ -21,6 +21,7 @@ static std::string site_logged, site_says = "{}", site_session_end = "0";
 static int site_status = 200, trade_status = 200;
 static std::atomic<int> site_waiting{0};
 static std::atomic<bool> site_holds{false}, trade_holds{false};
+static std::atomic<char> site_player{'d'};  // whose phone agrees to a sign-in
 static const std::string ROOMS = "/api/v2/game/multiplay";
 
 bool net_start(const std::string&) { return true; }
@@ -54,8 +55,10 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
     out.status = site_status;
     out.timed_out = !site_status;
     if (site_status) out.body = site_says;
-  } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/login") {
-    const char who = r.body.find("\"katsu\"") != std::string::npos ? 'c' : 'd';
+  } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/device") {
+    out.body = "{\"deviceCode\":\"" + std::string(64, '5') + "\",\"userCode\":\"ABCD2345\",\"expiresIn\":300,\"interval\":1}";
+  } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/device/token") {
+    const char who = site_player;
     out.body = "{\"token\":\"" + std::string(64, who) + "\",\"user\":{\"id\":\"" + std::string(32, who) + "\",\"username\":\"u\",\"nickname\":\"N\"}}";
   } else if (r.url == tokens) {
     site_asked.push_back(std::string("trade ") + r.bearer[0]);
@@ -90,9 +93,10 @@ static void trades_answer(int status, const char* end) {
   out.swap(site_asked);
   return out;
 }
-static bool sign_in(const char* name, int save = 0) {
+static bool sign_in(const std::string& name, int save = 0) {
   const auto state = [] { OnlineLogin l; online_login_state(&l); return l.state; };
-  online_password(name, "p");
+  site_player = name == "katsu" ? 'c' : 'd';
+  online_authorize();
   if (!wait_until([&] { return state() == ONLINE_LOGIN_AUTHORIZED; })) return false;
   online_sign_in(save);
   return wait_until([&] { return state() == ONLINE_LOGIN_DONE; });

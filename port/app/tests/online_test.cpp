@@ -38,14 +38,14 @@ static std::mutex site_mutex;
 static std::map<std::string, std::string> pages, files;
 static std::vector<std::string> asked;  // "METHOD url [token] body"
 static std::atomic<bool> down{false}, expired{false};
-static std::atomic<int> login_status{200}, hold_ms{0}, break_files{0}, score_status{200}, dan_status{200};
+static std::atomic<int> grant_status{200}, hold_ms{0}, break_files{0}, score_status{200}, dan_status{200};
 static std::atomic<bool> dan_silent{true};
 static std::vector<std::string> dan_keys;
 static std::atomic<bool> stars_hang{false};
 static std::atomic<int> lines_begun{0};  // how often a line was being asked which files are the player's
-static std::string sent_key, login_body, begun;  // the last: the url now being asked for
+static std::string sent_key, begun;  // the last: the url now being asked for
 static std::vector<std::string> sent_keys;
-static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b');
+static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b'), SECRET(64, '5'), DEVICE = "https://sso.ourtaiko.org/api/v1/game/account/device";
 
 bool net_start(const std::string&) { return true; }
 void net_stop() {}
@@ -71,11 +71,11 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   if (down || given_up()) return out;
   const std::string user = "\"user\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"username\":\"tester\",\"nickname\":\"太鼓 \\\"T\\\"\",\"avatarUrl\":\"https://distrib.ourtaiko.org/sso/avatars/t.webp\"}";
   out.status = 200;
-  if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/login") {
-    login_body = r.body;
-    if (login_status != 200) out.status = login_status, out.body = "{}";
-    else if (r.body.find("\"password\":\"right \\\"one\\\"\"") == std::string::npos) out.status = 401, out.body = "{}";
-    else out.body = "{\"token\":\"" + ACCOUNT + "\"," + user + "}";
+  if (r.url == DEVICE) {
+    out.status = grant_status;
+    out.body = grant_status == 200 ? "{\"deviceCode\":\"" + SECRET + "\",\"userCode\":\"ABCD2345\",\"expiresIn\":300,\"interval\":1}" : "{}";
+  } else if (r.url == DEVICE + "/token") {  // the player agrees at once
+    out.body = "{\"token\":\"" + ACCOUNT + "\"," + user + "}";
   } else if (r.url == "https://net.ourtaiko.org/api/v2/game/settings") {
     if (expired || r.bearer != SESSION) out.status = 401, out.body = "{}";
     else out.body = "{\"settings\":{\"scoreTableCourses\":\"ura\",\"scoreTableScope\":\"later\",\"timingDisplay\":\"ok\",\"judgeCounter\":false,"
@@ -363,7 +363,7 @@ static void lists_race(const std::string& dir, const std::string& seed) {
   const int songs = 1203;
   expired = down = false;
   hold_ms = 0;
-  login_status = 200;
+  grant_status = 200;
 
   // Takes what is there as the game does; the folders it has, 0 for nothing new.
   OnlineLibrary* mine = nullptr;
@@ -382,7 +382,7 @@ static void lists_race(const std::string& dir, const std::string& seed) {
     if (mine && !online_bests(mine->songs, mine->song_count, &mine->index)) songlib_show_scores(mine->songs, mine->song_count, &mine->index);
   };
   const auto in = [&] {
-    online_password("tester", "right \"one\"");
+    online_authorize();
     CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }, 20000));
     online_sign_in(1);
     CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }, 20000));
@@ -685,30 +685,31 @@ int main(int argc, char** argv) {
   OnlineLogin login;
   OnlineAccount who;
   CHECK(!online_current(&who) && online_accounts(&who, 1) == 0);
-  online_password("tes\\ter", "right \"one\"");
+  online_authorize();
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
-  Json sent;
-  CHECK(json_parse(login_body, &sent) && sent["username"].text == "tes\\ter" && sent["password"].text == "right \"one\"" && !sent["deviceName"].text.empty());
   online_login_cancel();  // not wanted after all: the account centre is told
   CHECK(wait_until([] { return times_asked("POST https://sso.ourtaiko.org/api/v1/game/account/logout a") == 1; }));
   auto refused = [&](const char* message) {
-    online_password("tester", "wrong");
+    online_authorize();
     CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_FAILED; }));
     login_state(&login);
     CHECK(!strcmp(login.message, message));
   };
-  refused("用户名或密码错误");
-  login_status = 429;
+  grant_status = 404;
+  refused("暂时无法登录。");
+  grant_status = 403;
+  refused("登录被拒绝");
+  grant_status = 429;
   refused("登录尝试次数过多，请稍后再试");
-  login_status = 503;
+  grant_status = 503;
   refused("失败（HTTP 503）");
   for (const auto& said : {std::pair<Lang, const char*>{LANG_EN, "failed (HTTP 503)"}, {LANG_JA, "失敗しました (HTTP 503)"}, {LANG_ZH, "失败（HTTP 503）"}}) {
     lang_set(said.first);  // what was put together before the language changed
     login_state(&login);
     CHECK(!strcmp(login.message, said.second));
   }
-  login_status = 200;
-  online_password("tester", "right \"one\"");
+  grant_status = 200;
+  online_authorize();
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
   CHECK(wait_until([&] { login_state(&login); return login.picture[0] != 0; }));
   online_sign_in(1);
@@ -972,7 +973,7 @@ int main(int argc, char** argv) {
 
   // ---- DonDownloadsTests, with the account anew
   const auto in = [&](bool done = true) {
-    online_password("tester", "right \"one\"");
+    online_authorize();
     CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
     online_sign_in(1);
     CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_DONE; }) == done);
@@ -1032,7 +1033,7 @@ int main(int argc, char** argv) {
   put_page(DON, don_answer("3dCharaPath", sha(COSTUME)));
   // and the panel says how far it is
   const int asked_before = times_asked("GET " + DON);
-  online_password("tester", "right \"one\"");
+  online_authorize();
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }));
   hold_ms = 150;
   online_sign_in(1);
@@ -1060,7 +1061,7 @@ int main(int argc, char** argv) {
   };
   start_without_site();
   down = false;
-  online_password("tester", "right \"one\"");
+  online_authorize();
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_AUTHORIZED; }) && !online_connected());
   online_sign_in(0);
   CHECK(wait_until([] { return online_connected() != 0; }, 3000));

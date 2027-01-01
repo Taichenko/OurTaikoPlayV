@@ -56,7 +56,9 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   std::lock_guard<std::mutex> lock(site_mutex);
   const std::string user = "\"user\":{\"id\":\"0123456789abcdef0123456789abcdef\",\"username\":\"tester\",\"nickname\":\"Tester\",\"avatarUrl\":null}";
   out.status = 200;
-  if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/login") {
+  if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/device") {
+    out.body = "{\"deviceCode\":\"" + std::string(64, '5') + "\",\"userCode\":\"ABCD2345\",\"expiresIn\":300,\"interval\":1}";
+  } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/account/device/token") {
     out.body = "{\"token\":\"" + ACCOUNT + "\"," + user + "}";
   } else if (r.url == "https://sso.ourtaiko.org/api/v1/game/tokens") {
     out.body = "{\"accessToken\":\"" + SESSION + "\"," + user + "}";
@@ -297,7 +299,7 @@ int main(int argc, char** argv) {
     return done() != 0;
   };
   CHECK(idle(online_connected));
-  online_password("tester", "made up");
+  online_authorize();
   CHECK(idle([] { return (int)(login_state() == ONLINE_LOGIN_AUTHORIZED); }));
   online_sign_in(1);
   CHECK(idle([] { return (int)(login_state() == ONLINE_LOGIN_DONE); }) && idle(online_has_bests));
