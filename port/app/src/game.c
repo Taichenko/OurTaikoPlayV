@@ -2167,7 +2167,7 @@ static void enter_entry(OtpvGame* g) {
     if (!mode || g->entry_modes & mode) g->entry_boards[g->entry_board_count++] = board;
   }
   g->entry_auto_mode = g->entry_focus = g->entry_joined = g->entry_announced = 0;
-  g->login.open = g->overlay.open = g->overlay.visible = 0;
+  g->overlay.open = g->overlay.visible = 0;
   g->page_card.open = g->page_card.visible = 0;
   g->pointer.down = 0;
   g->entry_ms = 0;
@@ -2443,6 +2443,7 @@ void play_with(OtpvGame* g, const SecondSeat* second) {
 
 static void arrive_at(OtpvGame* g);
 static void arrive(OtpvGame* g) {
+  login_close(&g->login);  // LoginPanel.OnSceneChanging
   arrive_at(g);
   if (g->second && g->screen != OTPV_SCREEN_PLAY && g->screen != OTPV_SCREEN_LOADING && g->screen != OTPV_SCREEN_RESULT) play_with(g, NULL);
 }
@@ -2677,8 +2678,7 @@ static void search_act(OtpvGame* g, SearchAct act) {
 }
 
 void game_typed(OtpvGame* g, const char* text) {
-  if (g->login.open) login_act(g, login_typed(&g->login, text));
-  else if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_typed(g, text);
+  if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_typed(g, text);
   else search_panel_typed(&g->search, text);
 }
 
@@ -3593,8 +3593,7 @@ static void take_don(OtpvGame* g) {
 
 static void login_act(OtpvGame* g, LoginAct act) {
   if (act == LOGIN_KA || act == LOGIN_CLOSED) sfx(g, OTPV_ACT_SFX_MOVE);  // LoginPanel.Back: no don
-  else if (act == LOGIN_DON || act == LOGIN_GUEST_JOINED || act == LOGIN_TYPE) sfx(g, OTPV_ACT_SFX_OK);
-  if (act == LOGIN_TYPE) emit(g, OTPV_ACT_TYPE_KEYWORD, g->login.typing == LOGIN_FIELD_NAME ? g->login.name : "", 0, NULL, 0, 0, 0, 0);
+  else if (act == LOGIN_DON || act == LOGIN_GUEST_JOINED) sfx(g, OTPV_ACT_SFX_OK);
   take_don(g);
   if (act == LOGIN_JOINED && !don3d_dressed()) return;  // asked again with the next frame: it leaves the pedestal in its look
 #ifdef OTPV_ROOMS
@@ -8292,6 +8291,7 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     for (int i = 0; i < LOGIN_ACCOUNTS + login.account_count; ++i) {
       login.cursor = i;
       login.turned = (float)i;
+      login.stage = i == LOGIN_NEW ? LOGIN_WAITING : LOGIN_CHOOSE;  // what else it has there, it has with any
       login_draw(&login);
     }
   } else if (screen == OTPV_SCREEN_ENTRY && part == 1) {

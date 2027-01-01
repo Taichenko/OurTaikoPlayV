@@ -58,18 +58,25 @@ static int was_away(void) {
   g_resumed = 0;
   return resumed;
 }
-// Whoever waits in a room for the others presses nothing, and a console that falls asleep over that has left it.
+#endif
+
+// Whoever waits in a room for the others presses nothing, and a console that falls asleep over that has left it. Nor
+// does whoever signs in with their phone, which has to read the code off a screen that is not even dimmed.
 static void stay_awake(uint64_t now_us) {
   static uint64_t next_us;
+  const int scanned = g_game.login.open && g_game.login.stage == LOGIN_WAITING;
+  int joined = 0;
+#ifdef OTPV_ROOMS
   const RoomScreen* const room = &g_game.room;
   const RemoteScreen* const remote = &g_game.remote.screen;
-  const int joined = (room->now && room->now->status != MULTI_OUT) || (g_game.remote.on && remote->now && remote->now->status != REMOTE_OUT);
-  if (!joined || now_us < next_us) return;
+  joined = (room->now && room->now->status != MULTI_OUT) || (g_game.remote.on && remote->now && remote->now->status != REMOTE_OUT);
+#endif
+  if ((!scanned && !joined) || now_us < next_us) return;
   next_us = now_us + 1000000;
   sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
   sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_OFF);
+  if (scanned) sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_DIMMING);
 }
-#endif
 
 static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, double offset_ms,
                           OtpvSongEntry* song, int slot, int score, int crown, int rank) {
@@ -140,12 +147,7 @@ static int on_game_action(void* user, OtpvActionType act, const char* ogg_path, 
       pictures_run(songlib_write_scores, NULL);
       break;
     case OTPV_ACT_TYPE_KEYWORD:
-      if (g_game.login.open) {
-        const int secret = g_game.login.typing == LOGIN_FIELD_PASSWORD;
-        if (!keyboard_open(secret ? tr("密码") : tr("用户名"), ogg_path, secret ? KEYBOARD_PASSWORD : KEYBOARD_NAME)) game_typed(&g_game, NULL);
-        break;
-      }
-      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? tr("输入段位代码") : tr("歌曲搜索"), ogg_path, KEYBOARD_TEXT)) game_typed(&g_game, NULL);
+      if (!keyboard_open(g_game.screen == OTPV_SCREEN_DAN_SELECT ? tr("输入段位代码") : tr("歌曲搜索"), ogg_path)) game_typed(&g_game, NULL);
       break;
 #ifdef OTPV_ROOMS
     case OTPV_ACT_TYPE_OVER: keyboard_close(); break;
@@ -339,8 +341,8 @@ int main(void) {
     g_game.told_sec = (double)told_us / 1e6;
 #ifdef OTPV_ROOMS
     g_game.suspended = was_away();
-    stay_awake(now_us);
 #endif
+    stay_awake(now_us);
 
     // Frame budget probe, into log.txt (and an emulator's own) every 2 s. The heap is a block of 128 MB from the
     // start (VitaSDK's usual), so "free KB" does not show how full it is.
@@ -377,10 +379,7 @@ int main(void) {
     // While the keyboard is up its buttons and touches are not the game's.
     const char* typed;
     const int typing = keyboard_up();
-    if (keyboard_poll(&typed)) {
-      game_typed(&g_game, typed);
-      keyboard_forget();
-    }
+    if (keyboard_poll(&typed)) game_typed(&g_game, typed);
     read_touch(!typing && !keyboard_up(), now_us);
     if (keyboard_up()) edge = 0;
     edge |= bench_input(&g_game, &prev_btn);
