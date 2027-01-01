@@ -28,6 +28,7 @@
 #define TWO_PI 6.2831853f
 // While a code waits: the height of the glass but for the lines about it, which makes 5 pixels a module (panel_qr).
 #define WAIT_TOP 178.0f
+#define WAIT_SIZE 26.0f
 #define QR_TOP 222.0f
 #define QR_SIDE 464.0f
 #define CODE_Y 725.0f
@@ -340,7 +341,7 @@ static void draw_ring(const LoginPanel* p, float a) {
 static void draw_waiting(const LoginPanel* p, float a) {
   const uint32_t ink = with_alpha(GLASS_INK, a), muted = with_alpha(GLASS_MUTED, a);
   const char* const then = tr("扫码后请确认页面显示相同的验证码，然后确认授权。");
-  label(RIGHT_X, WAIT_TOP, 26, RIGHT_W, muted, tr("扫码登录"));
+  label(RIGHT_X, WAIT_TOP, WAIT_SIZE, RIGHT_W, muted, tr("扫码登录"));
   if (p->login.state == ONLINE_LOGIN_CODE) {
     char code[20];
     snprintf(code, sizeof code, "%.4s %s", p->login.user_code, strlen(p->login.user_code) > 4 ? p->login.user_code + 4 : "");
@@ -349,7 +350,7 @@ static void draw_waiting(const LoginPanel* p, float a) {
     paragraph(THEN_TOP, THEN_SIZE, muted, then);
   } else {
     paragraph(478, 30, ink, tr("正在向账号中心发起请求…"));
-    text_ahead(CODE_SIZE * 0.5f, 0, "ABCDEFGHJKLMNPQRSTUVWXYZ23456789");
+    text_ahead(CODE_SIZE * 0.5f, 0, "ABCDEFGHJKLMNPQRSTUVWXYZ 23456789");
     text_ahead(THEN_SIZE * 0.5f, 0, then);
   }
   choice(RIGHT_X, CANCEL_TOP, RIGHT_W, CANCEL_H, 0, a);
@@ -396,6 +397,7 @@ void login_draw(const LoginPanel* p) {
     choice(RIGHT_X, LIST_TOP, RIGHT_W, METHOD_H, p->cursor == LOGIN_NEW, a);
     label(RIGHT_X + 30, LIST_TOP + 16, 36, RIGHT_W - 60, ink, tr("扫码登录"));
     label(RIGHT_X + 30, LIST_TOP + 72, 24, RIGHT_W - 60, muted, tr("用手机扫描二维码授权"));
+    text_ahead(WAIT_SIZE * 0.5f, 0, tr("扫码登录"));  // as it is once it has been chosen
     if (p->message[0]) paragraph(LIST_TOP + 160, 26, with_alpha(GLASS_WARN, a), p->message);
   }
   const Hint KEYS[] = {{HINT_DPAD, HINT_NONE, TRC("login", "切换"), 0}, {HINT_CIRCLE, HINT_NONE, tr("确认"), 0}, {HINT_CROSS, HINT_NONE, tr("关闭"), 0}};
