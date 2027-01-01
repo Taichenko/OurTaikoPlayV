@@ -208,7 +208,6 @@ void online_use_account(const char* id);
 // A new account, by the player's approval on the account centre's page, which their phone opens (AccountCenter
 // .BrowserLoginAsync). No password comes near the game.
 void online_authorize(void);
-void online_password(const char* username, const char* password);  // goes with its last caller
 void online_sign_in(int save);
 void online_login_cancel(void);
 void online_login_state(OnlineLogin* out);

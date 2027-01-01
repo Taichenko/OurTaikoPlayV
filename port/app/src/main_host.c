@@ -511,7 +511,8 @@ int main(int argc, char** argv) {
   shot("login_waiting.png");
   game.login.login.state = ONLINE_LOGIN_CODE;
   snprintf(game.login.login.user_code, sizeof game.login.login.user_code, "ABCD2345");
-  EXPECT(qr_encode(&game.login.qr, "https://sso.ourtaiko.org/game/authorize/?code=ABCD2345&lang=zh-Hans"));
+  snprintf(game.login.login.page, sizeof game.login.login.page, "https://sso.ourtaiko.org/game/authorize/?code=ABCD2345&lang=%s", lang ? lang : "zh-Hans");
+  EXPECT(qr_encode(&game.login.qr, game.login.login.page));
   shot("login_code.png");
   game.login.stage = LOGIN_ASK_SAVE;
   game.login.save = 1;

@@ -29,10 +29,10 @@
 // While a code waits: the height of the glass but for the lines about it, which makes 5 pixels a module (panel_qr).
 #define WAIT_TOP 178.0f
 #define QR_TOP 222.0f
-#define QR_SIDE 462.0f
-#define CODE_Y 724.0f
+#define QR_SIDE 464.0f
+#define CODE_Y 725.0f
 #define CODE_SIZE 64.0f
-#define THEN_TOP 757.0f
+#define THEN_TOP 761.0f
 #define THEN_SIZE 24.0f
 #define CANCEL_TOP 836.0f
 #define CANCEL_H 64.0f
