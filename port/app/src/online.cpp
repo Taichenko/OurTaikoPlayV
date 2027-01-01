@@ -3260,8 +3260,6 @@ void online_authorize(void) {
   begin_login(State::AUTHORIZE, ONLINE_LOGIN_ASKING);
 }
 
-void online_password(const char*, const char*) { online_authorize(); }
-
 void online_sign_in(int save) {
   Lock lock(g.mutex);
   if (g.login.state != ONLINE_LOGIN_AUTHORIZED) return;

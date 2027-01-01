@@ -2167,7 +2167,7 @@ static void enter_entry(OtpvGame* g) {
     if (!mode || g->entry_modes & mode) g->entry_boards[g->entry_board_count++] = board;
   }
   g->entry_auto_mode = g->entry_focus = g->entry_joined = g->entry_announced = 0;
-  g->login.open = g->overlay.open = g->overlay.visible = 0;
+  g->overlay.open = g->overlay.visible = 0;
   g->page_card.open = g->page_card.visible = 0;
   g->pointer.down = 0;
   g->entry_ms = 0;
@@ -2400,18 +2400,19 @@ static void round_result_ahead(const OtpvGame* g) {
   room_result_ahead(g->room.now);
 }
 
-static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed) {
+// `was_open`: before this frame. The press that asked for the panel is not the panel's (LoginPanel.openFrame).
+static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed, int was_open) {
   if (!g->login.open) return;
-  login_act(g, login_input(&g->login, pressed));
+  login_act(g, login_input(&g->login, was_open ? pressed : 0));
   if (g->login.open) login_act(g, login_update(&g->login, dt_sec));
 }
 
 static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
-  const int listens = !g->cover && !g->login.open && !in_round(g);
+  const int panel = g->login.open, listens = !g->cover && !panel && !in_round(g);
   room_act(g, room_screen_update(&g->room, dt_sec, plates_hold(&g->room.ui, listens ? pressed : 0, listens ? g->menu_held : 0, dt_sec)));
   if (!g->login.open && launch_round(g)) return;
   if (!g->cover && !g->login.open && room_call(g->room.now) == ROOM_CALL_CHOOSE) switch_scene(g, OTPV_SCREEN_SELECT);
-  run_login(g, dt_sec, pressed);
+  run_login(g, dt_sec, pressed, panel);
 }
 
 static void render_room(const OtpvGame* g) {
@@ -2443,6 +2444,7 @@ void play_with(OtpvGame* g, const SecondSeat* second) {
 
 static void arrive_at(OtpvGame* g);
 static void arrive(OtpvGame* g) {
+  login_close(&g->login);  // LoginPanel.OnSceneChanging
   arrive_at(g);
   if (g->second && g->screen != OTPV_SCREEN_PLAY && g->screen != OTPV_SCREEN_LOADING && g->screen != OTPV_SCREEN_RESULT) play_with(g, NULL);
 }
@@ -2677,8 +2679,7 @@ static void search_act(OtpvGame* g, SearchAct act) {
 }
 
 void game_typed(OtpvGame* g, const char* text) {
-  if (g->login.open) login_act(g, login_typed(&g->login, text));
-  else if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_typed(g, text);
+  if (g->screen == OTPV_SCREEN_DAN_SELECT) dan_typed(g, text);
   else search_panel_typed(&g->search, text);
 }
 
@@ -3593,8 +3594,7 @@ static void take_don(OtpvGame* g) {
 
 static void login_act(OtpvGame* g, LoginAct act) {
   if (act == LOGIN_KA || act == LOGIN_CLOSED) sfx(g, OTPV_ACT_SFX_MOVE);  // LoginPanel.Back: no don
-  else if (act == LOGIN_DON || act == LOGIN_GUEST_JOINED || act == LOGIN_TYPE) sfx(g, OTPV_ACT_SFX_OK);
-  if (act == LOGIN_TYPE) emit(g, OTPV_ACT_TYPE_KEYWORD, g->login.typing == LOGIN_FIELD_NAME ? g->login.name : "", 0, NULL, 0, 0, 0, 0);
+  else if (act == LOGIN_DON || act == LOGIN_GUEST_JOINED) sfx(g, OTPV_ACT_SFX_OK);
   take_don(g);
   if (act == LOGIN_JOINED && !don3d_dressed()) return;  // asked again with the next frame: it leaves the pedestal in its look
 #ifdef OTPV_ROOMS
@@ -4480,8 +4480,9 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     return;
   }
   if (g->screen == OTPV_SCREEN_REMOTE) {
+    const int panel = g->login.open;
     remote_scene_update(g, dt_sec, pressed);
-    if (g->screen == OTPV_SCREEN_REMOTE) run_login(g, dt_sec, pressed);
+    if (g->screen == OTPV_SCREEN_REMOTE) run_login(g, dt_sec, pressed, panel);
     return;
   }
 #endif
@@ -8292,6 +8293,7 @@ static void draw_ahead_of_time(const OtpvGame* g, OtpvScreen screen, int part) {
     for (int i = 0; i < LOGIN_ACCOUNTS + login.account_count; ++i) {
       login.cursor = i;
       login.turned = (float)i;
+      login.stage = i == LOGIN_NEW ? LOGIN_WAITING : LOGIN_CHOOSE;  // what else it has there, it has with any
       login_draw(&login);
     }
   } else if (screen == OTPV_SCREEN_ENTRY && part == 1) {

@@ -1487,48 +1487,86 @@ int main(int argc, char** argv) {
   CHECK(game.login.open && !game.entry_joined);
   press(OTPV_BTN_CROSS);
   CHECK(!game.login.open && !game.entry_joined);
-  press(OTPV_BTN_CIRCLE);
-  for (int i = 0; i < 5 && game.login.cursor != LOGIN_NEW; ++i) press(OTPV_BTN_RIGHT);
-  press(OTPV_BTN_CIRCLE);
-  press(OTPV_BTN_CIRCLE);
-  CHECK(game.login.stage == LOGIN_TYPING && game.login.typing == LOGIN_FIELD_NAME && typed == "asked:");
-  game_typed(&game, "tester");  // on to the password
-  press(OTPV_BTN_CIRCLE);
-  CHECK(game.login.stage == LOGIN_TYPING && game.login.typing == LOGIN_FIELD_PASSWORD);
-  game_typed(&game, "wrong");
-  CHECK(!strcmp(game.login.password, "wrong"));
-  hold_ms = 60000;  // the answer may come within the frame
-  press(OTPV_BTN_CIRCLE);
-  CHECK(game.login.stage == LOGIN_WAITING);
-  for (char c : game.login.password) CHECK(!c);
+  // a new account: a press there asks for a code at once, and the phone has all the time it takes
+  const std::string LOGOUT = "POST https://sso.ourtaiko.org/api/v1/game/account/logout";
+  const auto open_at_new = [] {
+    press(OTPV_BTN_CIRCLE);
+    for (int i = 0; i < 5 && game.login.cursor != LOGIN_NEW; ++i) press(OTPV_BTN_RIGHT);
+  };
+  const auto at_new = [] { return game.login.open && game.login.stage == LOGIN_CHOOSE && game.login.cursor == LOGIN_NEW; };
+  const auto code_up = [] { press(0); return game.login.stage == LOGIN_WAITING && game.login.login.state == ONLINE_LOGIN_CODE; };
+  const auto asks_save = [] { press(0); return game.login.stage == LOGIN_ASK_SAVE; };
+  const auto tap = [](int x, int y) {
+    game_pointer(&game, OTPV_POINTER_DOWN, x, y);
+    game_pointer(&game, OTPV_POINTER_UP, x, y);
+  };
+  open_at_new();
+  phone_says([](int, NetReply* out) { not_yet(out); });
+  hold_ms = 60000;
+  press(OTPV_BTN_CIRCLE, 2);
+  CHECK(game.login.stage == LOGIN_WAITING && game.login.login.state == ONLINE_LOGIN_ASKING && !game.login.qr.size);
   hold_ms = 0;
-  CHECK(wait_until([] { press(0); return game.login.stage == LOGIN_CHOOSE; }) && !strcmp(game.login.message, "用户名或密码错误"));
-  CHECK(!strcmp(game.login.name, "tester"));
+  CHECK(wait_until(code_up));
+  {
+    static QrCode page;
+    CHECK(qr_encode(&page, (std::string("https://sso.ourtaiko.org/game/authorize/?code=") + game.login.login.user_code + "&lang=zh-Hans").c_str()) && game.login.qr.size == page.size && !memcmp(game.login.qr.dark, page.dark, sizeof page.dark));
+  }
+  // × and its button alone give it up
+  for (uint32_t button : {OTPV_BTN_LEFT, OTPV_BTN_RIGHT, OTPV_BTN_UP, OTPV_BTN_DOWN, OTPV_BTN_L, OTPV_BTN_R, OTPV_BTN_LS_LEFT, OTPV_BTN_LS_RIGHT, OTPV_BTN_RS_UP, OTPV_BTN_RS_DOWN,
+                          OTPV_BTN_CIRCLE, OTPV_BTN_START, OTPV_BTN_SELECT, OTPV_BTN_SQUARE, OTPV_BTN_TRI}) press(button, 2);
+  tap(616, 560);   // the ring
+  tap(1262, 390);  // where the box was, which is the code now
+  CHECK(code_up() && game.login.cursor == LOGIN_NEW && login_state() == ONLINE_LOGIN_CODE);
+  press(OTPV_BTN_CROSS);
+  CHECK(at_new() && !game.login.message[0] && login_state() == ONLINE_LOGIN_IDLE);
+  // the box, from wherever the cursor is, and the button
   press(OTPV_BTN_LEFT);
+  CHECK(game.login.cursor == LOGIN_GUEST);
+  tap(1262, 390);
+  CHECK(game.login.cursor == LOGIN_NEW && wait_until(code_up));
+  tap(1262, 868);
+  CHECK(at_new() && login_state() == ONLINE_LOGIN_IDLE);
+  // refused on the phone: it says so, and may be tried again
+  phone_says([](int, NetReply* out) { out->status = 403, out->body = "{\"code\":\"DEVICE_DENIED\"}"; });
   press(OTPV_BTN_CIRCLE);
-  CHECK(typed == "asked:tester");
-  game_typed(&game, NULL);  // the name stays as it was
-  CHECK(game.login.stage == LOGIN_CHOOSE && !strcmp(game.login.name, "tester"));
-  press(OTPV_BTN_RIGHT);
+  CHECK(wait_until([&] { press(0); return at_new(); }) && !strcmp(game.login.message, "已拒绝本次授权。"));
+  phone_says([](int, NetReply* out) { not_yet(out); });
   press(OTPV_BTN_CIRCLE);
-  CHECK(typed == "asked:");
-  game_typed(&game, "right \"one\"");
+  CHECK(!game.login.message[0] && wait_until(code_up));
+  // the scene goes, and the sign-in with it: one that waits, and then an account that was not used yet
+  for (int authorized = 0; authorized < 2; ++authorized) {
+    const int before = times_asked(LOGOUT);
+    if (authorized) {
+      open_at_new();
+      phone_says(nullptr);
+      press(OTPV_BTN_CIRCLE);
+      CHECK(wait_until(asks_save));
+    }
+    game_open_room(&game);
+    settle();
+    CHECK(game.screen == OTPV_SCREEN_ROOM && !game.login.open && login_state() == ONLINE_LOGIN_IDLE && !online_current(&who));
+    CHECK(!authorized || wait_until([&] { return times_asked(LOGOUT) == before + 1; }));
+    press(OTPV_BTN_CROSS);
+    settle();
+    CHECK(game.screen == OTPV_SCREEN_ENTRY && !game.entry_joined && times_asked(LOGOUT) == before + authorized);
+  }
+  const int unused = times_asked(LOGOUT);
+  open_at_new();
   press(OTPV_BTN_CIRCLE);
-  CHECK(wait_until([] { press(0); return game.login.stage == LOGIN_ASK_SAVE; }, 4000));
+  CHECK(wait_until(asks_save));
   press(OTPV_BTN_RIGHT);
   CHECK(!game.login.save);
   press(OTPV_BTN_CIRCLE);
   CHECK(wait_until([] { press(0); return game.entry_joined != 0; }) && !strcmp(game.player_name, "太鼓 \"T\""));
   // LoginPanel.Begin: who plays without being kept is on the ring too, and picked again stays signed in as before
-  CHECK(online_accounts(&who, 1) == 1 && who.once && online_current(&who));
-  const int logouts = times_asked("POST https://sso.ourtaiko.org/api/v1/game/account/logout");
+  CHECK(online_accounts(&who, 1) == 1 && who.once && online_current(&who) && times_asked(LOGOUT) == unused);
   press(0, 160);
   press(OTPV_BTN_CROSS, 20);
   press(OTPV_BTN_CIRCLE);
   CHECK(!game.entry_joined && game.login.open && game.login.account_count == 1 && game.login.cursor == LOGIN_ACCOUNTS && game.login.accounts[0].once);
   press(OTPV_BTN_CIRCLE);
   CHECK(wait_until([] { press(0); return game.entry_joined != 0; }) && !strcmp(game.player_name, "太鼓 \"T\""));
-  CHECK(online_accounts(&who, 1) == 1 && who.once && times_asked("POST https://sso.ourtaiko.org/api/v1/game/account/logout") == logouts);
+  CHECK(online_accounts(&who, 1) == 1 && who.once && times_asked(LOGOUT) == unused);
   press(0, 160);
   press(OTPV_BTN_CIRCLE);
   settle();
