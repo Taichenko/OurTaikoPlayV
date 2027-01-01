@@ -1931,7 +1931,7 @@ bool poll_due() { return !g.approval.code.empty() && std::chrono::steady_clock::
 
 // While the network is away upstream doubles the wait up to the code's whole life. Here the phone that is to agree may
 // be the console's network too, and drop it just then: its player is not to look at the code for minutes afterwards.
-const std::chrono::seconds LONGEST_WAIT(15);
+const std::chrono::seconds LONGEST_WAIT(10);
 const int FINISH_POLL_MS = 1000;
 
 // The rest of it: asks once whether the player has agreed. Until it is time again the worker does what else there is.
