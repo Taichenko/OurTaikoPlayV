@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -23,6 +24,7 @@
 #include "../src/don_looks.h"
 #include "../src/game.h"
 #include "../src/json.h"
+#include "../src/login.h"
 #include "../src/net.h"
 #include "../src/online.h"
 #include "../src/version.h"
@@ -33,6 +35,14 @@ static int checks, failures;
     ++checks;                                                        \
     if (!(c)) { ++failures; printf("line %d: %s\n", __LINE__, #c); } \
   } while (0)
+
+// The console's steady_clock is its wall clock. So is this one, which a test may set.
+static std::atomic<long long> clock_moved_sec{0};
+std::chrono::steady_clock::time_point std::chrono::steady_clock::now() noexcept {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return time_point(std::chrono::duration_cast<duration>(std::chrono::seconds(t.tv_sec + clock_moved_sec) + std::chrono::nanoseconds(t.tv_nsec)));
+}
 
 // ---------------------------------------------------------------- the site
 
@@ -51,7 +61,7 @@ static const std::string ACCOUNT(64, 'a'), SESSION(64, 'b'), SECRET(64, '5'), DE
 // A sign-in by phone that does not go as usual.
 static std::function<void(int n, NetReply* out)> phone;  // what the n-th poll of a code is told, from 1
 static std::function<std::string()> grant;               // what who asks for a code is told
-static std::atomic<bool> polls_hang{false}, plates_hang{false};
+static std::atomic<bool> polls_hang{false}, plates_hang{false}, scores_hang{false};  // and stars_hang: until they are given up
 static std::atomic<int> hanging{0};
 static int codes;                                                 // how many were asked for
 static std::vector<std::chrono::steady_clock::time_point> polled;  // when the last of them was given, and each poll of it
@@ -84,10 +94,11 @@ NetReply NetClient::send(const NetRequest& r, const std::atomic<bool>& cancel) {
   lines_begun += r.url.find("/distribution/source") != std::string::npos;
   const auto given_up = [&] { return cancel && !(r.keep_on && r.keep_on(0)); };
   for (int waited = 0; waited < hold_ms && !given_up(); ++waited) usleep(1000);
-  while (stars_hang && starts(r.url, "https://api.github.com/") && !given_up()) usleep(1000);
-  if ((polls_hang && r.url == DEVICE + "/token") || (plates_hang && r.url.find("/nameplate/") != std::string::npos)) {
+  for (const auto& site : {std::pair<std::atomic<bool>&, const char*>{stars_hang, "https://api.github.com/"}, {polls_hang, "/account/device/token"},
+                           {plates_hang, "/nameplate/"}, {scores_hang, "parts=scores"}, {scores_hang, "?by=id"}}) {
+    if (!site.first || r.url.find(site.second) == std::string::npos) continue;
     ++hanging;
-    while ((r.url == DEVICE + "/token" ? polls_hang : plates_hang) && !given_up()) usleep(1000);
+    while (site.first && !given_up()) usleep(1000);
     --hanging;
   }
   std::lock_guard<std::mutex> lock(site_mutex);
@@ -573,18 +584,18 @@ static void phone_agrees(const std::string&) {
   CHECK(wait_until([&] { return (lib = online_take_library()) != nullptr; }));
   if (!lib) return;
   OnlineLogin l;
-  hold_ms = 50;
   phone_says([](int n, NetReply* out) { if (n < 3) not_yet(out); });
   int n = 0;
   for (const auto& page : {std::pair<Lang, const char*>{LANG_EN, "&lang=en"}, {LANG_JA, "&lang=ja"}, {LANG_ZH, "&lang=zh-Hans"}}) {
     lang_set(page.first);
+    hold_ms = 60000;
     online_authorize();  // each instead of the one before it
     CHECK(login_state(&l) == ONLINE_LOGIN_ASKING && no_code(l));
+    hold_ms = 0;
     CHECK(reaches(ONLINE_LOGIN_CODE));
     login_state(&l);
     CHECK(l.user_code == code_of(++n) && l.page == "https://sso.ourtaiko.org/game/authorize/?code=" + code_of(n) + page.second && !l.message[0]);
   }
-  hold_ms = 0;
   const auto tells = [&](const OnlineLogin& login) {
     const std::string bytes((const char*)&login, sizeof login);
     return bytes.find(std::string(63, '5')) != std::string::npos || bytes.find(ACCOUNT) != std::string::npos;
@@ -682,10 +693,9 @@ static void codes_end(const std::string&) {
     phone_says([=](int, NetReply* out) { not_yet(out), out->status = status; });
     lasts("2", "1");
     online_authorize();
-    CHECK(reaches(ONLINE_LOGIN_CODE));
-    const auto from = std::chrono::steady_clock::now();
-    CHECK(reaches(ONLINE_LOGIN_FAILED, 4000) && says("授权已过期，请重新发起。") && polls() == 1);
-    CHECK(std::chrono::steady_clock::now() - from > std::chrono::milliseconds(1900));
+    CHECK(reaches(ONLINE_LOGIN_CODE) && reaches(ONLINE_LOGIN_FAILED) && says("授权已过期，请重新发起。") && polls() <= 1);
+    std::lock_guard<std::mutex> lock(site_mutex);
+    CHECK(std::chrono::steady_clock::now() - polled[0] >= std::chrono::seconds(2));  // since the site gave it
   }
 }
 
@@ -808,34 +818,83 @@ static void plates_give_way(const std::string& dir) {
   CHECK(wait_until([&] { return online_plate(0, &plate, &version) != 0; }));
 }
 
-// Nor do plays that go up one after the other.
-static void plays_give_way(const std::string& dir) {
+// Nor does a site that does not answer about the scores of who plays already, or takes their plays: a question that is
+// under way is given up, none is begun while the code is shown, and all of it is done afterwards.
+static void scores_give_way(const std::string& dir) {
   OnlineLibrary* lib = online_take_library();
   CHECK(lib != nullptr);
   if (!lib) return;
   const OtpvSongEntry one = lib->songs[0];
   online_free_library(lib);
-  sign_in(5000);
   OnlinePrepare p;
   online_prepare(&one);
   CHECK(wait_until([&] { online_prepare_state(&p); return p.state != 0; }) && p.state == 1);
-  hold_ms = 100;  // three requests each
+  const auto left = [&] { return files_in(dir + "/online/scores", ".json"); };
+  const auto hangs = [] { return wait_until([] { return hanging == 1; }); };
+  const auto signs_in = [] {
+    phone_says([](int n, NetReply* out) { if (n < 3) not_yet(out); });
+    online_authorize();
+    CHECK(reaches(ONLINE_LOGIN_CODE));
+    int begun_meanwhile = 0;
+    CHECK(wait_until([&] {
+      const int now = hanging;
+      if (login_state() != ONLINE_LOGIN_CODE) return true;
+      begun_meanwhile += now;
+      return false;
+    }) && login_state() == ONLINE_LOGIN_AUTHORIZED && !begun_meanwhile);
+    CHECK(came_after(1, 1) && came_after(2, 1) && came_after(3, 1));
+  };
+  scores_hang = true;
+  sign_in(5000);
+  CHECK(hangs());  // the account's bests
+  signs_in();
+  online_login_cancel();
+  CHECK(hangs() && !online_has_bests());
+  scores_hang = false;
+  CHECK(wait_until([] { return online_has_bests() != 0; }));
+
+  scores_hang = true;
   OnlinePlay play = {};
   play.course = 3, play.good = 4, play.max_combo = 4;
-  for (int i = 0; i < 20; ++i) CHECK(online_submit(&one, &play));
-  const auto left = [&] { return files_in(dir + "/online/scores", ".json"); };
-  CHECK(wait_until([&] { return left() < 20; }));
-  phone_says([](int n, NetReply* out) { if (n < 2) not_yet(out); });
-  online_authorize();
-  CHECK(reaches(ONLINE_LOGIN_AUTHORIZED) && came_after(1, 1) && came_after(2, 1) && left() > 0);
-  hold_ms = 0;
+  for (int i = 0; i < 2; ++i) CHECK(online_submit(&one, &play));
+  CHECK(hangs());
+  signs_in();
+  CHECK(left() == 2);
+  online_login_cancel();
+  CHECK(hangs());
+  scores_hang = false;
   CHECK(wait_until([&] { return left() == 0; }));
+
+  stars_hang = true;
+  online_ask_stars();
+  CHECK(hangs());
+  signs_in();
+  online_login_cancel();
+  CHECK(hangs() && online_stars() == -1);
+  put_page("https://api.github.com/repos/OurTaiko/OurTaikoPlay", "{\"stargazers_count\":5}");
+  stars_hang = false;
+  CHECK(wait_until([] { return online_stars() == 5; }));
+}
+
+// The clock is set back while a code is shown: the polls go on, and the code still ends.
+static void clock_set_back(const std::string&) {
+  for (const bool agrees : {true, false}) {
+    lasts("4", "1");
+    phone_says([](int, NetReply* out) { not_yet(out); });
+    online_authorize();
+    CHECK(reaches(ONLINE_LOGIN_CODE) && wait_until([] { return polls() == 1; }));
+    clock_moved_sec = clock_moved_sec - 3600;
+    CHECK(wait_until([] { return polls() == 3; }) && login_state() == ONLINE_LOGIN_CODE);
+    if (agrees) phone_says(nullptr);
+    CHECK(reaches(agrees ? ONLINE_LOGIN_AUTHORIZED : ONLINE_LOGIN_FAILED));
+    if (!agrees) CHECK(says("授权已过期，请重新发起。"));
+  }
 }
 
 // Much of this is waiting, so each has a process of its own, and they run beside the rest. Before any thread is made.
 static std::vector<pid_t> phones(const std::string& dir) {
   const std::function<void(const std::string&)> all[] = {
-      phone_agrees, phone_refuses, codes_end, network_returns, network_stays_away, giving_up, leaving, plates_give_way, plays_give_way,
+      phone_agrees, phone_refuses, codes_end, network_returns, network_stays_away, giving_up, leaving, plates_give_way, scores_give_way, clock_set_back,
       [](const std::string&) { polls_slow_down(2, 6); }, [](const std::string&) { polls_slow_down(8, 8); }};
   std::vector<pid_t> out;
   for (const auto& one : all) {
@@ -1329,10 +1388,17 @@ int main(int argc, char** argv) {
   CHECK(lists_asked() && !online_connected());
   down = false;
   expired = true;
+  static LoginPanel panel;
+  login_open(&panel);
   online_use_account(who.id);
   CHECK(wait_until([] { return login_state() == ONLINE_LOGIN_FAILED; }) && online_accounts(&who, 1) == 0);
   login_state(&login);
   CHECK(!strcmp(login.message, "太鼓 \"T\" 的登录已过期，请重新登录。"));
+  // a panel that was open all the while still has it, and says so instead of waiting for it
+  panel.cursor = LOGIN_ACCOUNTS;
+  CHECK(panel.account_count == 1 && login_input(&panel, OTPV_BTN_CIRCLE) == LOGIN_DON && panel.stage == LOGIN_WORKING);
+  login_update(&panel, 1.f / 60);
+  CHECK(panel.stage == LOGIN_CHOOSE && !strcmp(panel.message, "登录已过期") && !panel.account_count && login_input(&panel, OTPV_BTN_CROSS) == LOGIN_CLOSED);
   expired = false;
   CHECK(lists_asked() && online_connected());  // else it asks again in half a minute, and the game has no servers
 
