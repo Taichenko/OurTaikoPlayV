@@ -2400,18 +2400,19 @@ static void round_result_ahead(const OtpvGame* g) {
   room_result_ahead(g->room.now);
 }
 
-static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed) {
+// `was_open`: before this frame. The press that asked for the panel is not the panel's (LoginPanel.openFrame).
+static void run_login(OtpvGame* g, float dt_sec, uint32_t pressed, int was_open) {
   if (!g->login.open) return;
-  login_act(g, login_input(&g->login, pressed));
+  login_act(g, login_input(&g->login, was_open ? pressed : 0));
   if (g->login.open) login_act(g, login_update(&g->login, dt_sec));
 }
 
 static void update_room(OtpvGame* g, float dt_sec, uint32_t pressed) {
-  const int listens = !g->cover && !g->login.open && !in_round(g);
+  const int panel = g->login.open, listens = !g->cover && !panel && !in_round(g);
   room_act(g, room_screen_update(&g->room, dt_sec, plates_hold(&g->room.ui, listens ? pressed : 0, listens ? g->menu_held : 0, dt_sec)));
   if (!g->login.open && launch_round(g)) return;
   if (!g->cover && !g->login.open && room_call(g->room.now) == ROOM_CALL_CHOOSE) switch_scene(g, OTPV_SCREEN_SELECT);
-  run_login(g, dt_sec, pressed);
+  run_login(g, dt_sec, pressed, panel);
 }
 
 static void render_room(const OtpvGame* g) {
@@ -4479,8 +4480,9 @@ static void update_screen(OtpvGame* g, float dt_sec, double external_song_ms, in
     return;
   }
   if (g->screen == OTPV_SCREEN_REMOTE) {
+    const int panel = g->login.open;
     remote_scene_update(g, dt_sec, pressed);
-    if (g->screen == OTPV_SCREEN_REMOTE) run_login(g, dt_sec, pressed);
+    if (g->screen == OTPV_SCREEN_REMOTE) run_login(g, dt_sec, pressed, panel);
     return;
   }
 #endif
